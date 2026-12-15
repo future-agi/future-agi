@@ -1,12 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CHIP_VALUE_LABELS,
-  CUSTOM_SHOW,
-  FILTER_PARAMS,
   FRONTMATTER_FIELDS,
+  FRONTMATTER_KEY_FIELD,
   PANEL_PARAMS,
-  PRESET_PARAMS,
-  SHOW_PRESETS,
   agentLabel,
   chipRemovalParams,
   clearedFilterParams,
@@ -17,11 +14,9 @@ import {
   filtersToRows,
   hasFilters,
   noResultsCopy,
-  presetParams,
   readFilters,
+  rowsToContent,
   rowsToParams,
-  showPresets,
-  showValue,
   termSize,
   validAgentId,
   validContentSearch,
@@ -30,7 +25,7 @@ import {
 } from "./libraryFilters";
 
 const AGENT = "0f1e2d3c-4b5a-4968-8776-655443322110";
-// A link that sets every filter the panel, Show and the agent picker can set.
+// A link that sets every filter the Filter panel can set.
 const EVERY_FILTER = [
   "tag=finance",
   "label=staging",
@@ -370,107 +365,6 @@ describe("filterRequest", () => {
   });
 });
 
-describe("Show", () => {
-  it.each([
-    ["", "all"],
-    ["tag=finance&frontmatter_key=license&frontmatter_value=mit", "all"],
-    [`used_by_agent_id=${AGENT}`, "all"],
-    ["label=production", "production"],
-    ["latest_test_failed=true", "latest_failed"],
-    ["regressed_after_last_label_move=true", "worse"],
-    ["regressed_after_last_label_move=true&label=production", "worse"],
-    ["no_runtime_load_days=7", "not_loaded"],
-    ["tag=finance&no_runtime_load_days=7", "not_loaded"],
-  ])("reads %j as %s", (query, value) => {
-    expect(showValue(fromUrl(query), { traces: true })).toBe(value);
-  });
-
-  it.each([
-    "label=staging",
-    "label=canary",
-    "no_runtime_load_days=14",
-    "label=production&latest_test_failed=true",
-    "latest_test_failed=true&no_runtime_load_days=7",
-  ])("reads %j, which no option matches, as Custom", (query) => {
-    expect(showValue(fromUrl(query), { traces: true })).toBe(
-      CUSTOM_SHOW.value,
-    );
-  });
-
-  it("reads each option's own params back as that option", () => {
-    for (const preset of showPresets(true)) {
-      const link = new URLSearchParams(preset.params).toString();
-      expect(showValue(fromUrl(link), { traces: true })).toBe(preset.value);
-    }
-  });
-
-  it("names the options as the menu shows them", () => {
-    expect(showPresets(true).map((preset) => preset.label)).toEqual([
-      "All skills",
-      "In production",
-      "Latest test failed",
-      "Worse since the last production change",
-      "Fetched, not loaded (7 days)",
-    ]);
-    expect(
-      SHOW_PRESETS.find((preset) => preset.value === "not_loaded").hint,
-    ).toBe("Only apps that can report loads");
-    expect(CUSTOM_SHOW).toEqual({ value: "custom", label: "Custom" });
-  });
-
-  it("offers the load-based options only with skill traces", () => {
-    expect(showPresets(false).map((preset) => preset.value)).toEqual([
-      "all",
-      "production",
-      "latest_failed",
-    ]);
-    expect(showPresets(true).map((preset) => preset.value)).toEqual([
-      "all",
-      "production",
-      "latest_failed",
-      "worse",
-      "not_loaded",
-    ]);
-    // Without traces the days param is not read, so nothing narrows the list.
-    expect(
-      showValue(fromUrl("no_runtime_load_days=7", false), { traces: false }),
-    ).toBe("all");
-  });
-
-  it("sets an option's params and clears the other preset-owned ones", () => {
-    expect(presetParams("worse")).toEqual({
-      label: "production",
-      latest_test_failed: null,
-      regressed_after_last_label_move: "true",
-      no_runtime_load_days: null,
-    });
-    expect(presetParams("not_loaded")).toEqual({
-      label: null,
-      latest_test_failed: null,
-      regressed_after_last_label_move: null,
-      no_runtime_load_days: "7",
-    });
-    expect(presetParams("all")).toEqual(allNull(PRESET_PARAMS));
-    expect(presetParams("custom")).toEqual({});
-  });
-
-  it("keeps tag, frontmatter and agent when an option is picked", () => {
-    const picked = fromUrl(
-      applyChanges(EVERY_FILTER, presetParams("latest_failed")),
-    );
-    expect(picked).toEqual({
-      tag: "finance",
-      label: "",
-      frontmatter: { key: "metadata.owner", op: "equals", value: "payments" },
-      latestTestFailed: true,
-      regressed: false,
-      noRuntimeLoadDays: null,
-      agentId: AGENT,
-    });
-    expect(showValue(picked, { traces: true })).toBe("latest_failed");
-  });
-});
-
 describe("filterFields", () => {
   const ids = (fields) => fields.map((field) => field.id);
 
@@ -482,6 +376,7 @@ describe("filterFields", () => {
     expect(ids(fields)).toEqual([
       "tag",
       "label",
+      "used_by_agent_id",
       "fm:metadata.owner",
       "fm:license",
       "fm:compatibility",
@@ -492,6 +387,7 @@ describe("filterFields", () => {
     expect(fields.map((field) => field.label)).toEqual([
       "Tag",
       "Label",
+      "Used by",
       "Owner (metadata.owner)",
       "License",
       "Compatibility",
@@ -524,12 +420,16 @@ describe("filterFields", () => {
         type: "enum",
         options: [{ value: "worse", label: "Made it worse" }],
         operators: ["equals"],
+        // A Query token names the value as the chip does.
+        valueLabels: { worse: "Made it worse" },
+        rowGroup: "last_production_change",
       },
       {
         id: "not_loaded_days",
         label: "Fetched, not loaded (days)",
         type: "number",
         operators: ["equals"],
+        rowGroup: "not_loaded_days",
       },
     ]);
     expect(ids(filterFields({ traces: false }))).not.toContain(
@@ -540,16 +440,183 @@ describe("filterFields", () => {
     );
   });
 
-  it("gives each field one value and the operators the API can send", () => {
+  it("adds File text last, only when the build allows file search", () => {
+    expect(ids(filterFields({ traces: true }))).not.toContain(
+      "content_search",
+    );
+    const fields = filterFields({ traces: true, contentSearch: true });
+    // The phrase can quote private file text, so replay records none of its box.
+    expect(fields.at(-1)).toEqual({
+      id: "content_search",
+      label: "File text",
+      type: "text",
+      multiple: false,
+      operators: ["contains"],
+      blockReplay: true,
+      rowGroup: "content_search",
+    });
+    expect(
+      fields.filter((field) => field.blockReplay).map((field) => field.id),
+    ).toEqual(["content_search"]);
+    expect(ids(fields.slice(-3, -1))).toEqual([
+      "last_production_change",
+      "not_loaded_days",
+    ]);
+  });
+
+  it("suggests the given tags, sorted and once each, and takes any typed tag in its own case", () => {
     const byId = Object.fromEntries(
-      filterFields().map((field) => [field.id, field]),
+      filterFields({ tags: ["support", "finance", "support"] }).map((field) => [
+        field.id,
+        field,
+      ]),
     );
     expect(byId.tag).toEqual({
       id: "tag",
       label: "Tag",
-      type: "text",
+      type: "enum",
+      options: [
+        { value: "finance", label: "finance" },
+        { value: "support", label: "support" },
+      ],
+      operators: ["equals"],
       multiple: false,
-      operators: ["in"],
+      allowCustomValue: true,
+      // The server matches tags exactly, so "Finance" and "finance" differ.
+      caseSensitive: true,
+      rowGroup: "tag",
+    });
+    expect(filterFields()[0].options).toEqual([]);
+  });
+
+  it("lists the given agents, plus a linked agent missing from them", () => {
+    const other = "11111111-2222-4333-8444-555555555555";
+    const agentField = (more) =>
+      filterFields(more).find((field) => field.id === "used_by_agent_id");
+    expect(
+      agentField({ agents: [{ id: AGENT, name: "Reader" }], agentId: other }),
+    ).toEqual({
+      id: "used_by_agent_id",
+      label: "Used by",
+      type: "enum",
+      options: [
+        { value: AGENT, label: "Reader" },
+        { value: other, label: agentLabel(other, "") },
+      ],
+      operators: ["equals"],
+      multiple: false,
+      allowCustomValue: false,
+      // Names for the ids, so a picked agent reads by name in its row and
+      // in a Query token.
+      valueLabels: { [AGENT]: "Reader", [other]: agentLabel(other, "") },
+      rowGroup: "used_by_agent_id",
+    });
+    // A linked agent already in the list is not repeated, and a nameless one
+    // reads by the start of its id.
+    expect(
+      agentField({ agents: [{ id: AGENT, name: "" }], agentId: AGENT }).options,
+    ).toEqual([{ value: AGENT, label: "Agent 0f1e2d3c" }]);
+    expect(agentField().options).toEqual([]);
+    // A linked agent a search left out keeps the name the view knows.
+    expect(
+      agentField({ agents: [], agentId: other, agentName: "Ops agent" })
+        .options,
+    ).toEqual([{ value: other, label: "Ops agent" }]);
+    // While a search runs, the list holds only what the server found; the
+    // linked agent keeps its name for the row.
+    const searched = agentField({
+      agents: [{ id: AGENT, name: "Reader" }],
+      agentId: other,
+      agentName: "Ops agent",
+      agentSearch: "rea",
+    });
+    expect(searched.options).toEqual([{ value: AGENT, label: "Reader" }]);
+    expect(searched.valueLabels).toEqual({
+      [AGENT]: "Reader",
+      [other]: "Ops agent",
+    });
+    expect(agentField()).not.toHaveProperty("valueLabels");
+  });
+
+  it("searches agents on the server from the Used by value list when the view asks", () => {
+    const agentField = (more) =>
+      filterFields(more).find((field) => field.id === "used_by_agent_id");
+    // Without a search callback the field is a plain fixed list.
+    for (const key of ["onSearch", "loading", "failed", "onRetry", "noOptionsText"])
+      expect(agentField()).not.toHaveProperty(key);
+    const onAgentSearch = vi.fn();
+    const onAgentRetry = vi.fn();
+    const reader = [{ id: AGENT, name: "Reader" }];
+    expect(
+      agentField({ onAgentSearch, onAgentRetry, agents: reader }),
+    ).toMatchObject({
+      onSearch: onAgentSearch,
+      onRetry: onAgentRetry,
+      loading: false,
+      failed: false,
+      allowCustomValue: false,
+    });
+    // An answer with agents needs no words.
+    expect(
+      agentField({ onAgentSearch, agents: reader }),
+    ).not.toHaveProperty("noOptionsText");
+    // An empty answer: none at all, or none matching the search.
+    expect(agentField({ onAgentSearch }).noOptionsText).toBe("No agents yet");
+    expect(
+      agentField({ onAgentSearch, agentSearch: "zzz" }).noOptionsText,
+    ).toBe("No matching agents");
+    // A first load says nothing yet.
+    const loading = agentField({ onAgentSearch, agentsLoading: true });
+    expect(loading.loading).toBe(true);
+    expect(loading).not.toHaveProperty("noOptionsText");
+    const failed = agentField({ onAgentSearch, agentsFailed: true });
+    expect(failed.failed).toBe(true);
+    expect(failed.noOptionsText).toBe("Couldn't load agents.");
+    // The words show even with the linked agent listed under them.
+    const linkedOnly = agentField({ onAgentSearch, agentId: AGENT });
+    expect(linkedOnly.options).toEqual([
+      { value: AGENT, label: agentLabel(AGENT, "") },
+    ]);
+    expect(linkedOnly.noOptionsText).toBe("No agents yet");
+  });
+
+  it("puts each field on one panel row, and the frontmatter keys on one row together", () => {
+    const groups = Object.fromEntries(
+      filterFields({
+        traces: true,
+        contentSearch: true,
+        frontmatterKey: "team.lead",
+      }).map((field) => [field.id, field.rowGroup]),
+    );
+    expect(groups).toEqual({
+      tag: "tag",
+      label: "label",
+      used_by_agent_id: "used_by_agent_id",
+      "fm:metadata.owner": "frontmatter",
+      "fm:license": "frontmatter",
+      "fm:compatibility": "frontmatter",
+      "fm:allowed-tools": "frontmatter",
+      "fm:team.lead": "frontmatter",
+      latest_test: "latest_test",
+      last_production_change: "last_production_change",
+      not_loaded_days: "not_loaded_days",
+      content_search: "content_search",
+    });
+  });
+
+  it("gives each field one value and the operators the API can send", () => {
+    const byId = Object.fromEntries(
+      filterFields().map((field) => [field.id, field]),
+    );
+    expect(byId.tag).toMatchObject({
+      type: "enum",
+      operators: ["equals"],
+      multiple: false,
+    });
+    expect(byId.used_by_agent_id).toMatchObject({
+      type: "enum",
+      operators: ["equals"],
+      multiple: false,
     });
     expect(byId.label).toMatchObject({ type: "enum", operators: ["equals"] });
     expect(byId.latest_test).toEqual({
@@ -558,6 +625,9 @@ describe("filterFields", () => {
       type: "enum",
       options: [{ value: "failed", label: "Failed" }],
       operators: ["equals"],
+      // A Query token names the value as the chip does.
+      valueLabels: { failed: "Failed" },
+      rowGroup: "latest_test",
     });
     // A frontmatter key takes Tracing's text operators and starts on equals.
     expect(byId["fm:metadata.owner"]).toEqual({
@@ -575,6 +645,38 @@ describe("filterFields", () => {
         "is_null",
         "is_not_null",
       ],
+      rowGroup: "frontmatter",
+    });
+  });
+
+  it("turns any frontmatter key typed into the property search into a field like the built-in ones", () => {
+    expect(FRONTMATTER_KEY_FIELD.label).toBe("Use frontmatter key");
+    const typed = FRONTMATTER_KEY_FIELD.fromSearch(" team.lead ");
+    expect(typed).toEqual({
+      id: "fm:team.lead",
+      label: "Frontmatter: team.lead",
+      type: "text",
+      multiple: false,
+      operators: filterFields().find((field) => field.id === "fm:license")
+        .operators,
+      rowGroup: "frontmatter",
+    });
+    // The same field a link with that key gets, so the row keeps its name.
+    expect(
+      filterFields({ frontmatterKey: "team.lead" }).find(
+        (field) => field.id === "fm:team.lead",
+      ),
+    ).toEqual(typed);
+    // A built-in key is already listed; a key the server refuses names nothing.
+    for (const text of ["metadata.owner", "license", "bad key", "a.b.c.d.e", "", "1"])
+      expect(FRONTMATTER_KEY_FIELD.fromSearch(text)).toBeNull();
+    // Nor does a built-in key or a field's name in another case: those mean
+    // the listed row.
+    for (const text of ["License", "LICENSE", "Metadata.Owner", "Allowed-Tools", "Compatibility", "tag", "Label"])
+      expect(FRONTMATTER_KEY_FIELD.fromSearch(text)).toBeNull();
+    // "owner" is a key of its own, not metadata.owner.
+    expect(FRONTMATTER_KEY_FIELD.fromSearch("owner")).toMatchObject({
+      id: "fm:owner",
     });
   });
 
@@ -606,6 +708,7 @@ describe("panel rows", () => {
     "frontmatter_key=review&frontmatter_op=is_set",
     "regressed_after_last_label_move=true&label=production",
     "no_runtime_load_days=14",
+    `used_by_agent_id=${AGENT}`,
     "tag=finance&label=staging&frontmatter_key=license&frontmatter_op=contains&frontmatter_value=mit&latest_test_failed=true&no_runtime_load_days=3",
   ])("turns %j into rows and back", (query) => {
     expect(
@@ -622,9 +725,15 @@ describe("panel rows", () => {
       "frontmatter_value=mit",
       "latest_test_failed=true",
       "no_runtime_load_days=7",
+      `used_by_agent_id=${AGENT}`,
     ].join("&");
-    expect(filtersToRows(fromUrl(link))).toEqual([
-      { field: "tag", fieldType: "string", operator: "in", value: "finance" },
+    expect(filtersToRows(fromUrl(link), { content: "refund" })).toEqual([
+      {
+        field: "tag",
+        fieldType: "categorical",
+        operator: "equals",
+        value: ["finance"],
+      },
       {
         field: "label",
         fieldType: "categorical",
@@ -636,6 +745,9 @@ describe("panel rows", () => {
         fieldType: "string",
         operator: "not_in",
         value: "mit",
+        // Held by the row itself, so the group stays held when the key is
+        // no longer listed.
+        rowGroup: "frontmatter",
       },
       {
         field: "latest_test",
@@ -649,6 +761,18 @@ describe("panel rows", () => {
         operator: "equals",
         value: "7",
       },
+      {
+        field: "used_by_agent_id",
+        fieldType: "categorical",
+        operator: "equals",
+        value: [AGENT],
+      },
+      {
+        field: "content_search",
+        fieldType: "string",
+        operator: "contains",
+        value: "refund",
+      },
     ]);
     expect(
       filtersToRows(
@@ -660,9 +784,26 @@ describe("panel rows", () => {
         fieldType: "string",
         operator: "is_null",
         value: "",
+        rowGroup: "frontmatter",
       },
     ]);
     expect(filtersToRows(fromUrl(""))).toEqual([]);
+    // A key outside the built-in list holds the group the same way.
+    expect(
+      filtersToRows(
+        fromUrl(
+          "frontmatter_key=team.lead&frontmatter_op=starts_with&frontmatter_value=Ops",
+        ),
+      ),
+    ).toEqual([
+      {
+        field: "fm:team.lead",
+        fieldType: "string",
+        operator: "starts_with",
+        value: "Ops",
+        rowGroup: "frontmatter",
+      },
+    ]);
   });
 
   it("shows no Label row while the regression row stands in for it", () => {
@@ -827,8 +968,55 @@ describe("panel rows", () => {
     for (const rows of [null, undefined, []]) {
       expect(rowsToParams(rows)).toEqual(allNull(PANEL_PARAMS));
     }
-    expect(rowsToParams(null)).not.toHaveProperty("used_by_agent_id");
+    // The panel's clear removes the agent too, but never the search.
+    expect(rowsToParams(null)).toHaveProperty("used_by_agent_id", null);
     expect(rowsToParams(null)).not.toHaveProperty("search");
+  });
+
+  it("keeps a valid agent id and drops a malformed one", () => {
+    const agent = (value) =>
+      rowsToParams([{ field: "used_by_agent_id", value: [value] }])
+        .used_by_agent_id;
+    expect(agent(AGENT)).toBe(AGENT);
+    expect(agent("not-an-id")).toBeNull();
+  });
+
+  it("writes no param for the File text row", () => {
+    expect(
+      rowsToParams([
+        { field: "content_search", operator: "contains", value: "refund" },
+      ]),
+    ).toEqual(allNull(PANEL_PARAMS));
+  });
+});
+
+describe("rowsToContent", () => {
+  const fileRow = (value) => ({
+    field: "content_search",
+    fieldType: "string",
+    operator: "contains",
+    value,
+  });
+
+  it("reads no phrase from a build without file search", () => {
+    expect(rowsToContent([fileRow("refund window")])).toBe("");
+  });
+
+  it("reads the last File text row's phrase, trimmed, within the server's limits", () => {
+    vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+    expect(rowsToContent([fileRow("  refund window ")])).toBe("refund window");
+    expect(rowsToContent([fileRow("abc")])).toBe("abc");
+    expect(rowsToContent([fileRow("a".repeat(128))])).toBe("a".repeat(128));
+    expect(rowsToContent([fileRow("first"), fileRow("second")])).toBe(
+      "second",
+    );
+    expect(rowsToContent([fileRow("ab")])).toBe("");
+    expect(rowsToContent([fileRow("a".repeat(129))])).toBe("");
+    expect(rowsToContent([fileRow("re\u0007fund")])).toBe("");
+    expect(
+      rowsToContent([{ field: "tag", value: ["finance"] }]),
+    ).toBe("");
+    for (const rows of [null, undefined, []]) expect(rowsToContent(rows)).toBe("");
   });
 });
 
@@ -1003,7 +1191,7 @@ describe("removing filters", () => {
 
   it("clears every filter param, the agent's too, and nothing else", () => {
     const cleared = clearedFilterParams();
-    expect(cleared).toEqual(allNull(FILTER_PARAMS));
+    expect(cleared).toEqual(allNull(PANEL_PARAMS));
     expect(cleared).toHaveProperty("used_by_agent_id", null);
     for (const kept of ["search", "sort", "order", "page", "page_size"])
       expect(cleared).not.toHaveProperty(kept);
@@ -1013,30 +1201,24 @@ describe("removing filters", () => {
     expect([...left.keys()]).toEqual(["search", "sort"]);
   });
 
-  it("owns the panel's params plus the agent", () => {
-    expect(FILTER_PARAMS).toEqual([...PANEL_PARAMS, "used_by_agent_id"]);
-    expect(PANEL_PARAMS).toEqual(expect.arrayContaining(PRESET_PARAMS));
-    expect(PANEL_PARAMS).toEqual(
-      expect.arrayContaining([
-        "tag",
-        "frontmatter_key",
-        "frontmatter_op",
-        "frontmatter_value",
-      ]),
-    );
-    expect(PANEL_PARAMS).toHaveLength(8);
+  it("the panel owns every filter param", () => {
+    expect(PANEL_PARAMS).toEqual([
+      "tag",
+      "label",
+      "latest_test_failed",
+      "regressed_after_last_label_move",
+      "no_runtime_load_days",
+      "frontmatter_key",
+      "frontmatter_op",
+      "frontmatter_value",
+      "used_by_agent_id",
+    ]);
   });
 });
 
 describe("noResultsCopy", () => {
-  const copyFor = (query, more = {}) => {
-    const filters = fromUrl(query);
-    return noResultsCopy({
-      filters,
-      show: showValue(filters, { traces: true }),
-      ...more,
-    });
-  };
+  const copyFor = (query, more = {}) =>
+    noResultsCopy({ filters: fromUrl(query), ...more });
 
   it("names the search term", () => {
     expect(
@@ -1058,7 +1240,7 @@ describe("noResultsCopy", () => {
       "regressed_after_last_label_move=true&label=production",
       "No skill got worse after its last production change.",
     ],
-  ])("names the Show option for %j", (query, title) => {
+  ])("names the one evidence filter for %j", (query, title) => {
     expect(copyFor(query)).toEqual({ title, lines: [RETRY] });
   });
 
@@ -1073,6 +1255,13 @@ describe("noResultsCopy", () => {
     // Each call gets its own lines.
     first.lines.push("changed");
     expect(copyFor("no_runtime_load_days=7")).toEqual(expected);
+    // The copy names the link's own day count.
+    expect(copyFor("no_runtime_load_days=14").title).toBe(
+      "Every skill fetched by an app that reports loads was loaded in the last 14 days.",
+    );
+    expect(copyFor("no_runtime_load_days=1").title).toBe(
+      "Every skill fetched by an app that reports loads was loaded in the last day.",
+    );
   });
 
   it("names the agent when the agent alone narrowed the list", () => {
@@ -1104,7 +1293,7 @@ describe("noResultsCopy", () => {
       title: "No skills match your filters",
       lines: [RETRY, FILES],
     });
-    // A file phrase alongside a Show option is not the Show option alone.
+    // A file phrase alongside an evidence filter is not that filter alone.
     expect(copyFor("latest_test_failed=true", { content: "handoff" })).toEqual({
       title: "No skills match your filters",
       lines: [RETRY, FILES],

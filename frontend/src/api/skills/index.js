@@ -157,17 +157,17 @@ export function useSkillsList(params = {}) {
   });
 }
 
-const AGENT_SUGGESTIONS = 25;
+const AGENT_SUGGESTIONS = 100;
 // The agent list is paginated rather than wrapped like the Skills API, so the
-// picker reads it with its own loader.
+// library reads it with its own loader.
 const readAgentPage = async (config) => {
   const response = await axios.get(appEndpoints.agentDefinitions.list, config);
   return (response.data.results ?? []).map(mapConnectedAgent);
 };
 
-// Suggestions for the library's "Used by" picker: the first agents whose name
-// matches `search`. They are read under the Skills scope, so switching the
-// organization, workspace or user never shows the previous scope's agents.
+// Options for the library's Used by filter: the first 100 agents, read under
+// the Skills scope, so switching the organization, workspace or user never
+// shows the previous scope's agents. `search` narrows them by name.
 export function useLibraryAgents(search, enabled) {
   const params = buildConnectedAgentsParams({
     page: 0,

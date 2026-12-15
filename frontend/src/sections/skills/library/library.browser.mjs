@@ -7,7 +7,7 @@
 // data. Playwright drives the page and writes to
 // src/sections/skills/library/.screenshots:
 //   - numbered 1440x900 screenshots of the library's main states,
-//   - walkthrough.webm, a short recording of search, Show, Filter and the chips,
+//   - walkthrough.webm, a short recording of search, the Filter panel and the chips,
 //   - manifest.json, every file with a caption, plus any step that failed,
 //   - checks/, the smoke checks: light and dark, 1280 and 390 px, every state.
 //
@@ -332,6 +332,8 @@ function toRow(entry) {
     hasDraft: Boolean(entry.draft),
     fetches7d: entry.fetched || 0,
     usedBy: agents.length,
+    // Each skill was created 30 days before its last update.
+    createdAt: new Date(NOW - (entry.hoursAgo + 30 * 24) * HOUR_MS).toISOString(),
     updatedAt: new Date(NOW - entry.hoursAgo * HOUR_MS).toISOString(),
     updatedBy: entry.editor ? FIXTURE.people[entry.editor] : null,
   };
@@ -416,9 +418,10 @@ function fileMatch(file, phrase) {
 
 function ordered(rows, sort, order) {
   const sign = order === "asc" ? 1 : -1;
+  const at = sort === "created" ? "createdAt" : "updatedAt";
   const compare = sort === "name"
     ? (a, b) => a.name.localeCompare(b.name)
-    : (a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt);
+    : (a, b) => Date.parse(a[at]) - Date.parse(b[at]);
   return rows.slice().sort((a, b) => sign * compare(a, b));
 }
 
@@ -736,7 +739,7 @@ import SkillsLibraryView from "src/sections/skills/library/SkillsLibraryView";
 import NewSkillDialog from "src/sections/skills/library/NewSkillDialog";
 import ImportSkillsDialog from "src/sections/skills/library/ImportSkillsDialog";
 
-// Skill traces add the Loaded (7 days) column and the last two Show entries.
+// Skill traces add the Loaded (7 days) column and the Filter panel's two load-based rows.
 setSkillTracesOverride(true);
 
 const query = new URLSearchParams(window.location.search);
@@ -852,24 +855,24 @@ async function withServer(fileSearch, work) {
 // closing summary.
 
 const CAPTIONS = {
-  "01-default.png": "The library on first open: 9 skills under one toolbar holding the search box, Show, Used by agent and Filter.",
+  "01-default.png": "The library on first open: 9 skills under one toolbar holding the search box and Filter.",
   "01-default-dark.png": "The same first-open library in the dark theme.",
   "02-search-refund.png": 'Searching "refund" leaves the 3 skills that mention it in their name, description or tags.',
-  "03-show-menu.png": "Show opened: All skills, In production, Latest test failed, Worse since the last production change, and Fetched, not loaded (7 days).",
-  "04-show-latest-test-failed.png": "Show set to Latest test failed: a single skill remains, and a chip under the toolbar names the filter.",
+  "03-filter-properties.png": "The Filter panel's property list: Tag, Label, Used by, the frontmatter keys, Latest test, Last production change and Fetched, not loaded (days).",
+  "04-latest-test-failed.png": "Latest test = Failed set from the Filter panel: a single skill remains, and a chip under the toolbar names the filter.",
   "05-filter-panel-owner.png": "The Filter panel with two rows: Owner (metadata.owner) equals support-emea, and Latest test = Failed.",
   "06-chips-two-filters.png": "With the panel closed, the chips row names both filters: Owner = support-emea and Latest test = Failed.",
   "07-after-clear.png": "After Clear in the chips row: no filter is left and all 9 skills are listed again.",
-  "08-agent-picker.png": "Used by agent opened, listing the workspace's two agents.",
+  "08-used-by-row.png": "The Filter panel's Used by row opened, listing the workspace's two agents.",
   "09-empty-search.png": 'A search that matches nothing ("pricing-matrix"): the no-results message and its Clear filters button.',
   "10-loading-dimmed.png": "While the next answer loads, the rows already shown stay in place, dimmed, instead of being replaced.",
-  "flag-on-11-search-inside-files.png": 'File search build only: after typing "store credit", a Search inside files button appears under the box while the name search narrows the list.',
+  "flag-on-11-file-text-row.png": 'File search build only: the Filter panel\'s File text row holding "store credit", with its chip under the toolbar.',
   "flag-on-12-file-matches.png": "File search build only: the 3 skills whose files hold the phrase, each with its file, version and a trimmed snippet, and a notice that 1 skill's files weren't searched.",
-  "walkthrough.webm": "A short recording of scenes 01 to 07: search, the Show menu, Latest test failed, adding the Owner filter, the chips row and Clear.",
+  "walkthrough.webm": "A short recording of scenes 01 to 07: search, Latest test = Failed from the Filter panel, adding the Owner filter, the chips row and Clear.",
 };
 const NOTES = [
   "Synthetic data only: 9 invented skills, 2 invented agents and invented owners. No backend, and no real names, emails or keys.",
-  "Skill traces are on for this preview, which adds the Loaded (7 days) column and the last two Show entries. Deployments keep skill traces off unless they turn them on.",
+  "Skill traces are on for this preview, which adds the Loaded (7 days) column and the Filter panel's Last production change and Fetched, not loaded (days) rows. Deployments keep skill traces off unless they turn them on.",
   "Files 01 to 10 and walkthrough.webm come from a build with file search off, as the first release ships. Files starting flag-on- come from a build with VITE_SKILL_CONTENT_SEARCH=on.",
   "checks/ holds the smoke-check screenshots: light and dark themes, 1280 and 390 px wide, every page state, both dialogs and the Filter panel's Tag row.",
 ];
@@ -945,18 +948,17 @@ async function newContext(origin, options = {}) {
 const libraryUrl = (origin, query = {}) =>
   `${origin}/dashboard/skills?${new URLSearchParams({ theme: "light", ...query })}`;
 const searchBox = (page) => page.getByRole("textbox", { name: "Search skills", exact: true });
-const showSelect = (page) => page.getByRole("combobox", { name: "Show", exact: true });
-const agentPicker = (page) => page.getByRole("combobox", { name: "Used by agent", exact: true });
 // "Filter" alone while nothing is set; the active count joins the name after that.
 const filterTrigger = (page) => page.getByRole("button", { name: /^Filter/ });
-// The Show menu is a popover as well; the Filter panel is the one with "Clear all".
+// The Filter panel is the popover with "Clear all"; a row's value list opens in a popper of its own.
 const filterPanel = (page) =>
   page.locator(".MuiPopover-paper").filter({ has: page.locator('[data-filter-panel-action="clear"]') });
 const rowLink = (page, name) => page.getByRole("link", { name, exact: true }).first();
 const chips = (page) => page.locator("[data-filter-chip-column]");
 const chip = (page, column) => page.locator(`[data-filter-chip-column="${column}"]`).first();
 const chipsClear = (page) => page.locator('[data-filter-chips-action="clear"]').first();
-const fileSearchOffer = (page) => page.getByRole("button", { name: /^Search inside files for "/ });
+// A choice row's value box, which opens its value list.
+const valueTrigger = (page, field) => page.locator(`[data-filter-value-trigger="${field}"]`).first();
 // Resolves once the page URL's `key` param reads `value`; null waits for it to be gone.
 const urlParam = (page, key, value) =>
   page.waitForFunction(({ name, wanted }) => new URLSearchParams(window.location.search).get(name) === wanted, { name: key, wanted: value });
@@ -1019,17 +1021,26 @@ async function clearSearch(page, delay) {
   await rowLink(page, "gift-wrapping").waitFor();
 }
 
-async function openShowMenu(page) {
-  await showSelect(page).click();
-  await page.getByRole("option", { name: "All skills", exact: true }).waitFor();
+// Opens the Filter panel and adds a row for the property `id`.
+async function addPanelRow(page, id) {
+  await filterTrigger(page).click();
+  const panel = filterPanel(page);
+  await panel.waitFor();
+  await panel.getByRole("button", { name: "Property", exact: true }).click();
+  await page.locator(`[data-filter-property-option="${id}"]`).click();
+  return panel;
 }
 
-async function chooseShow(page, name) {
-  await page.getByRole("option", { name }).click();
-  await page.getByRole("listbox").waitFor({ state: "hidden" });
+// Picks `value` in a choice row's value list, typing it first when `typed` is
+// set so that "+ Specify" offers it, then closes the list. A pick applies at once.
+async function pickPanelValue(page, field, value, { typed = false } = {}) {
+  await valueTrigger(page, field).click();
+  if (typed) await page.getByPlaceholder("Search values...").fill(value);
+  await page.locator(`[data-filter-value-option="${value}"]`).first().click();
+  await page.keyboard.press("Escape");
 }
 
-// With Show on Latest test failed: open the panel, add a row, choose Owner and
+// With Latest test = Failed set: open the panel, add a row, choose Owner and
 // type its value. A text row starts on equals and applies after a short pause.
 async function addOwnerFilter(page, delay) {
   await filterTrigger(page).click();
@@ -1057,18 +1068,6 @@ async function clearChips(page) {
   await chipsClear(page).click();
   await chips(page).first().waitFor({ state: "detached" });
   await rowLink(page, "gift-wrapping").waitFor();
-}
-
-async function openAgentPicker(page) {
-  const [first, second] = AGENTS.map((agent) => page.getByRole("option", { name: agent.name, exact: true }));
-  await agentPicker(page).click();
-  // A click normally opens the list; the arrow key is the fallback when it doesn't.
-  const opened = await first.waitFor({ timeout: 3000 }).then(() => true, () => false);
-  if (!opened) {
-    await page.keyboard.press("ArrowDown");
-    await first.waitFor();
-  }
-  await second.waitFor();
 }
 
 // ---------------------------------------------------------------------------
@@ -1119,23 +1118,28 @@ async function previewScenes(origin) {
       await shoot(page, "02-search-refund.png");
       // returns-desk matches on its tag alone.
       check((await rowLink(page, "returns-desk").count()) === 1, "02: returns-desk, tagged refunds, is not listed");
-      // This server's build has file search off, so the box offers nothing more.
-      check((await fileSearchOffer(page).count()) === 0, "02: the file-search-off build offers Search inside files");
     }, page);
 
-    await scene("03 Show menu", async () => {
+    await scene("03 Filter properties", async () => {
       await openDefault(page, origin);
-      await openShowMenu(page);
-      await shoot(page, "03-show-menu.png");
-      const notLoaded = page.getByRole("option", { name: /^Fetched, not loaded/ });
-      check((await notLoaded.count()) === 1, "03: Show has no Fetched, not loaded entry (are skill traces on?)");
+      await filterTrigger(page).click();
+      await filterPanel(page).getByRole("button", { name: "Property", exact: true }).click();
+      const notLoaded = page.locator('[data-filter-property-option="not_loaded_days"]');
+      await notLoaded.waitFor();
+      await shoot(page, "03-filter-properties.png");
+      check((await notLoaded.count()) === 1, "03: the panel has no Fetched, not loaded row (are skill traces on?)");
+      check((await page.locator('[data-filter-property-option="content_search"]').count()) === 0, "03: the file-search-off build offers File text");
     }, page);
 
-    await scene("04 Show = Latest test failed", async () => {
-      await openLibrary(page, origin, FAILED_TEST);
+    await scene("04 Latest test = Failed", async () => {
+      await openDefault(page, origin);
+      await addPanelRow(page, "latest_test");
+      await pickPanelValue(page, "latest_test", "failed");
+      await urlParam(page, "latest_test_failed", "true");
+      await page.keyboard.press("Escape");
+      await filterPanel(page).waitFor({ state: "hidden" });
       await rowLink(page, "escalation-guide").waitFor();
-      await shoot(page, "04-show-latest-test-failed.png");
-      check((await showSelect(page).innerText()).trim() === "Latest test failed", "04: Show does not read Latest test failed");
+      await shoot(page, "04-latest-test-failed.png");
       check((await rowLink(page, "refund-policy").count()) === 0, "04: a skill whose latest test passed is still listed");
       check(/Latest test\s*=\s*Failed/.test(await chip(page, "latest_test").innerText()), "04: no Latest test = Failed chip");
     }, page);
@@ -1169,15 +1173,16 @@ async function previewScenes(origin) {
       await urlParam(page, "latest_test_failed", null);
       await urlParam(page, "frontmatter_key", null);
       await shoot(page, "07-after-clear.png");
-      check((await showSelect(page).innerText()).trim() === "All skills", "07: Show does not read All skills after Clear");
       const missing = await missingRows(page);
       check(missing.length === 0, `07: no row for ${missing.join(", ")} after Clear`);
     }, page);
 
-    await scene("08 agent picker", async () => {
+    await scene("08 Used by row", async () => {
       await openDefault(page, origin);
-      await openAgentPicker(page);
-      await shoot(page, "08-agent-picker.png");
+      await addPanelRow(page, "used_by_agent_id");
+      await valueTrigger(page, "used_by_agent_id").click();
+      for (const agent of AGENTS) await page.locator(`[data-filter-value-option="${agent.id}"]`).waitFor();
+      await shoot(page, "08-used-by-row.png");
     }, page);
 
     await scene("09 empty search", async () => {
@@ -1206,22 +1211,20 @@ async function fileSearchScenes(origin) {
   instrument(page, "file search");
   const phrase = "store credit";
   try {
-    // One scene for both shots: a submitted phrase lives only in the page's
-    // memory, and submitting it takes the text out of the box and the URL.
+    // One scene for both shots: the phrase lives only in the page's memory,
+    // never in the URL, so a reload would lose it.
     await scene("11 and 12 file search", async () => {
       await openDefault(page, origin);
-      await searchBox(page).click();
+      const panel = await addPanelRow(page, "content_search");
+      await panel.getByPlaceholder("Enter text...").last().click();
       await page.keyboard.type(phrase, { delay: 40 });
-      await fileSearchOffer(page).waitFor();
-      // Until it is submitted, the text is an ordinary name search.
-      await urlParam(page, "search", phrase);
-      await rowLink(page, "gift-wrapping").waitFor({ state: "detached" });
-      await rowLink(page, "returns-desk").waitFor();
-      await shoot(page, "flag-on-11-search-inside-files.png");
-
-      await fileSearchOffer(page).click();
+      // The row applies after a short pause; its chip appears under the toolbar.
       await chip(page, "content_search").waitFor();
-      await urlParam(page, "search", null);
+      check(!/store|content_search/.test(new URL(page.url()).search), "11: the file phrase reached the URL");
+      await shoot(page, "flag-on-11-file-text-row.png");
+
+      await page.keyboard.press("Escape");
+      await filterPanel(page).waitFor({ state: "hidden" });
       await page.getByText(/^SKILL\.md \(v4\)/).first().waitFor();
       await page.getByText("Files in 1 skill weren't searched.").first().waitFor();
       await shoot(page, "flag-on-12-file-matches.png");
@@ -1253,11 +1256,13 @@ async function walk(page, origin) {
       1400,
     ],
     [() => clearSearch(page, 70), 600],
-    [() => openShowMenu(page), 1400],
     [
       async () => {
-        await chooseShow(page, /^Latest test failed/);
+        await addPanelRow(page, "latest_test");
+        await pickPanelValue(page, "latest_test", "failed");
         await urlParam(page, "latest_test_failed", "true");
+        await page.keyboard.press("Escape");
+        await filterPanel(page).waitFor({ state: "hidden" });
         await rowLink(page, "refund-policy").waitFor({ state: "detached" });
       },
       1400,
@@ -1312,13 +1317,13 @@ function stateQuery(theme, state) {
 }
 
 const STATE_CHECKS = {
-  // One toolbar: the search box, Show, Used by agent and the shared Filter button.
+  // One toolbar: the search box and the shared Filter button.
   async rows(page, width) {
     await rowLink(page, "refund-policy").waitFor();
     assert.equal(await searchBox(page).inputValue(), "");
     assert.equal(await searchBox(page).getAttribute("placeholder"), "Search skills");
-    assert.equal((await showSelect(page).innerText()).trim(), "All skills");
-    assert.equal(await agentPicker(page).getAttribute("placeholder"), "Any agent");
+    for (const name of ["Show", "Used by agent"])
+      assert.equal(await page.getByRole("combobox", { name, exact: true }).count(), 0, `a ${name} control is in the toolbar`);
     assert.equal(await page.getByRole("button", { name: "Filter", exact: true }).isVisible(), true);
     assert.equal(await chips(page).count(), 0);
     if (width === 1280) {
@@ -1370,7 +1375,6 @@ const STATE_CHECKS = {
 // button. tagged-skill-25 is the only "finance" skill and sits on page 2.
 async function tagFilterCheck(page, origin, theme) {
   const tagChip = chip(page, "tag");
-  const tagValue = page.getByPlaceholder("Enter text...").first();
   await page.goto(libraryUrl(origin, { fixture: "tags", theme }));
   await rowLink(page, "tagged-skill-0").waitFor();
   assert.equal(await rowLink(page, "tagged-skill-25").count(), 0);
@@ -1378,23 +1382,24 @@ async function tagFilterCheck(page, origin, theme) {
   await filterTrigger(page).click();
   await page.getByRole("button", { name: "Property", exact: true }).click();
   await page.locator('[data-filter-property-option="tag"]').click();
-  await tagValue.fill("finance");
+  // finance is on no skill on this page, so the value list offers it through "+ Specify".
+  await pickPanelValue(page, "tag", "finance", { typed: true });
   await urlParam(page, "tag", "finance");
-  // Escape closes the panel and keeps its row.
+  // The value list is closed; Escape now closes the panel and keeps its row.
   await page.keyboard.press("Escape");
   await rowLink(page, "tagged-skill-25").waitFor();
   assert.match(await tagChip.innerText(), /Tag\s*=\s*finance/);
 
   // Clicking the chip reopens the panel on its row.
   await tagChip.click();
-  await tagValue.fill("support");
+  await pickPanelValue(page, "tag", "support", { typed: true });
   await urlParam(page, "tag", "support");
   await page.keyboard.press("Escape");
   await rowLink(page, "tagged-skill-0").waitFor();
   assert.equal(await rowLink(page, "tagged-skill-25").count(), 0);
 
   await tagChip.click();
-  await tagValue.fill("missing-tag");
+  await pickPanelValue(page, "tag", "missing-tag", { typed: true });
   await urlParam(page, "tag", "missing-tag");
   await page.keyboard.press("Escape");
   await page.getByText("No skills match your filters").first().waitFor();

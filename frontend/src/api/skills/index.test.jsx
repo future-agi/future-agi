@@ -152,17 +152,17 @@ describe('queries', () => {
     expect(list.result.current.data).toBeUndefined();
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
   });
-  it('loads no agent suggestions until the picker asks for them', () => {
+  it('loads no agents until the Used by filter asks for them', () => {
     renderHook(() => api.useLibraryAgents('sup', false), { wrapper });
     expect(axios.get).not.toHaveBeenCalled();
   });
-  it('reads agent suggestions under the Skills scope and drops them when the workspace changes', async () => {
+  it('reads the agents under the Skills scope and drops them when the workspace changes', async () => {
     axios.get
       .mockResolvedValueOnce({ data: { count: 1, results: [{ id: 'agent-1', agent_name: 'Support bot' }] } })
       .mockReturnValueOnce(new Promise(() => {}));
     const agents = renderHook(() => api.useLibraryAgents('sup', true), { wrapper });
     await waitFor(() => expect(agents.result.current.data).toEqual([expect.objectContaining({ id: 'agent-1', name: 'Support bot' })]));
-    expect(axios.get).toHaveBeenLastCalledWith('/simulate/agent-definitions/', { params: { page: 1, limit: 25, search: 'sup' }, signal: expect.any(AbortSignal), headers });
+    expect(axios.get).toHaveBeenLastCalledWith('/simulate/agent-definitions/', { params: { page: 1, limit: 100, search: 'sup' }, signal: expect.any(AbortSignal), headers });
     Object.assign(context, { workspaceId: 'ws-other' });
     agents.rerender();
     expect(agents.result.current.data).toBeUndefined();
