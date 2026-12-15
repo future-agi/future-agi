@@ -5,6 +5,7 @@
 const { expect } = require("playwright/test");
 
 const { analyticsRecords, bodyVariants } = require("../../embed/e2e/sink.cjs");
+const { withoutKey } = require("./key-safe.cjs");
 
 const S = {
   entriesHome: '[data-testid="entries-home"]',
@@ -76,6 +77,8 @@ const urlVariants = (url) => {
 // else (a URL, a body, another header, another host, the Future AGI page
 // itself) is a leak.
 function tokenLeaks(records, token, studioUrl) {
+  // Each leak is reported by its URL with the key taken out: the list ends up
+  // in a failure message.
   return records
     .filter((record) => {
       const studioCall =
@@ -92,7 +95,7 @@ function tokenLeaks(records, token, studioUrl) {
       ];
       return texts.some((text) => text.includes(token));
     })
-    .map((record) => record.url);
+    .map((record) => withoutKey(record.url, token));
 }
 
 // Waits until the analytics SDKs have actually sent something, so a clean

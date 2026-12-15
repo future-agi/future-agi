@@ -583,18 +583,19 @@ describe("core click breadcrumbs inside a replay block", () => {
     expect(breadcrumb.message).not.toContain("aria-label");
   });
 
-  it("keeps a click outside any block as it is", () => {
+  it("keeps a click outside any block except element titles", () => {
     const button = document.createElement("button");
+    button.setAttribute("type", "button");
     button.setAttribute("title", "Download file");
     document.body.append(button);
     const message = htmlTreeAsString(button);
     const breadcrumb = { category: "ui.click", message };
-    expect(
-      sentryOptions().beforeBreadcrumb(breadcrumb, {
-        event: { target: button },
-      }),
-    ).toEqual(breadcrumb);
     expect(message).toContain('[title="Download file"]');
+    const result = sentryOptions().beforeBreadcrumb(breadcrumb, {
+      event: { target: button },
+    });
+    expect(result.message).not.toContain("Download file");
+    expect(result.message).toContain('button[type="button"]');
   });
 });
 

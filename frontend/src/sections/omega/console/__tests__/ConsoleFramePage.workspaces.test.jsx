@@ -91,12 +91,32 @@ const post = (data, { origin = ORIGIN, source } = {}) =>
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+const GATE_READY = { type: "embed.gate", state: "ready", doc: DOC };
 const connect = async () => {
   const posted = spyOnFrame();
   await post(HELLO);
-  await post({ type: "embed.gate", state: "ready", doc: DOC });
+  await post(GATE_READY);
   return posted;
 };
+// Several messages in one turn, the way the Console sends its asks 1-2 ms
+// after its gate says ready: the page has not re-rendered in between, so it
+// has not yet marked the frame connected when the asks arrive.
+const postTogether = (...messages) =>
+  act(async () => {
+    for (const data of messages)
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data,
+          origin: ORIGIN,
+          source: frame().contentWindow,
+        }),
+      );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+const settle = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 const workspaceReplies = (posted) =>
   posted.filter(({ message }) => message.type.startsWith("embed.workspace"));
 
@@ -351,6 +371,76 @@ describe("Console frame: workspace messages are held to the bridge's rules", () 
 
     expect(h.fetchAll).not.toHaveBeenCalled();
     expect(h.switchWorkspace).not.toHaveBeenCalled();
+    expect(workspaceReplies(posted)).toEqual([]);
+  });
+
+  it("answers a list ask sent right after the gate says ready, before the page marks the frame connected", async () => {
+    renderPage();
+    const posted = spyOnFrame();
+    await post(HELLO);
+
+    await postTogether(GATE_READY, REQUEST);
+    await settle();
+
+    expect(h.fetchAll).toHaveBeenCalledTimes(1);
+    expect(workspaceReplies(posted).map(({ message }) => message)).toEqual([
+      {
+        type: "embed.workspaces",
+        version: 1,
+        items: [
+          { id: "ws-a", name: "Alpha", role: "workspace_admin", current: true },
+          { id: "ws-b", name: "beta", role: "", current: false },
+          { id: "ws-c", name: "Gamma", role: "", current: false },
+        ],
+      },
+    ]);
+    expect(workspaceReplies(posted)[0].targetOrigin).toBe(ORIGIN);
+  });
+
+  it("answers list asks sent before the gate only once the gate says ready, and once", async () => {
+    renderPage();
+    const posted = spyOnFrame();
+    await post(HELLO);
+
+    await post(REQUEST);
+    await post(REQUEST);
+    expect(h.fetchAll).not.toHaveBeenCalled();
+    expect(workspaceReplies(posted)).toEqual([]);
+
+    await post(GATE_READY);
+    await settle();
+
+    expect(h.fetchAll).toHaveBeenCalledTimes(1);
+    expect(workspaceReplies(posted)).toHaveLength(1);
+    expect(workspaceReplies(posted)[0].message.type).toBe("embed.workspaces");
+  });
+
+  it("never performs a switch sent before the gate, not even once the gate says ready", async () => {
+    renderPage();
+    const posted = spyOnFrame();
+    await post(HELLO);
+
+    await post(SWITCH);
+    await postTogether(GATE_READY, SWITCH);
+    await settle();
+
+    expect(h.switchWorkspace).not.toHaveBeenCalled();
+    expect(workspaceReplies(posted)).toEqual([]);
+  });
+
+  it("keeps no ask from another origin, another window or of another shape for after the gate", async () => {
+    renderPage();
+    const posted = spyOnFrame();
+    await post(HELLO);
+
+    await post(REQUEST, { origin: "http://127.0.0.1:4192" });
+    await post(REQUEST, { source: window });
+    await post({ ...REQUEST, version: 2 });
+    await post({ ...REQUEST, extra: 1 });
+    await post(GATE_READY);
+    await settle();
+
+    expect(h.fetchAll).not.toHaveBeenCalled();
     expect(workspaceReplies(posted)).toEqual([]);
   });
 

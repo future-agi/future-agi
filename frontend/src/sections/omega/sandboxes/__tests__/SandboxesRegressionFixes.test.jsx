@@ -183,8 +183,10 @@ describe("Honest Sandboxes KPI strip (no fabricated totals, cold start, or micro
 
     // Running excludes paused, failed & destroyed (1 active); Stopped excludes failed & destroyed (1 paused).
     expect(screen.getByTestId("sandbox-kpi-running")).toHaveTextContent("1");
+    // No row reports its own provider, so the list-level statement is shown
+    // only as the deployment default, never as the observed policy.
     expect(screen.getByTestId("sandbox-kpi-running")).toHaveTextContent(
-      PROVIDER.isolationStatement,
+      `Deployment default: ${PROVIDER.isolationStatement}`,
     );
     expect(screen.getByTestId("sandbox-kpi-stopped")).toHaveTextContent("1");
 
@@ -199,6 +201,59 @@ describe("Honest Sandboxes KPI strip (no fabricated totals, cold start, or micro
 
     // Cold-start card is omitted when startup telemetry is not reported.
     expect(screen.queryByTestId("sandbox-kpi-cold-start")).toBeNull();
+  });
+
+  it("describes the running sandbox with its own provider statement, not the list-level deployment default", () => {
+    const deploymentDefault =
+      "OCI container (runc); 0.5 CPU / 1024 MiB; network off";
+    const observed = "OCI container (runc); 1 CPU / 2048 MiB; outbound network";
+    render(
+      <SandboxInstrumentStrip
+        sandboxes={[
+          {
+            id: "sbx_medium",
+            state: "active",
+            limits: { cpus: 1, memoryMb: 2048 },
+            provider: { kind: "docker", isolationStatement: observed },
+          },
+        ]}
+        provider={{ kind: "docker", isolationStatement: deploymentDefault }}
+      />,
+    );
+
+    const running = screen.getByTestId("sandbox-kpi-running");
+    const compute = screen.getByTestId("sandbox-kpi-compute");
+    expect(running).toHaveTextContent(observed);
+    expect(compute).toHaveTextContent("1 vCPU · 2 GiB");
+    expect(compute).toHaveTextContent(observed);
+    const strip = screen.getByTestId("sandbox-instrument-strip");
+    expect(strip.textContent).not.toContain("0.5 CPU");
+    expect(strip.textContent).not.toContain("network off");
+    expect(strip.textContent).toContain("Compute active");
+    expect(strip.textContent).not.toContain("Compute Active");
+  });
+
+  it("does not present one policy for a mixed fleet", () => {
+    render(
+      <SandboxInstrumentStrip
+        sandboxes={[
+          {
+            id: "a",
+            state: "active",
+            provider: { isolationStatement: "Policy A; network off" },
+          },
+          {
+            id: "b",
+            state: "active",
+            provider: { isolationStatement: "Policy B; outbound network" },
+          },
+        ]}
+        provider={{ isolationStatement: "Policy A; network off" }}
+      />,
+    );
+    const running = screen.getByTestId("sandbox-kpi-running");
+    expect(running).toHaveTextContent("Isolation varies by sandbox");
+    expect(running.textContent).not.toContain("Policy A");
   });
 
   it("marks mixed known/unknown running limits as partial, prefers limits.gpu, and displays measured cold start with its observed time window", () => {

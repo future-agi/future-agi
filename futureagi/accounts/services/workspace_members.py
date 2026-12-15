@@ -74,6 +74,11 @@ def list_workspace_members(
     limit=20,
     viewer_org_level=0,
 ):
+    if workspace is None or organization is None:
+        raise ValueError("workspace and organization are required")
+    if workspace.organization_id != organization.id:
+        raise ValueError("workspace does not belong to organization")
+
     rows, explicit_user_ids = _explicit_members(workspace, organization)
     rows.extend(_auto_access_admins(organization, explicit_user_ids))
     rows = _merge_pending_invites(rows, organization, workspace, viewer_org_level)
