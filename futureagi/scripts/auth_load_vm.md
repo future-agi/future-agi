@@ -1,6 +1,6 @@
 # TH-14726 VM checks
 
-Run from `futureagi/` on the review VM with its configured database and cache. Apply the accounts migration on the load-test database before starting the timing endpoint.
+Run from `futureagi/` on the review VM with its configured database and cache. Apply `accounts/0044_auth_scope_revision` before deploying the cache reader or starting the timing endpoint.
 
 ```sh
 .venv/bin/pytest -q accounts/tests/test_rest_auth_cache.py accounts/tests/test_token_cache_fallback.py accounts/tests/test_session_security.py accounts/tests/test_multi_org_auth.py accounts/tests/test_workspace_write_guards.py accounts/tests/test_rbac_regressions.py saml2_auth/tests/test_session.py
@@ -18,7 +18,7 @@ Start the isolated timing endpoint on the VM using the production-equivalent set
 .venv/bin/granian --interface wsgi --host 127.0.0.1 --port 8765 --workers 8 --blocking-threads 16 scripts.auth_load_wsgi:application
 ```
 
-In another shell on the same VM, set `AUTH_LOAD_TOKENS` to a protected file containing one valid VM bearer token per line. Use the 20,000-user cohort with existing organization and workspace memberships. The driver schedules 2,000 requests per second for 900 seconds and reports missed arrivals, failures and auth p95.
+In another shell on the same VM, set `AUTH_LOAD_TOKENS` to a protected file containing one valid VM bearer token per line. Use the 20,000-user cohort with existing organization and workspace memberships. The driver schedules 2,000 requests per second for 900 seconds and reports missed arrivals, failures and auth p50 and p95.
 
 ```sh
 .venv/bin/python -m scripts.auth_load_wsgi "$AUTH_LOAD_TOKENS"

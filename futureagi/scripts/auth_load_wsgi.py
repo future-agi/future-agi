@@ -1,5 +1,6 @@
 """VM load-test entry point for timing the REST authenticator without view work."""
 
+import logging
 import os
 from time import perf_counter_ns
 
@@ -93,16 +94,24 @@ def run_load(token_file, rate=2000, seconds=900, workers=128):
             timings.update(counts)
             failures += failed
             missed += skipped
-    count = timings.total()
-    rank = (count * 95 + 99) // 100
-    p95 = None
+    count = sum(timings.values())
+    seen = 0
+    p50 = p95 = None
     for duration in sorted(timings):
-        rank -= timings[duration]
-        if rank <= 0:
+        seen += timings[duration]
+        if p50 is None and seen * 2 >= count:
+            p50 = duration
+        if seen * 100 >= count * 95:
             p95 = duration
             break
-    sys.stdout.write(
-        f"successful={count} failed={failures} missed={missed} auth_p95_us={p95}\n"
+    assert not count or (p50 is not None and p95 is not None and p50 <= p95)
+    logging.getLogger(__name__).info(
+        "successful=%s failed=%s missed=%s auth_p50_us=%s auth_p95_us=%s",
+        count,
+        failures,
+        missed,
+        p50,
+        p95,
     )
     sys.exit(0 if count == total and p95 is not None and p95 < 5000 else 1)
 
@@ -110,6 +119,7 @@ def run_load(token_file, rate=2000, seconds=900, workers=128):
 if __name__ == "__main__":
     import argparse
 
+    logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("token_file", help="One VM bearer token per line")
     run_load(parser.parse_args().token_file)

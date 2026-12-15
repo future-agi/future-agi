@@ -24,7 +24,7 @@ UPDATE_SAFETY = {
     ),
     "reviewer": "PENDING",
     "review": "PENDING",
-    "large_volume_rehearsal": True,
+    "large_volume_rehearsal": "PENDING",
 }
 
 TABLES = {

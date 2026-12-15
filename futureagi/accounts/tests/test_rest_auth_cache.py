@@ -3,7 +3,7 @@ from importlib import import_module
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.db.migrations.state import ProjectState
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -24,8 +24,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_scope_migration_retries_and_commits_before_backfill(monkeypatch):
-    module = import_module("accounts.migrations.0041_auth_scope_revision")
-    migration = module.Migration("0041_auth_scope_revision", "accounts")
+    module = import_module("accounts.migrations.0044_auth_scope_revision")
+    migration = module.Migration("0044_auth_scope_revision", "accounts")
     attempts = []
     backfills = []
     with connection.schema_editor(atomic=migration.atomic) as editor:
@@ -63,12 +63,12 @@ def session(user):
     )
     token = generate_encrypted_message({"id": str(row.pk), "user_id": str(user.pk)})
 
-    def authenticate(method="GET", **headers):
+    def authenticate(method="GET", path="/simulate/run-tests/", **headers):
         clear_workspace_context()
         request = Request(
             APIRequestFactory().generic(
                 method,
-                "/simulate/run-tests/",
+                path,
                 HTTP_AUTHORIZATION=f"Bearer {token}",
                 **headers,
             )
@@ -121,6 +121,44 @@ def test_membership_queries_are_request_scoped(
     )
     with pytest.raises(PermissionDenied):
         authenticate()
+
+
+def test_warm_token_loses_organization_owner_level(
+    session, user, organization, django_assert_num_queries
+):
+    _, authenticate = session
+    authenticate()
+    with django_assert_num_queries(1):
+        assert authenticate().user.get_membership_level(organization) == Level.OWNER
+
+    OrganizationMembership.no_workspace_objects.filter(
+        user=user, organization=organization
+    ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER)
+    assert authenticate().user.get_membership_level(organization) == Level.MEMBER
+
+
+def test_warm_token_refuses_deleted_organization(
+    session, user, django_assert_num_queries
+):
+    _, authenticate = session
+    other = Organization.objects.create(name="Invited organization")
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=user, organization=other, role=OrganizationRoles.MEMBER, level=Level.MEMBER
+    )
+    select = {"path": "/accounts/user-info/", "HTTP_X_ORGANIZATION_ID": str(other.pk)}
+    authenticate(**select)
+    with django_assert_num_queries(1):
+        assert authenticate(**select).organization == other
+
+    # Bypass the membership signal that would otherwise evict Redis.
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(
+            "DELETE FROM accounts_organization_membership WHERE id = %s",
+            [membership.pk],
+        )
+        other.delete()
+    with pytest.raises(PermissionDenied, match="Access denied to this organization"):
+        authenticate(**select)
 
 
 def test_bulk_revoked_warm_token_is_refused(session, django_assert_num_queries):
