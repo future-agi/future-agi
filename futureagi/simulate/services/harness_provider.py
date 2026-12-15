@@ -2495,7 +2495,7 @@ def credential_probe_results(
             if target_kind == "provider_target":
                 target = probe_provider_target(
                     connector,
-                    config.get(target_field),
+                    str(config.get(target_field) or ""),
                     normalized_secrets,
                 )
             else:
