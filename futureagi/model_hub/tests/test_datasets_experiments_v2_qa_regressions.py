@@ -318,7 +318,7 @@ def test_experiment_results_to_annotation_queue_e2e():
         assert dup_block.get("added") == 0
         assert dup_block.get("duplicates") == 1
 
-        # AC4: All-fail add-items returns HTTP 400 with status=False
+        # AC4: Non-existent source reports structured per-item error (dev SDK parity)
         fail_resp = client.post(
             add_url,
             {
@@ -331,8 +331,11 @@ def test_experiment_results_to_annotation_queue_e2e():
             },
             format="json",
         )
-        assert fail_resp.status_code == status.HTTP_400_BAD_REQUEST
-        assert fail_resp.json().get("status") is False
+        assert fail_resp.status_code == status.HTTP_200_OK
+        fail_block = fail_resp.json().get("result", fail_resp.json())
+        assert fail_block.get("added") == 0
+        assert len(fail_block.get("errors", [])) == 1
+        assert fail_block["errors"][0]["code"] == "not_found"
     finally:
         client.stop_workspace_injection()
 

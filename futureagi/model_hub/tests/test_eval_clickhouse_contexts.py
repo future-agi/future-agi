@@ -1,3 +1,4 @@
+import inspect
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -84,7 +85,7 @@ def test_eval_list_charts_accepts_over_budget_request_and_explicitly_degrades(
         organization=SimpleNamespace(id=uuid4()),
         workspace=SimpleNamespace(id=uuid4(), is_default=False),
     )
-    response = EvalTemplateListChartsView.post.__wrapped__(
+    response = inspect.unwrap(EvalTemplateListChartsView.post)(
         EvalTemplateListChartsView(),
         request,
     )
