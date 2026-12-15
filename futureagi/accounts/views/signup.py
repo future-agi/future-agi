@@ -1980,70 +1980,81 @@ def delete_users(request):
     reject_unknown_fields=True,
 )
 def update_user(request):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.services.member_role_service import (
+        lock_member_role_rows,
+        locked_org_level,
+    )
+    from tfc.utils.error_codes import get_error_message
+    from tracer.services.derived_metrics.pg_response_hooks import (
+        cooperative_pg_response_writer,
+    )
+
     _gm = GeneralMethods()
     data = request.validated_data
+    current_org = getattr(request, "organization", None) or request.user.organization
 
     try:
         user = User.objects.get(
             pk=data["user_id"],
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=current_org,
         )
     except User.DoesNotExist:
         return _gm.bad_request("User does not exist.")
 
-    update_fields = []
-
-    if "name" in data:
-        # Issue 2 fix: only allow name change if actor is the target user
-        # or actor is Admin+ in the org.
-        actor_membership = get_org_membership(request.user)
-        actor_level = actor_membership.level_or_legacy if actor_membership else 0
-        if request.user.pk != user.pk and actor_level < Level.ADMIN:
-            return _gm.bad_request(
-                "You can only change your own name, or you must be an admin."
-            )
-        user.name = data["name"]
-        update_fields.append("name")
-
-    if "organization_role" in data:
-        # Check if the REQUEST USER is an owner in the current org
-        current_org = (
-            getattr(request, "organization", None) or request.user.organization
+    # Enter cooperative_pg_response_writer() before taking row locks so
+    # User.save() never acquires the revision writer while holding DB locks.
+    with cooperative_pg_response_writer(), transaction.atomic():
+        locked = lock_member_role_rows(
+            organization=current_org,
+            actor_id=request.user.pk,
+            target_user_id=user.pk,
+            lock_invites=False,
+            lock_seats=False,
+            include_owner_rows="organization_role" in data,
         )
-        _membership = None
-        if current_org:
-            from accounts.models.organization_membership import OrganizationMembership
+        if not locked.active_by_id.get(request.user.pk):
+            return _gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-            _membership = OrganizationMembership.no_workspace_objects.filter(
-                user=request.user, organization=current_org, is_active=True
-            ).first()
-        _org_role = _membership.role if _membership else request.user.organization_role
-        if _org_role != OrganizationRoles.OWNER:
-            return _gm.bad_request("Only owners can change roles in organization")
+        actor_level = locked_org_level(
+            request.user, current_org, locked.org_memberships
+        )
+        if actor_level <= 0:
+            return _gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-        # ``user`` is looked up in this organization above, so
-        # User.organization_role here describes this organization.
-        user.organization_role = data["organization_role"]
-        update_fields.append("organization_role")
+        update_fields = []
 
-    with transaction.atomic():
-        # Prevent demoting the last owner, read from the database under the
-        # locks before anything is written (the role set on ``user`` above is
-        # not saved yet and is not what the check reads).
-        if (
-            "organization_role" in data
-            and data["organization_role"] != OrganizationRoles.OWNER
-            and is_last_active_owner(user, user.organization)
-        ):
-            return _gm.bad_request("Cannot demote the last owner.")
+        if "name" in data:
+            # Only allow name change if actor is the target user or actor is Admin+ in the org.
+            if request.user.pk != user.pk and actor_level < Level.ADMIN:
+                return _gm.bad_request(
+                    "You can only change your own name, or you must be an admin."
+                )
+            user.name = data["name"]
+            update_fields.append("name")
+
+        if "organization_role" in data:
+            if actor_level < Level.OWNER:
+                return _gm.bad_request("Only owners can change roles in organization")
+
+            # Prevent demoting the last owner, read from the database under the
+            # locks before anything is written.
+            if data[
+                "organization_role"
+            ] != OrganizationRoles.OWNER and is_last_active_owner(
+                user, user.organization
+            ):
+                return _gm.bad_request("Cannot demote the last owner.")
+
+            # ``user`` is looked up in this organization above, so
+            # User.organization_role here describes this organization.
+            user.organization_role = data["organization_role"]
+            update_fields.append("organization_role")
 
         if update_fields:
             user.save(update_fields=update_fields)
 
         if "organization_role" in data:
-            from accounts.models.organization_membership import OrganizationMembership
-
             # Organization-scope mapping, and the role moves with the level, so
             # a workspace role string never sets organization Admin here.
             new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
