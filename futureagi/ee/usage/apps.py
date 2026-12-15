@@ -17,14 +17,18 @@ class UsageConfig(AppConfig):
         """
         post_migrate.connect(self.create_usage_entries_after_migrate, sender=self)
 
-        try:
-            from ee.usage.services.managed_routing import register_managed_routing
+        from ee.usage.services.sandbox_job_limit import (
+            register_sandbox_job_limit_resolver,
+        )
 
-            reason = register_managed_routing()
-            state = "on" if reason == "ready" else "off"
-            logger.info("managed_routing_initialized", state=state, reason=reason)
-        except (ImportError, DatabaseError, RuntimeError, ValueError, OSError) as e:
-            logger.warning("managed_routing_init_skipped", error=str(e))
+        register_sandbox_job_limit_resolver()
+
+        from ee.usage.services.managed_routing import register_managed_routing
+
+        reason = register_managed_routing()
+        state = "on" if reason == "ready" else "off"
+        msg = f"managed_routing={state} reason={reason}"
+        logger.info(msg)
 
     def create_usage_entries_after_migrate(self, sender, **kwargs):
         """Create usage entries and grandfather existing SAML orgs after migrations."""

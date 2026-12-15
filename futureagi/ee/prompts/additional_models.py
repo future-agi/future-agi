@@ -49,7 +49,7 @@ EE_ONLY_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 90,
-        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10},
+        "pricing": {"input_per_1M_tokens": 2.5, "output_per_1M_tokens": 10.0},
     },
     {
         "model_name": "turing_large",

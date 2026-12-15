@@ -42,8 +42,8 @@ async function openPicker(page: Page) {
 async function saveSyntheticKey(page: Page, provider: 'OpenAI' | 'OpenRouter') {
   const drawer = page.locator('.MuiDrawer-paper').filter({ has: page.getByPlaceholder('Search API provider') });
   await ui(drawer).toBeVisible();
-  // Provider display-name casing is legacy Openai for native, OpenRouter is pinned.
-  const card = drawer.locator('form').filter({ has: page.getByText(provider === 'OpenAI' ? /^Openai$/ : /^OpenRouter$/) });
+  // KeysHelper.js normalizes provider display names ("Openai" -> "OpenAI").
+  const card = drawer.locator('form').filter({ has: page.getByText(provider === 'OpenAI' ? /^OpenAI$/i : /^OpenRouter$/) });
   await ui(card).toHaveCount(1);
   await card.getByLabel('API Key', { exact: true }).fill(`e2e-decision-${provider.toLowerCase()}-key`);
   const write = page.waitForResponse(r => new URL(r.url()).pathname === KEYS && r.request().method() === 'POST', { timeout: UI_READY });

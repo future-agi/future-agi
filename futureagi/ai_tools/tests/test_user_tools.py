@@ -314,17 +314,36 @@ class TestListApiKeysTool:
         assert key.api_key not in shown
         assert key.secret_key not in shown
 
-    @pytest.mark.parametrize("role_name", ["MEMBER", "VIEWER"])
+    @pytest.mark.parametrize("role_name", ["VIEWER", "SEATLESS_MEMBER"])
     def test_non_admin_roles_cannot_list_api_keys(self, tool_context, role_name):
+        from accounts.tests.test_rbac_regressions import _make_workspace_user
+        from ai_tools.base import ToolContext
         from tfc.constants.levels import Level
         from tfc.constants.roles import OrganizationRoles
 
-        role_map = {
-            "MEMBER": (OrganizationRoles.MEMBER, Level.MEMBER),
-            "VIEWER": (OrganizationRoles.OWNER, Level.VIEWER),
-        }
-        org_role, org_level = role_map[role_name]
-        ctx = _acting_context(tool_context, legacy_role=org_role, level=org_level)
+        is_seatless = role_name == "SEATLESS_MEMBER"
+        level = Level.MEMBER if is_seatless else Level.VIEWER
+        ws_role = (
+            OrganizationRoles.WORKSPACE_MEMBER
+            if is_seatless
+            else OrganizationRoles.WORKSPACE_VIEWER
+        )
+        ws_level = Level.WORKSPACE_MEMBER if is_seatless else Level.WORKSPACE_VIEWER
+        actor = _make_workspace_user(
+            tool_context.organization,
+            tool_context.workspace,
+            org_role=OrganizationRoles.MEMBER,
+            org_level=level,
+            ws_role=ws_role,
+            ws_level=ws_level,
+            prefix=f"tool-{role_name.lower()}",
+        )
+        ctx = ToolContext(
+            user=actor,
+            organization=tool_context.organization,
+            workspace=None if is_seatless else tool_context.workspace,
+            support_session=False,
+        )
 
         result = run_tool("list_api_keys", {}, ctx)
 
@@ -3458,7 +3477,7 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
         workspace=tool_context.workspace,
         support_session=False,
     )
-    refused = run_tool("list_api_keys", {}, as_target)
+    refused = run_tool("create_workspace", {"name": "Blocked Workspace"}, as_target)
     assert refused.error_code == "PERMISSION_DENIED", refused.content
 
 

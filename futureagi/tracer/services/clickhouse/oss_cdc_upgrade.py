@@ -74,9 +74,20 @@ MIGRATIONS = {
             "",
         ),
     },
-    # simulate 0171: nullable varchar(32) in PostgreSQL, no default.
     "cdc_004_call_execution_fields.sql": {
         ("simulate_call_execution", "surface_measurement_status"): (
+            "Nullable(String)",
+            "",
+            "",
+        ),
+    },
+    "cdc_005_eval_logger_retry_fields.sql": {
+        ("tracer_eval_logger", "next_attempt_at"): (
+            "Nullable(DateTime64(6))",
+            "",
+            "",
+        ),
+        ("tracer_eval_logger", "upstream_wait"): (
             "Nullable(String)",
             "",
             "",

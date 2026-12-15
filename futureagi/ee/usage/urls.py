@@ -1,11 +1,16 @@
 """Shippable EE URL patterns.
 
-Cloud billing/admin and retention URLs live in ``ee.cloud.urls`` (the open app
-has no deletion worker, so retention controls are never mounted here).
-This module exposes ``custom-billing/``, ``v2/sandbox-entitlement/``, and the
-billing ledger routes under ``ledger/v1/``. Mounted at ``usage/`` (``tfc/urls.py``).
+Cloud billing/admin URLs live in ``ee.cloud.urls``, which ``tfc/urls.py``
+mounts ahead of this module, so on Cloud its billed ``v2/retention/*`` views
+answer first. This module exposes ``custom-billing/``, ``retention-policy/``
+(on Cloud its GET defers to the billed view and its writes are refused),
+``v2/sandbox-entitlement/``, the self-hosted ``v2/retention/*`` fallback
+(only when ``ee.cloud`` is absent; writes answer 409 while no deletion worker
+runs), and the billing ledger routes under ``ledger/v1/``. Mounted at
+``usage/`` (``tfc/urls.py``).
 """
 
+from django.apps import apps
 from django.urls import path
 
 from ee.usage.views.custom_billing import CustomBillingSummaryView
@@ -18,6 +23,11 @@ from ee.usage.views.ledger_read import (
     WorkspaceEntriesView,
     WorkspaceUsageView,
 )
+from ee.usage.views.retention_policy import (
+    RetentionPolicyPreviewView,
+    RetentionPolicyUpdateView,
+    RetentionPolicyView,
+)
 from ee.usage.views.sandbox_entitlement import SandboxEntitlementView
 
 urlpatterns: list[path] = [
@@ -27,10 +37,39 @@ urlpatterns: list[path] = [
         name="custom-billing-summary",
     ),
     path(
+        "retention-policy/",
+        RetentionPolicyView.as_view(),
+        name="retention-policy",
+    ),
+    path(
         "v2/sandbox-entitlement/",
         SandboxEntitlementView.as_view(),
         name="v2-sandbox-entitlement",
     ),
+]
+
+# On Cloud deployments, ee.cloud.urls owns the billed v2/retention/* endpoints.
+# Only expose self-hosted fallback v2/retention/* routes when ee.cloud is absent.
+if not apps.is_installed("ee.cloud.control_plane"):
+    urlpatterns += [
+        path(
+            "v2/retention/",
+            RetentionPolicyView.as_view(),
+            name="v2-retention",
+        ),
+        path(
+            "v2/retention/preview/",
+            RetentionPolicyPreviewView.as_view(),
+            name="v2-retention-preview",
+        ),
+        path(
+            "v2/retention/update/",
+            RetentionPolicyUpdateView.as_view(),
+            name="v2-retention-update",
+        ),
+    ]
+
+urlpatterns += [
     path("ledger/v1/events/", UsageEventIngestView.as_view(), name="ledger-v1-events"),
     path("ledger/v1/balance/", BalanceView.as_view(), name="ledger-v1-balance"),
     path("ledger/v1/entries/", EntriesView.as_view(), name="ledger-v1-entries"),

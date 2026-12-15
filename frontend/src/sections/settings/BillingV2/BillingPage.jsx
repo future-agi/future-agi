@@ -37,6 +37,7 @@ import Iconify from "src/components/iconify";
 
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
 import { replayBlockProps } from "src/utils/replay-block";
 import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
 import BudgetManager from "./BudgetManager";

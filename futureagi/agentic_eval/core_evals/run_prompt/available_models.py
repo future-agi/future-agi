@@ -1049,7 +1049,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["advanced problem solving", "code generation", "evaluations"],
         "cutoff": "07-2026",
         "context_window": 1050000,
-        "pricing": {"input_per_1M_tokens": 4, "output_per_1M_tokens": 20},
+        "pricing": {"input_per_1M_tokens": 5.0, "output_per_1M_tokens": 30.0},
         "notes": "OpenAI GPT-5.6 Sol model; 1.05M context window.",
     },
     {
@@ -2759,7 +2759,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["complex reasoning", "code generation", "enterprise agents"],
         "cutoff": "10-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.68, "output_per_1M_tokens": 2.1},
+        "pricing": {"input_per_1M_tokens": 0.7, "output_per_1M_tokens": 2.1},
         "notes": "Mistral Large 4.0; 1M context window.",
     },
     {
@@ -3932,7 +3932,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["complex reasoning", "research", "enterprise workflows"],
         "cutoff": "10-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 10},
+        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
         "notes": "Google Gemini 4 Argon on Vertex AI; 1M context window.",
     },
     {
@@ -4469,7 +4469,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["complex reasoning", "research", "agent workflows"],
         "cutoff": "10-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 2, "output_per_1M_tokens": 10},
+        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
         "notes": "Google Gemini 4 Argon flagship model; 1M context window.",
     },
     {

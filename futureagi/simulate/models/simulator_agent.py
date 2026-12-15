@@ -1,11 +1,15 @@
 import uuid
+from typing import TYPE_CHECKING
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
-from tfc.utils.base_model import BaseModel
+from tfc.utils.base_model import BaseModel, workspace_scope_q
+
+if TYPE_CHECKING:
+    from simulate.models.run_test import RunTest
 
 
 class SimulatorAgent(BaseModel):
@@ -75,3 +79,17 @@ class SimulatorAgent(BaseModel):
 
     def __str__(self):
         return self.name
+
+
+def run_test_simulator_agent_scope(run_test: "RunTest") -> models.Q:
+    """Simulator agents a run of ``run_test`` may use.
+
+    Agents of the run test's organization and, when the run test has a
+    workspace, inside that workspace's ``workspace_scope_q``: a default
+    workspace also covers the organization's other default workspaces and its
+    agents with no workspace; any other workspace covers only its own agents.
+    """
+    scope = models.Q(organization_id=run_test.organization_id)
+    if run_test.workspace_id is not None:
+        scope &= workspace_scope_q(SimulatorAgent, run_test.workspace)
+    return scope

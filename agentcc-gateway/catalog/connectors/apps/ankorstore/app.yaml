@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ankorstore"
+version: "1.0.0"
+name: "Ankorstore"
+description: "European B2B wholesale marketplace connecting independent brands with local specialty retailers."
+vendor:
+  name: "Ankorstore"
+  domains:
+    - "ankorstore.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wholesale-marketplace"
+  - "b2b-retail"
+  - "european-retail"
+tags:
+  - "wholesale"
+  - "brands"
+  - "boutiques"
+  - "orders"
+docsUrl: "https://developers.ankorstore.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.ankorstore.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

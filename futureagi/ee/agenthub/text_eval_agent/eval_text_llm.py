@@ -213,26 +213,27 @@ class EvalTextLLM:
         if owned_kb_id is not None:
             try:
                 extra_knowledge = []
-                urls = get_file_from_s3(
+                files = get_file_from_s3(
                     str(owned_kb_id),
                     organization_id=self.organization_id,
                     workspace_id=self.workspace_id,
                 )
-                if urls:
+                if files:
                     extra_knowledge.append(
                         {
                             "type": "text",
                             "text": f"Additional documents supplied as Knowledge Base by the user: ",
                         }
                     )
-                for url in urls:
-                    # Get the file format from the URL
+                for key, signed_url in files:
+                    # Get the file format from the object key; the model reads
+                    # the file through the short-lived signed URL.
                     file_format = (
-                        mimetypes.guess_type(url)[0] or "application/octet-stream"
+                        mimetypes.guess_type(key)[0] or "application/octet-stream"
                     )
                     google_file = {
                         "type": "file",
-                        "file": {"file_id": url, "format": file_format},
+                        "file": {"file_id": signed_url, "format": file_format},
                     }
                     extra_knowledge.append(google_file)
 

@@ -23,6 +23,7 @@ from simulate.models import RunTest
 from simulate.models.harness_versioning import TaskSplit
 from simulate.serializers.graded_pass import GradedPassFieldsSerializer
 from simulate.serializers.harness_job import (
+    CapacityQueueSerializer,
     RunLockedVersionLabelSerializer,
     RunStopSerializer,
     RunVersionLabelSerializer,
@@ -270,6 +271,12 @@ class TestExecutionItemResponseSerializer(
         allow_null=True,
         help_text="Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, "
         "could_not_start); null for live, completed, or unclassified runs.",
+    )
+    capacity_queue = CapacityQueueSerializer(
+        read_only=True,
+        allow_null=True,
+        required=False,
+        help_text="Capacity queue state and ordinal position while waiting for a sandbox; null otherwise.",
     )
     run_number = serializers.IntegerField(
         read_only=True,

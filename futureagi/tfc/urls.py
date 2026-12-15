@@ -37,6 +37,7 @@ from tfc.views.health import (
     AuthenticatedHealthView,
     AuthStackHealthView,
     HealthCheckView,
+    LangfuseCompatProjectsView,
     LangfuseCompatTracesView,
 )
 from tfc.views.host_update_status import HostUpdateStatusView
@@ -115,6 +116,7 @@ urlpatterns = [
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
     path("agent-playground/", include("agent_playground.urls")),
+    path("omega-hub/", include("omega_hub.urls")),
     path("workspace-config/", include("workspace_config.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
@@ -131,6 +133,11 @@ urlpatterns = [
         "api/public/health", AuthenticatedHealthView.as_view(), name="api-public-health"
     ),
     path(
+        "api/public/projects",
+        LangfuseCompatProjectsView.as_view(),
+        name="api-public-projects",
+    ),
+    path(
         "api/public/traces",
         LangfuseCompatTracesView.as_view(),
         name="api-public-traces",
@@ -141,9 +148,11 @@ urlpatterns = [
         name="api-public-ingestion",
     ),
     path("integrations/", include("integrations.urls")),
+    path("webhooks/", include("webhooks.urls")),
     path("agentcc/", include("agentcc.urls")),
     path("ai-tools/", include("ai_tools.urls")),
     path("mcp/", include("mcp_server.urls")),
+    path("webhooks/ops/", include("webhooks.ops_urls")),
     path(
         "falcon-ai/",
         include(

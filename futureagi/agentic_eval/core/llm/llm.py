@@ -43,6 +43,7 @@ from model_hub.utils.custom_model_credentials import (
     AWS_CREDENTIALS_REQUIRED,
     PROVIDER_UNKNOWN,
     VERTEX_CREDENTIALS_REQUIRED,
+    VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     api_key_kwargs,
     aws_credential_kwargs,
@@ -50,10 +51,12 @@ from model_hub.utils.custom_model_credentials import (
     has_aws_credentials,
     has_bedrock_api_key,
     is_filled_secret,
+    is_secret_reference,
     literal_azure_ad_token,
     log_dropped_credential_fields,
     service_account_info,
     vertex_location,
+    vertex_sign_in_failed,
     vertex_token_exchange_error,
 )
 
@@ -241,6 +244,7 @@ class LLM:
         api_key: str | dict[str, Any] | None = None,
         optimizer: bool = False,
         org_id: str | None = None,
+        workspace_id: str | None = None,
         *,
         is_judge: bool = False,
     ):
@@ -267,11 +271,12 @@ class LLM:
         self.optimizer = optimizer
         self.api_key = api_key
         self.org_id = org_id
+        self.workspace_id = workspace_id
         self.is_judge = is_judge
         self.last_finish_reason: str | None = None
 
         # Initialize usage tracking
-        self.cost = {
+        self.cost: dict[str, Any] = {
             "total_cost": 0,
             "prompt_cost": 0,
             "completion_cost": 0,
@@ -295,10 +300,32 @@ class LLM:
             ValueError: If required environment variables are missing.
         """
 
+        def _dict_api_key(cred: dict[str, Any]) -> str | None:
+            raw_key = cred.get("api_key")
+            if not is_filled_secret(raw_key):
+                raw_key = cred.get("key")
+            if (
+                not isinstance(raw_key, str)
+                or not is_filled_secret(raw_key)
+                or is_secret_reference(raw_key)
+            ):
+                return None
+            return raw_key.strip()
+
+        def _dict_base_url(cred: dict[str, Any]) -> str | None:
+            raw_base = cred.get("api_base")
+            if not is_filled_secret(raw_base):
+                raw_base = cred.get("base_url")
+            if not isinstance(raw_base, str) or not raw_base.strip():
+                return None
+            return raw_base.strip()
+
         def _key_for(name: str, env_var: str) -> str | None:
             # The platform env var comes first, as before; the caller's key is
             # the fallback, and only for self.provider's own slot.
             supplied = api_key if self.provider == name else None
+            if isinstance(supplied, dict):
+                supplied = _dict_api_key(supplied)
             return optional_provider_key(supplied, env_var)
 
         self.provider_api_keys = {
@@ -354,26 +381,50 @@ class LLM:
 
         # Initialize provider-specific client
         if self.provider == "openai":
-            openai_key = self.provider_api_keys.get("openai")
-            self.llm_client = OpenAI(
-                api_key=openai_key if isinstance(openai_key, str) else None
-            )
-            self.llm_client_async = AsyncOpenAI(
-                api_key=openai_key if isinstance(openai_key, str) else None
-            )
+            if isinstance(api_key, dict):
+                # Custom OpenAI-compatible credentials (saved as {"key", "api_base"}
+                # or {"api_key", "api_base"/"base_url"}) must always use the
+                # caller's own key and never fall back to or leak the platform
+                # OPENAI_API_KEY to a custom endpoint.
+                resolved_key = _dict_api_key(api_key)
+                resolved_base = _dict_base_url(api_key)
+                if not resolved_key:
+                    raise CustomModelCredentialError(API_KEY_REQUIRED)
+                client_kwargs: dict[str, Any] = {"api_key": resolved_key}
+                if resolved_base is not None:
+                    client_kwargs["base_url"] = resolved_base
+                self.provider_api_keys["openai"] = resolved_key
+                self.llm_client = OpenAI(**client_kwargs)
+                self.llm_client_async = AsyncOpenAI(**client_kwargs)
+            else:
+                openai_key = self.provider_api_keys.get("openai")
+                self.llm_client = OpenAI(
+                    api_key=openai_key if isinstance(openai_key, str) else None
+                )
+                self.llm_client_async = AsyncOpenAI(
+                    api_key=openai_key if isinstance(openai_key, str) else None
+                )
         elif self.provider == "anthropic":
-            anthropic_key = self.provider_api_keys.get("anthropic")
-            self.llm_client = anthropic.Client(
-                api_key=anthropic_key if isinstance(anthropic_key, str) else None
-            )  # type: ignore
-            self.llm_client_async = AsyncAnthropic(
-                api_key=anthropic_key if isinstance(anthropic_key, str) else None
-            )
+            if isinstance(api_key, dict):
+                anthropic_key: str | None = _dict_api_key(api_key)
+                if not anthropic_key:
+                    raise CustomModelCredentialError(API_KEY_REQUIRED)
+                self.provider_api_keys["anthropic"] = anthropic_key
+            else:
+                raw_anthropic_key = self.provider_api_keys.get("anthropic")
+                anthropic_key = (
+                    raw_anthropic_key if isinstance(raw_anthropic_key, str) else None
+                )
+            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
+            self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
         elif self.provider == "openrouter":
             openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
             # Left as None, not an SDK client, when no OpenRouter key is set.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             if openrouter_key is not None:
+                self.provider_api_keys["openrouter"] = openrouter_key
+                if self.api_key is None:
+                    self.api_key = openrouter_key
                 self.llm_client = OpenAI(
                     base_url="https://openrouter.ai/api/v1",
                     api_key=openrouter_key,
@@ -388,6 +439,9 @@ class LLM:
             # requests check for it with _require_direct_client.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             if xai_key is not None:
+                self.provider_api_keys["xai"] = xai_key
+                if self.api_key is None:
+                    self.api_key = xai_key
                 self.llm_client = OpenAI(
                     base_url="https://api.x.ai/v1",
                     api_key=xai_key,
@@ -478,17 +532,44 @@ class LLM:
             if self._requires_managed_transport():
                 raise
 
+    def _given_key_arguments(self) -> dict[str, Any]:
+        """Return LiteLLM credential kwargs when an explicit BYOK ``api_key`` was passed."""
+        raw_key = getattr(self, "api_key", None)
+        if not raw_key:
+            return {}
+        if isinstance(raw_key, str):
+            cleaned = raw_key.strip()
+            return {"api_key": cleaned} if is_filled_secret(cleaned) else {}
+        if isinstance(raw_key, dict):
+            key_fields = api_key_kwargs(raw_key)
+            return {k: v for k, v in key_fields.items() if v}
+        return {}
+
     def _endpoint_key(self, api_key: Any, env_var: str) -> str | None:
         """Key for an OpenAI-compatible client on ``self.provider``'s endpoint.
 
-        A string key from the caller wins, then ``env_var``. A dict credential
-        (a custom model's JSON, sent through litellm with its own api_base) is
-        never used for this endpoint: with no env key, ``None`` is returned and
-        no direct client is built. Any other missing key raises ``ValueError``.
+        A string key from the caller wins, then ``env_var``, then the
+        organization's AI Gateway BYOK / model-hub key when ``self.org_id`` is
+        set. A dict credential (a custom model's JSON, sent through litellm
+        with its own api_base) is never used for this endpoint: with no env or
+        BYOK key, ``None`` is returned and no direct client is built. Any other
+        missing key raises ``ProviderKeyMissingError`` (a ``ValueError``).
         """
         if isinstance(api_key, dict):
-            return optional_provider_key(None, env_var)
-        return required_provider_key(self.provider, api_key, env_var)
+            return optional_provider_key(
+                None,
+                env_var,
+                provider=self.provider,
+                organization_id=getattr(self, "org_id", None),
+                workspace_id=getattr(self, "workspace_id", None),
+            )
+        return required_provider_key(
+            self.provider,
+            api_key,
+            env_var,
+            organization_id=getattr(self, "org_id", None),
+            workspace_id=getattr(self, "workspace_id", None),
+        )
 
     def _require_direct_client(self, attr: str) -> None:
         """Raise before a direct-client request when no client was built."""
@@ -749,7 +830,8 @@ class LLM:
                 response_cost = hidden.get("response_cost", 0) or 0
 
         if response_cost > 0:
-            self.cost["total_cost"] = self.cost.get("total_cost", 0) + response_cost
+            self.cost["total_cost"] = (self.cost.get("total_cost") or 0) + response_cost
+            self.cost["pricing_source"] = "response"
         else:
             self.cost.update(catalog)
 
@@ -894,6 +976,9 @@ class LLM:
                         payload["messages"] = preprocess_messages_for_provider(
                             payload["messages"], self.provider
                         )
+
+                    for key_arg, key_val in self._given_key_arguments().items():
+                        payload.setdefault(key_arg, key_val)
 
                     response = litellm.completion(
                         **payload,
@@ -1074,6 +1159,9 @@ class LLM:
                         raise ValueError("Empty response from gateway")
                     return gw_response
 
+                for key_arg, key_val in self._given_key_arguments().items():
+                    payload.setdefault(key_arg, key_val)
+
                 remaining = remaining_timeout()
                 response = litellm.completion(
                     **payload,
@@ -1227,6 +1315,9 @@ class LLM:
                         payload["messages"] = preprocess_messages_for_provider(
                             payload["messages"], self.provider
                         )
+
+                    for key_arg, key_val in self._given_key_arguments().items():
+                        payload.setdefault(key_arg, key_val)
 
                     response = await litellm.acompletion(
                         **payload,
@@ -1705,7 +1796,7 @@ class LLM:
         """Determine if alternate format should be tried based on error and attempt."""
         return (
             not tried_alternate
-            and not "timeout" in str(error).lower()
+            and "timeout" not in str(error).lower()
             and "image" in str(error).lower()
             and attempt == 5
         )
@@ -2305,10 +2396,10 @@ class LLM:
                             "Base64 string decoded but no common audio signature identified"
                         )
                         return candidate_bytes
-                except Exception as ex:
+                except (ValueError, TypeError) as exc:
                     raise ValueError(
                         "Audio input is not a valid file path, URL, or Base64 encoded audio string"
-                    )
+                    ) from exc
 
         elif isinstance(audio_input, bytes):
             logger.info("Processing raw audio bytes")
@@ -2585,6 +2676,17 @@ class LLM:
         except (EmptyCompletionError, ProviderRequestRefusalError):
             raise
         except Exception as e:
+            if vertex_sign_in_failed(e):
+                # A fixed message; Google's token endpoint reply is not shown.
+                logger.error(
+                    "llm_call_failed",
+                    model=self.model_name,
+                    provider=provider,
+                    error_type=type(e).__name__,
+                )
+                raise ValueError(
+                    f"LLM call failed ({self.model_name}): {VERTEX_SIGN_IN_FAILED}"
+                ) from e
             # A failed Vertex token exchange never shows the token
             # endpoint's response body.
             token_exchange_msg = vertex_token_exchange_error(e)

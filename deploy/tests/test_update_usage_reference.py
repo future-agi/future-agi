@@ -254,9 +254,9 @@ class UsageReferenceTests(unittest.TestCase):
     def test_pinned_source_schema_choices_bootstrap_and_billing_selectors(self):
         def cls(tree,name): return next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name==name)
         labels={name:'accounts.'+name for name in ('Organization','Workspace','User')}; labels['APICallType']='usage.APICallType'
-        def check_usage_models(raw_usage, raw_base):
-            base=cls(ast.parse(raw_base),'BaseModel')
-            tree=ast.parse(raw_usage)
+        def check_usage_models(raw, base_raw):
+            base=cls(ast.parse(base_raw),'BaseModel')
+            tree=ast.parse(raw)
             for name in ('APICallLog','APICallType'):
                 actual={'id':('BigAutoField',False,None,None)}; unique=set()
                 for n in base.body+cls(tree,name).body:
@@ -272,10 +272,13 @@ class UsageReferenceTests(unittest.TestCase):
                     if kind=='DecimalField': self.assertEqual((options['max_digits'],options['decimal_places']),(16,8))
                 self.assertEqual(actual,u.SOURCE_FIELDS[name])
                 self.assertEqual(unique,{'log_id'} if name=='APICallLog' else {'name'})
-        check_usage_models((ROOT/'futureagi/ee/usage/models/usage.py').read_text(),source(REVISIONS[0],'tfc/utils/base_model.py'))
+        check_usage_models(
+            (ROOT/'futureagi/ee/usage/models/usage.py').read_text(),
+            source(REVISIONS[0],'tfc/utils/base_model.py'),
+        )
         for revision in REVISIONS:
             raw=source(revision,'ee/usage/models/usage.py')
-            check_usage_models(raw,source(revision,'tfc/utils/base_model.py'))
+            check_usage_models(raw, source(revision,'tfc/utils/base_model.py'))
             constants=ast.parse(source(revision,'tfc/constants/api_calls.py'))
             choices={n.value.elts[0].value for n in cls(constants,'APICallTypeChoices').body if isinstance(n,ast.Assign)}
             self.assertTrue(set(u.CALL_TYPES)<=choices); self.assertNotIn('jev_evaluator',choices)

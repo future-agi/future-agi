@@ -1,0 +1,792 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://integrations.impact.com/impact-brand/reference",
+    "sha256": "6889192173d42a7da6523a1827a867e802a73a037b5ba2c088f1e3a02e2ebfd0"
+  },
+  "tools": [
+    {
+      "name": "list_partner_campaigns",
+      "title": "List impact.com partner campaigns",
+      "description": "Retrieve a paginated list of partner campaigns from impact.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/Campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum partner campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_partner_campaign",
+      "title": "Get impact.com partner campaign",
+      "description": "Fetch full details for one impact.com partner campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/Campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "impact.com partner campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_partner_campaign",
+      "title": "Create impact.com partner campaign",
+      "description": "Create a new partner campaign record in impact.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Advertisers/{account_sid}/Campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Partner program name"
+          },
+          "default_landing_page": {
+            "type": "string",
+            "description": "Landing URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_partner_campaign",
+      "title": "Update impact.com partner campaign",
+      "description": "Update fields on an existing impact.com partner campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Advertisers/{account_sid}/Campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "impact.com partner campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Partner program name"
+          },
+          "default_landing_page": {
+            "type": "string",
+            "description": "Landing URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_partner_actions",
+      "title": "List impact.com partner actions",
+      "description": "Retrieve a paginated list of partner actions from impact.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/Actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum partner actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_partner_action",
+      "title": "Get impact.com partner action",
+      "description": "Fetch full details for one impact.com partner action by action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/Actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "impact.com partner action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_partner_action",
+      "title": "Create impact.com partner action",
+      "description": "Create a new partner action record in impact.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Advertisers/{account_sid}/Actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Program ID"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Conversion order ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Order subtotal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "campaign_id",
+          "order_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_partner_action",
+      "title": "Update impact.com partner action",
+      "description": "Update fields on an existing impact.com partner action.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Advertisers/{account_sid}/Actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "impact.com partner action identifier"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Program ID"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Conversion order ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Order subtotal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_partner_action",
+      "title": "Delete impact.com partner action",
+      "description": "Permanently delete a partner action from impact.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/Advertisers/{account_sid}/Actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "impact.com partner action identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_promo_codes",
+      "title": "List impact.com promo codes",
+      "description": "Retrieve a paginated list of promo codes from impact.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/PromoCodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum promo codes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_promo_code",
+      "title": "Get impact.com promo code",
+      "description": "Fetch full details for one impact.com promo code by promo_code_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/PromoCodes/{promo_code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "promo_code_id": {
+            "type": "string",
+            "description": "impact.com promo code identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "promo_code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_promo_code",
+      "title": "Create impact.com promo code",
+      "description": "Create a new promo code record in impact.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Advertisers/{account_sid}/PromoCodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "code": {
+            "type": "string",
+            "description": "Creator promo code"
+          },
+          "media_partner_id": {
+            "type": "integer",
+            "description": "Partner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "code",
+          "media_partner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_promo_code",
+      "title": "Delete impact.com promo code",
+      "description": "Permanently delete a promo code from impact.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/Advertisers/{account_sid}/PromoCodes/{promo_code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "promo_code_id": {
+            "type": "string",
+            "description": "impact.com promo code identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "promo_code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_media_partners",
+      "title": "List impact.com media partners",
+      "description": "Retrieve a paginated list of media partners from impact.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/MediaPartners"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum media partners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_media_partner",
+      "title": "Get impact.com media partner",
+      "description": "Fetch full details for one impact.com media partner by partner_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/MediaPartners/{partner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "partner_id": {
+            "type": "string",
+            "description": "impact.com media partner identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "partner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_media_partners",
+      "title": "Search impact.com media partners",
+      "description": "Search and filter impact.com media partners by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/MediaPartners/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for media partners"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_media_partner",
+      "title": "Update impact.com media partner",
+      "description": "Update fields on an existing impact.com media partner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Advertisers/{account_sid}/MediaPartners/{partner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "partner_id": {
+            "type": "string",
+            "description": "impact.com media partner identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Affiliate partner name"
+          },
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or PENDING"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "partner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reverse_impact_conversion",
+      "title": "Reverse impact.com conversion action",
+      "description": "Modify or reverse an affiliate commission action following an order refund.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/Advertisers/{account_sid}/Actions/{action_id}/Modify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "Action ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "RETURNED or CANCELLED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "action_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_impact_partner_report",
+      "title": "Run impact.com partner report",
+      "description": "Retrieve clicks, conversions, revenue, and commission costs by media partner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Advertisers/{account_sid}/Reports/adv_performance_by_mp"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_sid": {
+            "type": "string",
+            "description": "impact.com account sid parameter"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.impact.com",
+        "required": [
+          "account_sid",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

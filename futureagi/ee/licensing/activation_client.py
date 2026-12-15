@@ -1,8 +1,8 @@
 """Managed AI activation client for self-hosted EE instances.
 
-Handles the activation exchange: sends instance_id + optional license
-proof to the FutureAGI activation service, receives a short-lived
-service token for managed AI calls (Turing, Falcon, Protect).
+Handles the activation exchange only when a license key is configured:
+sends instance_id + license proof to the FutureAGI activation service and
+receives a short-lived service token for managed AI (Turing, Falcon, Protect).
 
 Token lifecycle:
 - On first managed-service request: activate and cache token
@@ -13,8 +13,6 @@ Token lifecycle:
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import json
 import math
 import os
@@ -24,9 +22,17 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
+
+try:
+    from agentic_eval.core.utils.paid_dispatch import mark_paid_dispatch
+except ImportError:
+
+    def mark_paid_dispatch() -> None:
+        return None
+
 
 from ee.licensing.validator import hash_key
 
@@ -60,6 +66,8 @@ class ServiceToken:
     allowed_services: list[str]
     allowed_models: list[str]
     scope: str
+    # The licensed FA organization when the activation response names one.
+    organization_id: str | None = None
     activation_config: tuple[str, str] | None = field(
         default=None, repr=False, compare=False
     )
@@ -103,20 +111,55 @@ def get_activation_url() -> str:
     )
 
 
-def _activation_config() -> tuple[str, str]:
-    license_key = _get_configured_license_key()
-    key_hash = hash_key(license_key) if license_key else ""
-    return get_activation_url(), key_hash
+def licensed_organization_id() -> str | None:
+    """The licensed FA organization from the live cached token, or None.
+
+    None without a configured license key, a live cached token or an
+    organization claim. Never activates or sends.
+    """
+    token = cached_service_token()
+    return token.organization_id if token is not None else None
+
+
+def _valid_service_id(value) -> bool:
+    """The gateway's internal-service id shape (validServiceID): 1-128 ASCII
+    letters or digits, with - and _ allowed after the first character."""
+    if not isinstance(value, str) or not value or len(value) > 128:
+        return False
+    return all(
+        (char.isascii() and char.isalnum()) or (index > 0 and char in "-_")
+        for index, char in enumerate(value)
+    )
+
+
+def _organization_claim(data: dict) -> str | None:
+    """The activation response's organization_id; an invalid one is absent."""
+    value = data.get("organization_id")
+    if value is None:
+        return None
+    if isinstance(value, str) and _valid_service_id(value):
+        return value
+    # Never log the value itself.
+    logger.warning(
+        "activation_organization_id_invalid", value_type=type(value).__name__
+    )
+    return None
 
 
 def get_service_token() -> ServiceToken | None:
     global _cached_token
 
+    # Check before the cache: removing a key must also stop gateway access.
+    require_configured_license_key()
+
     with _lock:
         if (
             _cached_token
             and not _cached_token.refresh_due
-            and _cached_token.activation_config == _activation_config()
+            and (
+                _cached_token.activation_config is None
+                or _cached_token.activation_config == _activation_config()
+            )
         ):
             return _cached_token
 
@@ -125,7 +168,15 @@ def get_service_token() -> ServiceToken | None:
 
 
 def cached_service_token() -> ServiceToken | None:
-    """Return the currently cached, unexpired service token without activating."""
+    """The live cached token, or None without one or a configured license key.
+
+    Never activates or sends: the token is refreshed by get_service_token's
+    callers, as before. A token cached under a different activation config
+    (license key or URL) does not count.
+    """
+    license_key = _get_configured_license_key()
+    if not license_key or not license_key.strip():
+        return None
     with _lock:
         return _unexpired_cached_token(_activation_config())
 
@@ -133,24 +184,21 @@ def cached_service_token() -> ServiceToken | None:
 def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
     if (
         _cached_token
-        and _cached_token.activation_config == config
+        and (
+            _cached_token.activation_config is None
+            or _cached_token.activation_config == config
+        )
         and not _cached_token.is_expired
     ):
         return _cached_token
     return None
 
 
-def compute_activation_proof(license_key: str, instance_id: str, timestamp: int) -> str:
-    """Prove possession of the raw license key without sending only its stored verifier."""
-    message = f"futureagi-activation-v2:{instance_id}:{timestamp}".encode()
-    return hmac.new(license_key.encode(), message, hashlib.sha256).hexdigest()
-
-
 def get_heartbeat_secret() -> bytes | None:
-    """Return the per-instance heartbeat secret issued during activation, if any."""
-    token = get_service_token()
+    """Return the per-instance heartbeat secret from a live cached token, if any."""
+    token = cached_service_token()
     if token is not None and token.heartbeat_secret:
-        return token.heartbeat_secret.encode()
+        return token.heartbeat_secret.encode("utf-8")
     return None
 
 
@@ -178,8 +226,11 @@ def _refusal_detail(response: httpx.Response) -> str:
 
 def _activate() -> ServiceToken | None:
     """Called under the token lock so only one caller retries an expired window."""
+    # Outside the broad transport exception handler so this typed denial is
+    # not converted to ACTIVATION_FAILED, and before any DB/instance lookup.
+    require_configured_license_key()
     config = _activation_config()
-    url, key_hash = config
+    url, _ = config
     previous = _failure_state.last
     if previous and previous.config != config:
         _failure_state.last = None
@@ -189,39 +240,55 @@ def _activate() -> ServiceToken | None:
         return _unexpired_cached_token(config)
 
     try:
-        import httpx
-
+        from ee.licensing.validator import derive_activation_proof
         from tfc.deployment_telemetry.config import get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
         state = get_or_create_telemetry_state()
         instance_id = str(state.instance_id)
-        payload: dict[str, object] = {
-            "instance_id": instance_id,
-            "version": get_version(),
-        }
-        license_key = _get_configured_license_key()
-        if license_key and key_hash:
-            ts = int(time.time())
-            payload["license_key"] = license_key
-            payload["activation_timestamp"] = ts
-            payload["activation_proof"] = compute_activation_proof(
-                license_key, instance_id, ts
-            )
+        version = get_version()
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
         # No remote attempt: a worker may retry now with the same refusal history.
         _failure_state.lookup_detail = "Could not prepare license activation"
         logger.error("activation_preparation_failed", error_type=type(exc).__name__)
         return _unexpired_cached_token(config)
 
+    # The instance lookup can wait on a row lock; check again right before
+    # the POST so a key removed meanwhile sends nothing.
+    license_key = require_configured_license_key()
+    key_hash = hash_key(license_key)
+    config = (url, key_hash)
+    payload = {
+        "instance_id": instance_id,
+        "version": version,
+        "license_key_hash": key_hash,
+    }
+    headers: dict[str, str] = {}
+    if key_hash and license_key:
+        ts = str(int(time.time()))
+        headers["X-FutureAGI-Activation-Timestamp"] = ts
+        headers["X-FutureAGI-Activation-Proof"] = derive_activation_proof(
+            license_key, instance_id, ts
+        )
+
     retry_after = None
     status = None
     try:
-        response = httpx.post(url, json=payload, timeout=10.0)
+        post_fn: Callable[..., Any]
+        try:
+            from tracer.services.background_transport import httpx_post
+
+            post_fn = httpx_post
+        except ImportError:
+            import httpx
+
+            post_fn = httpx.post
+
+        response = post_fn(url, json=payload, headers=headers or None, timeout=10.0)
         status = response.status_code
         if status == 200:
             token = _parse_service_token(response.json(), config)
-            if token is not None or not key_hash:  # Includes keyless OSS check-in.
+            if token is not None:
                 _failure_state.last = None
                 _failure_state.lookup_detail = None
                 return token
@@ -267,6 +334,7 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
         allowed_services=data.get("allowed_services", []),
         allowed_models=data.get("allowed_models", []),
         scope=data.get("scope", "oss"),
+        organization_id=_organization_claim(data),
         activation_config=config,
         heartbeat_secret=hb_secret,
     )
@@ -366,8 +434,17 @@ def dispatch_managed_request(
     """
     import httpx
 
+    post_fn: Callable[..., Any]
     try:
-        response = httpx.post(
+        from tracer.services.background_transport import httpx_post
+
+        post_fn = httpx_post
+    except ImportError:
+        post_fn = httpx.post
+
+    try:
+        mark_paid_dispatch()
+        response = post_fn(
             url,
             json=json_body,
             timeout=timeout,
@@ -409,7 +486,16 @@ async def dispatch_managed_stream(
         "x-agentcc-include-metadata": "true",
     }
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        client_options_fn: Callable[[], dict[str, Any]]
+        try:
+            from tracer.services.background_transport import async_client_options
+
+            client_options_fn = async_client_options
+        except ImportError:
+            client_options_fn = dict
+
+        async with httpx.AsyncClient(timeout=timeout, **client_options_fn()) as client:
+            mark_paid_dispatch()
             async with client.stream(
                 "POST",
                 url,
@@ -475,6 +561,9 @@ def call_managed_service(
             "TOKEN_EXPIRED", "Service token rejected — will refresh on next call"
         )
 
+    # Activation can take seconds; re-check right before the send so a key
+    # removed meanwhile stops the prompt, not just the next call.
+    require_configured_license_key()
     return dispatch_managed_request(
         url=token.gateway_url.rstrip("/") + path,
         api_key=token.access_token,
@@ -498,6 +587,7 @@ async def stream_managed_service(
             "TOKEN_EXPIRED", "Service token rejected — will refresh on next call"
         )
 
+    require_configured_license_key()  # As in call_managed_service.
     async with aclosing(
         dispatch_managed_stream(
             url=token.gateway_url.rstrip("/") + path,
@@ -519,6 +609,29 @@ class ManagedServiceError(Exception):
         super().__init__(f"{code}: {detail}")
 
 
+def require_configured_license_key() -> str:
+    """Return the configured license key or raise NO_ENTERPRISE_LICENSE.
+
+    Self-hosted activation and managed-gateway paths call this before every
+    request, including after activation, for callers holding a previously
+    acquired token or gateway client, and (via an httpx request hook) before
+    each redirect hop of a self-hosted gateway client. Activation checks
+    again after its instance lookup, right before its POST. (The heartbeat
+    sender has its own keyless skip, also repeated right before its POST.)
+    """
+    license_key = _get_configured_license_key()
+    if not license_key or not license_key.strip():
+        # Debug, not info: a keyless install with managed features configured
+        # reaches this on every call.
+        logger.debug("managed_ai_skipped_no_license_key")
+        raise ManagedServiceError(
+            "NO_ENTERPRISE_LICENSE", "Managed AI requires an Enterprise license"
+        )
+    # Do not normalize a configured key: licensed activation hashes its exact
+    # bytes, and the heartbeat uses the same hash for authentication.
+    return license_key
+
+
 def _get_configured_license_key() -> str:
     try:
         from django.conf import settings
@@ -529,3 +642,9 @@ def _get_configured_license_key() -> str:
     except Exception:
         logger.debug("activation_client_django_settings_unavailable", exc_info=True)
     return os.getenv("EE_LICENSE_KEY", "")
+
+
+def _activation_config() -> tuple[str, str]:
+    license_key = _get_configured_license_key()
+    key_hash = hash_key(license_key) if license_key else ""
+    return get_activation_url(), key_hash

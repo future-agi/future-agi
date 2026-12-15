@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "disco-ediscovery"
+version: "1.0.0"
+name: "CS DISCO"
+description: "Cloud-native AI eDiscovery platform with Cecilia AI review, legal holds, and instant productions."
+vendor:
+  name: "CS DISCO"
+  domains:
+    - "csdisco.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ediscovery"
+  - "litigation"
+  - "legal-ai"
+tags:
+  - "cs-disco"
+  - "cecilia-ai"
+  - "legal-hold"
+  - "review"
+docsUrl: "https://docs.csdisco.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.csdisco.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

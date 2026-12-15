@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -16,7 +18,7 @@ import (
 
 const (
 	defaultFreeGatewayLimit = 100000
-	redisCmdTimeout         = 50 * time.Millisecond
+	redisCmdTimeout         = 200 * time.Millisecond
 )
 
 type RedisClient interface {
@@ -33,8 +35,16 @@ func New(rdb RedisClient, enabled bool) *Plugin {
 	return &Plugin{rdb: rdb, enabled: enabled}
 }
 
-func (p *Plugin) Name() string  { return "quota" }
-func (p *Plugin) Priority() int { return 35 }
+func (p *Plugin) Name() string { return "quota" }
+
+// Priority 33: after auth (20), whose org it reads, and RBAC (30); before the
+// guardrails (34), the response cache (35) and the budget (40). An org the
+// quota refuses (its free-tier request limit reached, or paused when its
+// budget limit is reached) is refused before any check reads its requests:
+// a check would spend its work, and an external or FutureAGI check its call,
+// on a request that is not served, and a request both refused here and
+// blocked by a check gets this 429, which says why the org is refused.
+func (p *Plugin) Priority() int { return 33 }
 
 func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled || p.rdb == nil {
@@ -49,9 +59,10 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	period := time.Now().UTC().Format("2006-01")
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
 	usageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
+	// The non-expiring Developer lifetime counter EE writes (OME-1595).
 	lifetimeKey := fmt.Sprintf("usage:%s:gateway_requests:lifetime", orgID)
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
-	totalPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
+	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
 	ctx, cancel := context.WithTimeout(context.Background(), redisCmdTimeout)
 	defer cancel()
@@ -61,16 +72,19 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	usageCmd := pipe.Get(ctx, usageKey)
 	lifetimeCmd := pipe.Get(ctx, lifetimeKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
-	totalPauseCmd := pipe.Get(ctx, totalPauseKey)
+	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
 	_, err := pipe.Exec(ctx)
 	if err != nil && err != redis.Nil {
-		slog.Debug("quota redis pipeline error, allowing request", "error", err, "org_id", orgID)
-		return pipeline.ResultContinue()
+		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
+		return pipeline.ResultError(&models.APIError{
+			Status:  http.StatusServiceUnavailable,
+			Type:    models.ErrTypeServer,
+			Code:    "budget_state_unavailable",
+			Message: "Unable to verify organization quota and spend-cap state. Retry shortly.",
+		})
 	}
 
-	pauseVal, _ := pauseCmd.Result()
-	totalPauseVal, _ := totalPauseCmd.Result()
-	if pauseVal != "" || totalPauseVal != "" {
+	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {
 		return pipeline.ResultError(&models.APIError{
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,
@@ -78,10 +92,19 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			Message: "Gateway requests paused — budget limit reached. Adjust your budget or contact support.",
 		})
 	}
+	if totalPauseVal, _ := totalSpendPauseCmd.Result(); totalPauseVal != "" {
+		return pipeline.ResultError(&models.APIError{
+			Status:  http.StatusTooManyRequests,
+			Type:    models.ErrTypeRateLimit,
+			Code:    "usage_paused",
+			Message: "Gateway requests paused — monthly total spend cap reached. Adjust your spend limit or contact support.",
+		})
+	}
 
-	limit := float64(defaultFreeGatewayLimit)
+	limit := int64(defaultFreeGatewayLimit)
 	if quotaVal, err := quotaCmd.Result(); err == nil {
-		if parsed, parseErr := strconv.ParseFloat(quotaVal, 64); parseErr == nil {
+		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(quotaVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			parsed := int64(f)
 			if parsed < 0 {
 				return pipeline.ResultContinue()
 			}
@@ -89,15 +112,16 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		}
 	}
 
-	current := 0.0
-	// Prefer non-expiring Developer lifetime counter written by EE over monthly key (OME-1595).
-	if lifetimeVal, err := lifetimeCmd.Result(); err == nil && lifetimeVal != "" {
-		if parsed, parseErr := strconv.ParseFloat(lifetimeVal, 64); parseErr == nil {
-			current = parsed
+	var current int64
+	// Prefer the lifetime counter over the monthly key when EE has written it,
+	// so a Developer org's allowance does not reset at the month boundary.
+	if lifetimeVal, err := lifetimeCmd.Result(); err == nil && strings.TrimSpace(lifetimeVal) != "" {
+		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(lifetimeVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			current = int64(f)
 		}
 	} else if usageVal, err := usageCmd.Result(); err == nil {
-		if parsed, parseErr := strconv.ParseFloat(usageVal, 64); parseErr == nil {
-			current = parsed
+		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(usageVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			current = int64(f)
 		}
 	}
 
@@ -106,7 +130,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,
 			Code:    "quota_exceeded",
-			Message: fmt.Sprintf("Free tier gateway request limit reached (%.0f / %.0f). Upgrade to a paid plan or add credits to continue.", current, limit),
+			Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan or add credits to continue.", current, limit),
 		})
 	}
 

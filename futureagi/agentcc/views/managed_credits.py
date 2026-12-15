@@ -15,13 +15,13 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.contracts.gateway_admin import contract_default
 from agentcc.models.org_config import AgentccOrgConfig
 
 if TYPE_CHECKING:
     from accounts.models.organization import Organization
 
 _MICROS_PER_USD = Decimal("1000000")
-_DEFAULT_MIN_TOPUP_USD = Decimal("25")
 
 
 def _default_auto_reload_available() -> bool:
@@ -79,7 +79,7 @@ def _min_topup_usd(config: AgentccOrgConfig | None) -> Decimal:
     topup = _managed_models(config).get("topup")
     value = topup.get("min_usd") if isinstance(topup, dict) else None
     if isinstance(value, bool) or not isinstance(value, int | float):
-        value = _DEFAULT_MIN_TOPUP_USD
+        value = contract_default("ManagedTopupConfig", "min_usd")
     return Decimal(str(value))
 
 

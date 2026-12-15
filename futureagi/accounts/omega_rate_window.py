@@ -157,7 +157,7 @@ def _take_locked(windows) -> Decision:
                     refused = index
         if refused is not None:
             return Decision(False, max(1, math.ceil(wait)), refused)
-        for window, times in zip(windows, kept, strict=False):
+        for window, times in zip(windows, kept, strict=True):
             cache.set(window.key, [*times, now], timeout=window.seconds)
         return Decision(True)
 

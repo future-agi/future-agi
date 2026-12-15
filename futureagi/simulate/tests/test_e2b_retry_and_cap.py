@@ -490,6 +490,7 @@ def test_retry_after_header_honoured_and_capped(settings):
     assert e2b_mod._retry_delay_seconds(0, retry_after=99.0) == 10.0
 
 
+@pytest.mark.django_db
 def test_rl_sessions_delete_sandbox_releases_slot_on_not_found(monkeypatch):
     from unittest.mock import MagicMock
 
@@ -508,6 +509,8 @@ def test_rl_sessions_delete_sandbox_releases_slot_on_not_found(monkeypatch):
         provider_ref="sbx-gone-123",
         sandbox_deleted_at=None,
         finished_at=None,
+        log_key="",
+        sandbox_session_id="",
         test_evaluation_id=None,
     )
     fake_manager = MagicMock()

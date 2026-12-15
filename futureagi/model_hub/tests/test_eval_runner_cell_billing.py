@@ -79,15 +79,14 @@ def test_any_other_evaluator_is_billed_as_before(billing_config):
     event = emit.call_args.args[0]
     assert event.org_id == "org-1"
     assert event.event_type != "jev_evaluator"
-    assert event.amount > 0
-    assert "unit" not in event.properties
-    assert "count_is_runs" not in event.properties
-    assert "legacy_credits" not in event.properties
+    assert event.amount == 1
+    assert event.properties["unit"] == "run"
+    assert event.properties["count_is_runs"] is True
     assert event.properties["source_id"] == "dataset-1"
 
 
-def test_code_evaluator_cell_emits_consistent_credits_amount(billing_config):
-    billing_config.calculate_ai_credits.side_effect = lambda _usd: 0.05
+def test_code_evaluator_cell_emits_unit_count_not_credits(billing_config):
+    billing_config.calculate_ai_credits.side_effect = lambda _usd: 50.0
     instance, log, row = cell()
     run = _configured("jev-latest", ORDINARY, eval_type="code")
     with (
@@ -98,27 +97,10 @@ def test_code_evaluator_cell_emits_consistent_credits_amount(billing_config):
     emit.assert_called_once()
     event = emit.call_args.args[0]
     assert event.event_type == "code_evaluator"
-    assert event.amount == 0.05
-    assert "unit" not in event.properties
-    assert "count_is_runs" not in event.properties
-    assert "legacy_credits" not in event.properties
-
-
-def test_unknown_model_none_cost_still_emits_cell_usage_event(billing_config):
-    billing_config.get_eval_per_run_fee.return_value = 0.0005
-    billing_config.calculate_ai_credits.side_effect = lambda usd: float(usd) * 100
-    instance, log, row = cell()
-    instance.cost = {"total_cost": None, "pricing_source": "unknown"}
-    with (
-        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
-        patch("ee.usage.services.emitter.emit") as emit,
-    ):
-        runner()._emit_cell_usage(instance, log, row)
-    emit.assert_called_once()
-    event = emit.call_args.args[0]
-    assert event.amount == 0.05
-    assert event.properties.get("pricing_source") == "unknown"
-    assert "raw_cost_usd" not in event.properties
+    assert event.amount == 1
+    assert event.properties["unit"] == "check"
+    assert event.properties["count_is_runs"] is True
+    assert event.properties["legacy_credits"] == "50.0"
 
 
 def test_a_failed_emit_is_logged_and_never_fails_the_cell():
@@ -236,3 +218,22 @@ def test_a_preview_row_handed_a_jev_template_is_labelled_jev():
         id="template-1", config={"model": "jev-latest"}, model=None
     )
     assert _logged_type(run, eval_template=template) == "jev_evaluator"
+
+
+def test_unknown_model_none_cost_still_emits_cell_usage_event(billing_config):
+    billing_config.get_eval_per_run_fee.return_value = 0.0005
+    billing_config.calculate_ai_credits.side_effect = lambda usd: float(usd) * 100
+    instance, log, row = cell()
+    instance.cost = {"total_cost": None, "pricing_source": "unknown"}
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        runner()._emit_cell_usage(instance, log, row)
+    emit.assert_called_once()
+    event = emit.call_args.args[0]
+    assert event.amount == 1
+    assert event.properties["count_is_runs"] is True
+    assert event.properties["legacy_credits"] == "0.05"
+    assert event.properties.get("pricing_source") == "unknown"
+    assert "raw_cost_usd" not in event.properties
