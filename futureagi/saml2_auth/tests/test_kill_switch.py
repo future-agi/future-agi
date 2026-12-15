@@ -40,8 +40,14 @@ def test_switched_off_initiation_is_refused(api_client, idp_a, saml_tenants):
         "/saml2_auth/idp-login/", {"email": saml_tenants.a1.email}
     )
 
+    from saml2_auth.oauth_state import saml_binder_cookie_prefix
+
     assert response.status_code == 400
-    assert not [name for name in response.cookies if name.startswith("fai_saml_b_")]
+    assert not [
+        name
+        for name in response.cookies
+        if name.startswith(saml_binder_cookie_prefix())
+    ]
 
 
 def test_switched_off_acs_is_refused(

@@ -51,6 +51,7 @@ const KnowledgeBaseView = () => {
       )}
       <Box sx={{ display: hasData ? "block" : "none", flex: 1 }}>
         <KnowledgeBaseData
+          isVisible={hasData}
           setHasData={setHasData}
           setShowHelp={setShowHelp}
           setCreateKnowledgeBase={setCreateKnowledgeBase}
