@@ -18,6 +18,7 @@ import ApexCharts from "apexcharts";
 import PropTypes from "prop-types";
 import SingleImageViewerProvider from "../develop-detail/Common/SingleImageViewer/SingleImageViewerProvider";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { APP_CONSTANTS } from "src/utils/constants";
 
 const ApexChartRenderer = ({ data, type, max }) => {
@@ -339,14 +340,7 @@ const EvalsView = () => {
                 Create evaluation and monitor
               </Typography>
             </Box>
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginTop: 2,
-              }}
-            >
+            <ListToolbar flexWrap="wrap" rowGap={1} sx={{ mt: 2, pt: 0, pb: 0 }}>
               <FormSearchField
                 size="small"
                 placeholder="Search"
@@ -354,6 +348,7 @@ const EvalsView = () => {
                 searchQuery={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
+              <Box sx={{ flex: 1 }} />
               <Box>
                 {selected?.length ? (
                   <SelectionBar count={selected.length} onCancel={closeModal} />
@@ -370,7 +365,7 @@ const EvalsView = () => {
                   </Button>
                 )}
               </Box>
-            </Box>
+            </ListToolbar>
             <Box
               className="ag-theme-quartz"
               style={{ height: "100%", paddingTop: "12px" }}

@@ -92,17 +92,26 @@ cd future-agi
 ./bin/install          # Windows (PowerShell): .\bin\install.ps1
 ```
 
-The installer writes this install's secrets to `.env`, pulls the images (about 800 MB) and waits until everything is up; the first boot takes a few minutes. Then open <http://localhost:3000> and create your account.
+The installer writes this install's secrets to `.env`, prompts for your initial admin account, pulls the images (about 800 MB) and runs first-boot database migrations (typically 10–15 minutes, up to 20 minutes on minimum hardware). When the installer finishes, sign in at <http://localhost:3000>.
 
 In either case, open **Keys** in the sidebar, select **Add API Key**, and copy the API key and secret key before you close the dialog.
 
 **2. Install the SDK and set your keys.**
 
+Future AGI Cloud (default endpoint `https://api.futureagi.com`):
+
 ```bash
 pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
-# Self-hosted only: point the SDK at your install's API and trace collector
+```
+
+Self-hosted (also point the SDK at your install's API and trace collector):
+
+```bash
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
+export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
+export OPENAI_API_KEY="<your OpenAI key>"
 export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
 

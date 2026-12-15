@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "harvey-legal"
+version: "1.0.0"
+name: "Harvey Legal AI"
+description: "Domain-specific legal AI workspace for M&A due diligence, contract review, and legal research."
+vendor:
+  name: "Harvey"
+  domains:
+    - "harvey.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "legal-ai"
+  - "contracts"
+  - "research"
+tags:
+  - "harvey"
+  - "due-diligence"
+  - "vault"
+  - "workflows"
+docsUrl: "https://www.harvey.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.harvey.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

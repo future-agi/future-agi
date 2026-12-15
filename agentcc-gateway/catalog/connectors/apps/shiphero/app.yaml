@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shiphero"
+version: "1.0.0"
+name: "ShipHero"
+description: "Control warehouse bin locations, pick-and-pack queues, purchase orders, and kits in ShipHero WMS."
+vendor:
+  name: "ShipHero"
+  domains:
+    - "shiphero.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wms"
+  - "third-party-logistics"
+  - "warehousing"
+tags:
+  - "shiphero"
+  - "pick-pack"
+  - "bins"
+  - "purchase-orders"
+docsUrl: "https://developer.shiphero.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.shiphero.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

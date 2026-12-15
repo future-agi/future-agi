@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "khan-academy-mcp"
+version: "1.0.0"
+name: "Khan Academy MCP"
+description: "Search Common Core aligned lessons, STEM practice exercises, and mastery units via Khan MCP."
+vendor:
+  name: "Khan Academy"
+  domains:
+    - "khanacademy.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "edtech"
+  - "k12"
+  - "curriculum"
+tags:
+  - "khan-academy"
+  - "math"
+  - "exercises"
+  - "mcp"
+docsUrl: "https://www.khanacademy.org/developers"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.khanacademy.org/developers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

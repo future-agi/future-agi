@@ -13,15 +13,21 @@ from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import SAFE_METHODS
 
-from accounts.models.user import User
+from accounts.models.user import (
+    User,
+    scoped_membership_read_memo,
+    uncached_membership_reads,
+)
 from accounts.models.workspace import Workspace
 from tfc.routers import primary_required
 from tfc.utils.base_viewset import reads_every_workspace
 from tracer.models.project import Project
 
-# Admission stores the workspace it resolved here, with the identity it was
-# resolved for, so the request's later scope reads reuse it.
+# Admission stores the workspace (or no-workspace read decision) it resolved
+# here, keyed by the request identity it was resolved for, so the request's
+# later scope reads reuse it.
 _ADMITTED_WORKSPACE_ATTR = "_trace_admitted_workspace"
+_ADMITTED_NO_WORKSPACE_READ_ATTR = "_trace_admitted_no_workspace_read"
 
 # The caller's active membership rows, locked FOR SHARE until the writing
 # transaction ends. Removing a member locks the organization row FOR UPDATE.
@@ -51,12 +57,24 @@ def _remember_admitted_workspace(request, workspace):
     setattr(request, _ADMITTED_WORKSPACE_ATTR, (_request_identity(request), workspace))
 
 
+def _remember_admitted_no_workspace_read(request):
+    setattr(request, _ADMITTED_NO_WORKSPACE_READ_ATTR, _request_identity(request))
+
+
 def _scope_workspace(request):
     """The workspace admission resolved for this request, else a fresh lookup."""
     admitted = getattr(request, "__dict__", {}).get(_ADMITTED_WORKSPACE_ATTR)
     if admitted is not None and admitted[0] == _request_identity(request):
         return admitted[1]
     return current_request_workspace(request)
+
+
+def _scope_reads_without_workspace(request) -> bool:
+    """Whether admission already approved this no-workspace read, else a fresh lookup."""
+    admitted = getattr(request, "__dict__", {}).get(_ADMITTED_NO_WORKSPACE_READ_ATTR)
+    if admitted is not None and admitted == _request_identity(request):
+        return True
+    return bool(reads_without_workspace(request))
 
 
 @primary_required
@@ -115,7 +133,7 @@ def _without_workspace_scope_q(request, project_prefix):
     organization; anyone else reads none (``reads_without_workspace``).
     """
     org_id = getattr(getattr(request, "organization", None), "pk", None)
-    if not org_id or not reads_without_workspace(request):
+    if not org_id or not _scope_reads_without_workspace(request):
         return Q(pk__in=[])
     return Q(
         **{
@@ -176,8 +194,9 @@ def write_access_under_lock(request) -> bool:
             _WORKSPACE_MEMBERSHIP_FOR_SHARE, [str(user_id), str(workspace_id)]
         )
         cursor.fetchall()
-    workspace = current_request_workspace(request)
-    return workspace is not None and request.user.can_write_to_workspace(workspace)
+    with uncached_membership_reads():
+        workspace = current_request_workspace(request)
+        return workspace is not None and request.user.can_write_to_workspace(workspace)
 
 
 def read_data_post(handler):
@@ -214,19 +233,21 @@ class CurrentTraceAuthorityMixin:
             request.method == "POST"
             and getattr(handler, "_read_query_post", False) is True
         )
-        if getattr(request, "workspace", None) is None:
-            # The scope of such a read is ``_without_workspace_scope_q``.
-            if is_read and reads_without_workspace(request):
-                return
-            raise PermissionDenied("An authorized active workspace is required")
-        workspace = current_request_workspace(request)
-        if workspace is None:
-            raise PermissionDenied("An authorized active workspace is required")
-        allowed = (
-            request.user.can_read_from_workspace(workspace)
-            if is_read
-            else request.user.can_write_to_workspace(workspace)
-        )
-        if not allowed:
-            raise PermissionDenied("Workspace access is not permitted")
-        _remember_admitted_workspace(request, workspace)
+        with scoped_membership_read_memo():
+            if getattr(request, "workspace", None) is None:
+                # The scope of such a read is ``_without_workspace_scope_q``.
+                if is_read and reads_without_workspace(request):
+                    _remember_admitted_no_workspace_read(request)
+                    return
+                raise PermissionDenied("An authorized active workspace is required")
+            workspace = current_request_workspace(request)
+            if workspace is None:
+                raise PermissionDenied("An authorized active workspace is required")
+            allowed = (
+                request.user.can_read_from_workspace(workspace)
+                if is_read
+                else request.user.can_write_to_workspace(workspace)
+            )
+            if not allowed:
+                raise PermissionDenied("Workspace access is not permitted")
+            _remember_admitted_workspace(request, workspace)

@@ -29,7 +29,6 @@ import Iconify from "src/components/iconify";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useSnackbar } from "notistack";
-import { useRouter } from "src/routes/hooks";
 import {
   EvalPickerDrawer,
   serializeEvalConfig,
@@ -55,7 +54,8 @@ import { useScenarioColumnConfig } from "src/sections/test/common";
 import { isUUID } from "src/utils/utils";
 import { IOSSwitch } from "../Switch/IOSSwitch";
 import { getIconForAgentDefinitions } from "src/sections/scenarios/common";
-import { AGENT_TYPES, isLiveKitProvider } from "src/sections/agents/constants";
+import { AGENT_TYPES } from "src/sections/agents/constants";
+import { CONNECT_AGENT_PATH } from "src/sections/agent-playground/agentsTabs";
 import { LoadingScreen } from "src/components/loading-screen";
 
 const steps = [
@@ -143,7 +143,6 @@ const StyledStepConnector = styled(StepConnector)(({ theme }) => ({
 const CreateRunTestPage = ({ open, onClose }) => {
   const { enqueueSnackbar } = useSnackbar();
   const theme = useTheme();
-  const router = useRouter();
   const [activeStep, setActiveStep] = useState(0);
   const [completed, setCompleted] = React.useState({});
   const queryClient = useQueryClient();
@@ -190,6 +189,9 @@ const CreateRunTestPage = ({ open, onClose }) => {
         : null,
     [editingEvalId, evaluationsConfig],
   );
+  // Each scenario as it was when ticked, by id. The list only holds the
+  // current page and search, so Summary reads ticked rows from here.
+  const [tickedScenarioById, setTickedScenarioById] = useState({});
 
   useEffect(() => {
     if (open) {
@@ -206,6 +208,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
         agentDefinitionVersionId: "",
         enableToolEvaluation: false,
       });
+      setTickedScenarioById({});
       setEvaluationsConfig([]);
       setOpenEvaluationDialog(false);
       setEditingEvalId(null);
@@ -256,15 +259,37 @@ const CreateRunTestPage = ({ open, onClose }) => {
 
   // Since search is done server-side, we don't need to filter locally
   const filteredScenarios = scenarios;
+  // The list holds only scenarios made for the chosen agent's type; the empty
+  // state names that type so "none" is not read as "none at all".
+  const scenarioAgentTypeLabel =
+    formData?.agentType === AGENT_TYPES.CHAT ? "chat" : "voice";
 
   const navigate = useNavigate();
 
   const {
     agentDefinitions,
     fetchNextPage,
+    hasNextPage: moreAgentsToLoad,
     isLoading: agentDefinitionsLoading,
     isFetchingNextPage: fetchNextAgentDefs,
   } = useAgentDefinitions();
+  // Only a list that loaded empty means the workspace has no agents; one that
+  // is still loading, or failed to load, says nothing about that.
+  const agentsLoaded =
+    !agentDefinitionsLoading && Array.isArray(agentDefinitions);
+  const noAgentsYet = agentsLoaded && agentDefinitions.length === 0;
+  const noAgentsLine = "No agents yet. Connect one below to run a simulation.";
+  // What the open agent list says when a search finds nothing. The search
+  // only looks through the agents loaded so far (10 a page), so with more to
+  // load it says so. While the list is loading or failed, the picker's own
+  // line shows, which says nothing about the workspace.
+  const noAgentMatchLine = noAgentsYet
+    ? noAgentsLine
+    : !agentsLoaded
+      ? undefined
+      : moreAgentsToLoad
+        ? "No loaded agent matches. Clear the search, scroll for more."
+        : "No agent matches your search.";
 
   const { data } = useQuery({
     queryKey: ["get-scenario-column-configs", [formData?.selectedScenarios]],
@@ -518,7 +543,16 @@ const CreateRunTestPage = ({ open, onClose }) => {
       isMutatingRef.current = false;
     },
     onSuccess: (data) => {
-      enqueueSnackbar("Test created successfully!", { variant: "success" });
+      // Creating does not start a run; say what the next page offers to start
+      // one. A new chat simulation lands on the SDK steps (TestRunsView shows
+      // them instead of the run button until a run exists), since its run
+      // starts from the user's own code.
+      enqueueSnackbar(
+        formData?.agentType === AGENT_TYPES.CHAT
+          ? "Simulation created. Follow the SDK steps on this page to start a run from your code."
+          : 'Simulation created. Click "Run New Simulation" to start a run.',
+        { variant: "success" },
+      );
       onClose();
       navigate(`/dashboard/simulate/test/${data.id}/runs`);
     },
@@ -533,6 +567,14 @@ const CreateRunTestPage = ({ open, onClose }) => {
       enqueueSnackbar("No agent definitions found. Please create one first.", {
         variant: "error",
       });
+      return;
+    }
+    // A step can still be jumped past with no scenario picked; the server
+    // would refuse an empty list without naming scenarios, so say it here and
+    // open the step where they are picked.
+    if (!runnableScenarioIds.length) {
+      enqueueSnackbar("Pick at least one scenario", { variant: "error" });
+      setActiveStep(1);
       return;
     }
 
@@ -619,6 +661,9 @@ const CreateRunTestPage = ({ open, onClose }) => {
     if (!isSelected) {
       const scenario = scenarios.find((s) => s.id === scenarioId);
       if (scenario && (scenario.dataset_rows || 0) === 0) return;
+      if (scenario) {
+        setTickedScenarioById((prev) => ({ ...prev, [scenarioId]: scenario }));
+      }
     }
     setFormData({
       ...formData,
@@ -733,23 +778,25 @@ const CreateRunTestPage = ({ open, onClose }) => {
     ),
   });
 
-  // Whether the agent version has the credentials required to run tool-call
-  // evaluation. vapi/retell agents use api_key + assistant_id. LiveKit agents
-  // use livekit_url + livekit_api_key + livekit_api_secret + livekit_agent_name
-  // (none of which live under configurationSnapshot.apiKey/assistantId).
-  // Without this branch, LiveKit agents hit a false "missing credentials"
-  // gate and can't enable tool-call eval at all. [TH-4130]
+  // The tool-call judge reads a voice call's tool calls back from the
+  // provider with the agent's api_key + assistant_id, and only for Vapi
+  // (simulate/semantics.py ToolCallingSupportedProviders); the run skips
+  // every other provider. So for LiveKit, Retell, Bland and Others agents the
+  // switch is off with a line saying so, instead of a switch that does
+  // nothing or a dialog asking for Vapi keys. A snapshot without a provider
+  // runs as Vapi, as the run itself assumes. Said only once the version is
+  // loaded, so a Vapi agent never sees the line while it loads. [TH-4130]
+  const toolCallUnsupported =
+    formData?.agentType !== AGENT_TYPES.CHAT &&
+    Boolean(agentVersionDetails) &&
+    (agentVersionDetails?.configuration_snapshot?.provider ?? "vapi") !==
+      "vapi";
+
+  // Whether the agent version has the api_key + assistant_id the tool-call
+  // judge needs for a voice agent.
   /** @param {Record<string, any> | null | undefined} snapshot */
   const hasToolCallCredentials = (agentVersionDetails, snapshot) => {
     if (!snapshot) return false;
-    if (isLiveKitProvider(snapshot.provider)) {
-      return Boolean(
-        snapshot.livekitUrl &&
-          snapshot.livekitApiKey &&
-          snapshot.livekitApiSecret &&
-          snapshot.livekitAgentName,
-      );
-    }
     const apiKey = agentVersionDetails?.api_key;
     const assistantId = snapshot.assistant_id;
     return Boolean(apiKey && assistantId);
@@ -761,8 +808,11 @@ const CreateRunTestPage = ({ open, onClose }) => {
       const apiKey = agentVersionDetails?.api_key;
       const vapiAssistantId = snapshot?.assistant_id;
 
+      // Also off when the newly picked agent's provider has no tool-call
+      // judge, so a disabled switch never stays on and gets saved.
       if (
-        !hasToolCallCredentials(agentVersionDetails, snapshot) &&
+        (toolCallUnsupported ||
+          !hasToolCallCredentials(agentVersionDetails, snapshot)) &&
         formData?.agentType !== AGENT_TYPES.CHAT
       ) {
         setFormData((prev) => ({
@@ -771,7 +821,12 @@ const CreateRunTestPage = ({ open, onClose }) => {
         }));
       }
     }
-  }, [setFormData, agentVersionDetails, formData?.enableToolEvaluation]);
+  }, [
+    setFormData,
+    agentVersionDetails,
+    formData?.enableToolEvaluation,
+    toolCallUnsupported,
+  ]);
 
   const onToggleToolCallCheck = (e) => {
     const value = e.target.checked;
@@ -784,24 +839,6 @@ const CreateRunTestPage = ({ open, onClose }) => {
       // configuration_snapshot, so falling through to the voice-credential
       // check below opened the "Update Keys" dialog for every chat sim
       return;
-    } else {
-      if (!agentVersionDetails) {
-        enqueueSnackbar("There was error getting agent version details", {
-          variant: "error",
-        });
-        return;
-      }
-      const snapshot = agentVersionDetails?.configuration_snapshot;
-      const apiKey = agentVersionDetails?.api_key;
-      const vapiAssistantId = snapshot?.assistant_id;
-      if ((!apiKey || !vapiAssistantId) && value) {
-        setOpenUpdateKeysDialog(true);
-        return;
-      }
-      setFormData((prev) => ({
-        ...prev,
-        enableToolEvaluation: value,
-      }));
     }
     if (!agentVersionDetails) {
       enqueueSnackbar("There was error getting agent version details", {
@@ -809,6 +846,9 @@ const CreateRunTestPage = ({ open, onClose }) => {
       });
       return;
     }
+    // The switch is disabled for non-Vapi voice agents; never turn it on for
+    // them or ask them for Vapi keys.
+    if (toolCallUnsupported) return;
     const snapshot = agentVersionDetails?.configuration_snapshot;
     if (!hasToolCallCredentials(agentVersionDetails, snapshot) && value) {
       setOpenUpdateKeysDialog(true);
@@ -887,11 +927,16 @@ const CreateRunTestPage = ({ open, onClose }) => {
                   },
                 }}
               />
+              {/* The version field keeps its 300px (its placeholder needs
+                  about 230px); the agent field takes the rest of the row
+                  from 300px up, and on a row too narrow for both the
+                  version field moves under it. */}
               <Stack
                 direction={"row"}
                 gap={2}
                 sx={{
                   width: "100%",
+                  flexWrap: "wrap",
                 }}
               >
                 <FormSearchSelectFieldState
@@ -900,6 +945,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                   placeholder={"Choose your agent that you want to test"}
                   value={formData.agentDefinitionId}
                   size="small"
+                  sx={{ flexGrow: 1, flexBasis: "300px" }}
                   options={
                     agentDefinitionsLoading
                       ? []
@@ -930,19 +976,36 @@ const CreateRunTestPage = ({ open, onClose }) => {
                           ),
                         }))
                   }
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const agentType = e?.target?.option?.type;
+                    // Scenarios are listed per agent type, so ticks made for
+                    // another type would drop out of the list (no way to
+                    // untick them) yet still be saved. Start the pick over.
+                    const agentTypeChanged = agentType !== formData.agentType;
+                    if (agentTypeChanged) {
+                      setScenarioSearch("");
+                      setScenariosPagination((prev) => ({ ...prev, page: 1 }));
+                      // The steps after this one were done for the old type,
+                      // so they lose their check and cannot be jumped to;
+                      // the user goes through them again with Next.
+                      setCompleted((prev) => (prev[0] ? { 0: true } : {}));
+                    }
                     setFormData((p) => ({
                       ...p,
                       agentDefinitionId: e.target.value,
-                      agentType: e?.target?.option?.type,
+                      agentType,
                       agentDefinitionVersionId: "",
-                    }))
-                  }
-                  emptyMessage={"You have not created any agent definition"}
+                      ...(agentTypeChanged && { selectedScenarios: [] }),
+                    }));
+                  }}
+                  noOptions={noAgentsYet ? noAgentsLine : undefined}
+                  emptyMessage={noAgentMatchLine}
                   handleCreateLabel={() =>
-                    router.push("/dashboard/simulate/agent-definitions")
+                    // A new tab keeps this wizard and what was entered in it;
+                    // the agent list refetches when this tab is back in focus.
+                    window.open(CONNECT_AGENT_PATH, "_blank")
                   }
-                  createLabel={"Define new agent"}
+                  createLabel={"Connect an agent"}
                   required
                   onScrollEnd={fetchNextPage}
                   isFetchingNextPage={fetchNextAgentDefs}
@@ -975,6 +1038,8 @@ const CreateRunTestPage = ({ open, onClose }) => {
                     required
                     sx={{
                       width: "300px",
+                      flexShrink: 0,
+                      maxWidth: "100%",
                     }}
                     onScrollEnd={fetchNextAgentVersions}
                     isFetchingNextPage={isFetchingAgentVersionsNextPage}
@@ -1010,8 +1075,8 @@ const CreateRunTestPage = ({ open, onClose }) => {
             filteredScenarios.length === 0 &&
             debouncedSearch === "" ? (
               <EmptyLayout
-                title="Add your first scenario"
-                description="Create scenarios and experiments to evaluate your application across different test cases and conditions."
+                title={`No scenarios for ${scenarioAgentTypeLabel} agents yet`}
+                description={`Scenarios belong to an agent type, so only scenarios for ${scenarioAgentTypeLabel} agents can run with this agent. Add Scenario opens in a new tab, and this list refreshes when you come back.`}
                 link="https://docs.futureagi.com/docs/simulation/concepts/scenarios"
                 linkText="Check docs"
                 action={
@@ -1026,7 +1091,11 @@ const CreateRunTestPage = ({ open, onClose }) => {
                       />
                     }
                     onClick={() =>
-                      router.push("/dashboard/simulate/scenarios/create")
+                      // A new tab keeps this wizard and what was entered in it.
+                      window.open(
+                        "/dashboard/simulate/scenarios/create",
+                        "_blank",
+                      )
                     }
                   >
                     <Typography
@@ -1073,7 +1142,11 @@ const CreateRunTestPage = ({ open, onClose }) => {
                     size="small"
                     placeholder="Search scenarios..."
                     value={scenarioSearch}
-                    onChange={(e) => setScenarioSearch(e.target.value)}
+                    onChange={(e) => {
+                      setScenarioSearch(e.target.value);
+                      // A new search starts at its first page of results.
+                      setScenariosPagination((prev) => ({ ...prev, page: 1 }));
+                    }}
                     InputProps={{
                       startAdornment: (
                         <Box sx={{ mr: 1 }}>
@@ -1141,13 +1214,21 @@ const CreateRunTestPage = ({ open, onClose }) => {
                               }}
                             >
                               <ListItemIcon sx={{ minWidth: 40 }}>
+                                {/* The checkbox is the keyboard control (Tab,
+                                    then Space); the row click is for the
+                                    pointer, so a click on the box stops here
+                                    instead of toggling twice. */}
                                 <Checkbox
                                   edge="start"
                                   checked={formData.selectedScenarios.includes(
                                     scenario.id,
                                   )}
                                   disabled={isEmpty}
-                                  tabIndex={-1}
+                                  onChange={() =>
+                                    handleScenarioToggle(scenario.id)
+                                  }
+                                  onClick={(e) => e.stopPropagation()}
+                                  inputProps={{ "aria-label": scenario.name }}
                                   disableRipple
                                 />
                               </ListItemIcon>
@@ -1513,6 +1594,15 @@ const CreateRunTestPage = ({ open, onClose }) => {
                 >
                   Tool calling that happens during the calls will be evaluated
                 </Typography>
+                {toolCallUnsupported && (
+                  <Typography
+                    typography="s2_1"
+                    fontWeight={"fontWeightRegular"}
+                    color={"text.secondary"}
+                  >
+                    Available for Vapi agents only for now.
+                  </Typography>
+                )}
               </Box>
 
               <FormControlLabel
@@ -1520,6 +1610,8 @@ const CreateRunTestPage = ({ open, onClose }) => {
                   <IOSSwitch
                     checked={formData.enableToolEvaluation}
                     onChange={onToggleToolCallCheck}
+                    disabled={toolCallUnsupported}
+                    inputProps={{ "aria-label": "Enable tool call evaluation" }}
                     sx={{ m: 1 }}
                   />
                 }
@@ -1860,9 +1952,11 @@ const CreateRunTestPage = ({ open, onClose }) => {
                     sx={{ display: "flex", flexDirection: "column", gap: 1 }}
                   >
                     {formData.selectedScenarios.map((scenarioId) => {
-                      const scenario = scenarios.find(
-                        (s) => s.id === scenarioId,
-                      );
+                      // Ticked rows from another page or search are not in
+                      // `scenarios`; fall back to the row as it was ticked.
+                      const scenario =
+                        scenarios.find((s) => s.id === scenarioId) ??
+                        tickedScenarioById[scenarioId];
                       return scenario ? (
                         <Box
                           key={scenarioId}
@@ -2084,8 +2178,8 @@ const CreateRunTestPage = ({ open, onClose }) => {
                 color="text.secondary"
                 fontWeight={"fontWeightRegular"}
               >
-                Create and manage comprehensive tests for your AI agents with
-                scenarios, evaluations, and automated runs.
+                Choose your agent, the scenarios to run it through, and the
+                evals that score every conversation.
               </Typography>
             </Box>
 
@@ -2266,7 +2360,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                         />
                       }
                     >
-                      {"Run Simulation"}
+                      {"Create Simulation"}
                     </Button>
                   ) : (
                     <Button
