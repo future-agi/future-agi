@@ -1723,7 +1723,9 @@ def decode_token(token: str, *, transport: str = "http", touch: bool = True):
                 id=token_row["id"], created_at__gte=_sos_session_cutoff(now)
             ).exists()
         ):
-            AuthToken.objects.filter(id=token_row["id"]).update(is_active=False)
+            # A read-only no-touch check refuses it but cleans nothing up.
+            if touch:
+                AuthToken.objects.filter(id=token_row["id"]).update(is_active=False)
             raise AuthenticationFailed("Support session expired")
 
         user = User.objects.select_related("organization").get(

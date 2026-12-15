@@ -359,6 +359,18 @@ class TestTheSupportSessionEndsAfterAnHour:
             decode_token(access)
         assert AuthToken.objects.get(id=self._row_id(access)).is_active is False
 
+    def test_after_the_hour_a_no_touch_check_refuses_and_changes_nothing(self, user):
+        access = start_sos_session(user, source="test")["access"]
+        AuthToken.objects.filter(id=self._row_id(access)).update(
+            created_at=timezone.now()
+            - timedelta(minutes=SOS_SESSION_LIFETIME_MINUTES + 1),
+            last_used_at=timezone.now(),
+        )
+
+        with pytest.raises(AuthenticationFailed):
+            decode_token(access, touch=False)
+        assert AuthToken.objects.get(id=self._row_id(access)).is_active is True
+
     def test_an_ordinary_session_is_not_capped(self, user):
         access = issue_tokens(user, accept_invites=False)["access"]
         AuthToken.objects.filter(id=self._row_id(access)).update(
