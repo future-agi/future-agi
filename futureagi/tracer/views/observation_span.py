@@ -2321,6 +2321,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     def perform_update(self, serializer):
         try:
             self._save_span(serializer)
+        except serializers.ValidationError:
+            raise
         except SpanIdCollisionError:
             raise serializers.ValidationError({"id": ID_REFUSAL}) from None
         except (OperationalError, InterfaceError):
