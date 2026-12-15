@@ -869,7 +869,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1050000,
-        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 40.0},
+        "pricing": {"input_per_1M_tokens": 4, "output_per_1M_tokens": 20},
         "notes": "OpenAI GPT-6.2 Astra flagship model; 1.05M context window.",
     },
     {
@@ -2723,7 +2723,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["High-stakes reasoning", "Software architecture", "Research"],
         "cutoff": "11-2026",
         "context_window": 1000000,
-        "pricing": {"input_per_1M_tokens": 8.0, "output_per_1M_tokens": 40.0},
+        "pricing": {"input_per_1M_tokens": 15, "output_per_1M_tokens": 75},
         "notes": "Anthropic Claude Mythos 5.2; 1M context window.",
     },
     {
@@ -3995,7 +3995,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 20,
-        "pricing": {"input_per_1M_tokens": 0.59, "output_per_1M_tokens": 0.79},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "vertex_ai/meta/llama3-70b-instruct-maas",
@@ -4014,7 +4014,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 20,
-        "pricing": {"input_per_1M_tokens": 0.59, "output_per_1M_tokens": 0.79},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "vertex_ai/meta/llama3-8b-instruct-maas",
@@ -4029,7 +4029,7 @@ OSS_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": 10, "requests_per_day": 1000},
         },
         "latency": 20,
-        "pricing": {"input_per_1M_tokens": 0.05, "output_per_1M_tokens": 0.08},
+        "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
     },
     {
         "model_name": "vertex_ai/meta/llama-3.2-90b-vision-instruct-maas",
@@ -4053,8 +4053,8 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 25,
         "pricing": {
-            "input_per_1M_tokens": 0.7,
-            "output_per_1M_tokens": 0.9,
+            "input_per_1M_tokens": 0,
+            "output_per_1M_tokens": 0,
             "image_input_per_image": 0.002,
         },
     },
@@ -4457,7 +4457,7 @@ OSS_AVAILABLE_MODELS = [
         ],
         "cutoff": "11-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 4.0, "output_per_1M_tokens": 20.0},
+        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 10},
         "notes": "Google Gemini 4 Carbon flagship model; 1M context window.",
     },
     {
@@ -4493,7 +4493,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["evaluations", "production agents", "document processing"],
         "cutoff": "11-2026",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 7.5},
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 3},
         "notes": "Google Gemini 4 Hydrogen model; 1M context window.",
     },
     {
