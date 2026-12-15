@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "leadpages"
+version: "1.0.0"
+name: "Leadpages"
+description: "Conversion landing page and Leadbox opt-in form builder for small business lead generation."
+vendor:
+  name: "Redbrick"
+  domains:
+    - "leadpages.com"
+    - "leadpages.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "landing-pages"
+  - "lead-capture"
+  - "smb-marketing"
+tags:
+  - "landing-pages"
+  - "leadboxes"
+  - "opt-ins"
+  - "conversion"
+docsUrl: "https://developer.leadpages.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.leadpages.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

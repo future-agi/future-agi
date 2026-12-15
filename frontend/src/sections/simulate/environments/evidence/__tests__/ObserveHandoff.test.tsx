@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import axios from "src/utils/axios";
 import { projectDetailQueryKey } from "src/api/project/project-detail";
+import { EVIDENCE_REQUEST_TIMEOUT_MS } from "src/api/simulate-environments/evidenceImports";
 import { observeSelection } from "src/api/simulate-environments/evidenceReview";
 import { PROJECT, renderWithQuery, serve } from "./evidenceTestKit";
 
@@ -19,7 +20,8 @@ const { default: ObserveHandoff } = await import("../ObserveHandoff");
 // Observe, with no navigation until it is linked.
 
 const LIST = "/simulate/api/harness-environments/";
-const EDIT = (agent: string) => `/simulate/agent-definitions/${agent}/edit/`;
+const EDIT = (envId: string) =>
+  `/simulate/api/harness-environments/${envId}/observability/`;
 const DETAIL = (agent: string) => `/simulate/agent-definitions/${agent}/`;
 // The agent's detail, with the Observe project it is linked to now.
 const agentDetail = (
@@ -99,6 +101,8 @@ describe("ObserveHandoff", () => {
     );
     expect(get).toHaveBeenCalledWith(LIST, {
       params: { project_id: PROJECT, limit: 50 },
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
     });
     expect(screen.queryByRole("menu")).toBeNull();
   });
@@ -190,7 +194,7 @@ describe("ObserveHandoff", () => {
       {},
       {
         [`GET ${DETAIL("agent-b")}`]: agentDetail("agent-b", null),
-        [`PUT ${EDIT("agent-b")}`]: {},
+        [`PUT ${EDIT("env-b")}`]: {},
       },
     );
     const linkedReads = () =>
@@ -216,7 +220,7 @@ describe("ObserveHandoff", () => {
     fireEvent.click(submit);
 
     await waitFor(() =>
-      expect(put).toHaveBeenCalledWith(EDIT("agent-b"), {
+      expect(put).toHaveBeenCalledWith(EDIT("env-b"), {
         production_project_id: PROJECT,
       }),
     );
@@ -241,7 +245,7 @@ describe("ObserveHandoff", () => {
           id: "other-project",
           name: "Staging",
         }),
-        [`PUT ${EDIT("agent-a")}`]: {},
+        [`PUT ${EDIT("env-a")}`]: {},
       },
     );
     fireEvent.mouseDown(await screen.findByPlaceholderText("Choose an agent"));
@@ -259,7 +263,7 @@ describe("ObserveHandoff", () => {
       screen.getByRole("button", { name: "Move the link and continue" }),
     );
     await waitFor(() =>
-      expect(put).toHaveBeenCalledWith(EDIT("agent-a"), {
+      expect(put).toHaveBeenCalledWith(EDIT("env-a"), {
         production_project_id: PROJECT,
       }),
     );

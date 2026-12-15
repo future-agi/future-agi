@@ -11,6 +11,8 @@
  * captures the full intent without needing multi-turn replay.
  */
 
+import { boundTraceKeys } from "./widgetOrigin";
+
 /**
  * Extract user messages from the Falcon conversation.
  */
@@ -49,13 +51,17 @@ function buildConsolidatedPrompt(userMessages, originalPrompt) {
 
 /**
  * A saved view is a reusable definition: drop what Falcon wrote for the trace
- * it was built on (analysis text, and the trace and project it came from).
- * Prompts, bindings and layout stay; each trace runs its own analysis.
+ * it was built on (analysis text, the data a binding fills from the trace,
+ * and the trace and project it came from). Prompts, bindings and layout stay;
+ * each trace runs its own analysis and fills its own bindings.
  */
 export function stripTraceContent(widgets) {
   return (widgets || []).map(({ _source, ...widget }) => {
-    if (!widget.dynamicAnalysis) return widget;
-    const { content, ...config } = widget.config || {};
+    const traceKeys = boundTraceKeys(widget);
+    if (!widget.dynamicAnalysis && !traceKeys.length) return widget;
+    const config = { ...(widget.config || {}) };
+    if (widget.dynamicAnalysis) delete config.content;
+    traceKeys.forEach((key) => delete config[key]);
     return { ...widget, config };
   });
 }

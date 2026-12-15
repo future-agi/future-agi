@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "nx-cloud"
+version: "1.0.0"
+name: "Nx Cloud"
+description: "Manage Nx Cloud monorepo workspaces, Distributed Task Execution CI runs, remote cache, and tokens."
+vendor:
+  name: "Nrwl"
+  domains:
+    - "nx.app"
+    - "nx.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "build-systems"
+  - "monorepo"
+  - "ci-cd"
+tags:
+  - "nx"
+  - "monorepo"
+  - "dte"
+  - "remote-cache"
+docsUrl: "https://nx.dev/ci/intro/ci-with-nx"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://nx.dev/ci/intro/ci-with-nx"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -36,10 +36,13 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import SourceReviewPanel from "./SourceReviewPanel";
 import { ProposalDrawerFrame } from "./ProposalsDrawer";
+import { BUILD_STATUS } from "../../myEnvironments.constants";
 import AddSourceMenu from "./AddSourceMenu";
 import KnowledgeBasePicker from "./KnowledgeBasePicker";
 import SourcesTable from "./SourcesTable";
 import {
+  isKbFileMissing,
+  KB_FILE_MISSING_COPY,
   missingSnapshotMessage,
   overUploadLimit,
   POLICY_LABEL,
@@ -70,7 +73,10 @@ export default function SourcesSection({ env, locked }) {
   const create = useCreateSourceReview();
   const summary = useEnvironmentSources(env.id);
   const capabilities = useSourceCapabilities(env.id);
-  const off = uploadOff(capabilities.data);
+  const off = uploadOff(
+    capabilities.data,
+    env.buildStatus === BUILD_STATUS.FAILED,
+  );
   const reduceMotion = usePrefersReducedMotion();
   const { data: activeReview } = useEnvironmentSourceReview(reviewId);
   const acceptedReview =
@@ -451,7 +457,24 @@ export default function SourcesSection({ env, locked }) {
                 Reading {item.label}…
               </Typography>
             ))}
-            {create.isError ? (
+            {create.isError && isKbFileMissing(create.error) ? (
+              <Alert
+                severity="error"
+                action={
+                  <Button
+                    onClick={() => {
+                      create.reset();
+                      closeReview();
+                      setKbOpen(true);
+                    }}
+                  >
+                    {KB_FILE_MISSING_COPY.chooseAnother}
+                  </Button>
+                }
+              >
+                {KB_FILE_MISSING_COPY.message(sources.knowledge, create.error)}
+              </Alert>
+            ) : create.isError ? (
               <Alert
                 severity="error"
                 action={
@@ -528,6 +551,9 @@ export default function SourcesSection({ env, locked }) {
   );
 }
 SourcesSection.propTypes = {
-  env: PropTypes.shape({ id: PropTypes.string.isRequired }).isRequired,
+  env: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    buildStatus: PropTypes.string,
+  }).isRequired,
   locked: PropTypes.bool,
 };

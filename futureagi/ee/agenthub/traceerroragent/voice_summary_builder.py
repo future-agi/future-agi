@@ -6,7 +6,7 @@ ObservationSpan.eval_attributes for use by the Voice Compass pipeline.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
@@ -26,11 +26,11 @@ logger = structlog.get_logger(__name__)
 @dataclass
 class TurnLatency:
     turn_index: int
-    model_latency: Optional[float] = None
-    voice_latency: Optional[float] = None
-    transcriber_latency: Optional[float] = None
-    endpointing_latency: Optional[float] = None
-    turn_latency: Optional[float] = None
+    model_latency: float | None = None
+    voice_latency: float | None = None
+    transcriber_latency: float | None = None
+    endpointing_latency: float | None = None
+    turn_latency: float | None = None
 
 
 @dataclass
@@ -38,8 +38,8 @@ class TranscriptTurn:
     index: int
     role: str
     content: str
-    start_time: Optional[float] = None
-    duration: Optional[float] = None
+    start_time: float | None = None
+    duration: float | None = None
 
 
 @dataclass
@@ -51,44 +51,44 @@ class VoiceCallData:
     provider_transcript: list[dict] = field(default_factory=list)
 
     # Recording URLs
-    recording_mono_combined: Optional[str] = None
-    recording_stereo: Optional[str] = None
-    recording_mono_customer: Optional[str] = None
-    recording_mono_assistant: Optional[str] = None
+    recording_mono_combined: str | None = None
+    recording_stereo: str | None = None
+    recording_mono_customer: str | None = None
+    recording_mono_assistant: str | None = None
 
     # Turn latencies
     turn_latencies: list[TurnLatency] = field(default_factory=list)
 
     # Conversation metrics
-    avg_agent_latency_ms: Optional[float] = None
-    user_interruption_count: Optional[int] = None
-    user_interruption_rate: Optional[float] = None
-    ai_interruption_count: Optional[int] = None
-    ai_interruption_rate: Optional[float] = None
-    user_wpm: Optional[float] = None
-    bot_wpm: Optional[float] = None
-    talk_ratio: Optional[float] = None
-    avg_stop_time_after_interruption_ms: Optional[float] = None
+    avg_agent_latency_ms: float | None = None
+    user_interruption_count: int | None = None
+    user_interruption_rate: float | None = None
+    ai_interruption_count: int | None = None
+    ai_interruption_rate: float | None = None
+    user_wpm: float | None = None
+    bot_wpm: float | None = None
+    talk_ratio: float | None = None
+    avg_stop_time_after_interruption_ms: float | None = None
 
     # LLM info
-    llm_model_name: Optional[str] = None
-    llm_provider: Optional[str] = None
-    prompt_tokens: Optional[int] = None
-    completion_tokens: Optional[int] = None
-    total_tokens: Optional[int] = None
+    llm_model_name: str | None = None
+    llm_provider: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
 
     # Call metadata
-    ended_reason: Optional[str] = None
-    workflow_name: Optional[str] = None
-    workflow_voicemail_detection: Optional[str] = None
-    call_duration_seconds: Optional[int] = None
+    ended_reason: str | None = None
+    workflow_name: str | None = None
+    workflow_voicemail_detection: str | None = None
+    call_duration_seconds: int | None = None
 
     # Flags
     has_tool_calls: bool = False
     has_audio: bool = False
 
     # Span Details
-    span_id: Optional[str] = None
+    span_id: str | None = None
 
 
 class VoiceSummaryBuilder:
@@ -299,7 +299,7 @@ class VoiceSummaryBuilder:
         return "\n".join(lines) if lines else "(No metadata available)"
 
     @staticmethod
-    def get_best_audio_url(data: VoiceCallData) -> Optional[str]:
+    def get_best_audio_url(data: VoiceCallData) -> str | None:
         """Return the best available audio URL, preferring mono combined."""
         return (
             data.recording_mono_combined
@@ -398,7 +398,7 @@ def _detect_tool_calls(provider_transcript: list[dict]) -> bool:
     return False
 
 
-def _safe_float(val: Any) -> Optional[float]:
+def _safe_float(val: Any) -> float | None:
     """Safely convert a value to float, returning None on failure."""
     if val is None:
         return None
@@ -408,7 +408,7 @@ def _safe_float(val: Any) -> Optional[float]:
         return None
 
 
-def _safe_int(val: Any) -> Optional[int]:
+def _safe_int(val: Any) -> int | None:
     """Safely convert a value to int, returning None on failure."""
     if val is None:
         return None

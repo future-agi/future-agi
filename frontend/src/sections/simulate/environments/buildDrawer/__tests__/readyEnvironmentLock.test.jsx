@@ -13,17 +13,16 @@ const world = {
 };
 
 describe("ready release lock cards", () => {
-  it("shows published counts and both entry points without claiming RL access", () => {
+  it("shows published counts and opens as one target without claiming RL access", () => {
     const open = vi.fn();
     render(<ReadyEnvironmentCard world={world} onOpen={open} />);
     expect(
       screen.getByText("100 tasks · Train 70 · Test 30 · Locked"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/RL access/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Use with my agent" }));
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Open Retail" }));
     expect(open).toHaveBeenLastCalledWith(world, "start");
-    fireEvent.click(screen.getByRole("button", { name: "Customize" }));
-    expect(open).toHaveBeenLastCalledWith(world, "customize");
   });
   it.each([
     [undefined, "Not locked"],

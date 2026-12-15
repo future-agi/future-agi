@@ -363,10 +363,15 @@ def rows(path):
 
 
 def main_inventory(receipts):
-    """The main suite's test files, from its group 1 inventory (eligible.json)."""
-    path = receipts / "collected-ids-main-1" / "eligible.json"
-    with open(path, encoding="utf-8") as handle:
-        return {test_file(label) for _key, label, _expected in json.load(handle)}
+    """The main suite's test files, unioned across its shard inventories (eligible.json)."""
+    paths = sorted(receipts.glob("collected-ids-main-*/eligible.json"))
+    if not paths:
+        raise FileNotFoundError(receipts / "collected-ids-main-1" / "eligible.json")
+    files = set()
+    for path in paths:
+        with open(path, encoding="utf-8") as handle:
+            files.update(test_file(label) for _key, label, _expected in json.load(handle))
+    return files
 
 
 def failures(receipts):

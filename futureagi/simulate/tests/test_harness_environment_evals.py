@@ -99,10 +99,11 @@ def environment(db, user, workspace):
 
 
 @pytest.fixture
-def env_client(user, workspace):
-    api = APIClient()
-    api.force_authenticate(user=user)
-    return api
+def env_client(api_client, user, workspace):
+    api_client.force_authenticate(user=user)
+    api_client._start_workspace_injection()
+    yield api_client
+    api_client.stop_workspace_injection()
 
 
 def _available(client, job, workspace):
@@ -946,15 +947,19 @@ def test_a_broker_failure_stops_further_dispatch_and_clears_the_remaining_stamps
         )
     assert response.status_code == 202, response.content
     assert len(callbacks) == 1, "one on_commit callback for the whole batch"
-    # Four statements for the whole batch, not one quartet per call:
+    # Five statements for the whole batch, not one set per call:
     # `_clear_queued_stamps`'s own `transaction.atomic()` is a SAVEPOINT and
-    # a RELEASE SAVEPOINT, plus one `SELECT ... FOR UPDATE` and one bulk
+    # a RELEASE SAVEPOINT, plus the run-row `SELECT ... FOR UPDATE` (taken
+    # before the calls), the calls' `SELECT ... FOR UPDATE` and one bulk
     # `UPDATE`.
-    with django_assert_num_queries(4) as captured:
+    with django_assert_num_queries(5) as captured:
         callbacks[0]()
     # The unstamp path must not fetch the wide row for every locked call.
+    # Pick the call-table lock; the first FOR UPDATE is the run row's.
     select_sql = next(
-        q["sql"] for q in captured.captured_queries if "FOR UPDATE" in q["sql"]
+        q["sql"]
+        for q in captured.captured_queries
+        if "FOR UPDATE" in q["sql"] and "simulate_call_execution" in q["sql"]
     )
     assert "analysis_data" not in select_sql, (
         "the unstamp path must not fetch the wide row for every call in a failed batch"

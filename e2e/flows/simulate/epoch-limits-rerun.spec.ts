@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from '../../lib/licensed-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
 // The isolated E2E stack has no builder and no simulation runner, so it cannot
@@ -271,6 +271,7 @@ test('SIM-E2E-008: an epoch that found no safe improvement shows why and starts 
       reply_latency_margin_pct: 25,
       cost_margin_pct: 25,
       cost_limit_usd: 0.01,
+      notify_me: true,
     });
   }, { timeout: UI_READY });
 

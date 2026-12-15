@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "amazon-ads"
+version: "1.0.0"
+name: "Amazon Ads"
+description: "Amazon Advertising API for Sponsored Products, Sponsored Brands, targeting, and ACOS reports."
+vendor:
+  name: "Amazon"
+  domains:
+    - "advertising.amazon.com"
+    - "amazon.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "retail-media"
+  - "advertising"
+  - "sponsored-products"
+tags:
+  - "sponsored-products"
+  - "dsp"
+  - "acos"
+  - "retail-media"
+docsUrl: "https://advertising.amazon.com/API/docs/en-us"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://advertising.amazon.com/API/docs/en-us"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

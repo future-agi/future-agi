@@ -7,6 +7,10 @@ import {
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessEnvironmentKey } from "./environment";
+import {
+  EVIDENCE_REQUEST_TIMEOUT_MS,
+  importedSourcesKey,
+} from "./evidenceImports";
 import type {
   ErrorFeedIssueItemApi,
   ErrorFeedIssuesResponseApi,
@@ -25,6 +29,12 @@ export type ErrorFeedSituationsResponse = ErrorFeedSituationsResponseApi;
 export type FailingCaseRun = FailingCaseRunApi;
 export type FailingCaseRow = FailingCaseRowApi;
 export type FailingCasesResponse = FailingCasesResponseApi;
+// The answer's bound is declared here until the generated contract carries it:
+// at most `limit` ids, with `truncated` when more were left out.
+export type ImportedSourcesResponse = ImportedSourcesResponseApi & {
+  truncated: boolean;
+  limit: number;
+};
 
 const errorFeedPath = (envId: string) =>
   apiPath(
@@ -80,7 +90,7 @@ export function useErrorFeedEvidenceSources(
 ) {
   return useQuery({
     queryKey: errorFeedSourcesKey(envId, { search, severity, status }),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<ErrorFeedIssuesResponse>(errorFeedPath(envId), {
           params: {
@@ -90,6 +100,8 @@ export function useErrorFeedEvidenceSources(
             limit,
             offset,
           },
+          signal,
+          timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
         })
       ).data,
     enabled: Boolean(enabled && envId),
@@ -107,11 +119,15 @@ export function useErrorFeedIssueSituations(
 ) {
   return useQuery({
     queryKey: ["harness-evidence-error-feed-situations", envId, clusterId],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<ErrorFeedSituationsResponse>(
           errorFeedSituationsPath(envId),
-          { params: { cluster_id: clusterId } },
+          {
+            params: { cluster_id: clusterId },
+            signal,
+            timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+          },
         )
       ).data,
     enabled: Boolean(enabled && envId && clusterId),
@@ -132,13 +148,15 @@ export function useFailingCaseEvidenceSources(
 ) {
   return useQuery({
     queryKey: ["harness-evidence-failing-cases", envId, runId ?? "latest"],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<FailingCasesResponse>(failingCasesPath(envId), {
           params: {
             run_id: runId || undefined,
             limit,
           },
+          signal,
+          timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
         })
       ).data,
     enabled: Boolean(enabled && envId),
@@ -156,15 +174,49 @@ export function useImportedEvidenceSources(
 ) {
   const keyIds = ids.slice(0, 100).join(",");
   return useQuery({
-    queryKey: ["harness-evidence-imported-sources", envId, projectId, keyIds],
-    queryFn: async () =>
+    queryKey: [...importedSourcesKey(envId), projectId, keyIds],
+    queryFn: async ({ signal }) =>
       (
         await axios.get<ImportedSourcesResponseApi>(
           importedSourcesPath(envId),
-          { params: { project_id: projectId, ids: keyIds } },
+          {
+            params: { project_id: projectId, ids: keyIds },
+            signal,
+            timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+          },
         )
       ).data,
     enabled: Boolean(envId && projectId && keyIds),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
+// Under the prefix an import or a review write refreshes (importedSourcesKey).
+export const importedDatasetRowsKey = (
+  envId: string,
+  datasetId: string | null,
+) => [...importedSourcesKey(envId), "dataset", datasetId];
+
+// The rows of a dataset this environment already added or drafted, by row id:
+// at most `limit` of them, with `truncated` when more were left out.
+export function useImportedDatasetRows(
+  envId: string,
+  datasetId: string | null,
+) {
+  return useQuery({
+    queryKey: importedDatasetRowsKey(envId, datasetId),
+    queryFn: async ({ signal }) =>
+      (
+        await axios.get<ImportedSourcesResponse>(importedSourcesPath(envId), {
+          params: { dataset_id: datasetId },
+          signal,
+          timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+        })
+      ).data,
+    enabled: Boolean(envId && datasetId),
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     retry: false,

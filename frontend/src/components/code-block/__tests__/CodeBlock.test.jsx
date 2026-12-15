@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import CodeBlock from "../CodeBlock";
 
 const CMD =
@@ -54,5 +60,50 @@ describe("CodeBlock quietScrollbar", () => {
     expect(getComputedStyle(pre).whiteSpace).toBe("pre");
     expect(getComputedStyle(pre).overflowX).toBe("auto");
     expect(getComputedStyle(pre).scrollbarWidth).toBe("thin");
+  });
+});
+
+describe("CodeBlock clipboard handling", () => {
+  it("shows failure feedback and skips onCopy when clipboard write is refused", async () => {
+    const writeText = vi
+      .fn()
+      .mockRejectedValue(new DOMException("Write permission denied", "NotAllowedError"));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const onCopy = vi.fn();
+
+    render(<CodeBlock code={CMD} copyLabel="Copy" onCopy={onCopy} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Couldn't copy" }),
+      ).toBeInTheDocument();
+    });
+    expect(onCopy).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Copied" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows Copied and calls onCopy when clipboard write succeeds", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const onCopy = vi.fn();
+
+    render(<CodeBlock code={CMD} copyLabel="Copy" onCopy={onCopy} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Copied" }),
+      ).toBeInTheDocument();
+    });
+    expect(onCopy).toHaveBeenCalledTimes(1);
   });
 });

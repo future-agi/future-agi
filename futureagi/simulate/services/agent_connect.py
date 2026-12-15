@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -21,10 +22,14 @@ from simulate.models import (
     AgentVersion,
     AgentVersionSetup,
     HarnessAgentVersionRuntime,
+    HostedHarnessJob,
 )
+from simulate.serializers.harness_job import SETTLED_PROVIDER_CONNECTORS
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
+    _connector_agent_type,
     advisory_xact_lock,
+    connector_provider,
     create_agent_version,
     uploaded_fingerprint,
 )
@@ -276,6 +281,176 @@ def _require_reading() -> None:
         )
 
 
+SCAN_CONTENT_KEY = "content_key"
+SCAN_CACHE_VERSION = "v2"
+SCAN_REUSE_DAYS = 7
+
+
+def _scan_runtime_key() -> str | None:
+    """Pinned sandbox runtime identity for scan cache isolation, or ``None`` if unpinned."""
+    from simulate.services.hosted_sandbox.base import SandboxProviderConfigurationError
+    from simulate.services.hosted_sandbox.factory import (
+        sandbox_provider_name,
+        sandbox_runtime_policy,
+    )
+
+    if str(getattr(settings, "ALK_HOSTED_SOURCE_OVERLAY", "") or "").strip():
+        logger.info("agent_scan_content_key_unavailable", reason="source_overlay")
+        return None
+    try:
+        provider = sandbox_provider_name().strip()
+        policy = sandbox_runtime_policy()
+    except SandboxProviderConfigurationError:
+        logger.info("agent_scan_content_key_unavailable", reason="runtime_provider")
+        return None
+    name = str(policy.name or "").strip()
+    build = str(policy.digest or "").strip()
+    if (
+        policy.permits_unpinned_parallelism
+        or not name
+        or (provider == "e2b" and not build)
+    ):
+        logger.info(
+            "agent_scan_content_key_unavailable",
+            reason="runtime_unpinned",
+            provider=provider,
+        )
+        return None
+    return f"{provider}|{name}|{build}"
+
+
+def _scan_content_key(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> str | None:
+    """The same code gets the same key, whichever page or upload sent it: a GitHub
+    commit and folder, or the file contents of an upload."""
+    runtime = _scan_runtime_key()
+    if runtime is None:
+        return None
+    folder = _subfolder(source)
+    if source.get("kind") == "github":
+        commit = str(source.get("commit_sha") or "")
+        if not commit:
+            from simulate.services.agent_versions import branch_head_of
+
+            try:
+                commit = str(
+                    branch_head_of(organization_id, workspace_id, dict(source)) or ""
+                )
+            except Exception:  # noqa: BLE001 - an unknown head just scans afresh
+                logger.info("agent_scan_content_key_unavailable", kind="github")
+                return None
+        if not commit:
+            return None
+        repository = str(source.get("repository") or "").lower()
+        return f"{SCAN_CACHE_VERSION}:{runtime}:github:{repository}:{commit}:{folder}"
+    if source.get("kind") != "archive":
+        return None
+    import hashlib
+
+    from simulate.services.harness_versioning.archives import (
+        get_archive,
+        member_digests,
+    )
+    from simulate.services.hosted_harness_gateway import _source_object_key
+
+    try:
+        digests = member_digests(
+            get_archive(
+                _source_object_key(
+                    organization_id, str(source.get("archive_artifact_id"))
+                )
+            )
+        )
+    except Exception:  # noqa: BLE001 - an unreadable upload just scans afresh
+        logger.info("agent_scan_content_key_unavailable")
+        return None
+    body = "\n".join(f"{path}:{sha}" for path, (sha, _) in sorted(digests.items()))
+    return f"{SCAN_CACHE_VERSION}:{runtime}:archive:{hashlib.sha256(body.encode()).hexdigest()}:{folder}"
+
+
+def _earlier_scan(organization, workspace, content_key: str | None) -> AgentScan | None:
+    if not content_key:
+        return None
+    return (
+        AgentScan.no_workspace_objects.filter(
+            organization=organization,
+            workspace=workspace,
+            status=AgentScan.Status.FOUND,
+            report__isnull=False,
+            finished_at__gte=timezone.now() - timedelta(days=SCAN_REUSE_DAYS),
+            **{f"source__{SCAN_CONTENT_KEY}": content_key},
+        )
+        .order_by("-finished_at")
+        .first()
+    )
+
+
+def _warm_scan_archive(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> bytes | None:
+    """Return an already-stored archive for ``source`` without triggering a cold git clone."""
+    kind = source.get("kind")
+    if kind == "archive":
+        artifact_id = source.get("archive_artifact_id")
+        if not artifact_id:
+            return None
+        from simulate.services.hosted_harness_gateway import load_source_archive
+
+        return load_source_archive(organization_id, artifact_id)
+    if kind == "github":
+        pinned_commit = str(source.get("commit_sha") or "").strip().lower()
+        repository = str(source.get("repository") or "").strip()
+        if not pinned_commit or not repository:
+            return None
+        from simulate.services.code_archives import stored_commit_archive
+
+        return stored_commit_archive(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            repository=repository,
+            commit_sha=pinned_commit,
+        )
+    return None
+
+
+def _inspect_scan_source(organization, workspace, source: Mapping[str, Any]) -> None:
+    """When static source inspection is enabled and a warm/stored archive is
+    available, refuse blocked sources (such as unsupported languages or
+    committed secrets) before creating a scan or launching a scan sandbox.
+    Cold uncached GitHub scans are inspected asynchronously in ``scan_source``
+    right after acquisition so ``start_scan`` never blocks HTTP on a git clone."""
+    if not getattr(settings, "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", False):
+        return
+    if source.get("kind") not in {"github", "archive"}:
+        return
+    archive = _warm_scan_archive(
+        organization.id, getattr(workspace, "id", None), source
+    )
+    if archive is None:
+        return
+    from simulate.services.harness_source_inspection import (
+        blocker_error_message,
+        inspect_source,
+    )
+
+    inspection = inspect_source(archive, subfolder=source.get("subfolder"))
+    blocker = inspection.first_blocker
+    if blocker is not None:
+        raise HostedHarnessError(
+            blocker.reason_code or "source_folder_unusable",
+            blocker_error_message(blocker),
+            status_code=422,
+            details={
+                "attribution": blocker.attribution,
+                "reason_code": blocker.reason_code,
+                "evidence": [
+                    {"path": path, "line": line} for path, line in blocker.evidence
+                ],
+            },
+        )
+
+
 def start_scan(
     *, organization, workspace, user, source: Mapping[str, Any]
 ) -> AgentScan:
@@ -286,11 +461,35 @@ def start_scan(
 
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, getattr(workspace, "id", None), cleaned)
+    _inspect_scan_source(organization, workspace, cleaned)
+    content_key = _scan_content_key(
+        organization.id, getattr(workspace, "id", None), cleaned
+    )
+    earlier = _earlier_scan(organization, workspace, content_key)
+    if earlier is not None:
+        now = timezone.now()
+        scan = AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user if getattr(user, "pk", None) else None,
+            source={**cleaned, SCAN_CONTENT_KEY: content_key},
+            status=earlier.status,
+            report=earlier.report,
+            started_at=now,
+            finished_at=now,
+        )
+        logger.info(
+            "agent_scan_reused",
+            scan_id=str(scan.id),
+            reused_scan_id=str(earlier.id),
+            kind=cleaned.get("kind"),
+        )
+        return scan
     scan = AgentScan.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
         created_by=user if getattr(user, "pk", None) else None,
-        source=cleaned,
+        source={**cleaned, SCAN_CONTENT_KEY: content_key} if content_key else cleaned,
     )
     transaction.on_commit(lambda: schedule_agent_scan(scan.id))
     logger.info(
@@ -612,14 +811,24 @@ def connect_checked_source(
     queue_check: bool = True,
     source_fingerprint: str | None = None,
     project_selection: ProductionProjectSelection | None = None,
+    required_names: Iterable[str] | None = None,
+    found_checked: bool = False,
+    required_choices: Iterable[Iterable[str]] | None = None,
+    connector: str = "auto",
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
-    instead. Without ``queue_check`` the version's check is left to the caller. A
-    found agent's project selection runs after the lock block, in a transaction of
-    its own, never while the agent's row is held."""
+    instead. Without ``queue_check`` the version's check is left to the caller. With
+    ``found_checked`` a newly created agent is marked confirmed right away (used when
+    made by an environment build rather than connected on its own). A found agent's
+    project selection runs after the lock block, in a transaction of its own, never
+    while the agent's row is held."""
     workspace_id = getattr(workspace, "id", None)
     user_id = str(getattr(user, "pk", "") or "") or None
+    normalized = str(connector or "auto").strip().lower()
+    stored_connector = (
+        normalized if normalized in SETTLED_PROVIDER_CONNECTORS else "auto"
+    )
     default_branch = _warm_default_branch(organization.id, workspace_id, source)
     can_retry_outside_lock = not connection.in_atomic_block
     found = None
@@ -648,9 +857,15 @@ def connect_checked_source(
                     organization=organization,
                     workspace=workspace,
                     agent_name=str(name).strip()[:255],
-                    agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                    agent_type=_connector_agent_type(stored_connector),
+                    provider=(
+                        None
+                        if stored_connector == "auto"
+                        else connector_provider(stored_connector)
+                    ),
                     inbound=True,
                     description="",
+                    found_checked_at=timezone.now() if found_checked else None,
                 )
                 version = create_agent_version(
                     definition,
@@ -658,7 +873,7 @@ def connect_checked_source(
                     env=None,
                     source=source,
                     agent_payload={
-                        "connector": "auto",
+                        "connector": stored_connector,
                         "config": {},
                         "definition_owner": CONNECTED_OWNER,
                         **({"entry": source["entry"]} if source.get("entry") else {}),
@@ -669,6 +884,8 @@ def connect_checked_source(
                     user=user if getattr(user, "pk", None) else None,
                     activate=queue_check,
                     source_fingerprint=source_fingerprint,
+                    required_names=required_names,
+                    required_choices=required_choices,
                 )
                 if project_selection is not None and project_selection.has_any:
                     apply_production_project_selection(
@@ -791,7 +1008,10 @@ def connect_agent(
     source: Mapping[str, Any],
     name: str,
     env_values: Mapping[str, str] | None = None,
+    secret_files: list | None = None,
     project_selection: ProductionProjectSelection | None = None,
+    required_names: Iterable[str] | None = None,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source, and start the version's
     reading. The same repository, folder and branch connected again answers the
@@ -830,22 +1050,38 @@ def connect_agent(
         source=cleaned,
         name=name,
         secret_values=env_values,
+        secret_files=secret_files,
         source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
         project_selection=project_selection,
+        required_names=required_names,
+        required_choices=required_choices,
     )
+
+
+def has_bound_environment(definition_id: Any) -> bool:
+    """Whether an environment build has already been bound to any version of this
+    agent (including cancelled, failed or soft-deleted builds)."""
+    return HostedHarnessJob._base_manager.filter(
+        environment__isnull=True,
+        agent_version__agent_definition_id=definition_id,
+    ).exists()
 
 
 def found_check_required(definition: AgentDefinition) -> bool:
     """A code agent connected on its own is built or run only once someone confirmed
     what its first reading found. A Vapi, Retell, LiveKit or phone agent's
-    definition is read from its platform or entered by hand, so nothing waits."""
+    definition is read from its platform or entered by hand, so nothing waits. An
+    agent created by (or already bound to) an environment build also does not wait."""
     if definition.found_checked_at is not None:
         return False
-    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
+    has_code_connect = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_definition_id=definition.id,
         trigger=Trigger.CONNECT,
         source_kind__in=(SourceKind.GITHUB, SourceKind.ARCHIVE),
     ).exists()
+    if not has_code_connect:
+        return False
+    return not has_bound_environment(definition.id)
 
 
 def require_found_check(definition: AgentDefinition) -> None:

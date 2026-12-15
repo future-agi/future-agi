@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wazuh-mcp"
+version: "1.0.0"
+name: "Wazuh SIEM MCP"
+description: "Local stdio MCP server connecting to self-hosted Wazuh SIEM managers, agents, and security alerts."
+vendor:
+  name: "Wazuh"
+  domains:
+    - "wazuh.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "siem"
+  - "edr"
+  - "security"
+tags:
+  - "wazuh"
+  - "open-source-siem"
+  - "fim"
+  - "sca"
+docsUrl: "https://documentation.wazuh.com/current/user-manual/api/reference.html"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.wazuh.com/current/user-manual/api/reference.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -31,6 +31,8 @@ x-backend-env: &backend-env
   # Local-only defaults. deploy/docker-compose.production.yml re-binds these
   # with ${VAR:?error} guards so prod refuses to boot on the dev values.
   SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
+  ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+  FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   # 'local' (not 'development') so settings.py's _IS_LOCAL fallbacks (DEBUG,
   # throwaway INTEGRATION_ENCRYPTION_KEY) activate for docker-compose installs.
   ENV_TYPE: ${ENV_TYPE:-local}
@@ -82,15 +84,17 @@ x-backend-env: &backend-env
   # accepted as hosted from silently falling back to the local sandbox path.
   HARNESS_PUBLIC_BASE_URL: ${HARNESS_PUBLIC_BASE_URL:-}
   HARNESS_PROVIDER: ${HARNESS_PROVIDER:-daytona}
-  HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-1073741824}
+  HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-5368709120}
   HOSTED_SANDBOX_PROVIDER: ${HOSTED_SANDBOX_PROVIDER:-daytona}
   ALK_HOSTED_BASE_EGRESS_DOMAINS: ${ALK_HOSTED_BASE_EGRESS_DOMAINS:-}
   ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
   ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS:-}
   ALK_HOSTED_EGRESS_UNRESTRICTED: ${ALK_HOSTED_EGRESS_UNRESTRICTED:-false}
-  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-3600}
-  ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
-  ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-7200}
+  # Omitted when unset so settings derive these from ALK_E2B_MAX_TTL_SECONDS and older images stay bootable.
+  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:
+  ALK_HOSTED_AUTHORING_TIMEOUT:
+  ALK_HOSTED_SANDBOX_TTL_SECONDS:
+  ALK_HOSTED_SANDBOX_MAX_CONCURRENT: ${ALK_HOSTED_SANDBOX_MAX_CONCURRENT:-80}
   # Long-running guests can remain healthy during a transient provider control-plane outage.
   ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
   ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -114,6 +118,7 @@ x-backend-env: &backend-env
   ALK_DAYTONA_SNAPSHOT_DIGEST: ${ALK_DAYTONA_SNAPSHOT_DIGEST:-}
   ALK_DAYTONA_DOCKERFILE: ${ALK_DAYTONA_DOCKERFILE:-}
   E2B_API_KEY: ${E2B_API_KEY:-}
+  E2B_DOMAIN: ${E2B_DOMAIN:-}
   ALK_E2B_TEMPLATE_REFERENCE: ${ALK_E2B_TEMPLATE_REFERENCE:-}
   ALK_E2B_TEMPLATE_BUILD_ID: ${ALK_E2B_TEMPLATE_BUILD_ID:-}
   ALK_E2B_TEMPLATE_CPU_UNITS: ${ALK_E2B_TEMPLATE_CPU_UNITS:-4}
@@ -127,6 +132,7 @@ x-backend-env: &backend-env
   # exported host-facing :8090 URL to override this service-to-service route.
   AGENTCC_INTERNAL_URL: http://agentcc-gateway:8080
   AGENTCC_GATEWAY_INTERNAL_URL: http://agentcc-gateway:8080
+  AGENTCC_ADMIN_URL: ${AGENTCC_ADMIN_URL:-http://agentcc-gateway:8081}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
   AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
   # Provider base URLs on private networks (a local Ollama or vLLM); the
@@ -148,6 +154,9 @@ x-backend-env: &backend-env
   # Code evals run only on code-executor. true lets them run in the worker when
   # code-executor cannot be reached; see INSTALLATION.md before enabling.
   CODE_EXECUTOR_LOCAL_FALLBACK: ${CODE_EXECUTOR_LOCAL_FALLBACK:-false}
+  # Bearer token code-executor requires on every run (it gets the same value).
+  # Empty: code-executor refuses every code eval. ./bin/install writes one.
+  CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
   MODEL_SERVING_URL: ${MODEL_SERVING_URL:-http://serving:8080}
 
   # The setup screen probes the collector on the compose network. The
@@ -353,6 +362,14 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
+      # Runtime Omega UI toggle and optional Console iframe URL (injected via docker-entrypoint.sh).
+      VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Optional nginx upstreams for /omega/api/ and /omega/console/ (e.g. http://omega-gateway:8088).
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     depends_on:
       - backend
     restart: unless-stopped
@@ -628,6 +645,11 @@ services:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      # Serve admin endpoints (/-/*) on an internal-only port (not published to
+      # the host) so only services on the Compose network can reach them. Set
+      # AGENTCC_ADMIN_LISTEN_ADDR= (empty) and AGENTCC_ADMIN_URL=http://agentcc-gateway:8080
+      # in .env to opt in to serving admin endpoints on the published port.
+      AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-:8081}
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).
       AGENTCC_CONTROL_PLANE_URL: http://backend
@@ -645,6 +667,10 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       GOOGLE_APPLICATION_CREDENTIALS: /app/Vertex_AI_Creds.json
+      # Optional Future AGI credentials forwarded for agentcc-gateway OTLP export.
+      FI_API_KEY: ${FI_API_KEY:-}
+      FI_SECRET_KEY: ${FI_SECRET_KEY:-}
+      FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
     volumes:
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/app/config.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/Vertex_AI_Creds.json:ro
@@ -659,6 +685,9 @@ services:
         required: false
     environment:
       <<: *backend-env
+      # Serving does not call code-executor; clear inherited token from
+      # *backend-env and .env so it is not exposed to the serving container.
+      CODE_EXECUTOR_API_TOKEN: ""
     depends_on:
       - backend
     restart: unless-stopped
@@ -677,6 +706,9 @@ services:
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
     networks: [executor]
+    environment:
+      # The backends send it (x-backend-env); without it every run is refused.
+      CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
     # On Docker Desktop and Colima these names resolve to the host. Pointing
     # them at the container only stops the names resolving to the host; it does
     # not block the host's address. See INSTALLATION.md (code-executor network).
@@ -792,7 +824,7 @@ services:
         condition: service_healthy
 
   property-catalog-kafka-volume-init:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     user: "0:0"
     restart: "no"
     entrypoint: ["/bin/sh", "-ec"]
@@ -815,7 +847,7 @@ services:
       - fi-collector-data:/runtime
 
   property-catalog-kafka:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     hostname: property-catalog-kafka
     restart: unless-stopped
     cpus: "${PROPERTY_CATALOG_KAFKA_CPUS:-1.0}"
@@ -850,11 +882,25 @@ services:
     volumes:
       - property-catalog-kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 9092"]
+      # One Metadata (v4) request/response on the INTERNAL listener, sent from
+      # bash without starting a JVM. The broker only answers once it processes
+      # requests, and the reply must echo the correlation id (0x2a) and list at
+      # least one live broker. A kafka-topics.sh probe costs about 3 CPU-seconds
+      # per run inside this container's CPU limit and timed out on a ready
+      # broker below about 0.22 CPU.
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          reply=$$(timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/9092 &&
+            printf "\000\000\000\021\000\003\000\004\000\000\000\052\000\002hc\000\000\000\000\000" >&3 &&
+            head -c 16 <&3' | od -An -tx1 | tr -d ' \n')
+          [ "$${#reply}" -eq 32 ] && [ "$${reply:8:8}" = 0000002a ] && [ "$${reply:24:8}" != 00000000 ]
       interval: 5s
-      timeout: 5s
+      timeout: 15s
       retries: 30
-      start_period: 10s
+      start_period: 30s
     deploy:
       resources:
         limits:
@@ -917,6 +963,7 @@ services:
       - "127.0.0.1:${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"
       - "127.0.0.1:${FI_COLLECTOR_ADMIN_PORT:-9464}:9464"
     environment:
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
       FI_OBSERVED_CATALOG_MODE: kafka
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
@@ -1006,6 +1053,7 @@ services:
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
       FI_OBSERVED_CATALOG_KAFKA_GROUP: ${OBSERVED_CATALOG_KAFKA_GROUP:-futureagi.observed-attributes.consumer.v1}
+      FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS: ${PROPERTY_CATALOG_KAFKA_RETENTION_MS:-259200000}
       # Also inherited by the packaged backfill command on this service.
       FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN: ${FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN:-128}
       FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN: ${FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN:-256}
@@ -1097,13 +1145,14 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:8000
+      TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"
     depends_on:
       temporal:
         condition: service_healthy
     restart: unless-stopped
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7
     profiles: ["observability", "all", "full"]
     environment:
       TEMPORAL_CLI_ADDRESS: temporal:7233
@@ -1198,8 +1247,8 @@ services:
     environment:
       <<: [*peerdb-catalog, *peerdb-flow-env, *peerdb-minio-env]
       PEERDB_ALLOWED_TARGETS:
-    # The pinned image includes BusyBox wget. GET /v1/version traverses the
-    # HTTP gateway and RPC handler; this is API availability, not CDC readiness.
+    # Probe peerdb-init's first catalog read with the image's BusyBox wget.
+    # The version endpoint can succeed before peerdb-server migrates the catalog.
     healthcheck:
       test:
         [
@@ -1212,7 +1261,7 @@ services:
           "off",
           "-O",
           "/dev/null",
-          "http://127.0.0.1:8113/v1/version",
+          "http://127.0.0.1:8113/v1/peers/list",
         ]
       interval: 5s
       timeout: 5s
@@ -1314,6 +1363,8 @@ services:
         condition: service_completed_successfully
       peerdb-temporal-init:
         condition: service_completed_successfully
+      peerdb-server:
+        condition: service_started
       peerdb-flow-api:
         condition: service_healthy
       peerdb-flow-worker:
@@ -1324,6 +1375,7 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+
 
 volumes:
   telemetry-data:

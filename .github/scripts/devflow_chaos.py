@@ -471,7 +471,7 @@ class World:
                 "__typename": "CheckRun", "name": c["name"], "status": c["status"].upper(),
                 "conclusion": (c["conclusion"] or "").upper() or None,
                 "startedAt": iso(c["started"]), "completedAt": iso(c["completed"]) if c["completed"] else None,
-                "checkSuite": {"app": {"databaseId": ACTIONS_APP}},
+                "checkSuite": {"id": f"CS_{c['run']}", "app": {"databaseId": ACTIONS_APP}},
             })
         return out
 
@@ -1060,11 +1060,25 @@ def world_api(self: World, role, method, path, body, raw=False, fault=None):
             return 200, commit_json(c)
         if seg[0] == "commits" and seg[2] == "check-runs":
             name = q.get("check_name")
-            runs = [x for x in self.contexts(seg[1], all_attempts=True) if x["name"] == name]
-            return 200, {"check_runs": [{"name": x["name"], "status": x["status"].lower(),
-                                         "conclusion": (x["conclusion"] or "").lower() or None,
-                                         "started_at": x["startedAt"], "completed_at": x["completedAt"],
-                                         "app": {"id": ACTIONS_APP}} for x in runs]}
+            runs = [x for x in self.contexts(seg[1], all_attempts=True) if name is None or x["name"] == name]
+            per = int(q.get("per_page", 100))
+            page = int(q.get("page", 1))
+            batch = runs[(page - 1) * per: page * per]
+            return 200, {
+                "total_count": len(runs),
+                "check_runs": [
+                    {
+                        "name": x["name"],
+                        "status": x["status"].lower(),
+                        "conclusion": (x["conclusion"] or "").lower() or None,
+                        "started_at": x["startedAt"],
+                        "completed_at": x["completedAt"],
+                        "app": {"id": ACTIONS_APP},
+                        "check_suite": {"id": int(x["checkSuite"]["id"][3:])},
+                    }
+                    for x in batch
+                ],
+            }
         if seg[0] == "collaborators":
             login = urllib.parse.unquote(seg[1])
             if login in REVIEWERS or login in HUMANS:
@@ -1254,6 +1268,9 @@ def run_json(w: World, r: Run) -> dict:
         "updated_at": iso(r.completed or r.started or r.created),
         "html_url": f"https://github.com/{REPO}/actions/runs/{r.id}", "workflow_id": hash(r.file) % 10**6,
         "display_title": r.display or "",
+        "head_repository": {"full_name": REPO},
+        "check_suite_id": r.id,
+        "check_suite_node_id": f"CS_{r.id}",
     }
 
 
@@ -1289,7 +1306,7 @@ def actions_get(w: World, seg, q, raw):
     runs.sort(key=lambda r: (r.created, r.id), reverse=True)
     per = int(q.get("per_page", 30))
     page = int(q.get("page", 1))
-    return 200, {"workflow_runs": [run_json(w, r) for r in runs[(page - 1) * per: page * per]]}
+    return 200, {"total_count": len(runs), "workflow_runs": [run_json(w, r) for r in runs[(page - 1) * per: page * per]]}
 
 
 def actions_post(w: World, role, seg, body):

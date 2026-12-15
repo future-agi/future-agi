@@ -30,6 +30,7 @@ from simulate.models import CallExecution, TestExecution
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.selectors.runs import user_executions
+from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.scoring_status import summary_status_as_read
 from simulate.utils.eval_summary import (
     _build_template_statistics,
@@ -38,7 +39,7 @@ from simulate.utils.eval_summary import (
     _get_eval_configs_with_template,
 )
 from simulate.utils.numeric_scores import finite_float
-from simulate.utils.sql_query import get_kpi_eval_metrics_query, get_kpi_metrics_query
+from simulate.utils.sql_query import get_kpi_metrics_query
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -90,6 +91,36 @@ def _compute_latency_percentiles_sql(execution_id):
         "p95": float(row[1]),
         "p99": float(row[2]),
     }
+
+
+def _get_user_execution(execution_id, organization):
+    """Return one user-visible, non-deleted execution in ``organization``."""
+    return (
+        user_executions()
+        .select_related("run_test")
+        .get(
+            id=execution_id,
+            run_test__organization=organization,
+            run_test__deleted=False,
+        )
+    )
+
+
+def _get_user_call_execution(
+    call_execution_id,
+    organization,
+    *,
+    select_related=("test_execution__run_test",),
+):
+    """Return one call of a visible, non-deleted execution in ``organization``."""
+    visible_executions = user_executions().filter(
+        run_test__organization=organization,
+        run_test__deleted=False,
+    )
+    return CallExecution.objects.select_related(*select_related).get(
+        id=call_execution_id,
+        test_execution__in=visible_executions,
+    )
 
 
 class SimulationMetricsView(APIView):
@@ -153,10 +184,7 @@ class SimulationMetricsView(APIView):
 
     def _handle_call_execution(self, call_execution_id, organization):
         try:
-            call = CallExecution.objects.select_related("test_execution__run_test").get(
-                id=call_execution_id,
-                test_execution__run_test__organization=organization,
-            )
+            call = _get_user_call_execution(call_execution_id, organization)
         except CallExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_CALL_EXECUTION_NOT_FOUND")
@@ -167,9 +195,7 @@ class SimulationMetricsView(APIView):
 
     def _handle_execution(self, execution_id, organization):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_user_execution(execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -345,11 +371,10 @@ class SimulationRunsView(APIView):
 
     def _handle_call_execution(self, call_execution_id, organization, eval_names):
         try:
-            call = CallExecution.objects.select_related(
-                "test_execution__run_test", "scenario"
-            ).get(
-                id=call_execution_id,
-                test_execution__run_test__organization=organization,
+            call = _get_user_call_execution(
+                call_execution_id,
+                organization,
+                select_related=("test_execution__run_test", "scenario"),
             )
         except CallExecution.DoesNotExist:
             return self._gm.not_found(
@@ -363,9 +388,7 @@ class SimulationRunsView(APIView):
         self, request, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_user_execution(execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -470,6 +493,27 @@ class SimulationRunsView(APIView):
         )
 
 
+def _filter_eval_rows(eval_rows, eval_names, all_eval_configs, eval_configs):
+    """Keep only eval aggregate rows of the requested evals.
+
+    A row whose metric id is an eval config of the run is kept when that config
+    is in ``eval_configs``, the configs behind ``eval_results``, so both parts
+    of one response cover the same evals even after an eval is renamed. A row
+    with no config row (for example a harness result) matches by the name
+    stored with it.
+    """
+    if not eval_names:
+        return eval_rows
+    wanted_ids = {str(config.id) for config in eval_configs}
+    known_ids = {str(pk) for pk in all_eval_configs.values_list("id", flat=True)}
+    wanted_names = set(eval_names)
+    return [
+        row
+        for row in eval_rows
+        if row[0] in wanted_ids or (row[0] not in known_ids and row[1] in wanted_names)
+    ]
+
+
 class SimulationAnalyticsView(APIView):
     """
     GET /simulation/analytics/
@@ -536,9 +580,7 @@ class SimulationAnalyticsView(APIView):
         self, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_user_execution(execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -584,21 +626,24 @@ class SimulationAnalyticsView(APIView):
         execution_id_str = str(execution.id)
 
         # Eval summary (radar chart data)
-        eval_configs = _get_eval_configs_with_template(run_test)
+        all_eval_configs = _get_eval_configs_with_template(run_test)
+        eval_configs = all_eval_configs
         if eval_names:
-            eval_configs = eval_configs.filter(name__in=eval_names)
+            eval_configs = all_eval_configs.filter(name__in=eval_names)
 
         completed_calls = _get_completed_call_executions(run_test, execution_id_str)
         template_stats = _build_template_statistics(eval_configs, completed_calls)
         eval_results = _calculate_final_template_summaries(template_stats)
 
-        # Aggregated eval averages from SQL
-        eval_query, eval_params = get_kpi_eval_metrics_query(execution_id_str)
-        with connection.cursor() as cursor:
-            cursor.execute(eval_query, eval_params)
-            eval_rows = cursor.fetchall()
+        # Eval averages, each cell graded as run results grade it, over the
+        # same calls the system summary below reads.
+        eval_rows = kpi_eval_rows(
+            execution, CallExecution.objects.filter(test_execution=execution)
+        )
 
-        eval_averages = self._build_eval_averages(eval_rows)
+        eval_averages = self._build_eval_averages(
+            _filter_eval_rows(eval_rows, eval_names, all_eval_configs, eval_configs)
+        )
 
         # System metrics summary
         query, params = get_kpi_metrics_query(execution_id_str)

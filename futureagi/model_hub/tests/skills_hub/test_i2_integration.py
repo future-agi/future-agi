@@ -127,7 +127,10 @@ def test_checkpoint_capacity_rolls_back_destructive_save(
     draft.files = make_skill_files(extra=[{"path": "keep.md", "content": "keep"}])
     draft.save(update_fields=["files"])
     with transaction.atomic():
-        for _ in range(20):
+        for index in range(20):
+            # Distinct unsaved states: none is identical to the saved draft, so
+            # none is superseded and the full store must refuse the save.
+            draft.note = f"Unsaved state {index}"
             checkpoint_draft_locked(
                 principal=principal_for_actor(skill=hub_skill, actor=Actor(user, None)),
                 skill=hub_skill,

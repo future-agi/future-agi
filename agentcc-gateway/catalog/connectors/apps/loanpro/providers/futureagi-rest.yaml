@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "loanpro"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/loanpro/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "LoanPro API key"
+      help: "API credential from your LoanPro developer settings."
+      helpUrl: "https://developer.loanpro.io/"
+  verify:
+    tool: "list_lp_loans"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.loanpro.io/"
+    format: "openapi-3"
+    sha256: "85402a75e7cf6b5b5ed735b98ff25b8f18f24d83326d038a4dcb6dd7c332af5a"
+    licence: "Vendor API specification at loanpro.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.loanpro.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
