@@ -347,18 +347,31 @@ def span_locators_for_queue_item(
     if org_id is not None and (not trace_id or not tracer_project_id):
         from tracer.models.observation_span import ObservationSpan
 
-        row = (
-            ObservationSpan.no_workspace_objects.filter(
-                pk=item.observation_span_id,
-                project__organization_id=org_id,
-            )
-            .values_list("trace_id", "project_id")
-            .first()
+        # A span id can repeat across projects, so the legacy Postgres row is
+        # used only when it belongs to the item's project (when known) or, for
+        # items without a project, to a project in the item's workspace.
+        # ``ObservationSpan.id`` is the primary key, so at most one row matches.
+        rows = ObservationSpan.no_workspace_objects.filter(
+            pk=item.observation_span_id,
+            project__organization_id=org_id,
         )
+        if tracer_project_id:
+            rows = rows.filter(project_id=tracer_project_id)
+        elif ws is not None:
+            workspace_q = Q(project__workspace=ws)
+            if getattr(ws, "is_default", False):
+                workspace_q |= Q(project__workspace__isnull=True)
+            rows = rows.filter(workspace_q)
+        else:
+            rows = rows.none()
+        row = rows.values_list("trace_id", "project_id").first()
         if row is not None:
-            pg_trace_id, pg_project_id = row
-            trace_id = trace_id or _valid_uuid_str(pg_trace_id)
-            tracer_project_id = tracer_project_id or pg_project_id
+            pg_trace_id = _valid_uuid_str(row[0])
+            pg_project_id = row[1]
+            # Never pair a cached trace_id with another trace's project.
+            if not trace_id or trace_id == pg_trace_id:
+                trace_id = trace_id or pg_trace_id
+                tracer_project_id = tracer_project_id or pg_project_id
     return trace_id, tracer_project_id
 
 
@@ -586,7 +599,7 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
             # A tracer default queue is the source copy's project; stamp it as
             # add_items does, so reads pinned to one copy can tell its notes
             # from another copy's. Other default queues have no project.
-            "project_id": queue.project_id,
+            "project_id": getattr(source_obj, "project_id", None) or queue.project_id,
             "status": QueueItemStatus.PENDING.value,
             **(
                 {"source_preview": preview_payload}
@@ -634,7 +647,13 @@ def resolve_source_object(
     if not model:
         return None
 
-    obj = model.objects.filter(pk=source_id).first()
+    manager = getattr(model, "no_workspace_objects", model.objects)
+    obj = manager.filter(pk=source_id).first()
+    if obj is None and source_type == QueueItemSourceType.DATASET_ROW.value:
+        aliases = _resolve_dataset_row_aliases(
+            [str(source_id)], organization=organization, workspace=workspace
+        )
+        return aliases.get((source_type, str(source_id)))
     if obj is None:
         return None
 
@@ -1758,7 +1777,13 @@ _PG_SOURCE_SELECT_RELATED = {
 
 
 def resolve_source_objects_bulk(
-    items_data, *, project_id=None, organization=None, workspace=None
+    items_data,
+    *,
+    project_id=None,
+    organization=None,
+    workspace=None,
+    raise_on_error: bool = False,
+    failed_types: set[str] | None = None,
 ):
     """Batch sibling of :func:`resolve_source_object` for the enumerated add path.
 
@@ -1774,7 +1799,11 @@ def resolve_source_objects_bulk(
     the N+1. The tenant is gated against that project **once** here (fail closed); a
     scoped read then only returns that project's rows, so no per-row project check is
     needed. When *project_id* is absent (or not the caller's), the CH kinds fall back to
-    the per-item resolver (bounded — a point read per id). PG kinds resolve regardless."""
+    the per-item resolver (bounded — a point read per id). PG kinds resolve regardless.
+
+    When *failed_types* is supplied (and *raise_on_error* is False), a store read
+    failure logs ``ch_bulk_resolve_failed`` and records the affected ``source_type``
+    in *failed_types* so the caller can distinguish an outage from a missing source."""
     from collections import defaultdict
 
     ids_by_type: dict[str, list[str]] = defaultdict(list)
@@ -1805,6 +1834,8 @@ def resolve_source_objects_bulk(
                     project_id=project_id if ch_scope_ok else None,
                     organization=organization,
                     workspace=workspace,
+                    raise_on_error=raise_on_error,
+                    failed_types=failed_types,
                 )
             )
         else:
@@ -1819,16 +1850,34 @@ def resolve_source_objects_bulk(
     return resolved
 
 
-def _resolve_ch_sources_bulk(source_type, ids, *, project_id, organization, workspace):
+def _resolve_ch_sources_bulk(
+    source_type,
+    ids,
+    *,
+    project_id,
+    organization,
+    workspace,
+    raise_on_error: bool = False,
+    failed_types: set[str] | None = None,
+):
     """Resolve CH-native sources (trace / observation_span / trace_session) for the add
     path → ``{(source_type, str(id)): source_obj}``. With *project_id* (already tenant-
     gated by the caller): one scoped, LEAN batch read — the only shape that stays under
     the gateway timeout at scale. Without it: per-item fallback via
     :func:`resolve_source_object` (bounded — a point read per id, never a full scan).
-    FAIL OPEN on CH errors is inherited from the batch helpers (a miss ⇒ the id is
-    absent ⇒ the caller reports it as an add error)."""
+    When *failed_types* is passed, store read failures still log
+    ``ch_bulk_resolve_failed`` and record *source_type* in *failed_types* so callers
+    can return a retryable error instead of reporting the sources as not found."""
     if not ids:
         return {}
+
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+
+    log_source_type = {
+        QueueItemSourceType.TRACE.value: "trace",
+        QueueItemSourceType.OBSERVATION_SPAN.value: "span",
+        QueueItemSourceType.TRACE_SESSION.value: "session",
+    }.get(source_type, str(source_type))
 
     if not project_id:
         if len(ids) > _CH_BULK_FALLBACK_WARN:
@@ -1839,50 +1888,162 @@ def _resolve_ch_sources_bulk(source_type, ids, *, project_id, organization, work
             )
         resolved = {}
         for source_id in ids:
-            obj = resolve_source_object(
-                source_type,
-                source_id,
-                organization=organization,
-                workspace=workspace,
-            )
+            try:
+                obj = resolve_source_object(
+                    source_type,
+                    source_id,
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except UnscopedSpanReadError:
+                raise
+            except Exception as exc:
+                if raise_on_error:
+                    raise
+                _ch_batch_read_failed(
+                    exc,
+                    raise_on_error=False,
+                    source_type=log_source_type,
+                    count=len(ids),
+                    caller="add_items",
+                )
+                if failed_types is not None:
+                    failed_types.add(source_type)
+                return {}
             if obj is not None:
                 resolved[(source_type, str(source_id))] = obj
         return resolved
 
     pid = str(project_id)
-    if source_type == QueueItemSourceType.TRACE.value:
-        roots = _batch_ch_trace_roots(ids, project_id=pid, caller="add_items")
-        return {
-            (source_type, str(trace_id)): _CHTraceSource(trace_id, root)
-            for trace_id, root in roots.items()
-            if root is not None
-        }
-    if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-        spans = _batch_ch_spans(
-            ids,
-            project_id=pid,
-            include_heavy=False,
-            caller="add_items",
-            reject_ambiguous_ids=True,
-        )
-        return {(source_type, str(span_id)): span for span_id, span in spans.items()}
-    if source_type == QueueItemSourceType.TRACE_SESSION.value:
-        fields_by_id = _batch_ch_session_fields(ids, project_id=pid, caller="add_items")
-        resolved = {}
-        for session_id, fields in fields_by_id.items():
-            if not fields:
-                continue
-            session_pid = fields.get("project_id")
-            resolved[(source_type, str(session_id))] = _CHTraceSessionSource(
-                id=str(session_id),
-                project_id=str(session_pid) if session_pid else None,
-                name=fields.get("display_name")
-                or fields.get("external_session_id")
-                or "",
-                first_seen=fields.get("first_seen"),
+    strict_read = raise_on_error or failed_types is not None
+    try:
+        if source_type == QueueItemSourceType.TRACE.value:
+            roots = _batch_ch_trace_roots(
+                ids,
+                project_id=pid,
+                caller="add_items",
+                raise_on_error=strict_read,
             )
-        return resolved
+            return {
+                (source_type, str(trace_id)): _CHTraceSource(trace_id, root)
+                for trace_id, root in roots.items()
+                if root is not None
+            }
+        if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
+            spans = _batch_ch_spans(
+                ids,
+                project_id=pid,
+                include_heavy=False,
+                caller="add_items",
+                reject_ambiguous_ids=True,
+                raise_on_error=strict_read,
+            )
+            return {
+                (source_type, str(span_id)): span for span_id, span in spans.items()
+            }
+        if source_type == QueueItemSourceType.TRACE_SESSION.value:
+            fields_by_id = _batch_ch_session_fields(
+                ids,
+                project_id=pid,
+                caller="add_items",
+                raise_on_error=strict_read,
+            )
+            resolved = {}
+            for session_id, fields in fields_by_id.items():
+                if not fields:
+                    continue
+                session_pid = fields.get("project_id")
+                resolved[(source_type, str(session_id))] = _CHTraceSessionSource(
+                    id=str(session_id),
+                    project_id=str(session_pid) if session_pid else None,
+                    name=fields.get("display_name")
+                    or fields.get("external_session_id")
+                    or "",
+                    first_seen=fields.get("first_seen"),
+                )
+            return resolved
+    except UnscopedSpanReadError:
+        raise
+    except Exception as exc:
+        if raise_on_error:
+            raise
+        _ch_batch_read_failed(
+            exc,
+            raise_on_error=False,
+            source_type=log_source_type,
+            count=len(ids),
+            caller="add_items",
+        )
+        if failed_types is not None:
+            failed_types.add(source_type)
+        return {}
     return {}
+
+
+def _resolve_dataset_row_aliases(missing_ids, *, organization, workspace):
+    """Resolve experiment/versioned dataset row identifiers to their tenant-gated ``Row``.
+
+    Experiment and versioned dataset views may send a ``DatasetVersionItem.example_id``
+    (UUIDv5) or an experiment result ``Cell.id`` with ``source_type="dataset_row"``.
+    Every resolved ``Row`` still passes :func:`_source_passes_tenant_gate` (fail closed).
+    """
+    if not missing_ids:
+        return {}
+    source_type = QueueItemSourceType.DATASET_ROW.value
+    resolved: dict[tuple[str, str], object] = {}
+    remaining = [str(item_id) for item_id in missing_ids]
+
+    # 1. Versioned dataset example_id -> legacy_row (indexed on example_id)
+    try:
+        from model_hub.models.dataset_versions import DatasetVersionItem
+    except ImportError:
+        DatasetVersionItem = None
+    if DatasetVersionItem is not None and remaining:
+        dvi_mgr = getattr(
+            DatasetVersionItem, "no_workspace_objects", DatasetVersionItem.objects
+        )
+        for item in (
+            dvi_mgr.filter(
+                example_id__in=remaining,
+                deleted=False,
+                legacy_row__isnull=False,
+            )
+            .select_related("legacy_row__dataset")
+            .order_by("-created_at")
+        ):
+            key = (source_type, str(item.example_id))
+            if key in resolved:
+                continue
+            row = item.legacy_row
+            if row is not None and _source_passes_tenant_gate(
+                row,
+                source_type,
+                row.pk,
+                organization=organization,
+                workspace=workspace,
+            ):
+                resolved[key] = row
+        remaining = [sid for sid in remaining if (source_type, sid) not in resolved]
+
+    # 2. Experiment/dataset Cell PK -> parent Row
+    if remaining:
+        from model_hub.models.develop_dataset import Cell
+
+        cell_mgr = getattr(Cell, "no_workspace_objects", Cell.objects)
+        for cell in cell_mgr.filter(pk__in=remaining, deleted=False).select_related(
+            "row__dataset"
+        ):
+            row = getattr(cell, "row", None)
+            if row is not None and _source_passes_tenant_gate(
+                row,
+                source_type,
+                row.pk,
+                organization=organization,
+                workspace=workspace,
+            ):
+                resolved[(source_type, str(cell.pk))] = row
+
+    return resolved
 
 
 def _resolve_pg_sources_bulk(source_type, ids, *, organization, workspace):
@@ -1896,7 +2057,8 @@ def _resolve_pg_sources_bulk(source_type, ids, *, organization, workspace):
     model = get_source_model(source_type)
     if model is None:
         return {}
-    queryset = model.objects.filter(pk__in=list(ids))
+    manager = getattr(model, "no_workspace_objects", model.objects)
+    queryset = manager.filter(pk__in=list(ids))
     select_related = _PG_SOURCE_SELECT_RELATED.get(source_type)
     if select_related:
         queryset = queryset.select_related(*select_related)
@@ -1906,6 +2068,14 @@ def _resolve_pg_sources_bulk(source_type, ids, *, organization, workspace):
             obj, source_type, obj.pk, organization=organization, workspace=workspace
         ):
             resolved[(source_type, str(obj.pk))] = obj
+    if source_type == QueueItemSourceType.DATASET_ROW.value:
+        missing = [str(sid) for sid in ids if (source_type, str(sid)) not in resolved]
+        if missing:
+            resolved.update(
+                _resolve_dataset_row_aliases(
+                    missing, organization=organization, workspace=workspace
+                )
+            )
     return resolved
 
 
@@ -4349,6 +4519,62 @@ def _add_source_ids_to_queue(
     return result
 
 
+AUTOMATION_RULE_DATASET_SCOPE_ERROR = (
+    "Selected dataset is not accessible in this queue's workspace."
+)
+
+
+def dataset_in_queue_scope(
+    dataset_id: Any,
+    *,
+    organization_id: Any,
+    workspace: Any | None = None,
+) -> bool:
+    """Whether ``dataset_id`` names an active dataset visible to a queue in
+    ``organization_id`` and ``workspace``.
+
+    Uses ``Dataset.no_workspace_objects`` so the queue's own organization and
+    workspace govern regardless of ambient thread-local workspace context
+    (including scheduled rule workers with no bound workspace). A non-default
+    workspace sees only its own datasets; a default workspace also sees legacy
+    null-workspace datasets in the same organization; a null-workspace queue
+    sees only legacy null-workspace or default-workspace datasets in its
+    organization. Fails closed when ``organization_id`` or ``dataset_id`` is
+    missing or invalid, or when ``workspace`` belongs to a different
+    organization.
+    """
+    if not dataset_id or not organization_id:
+        return False
+
+    import uuid
+
+    try:
+        dataset_uuid = uuid.UUID(str(dataset_id))
+    except (TypeError, ValueError):
+        return False
+
+    from model_hub.models.develop_dataset import Dataset
+    from tfc.utils.base_model import workspace_scope_q
+
+    queryset = Dataset.no_workspace_objects.filter(
+        id=dataset_uuid,
+        organization_id=organization_id,
+        deleted=False,
+    )
+    if workspace is not None:
+        ws_org_id = getattr(workspace, "organization_id", None)
+        if ws_org_id is None or str(ws_org_id) != str(organization_id):
+            return False
+        queryset = queryset.filter(workspace_scope_q(Dataset, workspace))
+    else:
+        default_workspace_q = Q(
+            workspace__is_default=True,
+            workspace__organization_id=organization_id,
+        )
+        queryset = queryset.filter(Q(workspace__isnull=True) | default_workspace_q)
+    return bool(queryset.exists())
+
+
 def _evaluate_filter_mode_rule(
     rule, filters, scope, dry_run=False, user=None, cap=1000
 ):
@@ -4385,6 +4611,32 @@ def _evaluate_filter_mode_rule(
                 "added": 0,
                 "duplicates": 0,
                 "error": "dataset_id is required for dataset row filters",
+            }
+        queue_org_id = getattr(queue, "organization_id", None)
+        rule_org_id = getattr(rule, "organization_id", None)
+        queue_workspace = (
+            queue.workspace if getattr(queue, "workspace_id", None) else None
+        )
+        if (
+            not queue_org_id
+            or (rule_org_id and str(rule_org_id) != str(queue_org_id))
+            or not dataset_in_queue_scope(
+                dataset_id,
+                organization_id=queue_org_id,
+                workspace=queue_workspace,
+            )
+        ):
+            logger.warning(
+                "automation_rule_dataset_out_of_scope",
+                rule_id=str(rule.pk),
+                queue_id=str(getattr(queue, "pk", "")),
+                dataset_id=str(dataset_id),
+            )
+            return {
+                "matched": 0,
+                "added": 0,
+                "duplicates": 0,
+                "error": AUTOMATION_RULE_DATASET_SCOPE_ERROR,
             }
         try:
             total_matching, ids = _resolve_dataset_rule_ids(

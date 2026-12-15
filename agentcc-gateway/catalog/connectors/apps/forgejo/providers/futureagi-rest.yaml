@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "forgejo"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/forgejo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "token "
+      secret: true
+      label: "Forgejo API key"
+      help: "API credential from your Forgejo developer settings."
+      helpUrl: "https://forgejo.org/docs/latest/user/api-usage/"
+    - in: "header"
+      name: "X-Forgejo-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "forgejo.org"
+      hostMatch: "self_hosted"
+      placeholder: "https://git.your-company.com"
+      label: "Forgejo instance URL"
+      help: "Your self-hosted Forgejo instance URL, e.g. https://git.your-company.com."
+      helpUrl: "https://forgejo.org/docs/latest/user/api-usage/"
+  verify:
+    tool: "list_fj_repos"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://forgejo.org/docs/latest/user/api-usage/"
+    format: "openapi-3"
+    sha256: "6ee4aec26b056b389092e2ace1451535ff90b5e7dcbf7b9d6121a2131e8391eb"
+    licence: "Vendor API specification at forgejo.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://forgejo.org/docs/latest/user/api-usage/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

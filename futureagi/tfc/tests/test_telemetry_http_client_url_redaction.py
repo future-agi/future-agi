@@ -409,7 +409,9 @@ def test_falcon_link_fetch_http_error_redacts_path_and_query(
         "?token=tok404&draft=secret"
     )
     result = fetch_url_content(url, timeout=5)
-    assert result.startswith("[Failed to fetch URL:")
+    assert result.startswith(
+        ("[Failed to fetch URL:", "[This link could not be fetched:")
+    )
 
     span = _only_span(http_span_exporter)
     expected_url = "http://docs.customer.example/{segment}/{segment}/{segment}"
@@ -439,7 +441,9 @@ def test_falcon_link_fetch_connection_error_redacts_path_and_query(
         "?token=tok500&draft=hidden"
     )
     result = fetch_url_content(url, timeout=5)
-    assert result.startswith("[Failed to fetch URL:")
+    assert result.startswith(
+        ("[Failed to fetch URL:", "[This link could not be fetched:")
+    )
 
     span = _only_span(http_span_exporter)
     expected_url = "http://docs.customer.example/{segment}/{segment}/{segment}"
@@ -657,42 +661,40 @@ def test_aiohttp_keyed_url_masks_credentials_via_hook_and_url_filter(
 def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
     http_span_exporter, loopback_public_http, monkeypatch, organization, workspace, user
 ):
-    from minio import Minio
-
+    """A private image is read through the storage client (not its public
+    URL); that request's span keeps the host and hides the object's path."""
     from ee.falcon_ai import consumers as falcon_consumers
     from ee.falcon_ai.consumers import FalconAIConsumer
     from ee.falcon_ai.models import FalconFile
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils import storage_client
 
     png = _valid_png_bytes()
     storage_key = "falcon-uploads/org-42/private-diagram.png"
-    loopback_public_http.routes[f"/{UPLOAD_BUCKET_NAME}/{storage_key}"] = (
-        200,
-        {"Content-Type": "image/png"},
-        png,
-    )
+    requested: list[tuple[str, str, str]] = []
 
-    def connect_to_storage_fixture(connection):
-        assert connection.host == "minio.partner.example"
-        return socket.create_connection(
-            ("127.0.0.1", loopback_public_http.port), connection.timeout
+    def serve_object(pool, method, url, *args, **kwargs):
+        requested.append((method, pool.host, url))
+        headers = urllib3.HTTPHeaderDict(
+            {"Content-Type": "image/png", "Content-Length": str(len(png))}
+        )
+        return urllib3.HTTPResponse(
+            body=io.BytesIO(png),
+            headers=headers,
+            status=200,
+            preload_content=False,
+            request_method=method,
+            request_url=url,
         )
 
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://minio.partner.example:9000")
+    monkeypatch.setenv("S3_SECURE", "true")
+    monkeypatch.setenv("S3_REGION", "us-east-1")
+    monkeypatch.setenv("S3_ACCESS_KEY", "synthetic-access")
+    monkeypatch.setenv("S3_SECRET_KEY", "synthetic-secret")
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
     monkeypatch.setattr(
-        urllib3.connection.HTTPConnection, "_new_conn", connect_to_storage_fixture
-    )
-    # Attachments are read from storage by key over a real urllib3 transport;
-    # the explicit region skips the bucket-location request.
-    storage = Minio(
-        "minio.partner.example:9000",
-        access_key="synthetic-access",
-        secret_key="synthetic-secret",
-        region="us-east-1",
-        secure=False,
-        http_client=urllib3.PoolManager(retries=False),
-    )
-    monkeypatch.setattr(
-        falcon_consumers, "_get_attachment_storage_client", lambda: storage
+        urllib3.connectionpool.HTTPConnectionPool, "_make_request", serve_object
     )
 
     storage_url = (
@@ -711,21 +713,33 @@ def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
     )
     consumer = FalconAIConsumer()
     consumer.user = user
+    # The consumer only serves files of its own organization and workspace.
     consumer.organization = organization
-    consumer.organization_id = str(organization.id)
+    consumer.organization_id = organization.id
     consumer.workspace = workspace
+    consumer.workspace_id = workspace.id
 
-    loaded = async_to_sync(consumer._load_file_contents)([falcon_file.id])
+    storage_client.reset_storage_client()
+    monkeypatch.setattr(falcon_consumers, "_attachment_storage_client", None)
+    try:
+        loaded = async_to_sync(consumer._load_file_contents)([falcon_file.id])
+    finally:
+        storage_client.reset_storage_client()
+        falcon_consumers._attachment_storage_client = None
 
     assert len(loaded["images"]) == 1
     assert loaded["images"][0]["source"]["media_type"] == "image/png"
     assert "[Attached image: private-diagram.png]" in loaded["text"]
+    assert requested == [
+        ("GET", "minio.partner.example", f"/{UPLOAD_BUCKET_NAME}/{storage_key}")
+    ]
 
     span = _only_span(http_span_exporter)
-    # Bucket plus a three-part key: four segments, shown as three and a "*".
-    path = "/{segment}/{segment}/{segment}/*"
-    assert span.name == f"GET minio.partner.example:9000{path}"
-    assert _span_url(span) == f"http://minio.partner.example:9000{path}"
+    expected_url = "https://minio.partner.example:9000/{segment}/{segment}/{segment}/*"
+    assert span.name == (
+        "GET minio.partner.example:9000/{segment}/{segment}/{segment}/*"
+    )
+    assert _span_url(span) == expected_url
     _assert_none_leaked(
         span,
         [

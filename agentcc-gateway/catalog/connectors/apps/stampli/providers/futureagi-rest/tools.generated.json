@@ -1,0 +1,775 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.stampli.com/",
+    "sha256": "d939586a4842e4e9ac71381800b5b21a0278c7f9efc1ddcf83ebd4fd511d47fc"
+  },
+  "tools": [
+    {
+      "name": "list_stampli_invoices",
+      "title": "List Stampli stampli invoices",
+      "description": "Retrieve a paginated list of stampli invoices from Stampli.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/READY_FOR_EXPORT/EXPORTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stampli invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stampli_invoice",
+      "title": "Get Stampli stampli invoice",
+      "description": "Fetch full details for one Stampli stampli invoice by stampli_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/invoices/{stampli_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/READY_FOR_EXPORT/EXPORTED"
+          },
+          "stampli_invoice_id": {
+            "type": "string",
+            "description": "Stampli stampli invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "stampli_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stampli_invoices",
+      "title": "Search Stampli stampli invoices",
+      "description": "Search and filter Stampli stampli invoices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/invoices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/READY_FOR_EXPORT/EXPORTED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for stampli invoices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stampli_invoice",
+      "title": "Create Stampli stampli invoice",
+      "description": "Create a new stampli invoice record in Stampli.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/READY_FOR_EXPORT/EXPORTED"
+          },
+          "vendor_code": {
+            "type": "string",
+            "description": "ERP vendor code"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Supplier invoice code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Gross invoice total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "vendor_code",
+          "invoice_number",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stampli_invoice",
+      "title": "Update Stampli stampli invoice",
+      "description": "Update fields on an existing Stampli stampli invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/invoices/{stampli_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/READY_FOR_EXPORT/EXPORTED"
+          },
+          "stampli_invoice_id": {
+            "type": "string",
+            "description": "Stampli stampli invoice identifier"
+          },
+          "vendor_code": {
+            "type": "string",
+            "description": "ERP vendor code"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Supplier invoice code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Gross invoice total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "stampli_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stampli_vendors",
+      "title": "List Stampli stampli vendors",
+      "description": "Retrieve a paginated list of stampli vendors from Stampli.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active vendors"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stampli vendors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stampli_vendor",
+      "title": "Get Stampli stampli vendor",
+      "description": "Fetch full details for one Stampli stampli vendor by stampli_vendor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/vendors/{stampli_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active vendors"
+          },
+          "stampli_vendor_id": {
+            "type": "string",
+            "description": "Stampli stampli vendor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "stampli_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stampli_vendor",
+      "title": "Create Stampli stampli vendor",
+      "description": "Create a new stampli vendor record in Stampli.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active vendors"
+          },
+          "vendor_code": {
+            "type": "string",
+            "description": "ERP vendor key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Supplier name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "vendor_code",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stampli_vendor",
+      "title": "Update Stampli stampli vendor",
+      "description": "Update fields on an existing Stampli stampli vendor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/vendors/{stampli_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active vendors"
+          },
+          "stampli_vendor_id": {
+            "type": "string",
+            "description": "Stampli stampli vendor identifier"
+          },
+          "vendor_code": {
+            "type": "string",
+            "description": "ERP vendor key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Supplier name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "stampli_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stampli_gl_codes",
+      "title": "List Stampli stampli gl codes",
+      "description": "Retrieve a paginated list of stampli gl codes from Stampli.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/gl-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subsidiary": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stampli gl codes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stampli_gl_code",
+      "title": "Get Stampli stampli gl code",
+      "description": "Fetch full details for one Stampli stampli gl code by stampli_gl_code_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/gl-accounts/{stampli_gl_code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subsidiary": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "stampli_gl_code_id": {
+            "type": "string",
+            "description": "Stampli stampli gl code identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "stampli_gl_code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stampli_gl_code",
+      "title": "Create Stampli stampli gl code",
+      "description": "Create a new stampli gl code record in Stampli.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/gl-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subsidiary": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "code": {
+            "type": "string",
+            "description": "GL account number"
+          },
+          "title": {
+            "type": "string",
+            "description": "GL account label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "code",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stampli_gl_code",
+      "title": "Delete Stampli stampli gl code",
+      "description": "Permanently delete a stampli gl code from Stampli.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/gl-accounts/{stampli_gl_code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subsidiary": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "stampli_gl_code_id": {
+            "type": "string",
+            "description": "Stampli stampli gl code identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "stampli_gl_code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stampli_pos",
+      "title": "List Stampli stampli pos",
+      "description": "Retrieve a paginated list of stampli pos from Stampli.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/purchase-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stampli pos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stampli_po",
+      "title": "Get Stampli stampli po",
+      "description": "Fetch full details for one Stampli stampli po by stampli_po_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/purchase-orders/{stampli_po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "stampli_po_id": {
+            "type": "string",
+            "description": "Stampli stampli po identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "stampli_po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stampli_po",
+      "title": "Create Stampli stampli po",
+      "description": "Create a new stampli po record in Stampli.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/purchase-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "po_number": {
+            "type": "string",
+            "description": "PO number"
+          },
+          "vendor_code": {
+            "type": "string",
+            "description": "Vendor code"
+          },
+          "lines": {
+            "type": "array",
+            "description": "PO lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "po_number",
+          "vendor_code",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stampli_po",
+      "title": "Update Stampli stampli po",
+      "description": "Update fields on an existing Stampli stampli po.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/purchase-orders/{stampli_po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "stampli_po_id": {
+            "type": "string",
+            "description": "Stampli stampli po identifier"
+          },
+          "po_number": {
+            "type": "string",
+            "description": "PO number"
+          },
+          "vendor_code": {
+            "type": "string",
+            "description": "Vendor code"
+          },
+          "lines": {
+            "type": "array",
+            "description": "PO lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "stampli_po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_stampli_inv",
+      "title": "Approve Stampli Coded Invoice",
+      "description": "Mark a reviewed Stampli AP invoice approved for ERP export.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/invoices/{invoice_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Stampli invoice ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Approver note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_stampli_erp_batch",
+      "title": "Export Stampli Invoices to ERP",
+      "description": "Trigger synchronization of approved invoices into linked ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/invoices/export-batch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_ids": {
+            "type": "array",
+            "description": "Invoice IDs to export",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stampli.com",
+        "required": [
+          "invoice_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

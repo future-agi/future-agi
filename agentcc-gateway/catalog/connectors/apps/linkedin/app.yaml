@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "linkedin"
+version: "1.0.0"
+name: "LinkedIn"
+description: "Retrieve OIDC profile, publish posts, read organization pages, and comment via LinkedIn."
+vendor:
+  name: "LinkedIn"
+  domains:
+    - "linkedin.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-media"
+  - "marketing"
+tags:
+  - "marketing"
+  - "social-media"
+docsUrl: "https://learn.microsoft.com/en-us/linkedin/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/linkedin/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://learn.microsoft.com/en-us/linkedin/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

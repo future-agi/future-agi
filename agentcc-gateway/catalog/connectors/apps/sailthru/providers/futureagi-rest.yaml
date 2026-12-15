@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "sailthru"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sailthru/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Sailthru-Key"
+      secret: true
+      label: "Sailthru API key"
+      help: "API credential from your Sailthru developer settings."
+      helpUrl: "https://getstarted.sailthru.com/developers/api-basics/introduction/"
+  verify:
+    tool: "list_sailthru_blasts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://getstarted.sailthru.com/developers/api-basics/introduction/"
+    format: "openapi-3"
+    sha256: "bcac0a45468f000eb86ee238d4b56192b56aac35baf9e6d43276304b95039b4f"
+    licence: "Vendor API specification at sailthru.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://getstarted.sailthru.com/developers/api-basics/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

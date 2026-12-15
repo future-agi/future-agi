@@ -1,0 +1,621 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.codemagic.io/rest-api/overview/",
+    "sha256": "d311b51db29963c56495d23fca50cb80a44243ee230346902c225dbfd33bf82f"
+  },
+  "tools": [
+    {
+      "name": "list_cmagic_apps",
+      "title": "List Codemagic cmagic apps",
+      "description": "Retrieve a paginated list of cmagic apps from Codemagic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cmagic apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cmagic_app",
+      "title": "Get Codemagic cmagic app",
+      "description": "Fetch full details for one Codemagic cmagic app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Codemagic cmagic app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cmagic_app",
+      "title": "Create Codemagic cmagic app",
+      "description": "Create a new cmagic app record in Codemagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repositoryUrl": {
+            "type": "string",
+            "description": "Git repo URL"
+          },
+          "teamId": {
+            "type": "string",
+            "description": "Team UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "repositoryUrl"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cmagic_app",
+      "title": "Delete Codemagic cmagic app",
+      "description": "Permanently delete a cmagic app from Codemagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Codemagic cmagic app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cmagic_builds",
+      "title": "List Codemagic cmagic builds",
+      "description": "Retrieve a paginated list of cmagic builds from Codemagic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cmagic builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cmagic_build",
+      "title": "Get Codemagic cmagic build",
+      "description": "Fetch full details for one Codemagic cmagic build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Codemagic cmagic build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cmagic_build",
+      "title": "Create Codemagic cmagic build",
+      "description": "Create a new cmagic build record in Codemagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "workflowId": {
+            "type": "string",
+            "description": "Workflow slug"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "appId",
+          "workflowId",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cmagic_caches",
+      "title": "List Codemagic cmagic caches",
+      "description": "Retrieve a paginated list of cmagic caches from Codemagic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/caches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Codemagic app ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cmagic caches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cmagic_cache",
+      "title": "Delete Codemagic cmagic cache",
+      "description": "Permanently delete a cmagic cache from Codemagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_id}/caches/{cache_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Codemagic app ID"
+          },
+          "cache_id": {
+            "type": "string",
+            "description": "Codemagic cmagic cache identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "app_id",
+          "cache_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cmagic_env_vars",
+      "title": "List Codemagic cmagic env vars",
+      "description": "Retrieve a paginated list of cmagic env vars from Codemagic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Codemagic app ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cmagic env vars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cmagic_env_var",
+      "title": "Create Codemagic cmagic env var",
+      "description": "Create a new cmagic env var record in Codemagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_id}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Codemagic app ID"
+          },
+          "key": {
+            "type": "string",
+            "description": "Variable name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "group": {
+            "type": "string",
+            "description": "Variable group name"
+          },
+          "secure": {
+            "type": "boolean",
+            "description": "Encrypt value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "app_id",
+          "key",
+          "value",
+          "group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cmagic_env_var",
+      "title": "Update Codemagic cmagic env var",
+      "description": "Update fields on an existing Codemagic cmagic env var.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apps/{app_id}/variables/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Codemagic app ID"
+          },
+          "var_id": {
+            "type": "string",
+            "description": "Codemagic cmagic env var identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Variable name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "group": {
+            "type": "string",
+            "description": "Variable group name"
+          },
+          "secure": {
+            "type": "boolean",
+            "description": "Encrypt value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "app_id",
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cmagic_env_var",
+      "title": "Delete Codemagic cmagic env var",
+      "description": "Permanently delete a cmagic env var from Codemagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_id}/variables/{var_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Codemagic app ID"
+          },
+          "var_id": {
+            "type": "string",
+            "description": "Codemagic cmagic env var identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "app_id",
+          "var_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_cmagic_build",
+      "title": "Cancel Codemagic mobile build",
+      "description": "Terminate an active Codemagic macOS or Linux build VM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/builds/{build_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cmagic_artifact_url",
+      "title": "Sign Codemagic IPA/APK download URL",
+      "description": "Generate a temporary download URL for a built IPA or AAB artifact.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/artifacts/{artifact_id}/public-url"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "description": "Artifact UUID"
+          },
+          "expiresAt": {
+            "type": "integer",
+            "description": "Expiration epoch seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "artifact_id",
+          "expiresAt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cmagic_ssh_key",
+      "title": "Upload Codemagic repo SSH key",
+      "description": "Attach an SSH deploy key to a private Codemagic mobile app repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_id}/ssh-key"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "privateKey": {
+            "type": "string",
+            "description": "PEM SSH private key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codemagic.io",
+        "required": [
+          "app_id",
+          "privateKey"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

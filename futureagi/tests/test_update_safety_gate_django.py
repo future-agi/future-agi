@@ -2070,6 +2070,181 @@ print("no egress")
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         self.assertIn("no egress", process.stdout)
 
+    def test_no_placeholder_update_safety_attestations_in_migrations(self):
+        placeholders = (
+            "<actual-github-login>",
+            "<actual-PR-review-discussion-permalink>",
+        )
+        offending = []
+        for path in sorted((ROOT / "futureagi").glob("*/migrations/*.py")):
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for token in placeholders:
+                if token in text:
+                    offending.append(f"{path.relative_to(ROOT)}: {token}")
+        self.assertEqual(
+            offending, [], f"Placeholder UPDATE_SAFETY tokens found: {offending}"
+        )
+
+        # Verify the gate itself refuses placeholder reviewer/review declarations.
+        bad_decl = {
+            "schema_version": 1,
+            "risk_classes": ["data_migration"],
+            "tables": ["postgres:hot_events"],
+            "mitigation": "Batched cursor backfill.",
+            "review": "<actual-PR-review-discussion-permalink>",
+            "reviewer": "<actual-github-login>",
+            "large_volume_rehearsal": True,
+        }
+        with self.assertRaises(gate.GateError):
+            gate.validate_declaration(
+                bad_decl,
+                [{"table": "postgres:hot_events", "risk_class": "data_migration"}],
+                REGISTRY,
+                "0003_placeholder.py",
+            )
+
+    def _cold_child_state(
+        self,
+        *,
+        db_constraint: bool,
+        target: str = "fixed_label.Event",
+        managed: bool = True,
+    ):
+        from django.db import migrations, models
+        from django.db.migrations.state import ProjectState
+
+        state = ProjectState()
+        for op in (
+            migrations.CreateModel(
+                "Event",
+                [("id", models.AutoField(primary_key=True))],
+                options={"db_table": "hot_events"},
+            ),
+            migrations.CreateModel(
+                "OtherParent",
+                [("id", models.AutoField(primary_key=True))],
+                options={"db_table": "other_hot_parent"},
+            ),
+            migrations.CreateModel(
+                "ColdTarget",
+                [("id", models.AutoField(primary_key=True))],
+                options={"db_table": "cold_target"},
+            ),
+            migrations.CreateModel(
+                "Child",
+                [
+                    ("id", models.AutoField(primary_key=True)),
+                    (
+                        "ref",
+                        models.ForeignKey(
+                            target,
+                            null=True,
+                            db_index=False,
+                            db_constraint=db_constraint,
+                            on_delete=models.CASCADE,
+                        ),
+                    ),
+                ],
+                options={"db_table": "cold_child", "managed": managed},
+            ),
+        ):
+            op.state_forwards("fixed_label", state)
+        return state
+
+    def test_alter_field_enabling_db_constraint_reports_parent_lock(self):
+        from django.db import migrations, models
+
+        state = self._cold_child_state(db_constraint=False)
+        op = migrations.AlterField(
+            "child",
+            "ref",
+            models.ForeignKey(
+                "fixed_label.Event",
+                null=True,
+                db_index=False,
+                db_constraint=True,
+                on_delete=models.CASCADE,
+            ),
+        )
+        risks = gate.operation_risks(op, "fixed_label", state, REGISTRY)
+        self.assertIn(hot_parent_lock("AlterField", "postgres:cold_child"), risks)
+
+    def test_alter_field_disabling_db_constraint_reports_parent_lock(self):
+        from django.db import migrations, models
+
+        state = self._cold_child_state(db_constraint=True)
+        op = migrations.AlterField(
+            "child",
+            "ref",
+            models.ForeignKey(
+                "fixed_label.Event",
+                null=True,
+                db_index=False,
+                db_constraint=False,
+                on_delete=models.CASCADE,
+            ),
+        )
+        risks = gate.operation_risks(op, "fixed_label", state, REGISTRY)
+        self.assertIn(hot_parent_lock("AlterField", "postgres:cold_child"), risks)
+
+    def test_alter_field_retargeting_fk_reports_both_old_and_new_parent_locks(self):
+        from django.db import migrations, models
+
+        registry = {
+            **REGISTRY,
+            "tables": [
+                *REGISTRY["tables"],
+                {
+                    "database": "postgres",
+                    "table": "other_hot_parent",
+                    "reason": "test",
+                    "source": "test",
+                },
+            ],
+        }
+        state = self._cold_child_state(db_constraint=True, target="fixed_label.Event")
+        op = migrations.AlterField(
+            "child",
+            "ref",
+            models.ForeignKey(
+                "fixed_label.OtherParent",
+                null=True,
+                db_index=False,
+                db_constraint=True,
+                on_delete=models.CASCADE,
+            ),
+        )
+        risks = gate.operation_risks(op, "fixed_label", state, registry)
+        self.assertIn(hot_parent_lock("AlterField", "postgres:cold_child"), risks)
+        self.assertIn(
+            {
+                "table": "postgres:other_hot_parent",
+                "risk_class": "constraint",
+                "operation": "AlterField",
+                "lock": "SHARE ROW EXCLUSIVE",
+                "via": "postgres:cold_child",
+            },
+            risks,
+        )
+
+    def test_alter_field_unmanaged_model_reports_no_parent_lock(self):
+        from django.db import migrations, models
+
+        state = self._cold_child_state(db_constraint=False, managed=False)
+        op = migrations.AlterField(
+            "child",
+            "ref",
+            models.ForeignKey(
+                "fixed_label.Event",
+                null=True,
+                db_index=False,
+                db_constraint=True,
+                on_delete=models.CASCADE,
+            ),
+        )
+        risks = gate.operation_risks(op, "fixed_label", state, REGISTRY)
+        self.assertEqual(risks, [])
+
 
 if __name__ == "__main__":
     # Local fixture invocation explicitly names TestLoaderFixtures. Running this

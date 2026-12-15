@@ -11,6 +11,7 @@ from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
 from rest_framework.views import APIView
 
 from accounts.authentication import decrypt_message
+from accounts.middleware.refresh_cookie import cookie_refresh_token
 from accounts.models.auth_token import AuthToken, AuthTokenType
 
 DEFAULT_TOKEN_REFRESH_THROTTLE_RATE = "20/min"
@@ -26,7 +27,8 @@ def refresh_token_claims(request: Request) -> dict[str, Any] | None:
     data = getattr(request, "data", None)
     if not isinstance(data, Mapping):
         return None
-    value = data.get("refresh")
+    # The web app's refresh token comes from its cookie instead of the body.
+    value = data.get("refresh") or cookie_refresh_token(request)
     # Same types the request serializer's CharField accepts; anything else
     # is answered by the view's 400.
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):

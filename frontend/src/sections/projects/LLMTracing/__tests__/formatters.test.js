@@ -75,23 +75,23 @@ describe("formatCost", () => {
   });
 
   it("keeps costs below $0.0001 visible instead of rounding to $0.0000", () => {
-    // Real OpenRouter generation costs from the R2 run.
-    expect(formatCost(0.00003054)).toBe("$0.0000305");
+    // Real OpenRouter generation costs from the R2 run (exact digits preserved).
+    expect(formatCost(0.00003054)).toBe("$0.00003054");
     expect(formatCost(0.0000237)).toBe("$0.0000237");
     expect(formatCost(0.000009)).toBe("$0.000009");
-    expect(formatCost(0.00009999)).toBe("$0.0001");
+    expect(formatCost(0.00009999)).toBe("$0.00009999");
     expect(formatCost(0.0000001)).toBe("$0.0000001");
   });
 
-  it("reads costs that would round to zero as below the smallest shown", () => {
-    expect(formatCost(0.00000004)).toBe("< $0.0000001");
-    expect(formatCost(1e-12)).toBe("< $0.0000001");
+  it("keeps tiny non-zero costs visible without rounding to $0.00", () => {
+    expect(formatCost(0.00000004)).toBe("$0.00000004");
+    expect(formatCost(1e-12)).toBe("$0.000000000001");
   });
 
   it("preserves sub-cent precision for costs in [$0.01, $1) without trailing zeros past cents", () => {
-    expect(formatCost(0.052542)).toBe("$0.0525");
-    expect(formatCost(0.048064)).toBe("$0.0481");
-    expect(formatCost(0.010465)).toBe("$0.0105");
+    expect(formatCost(0.052542)).toBe("$0.052542");
+    expect(formatCost(0.048064)).toBe("$0.048064");
+    expect(formatCost(0.010465)).toBe("$0.010465");
     expect(formatCost(0.05)).toBe("$0.05");
     expect(formatCost(0.1)).toBe("$0.10");
     expect(formatCost(0.25)).toBe("$0.25");

@@ -16,6 +16,8 @@ export function menu(theme) {
       styleOverrides: {
         root: {
           ...menuItem(theme),
+          // Touch phones: a 44px tap target, as Button and IconButton have.
+          "@media (max-width: 600px) and (pointer: coarse)": { minHeight: 44 },
         },
       },
     },

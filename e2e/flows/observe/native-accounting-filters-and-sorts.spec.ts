@@ -160,20 +160,20 @@ test(
             )
             .innerText();
 
-          // CostCell.jsx: amounts 0.01..0.99 render four decimals, unlike the drawer.
+          // CostCell.jsx: formatExactMoney renders 2 decimals for cent-exact amounts.
           const gridExpected =
             c.cost === null
               ? "-"
               : c.cost === 0
                 ? "$0.00"
                 : c.cost === 0.6
-                  ? "$0.6000"
+                  ? "$0.60"
                   : c.cost === 0.5
-                    ? "$0.5000"
-                    : "$0.0500";
+                    ? "$0.50"
+                    : "$0.05";
           expect(text, c.key).toBe(
             c.key.startsWith("copilot")
-              ? `Observed-only · ${c.cost === null ? "Unknown" : gridExpected}`
+              ? `${c.cost === null ? "Unknown" : gridExpected}*`
               : gridExpected,
           );
         }

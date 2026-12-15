@@ -919,6 +919,10 @@ class SimulationEvaluator(Evaluator):
 
             refuse_decision_model(config.get("model"))
 
+            # A stored config never sets who an agent evaluator's tools run as.
+            for identity_key in ("user_id", "organization_id", "workspace_id"):
+                config.pop(identity_key, None)
+
             # Some evals expect specific config keys
             try:
                 eval_instance = eval_class(**config)
@@ -1181,6 +1185,8 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
+        execution_api_key: str | dict | None = None,
+        execution_api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1289,6 +1295,23 @@ class FixYourAgent:
 
             template_vars = extract_template_variables(initial_agent_prompt)
 
+            resolved_exec_api_key = execution_api_key
+            resolved_exec_provider = execution_api_key_provider
+            if resolved_exec_api_key is None:
+                if organization is not None:
+                    from simulate.utils.llm import get_credentials_for_model
+
+                    resolved_exec_api_key, resolved_exec_provider = (
+                        get_credentials_for_model(
+                            model_name=execution_model,
+                            organization_id=organization.id,
+                            workspace_id=workspace.id if workspace else None,
+                        )
+                    )
+                elif execution_model == optimization_model:
+                    resolved_exec_api_key = api_key
+                    resolved_exec_provider = api_key_provider
+
             evaluator = DirectEvaluator(
                 user_eval_configs=eval_configs,
                 execution_model=execution_model,
@@ -1298,6 +1321,8 @@ class FixYourAgent:
                 eval_source=eval_source,
                 template_variables=template_vars if template_vars else None,
                 max_parallel_evals=sample_size,
+                api_key=resolved_exec_api_key,
+                api_key_provider=resolved_exec_provider,
             )
         else:
             # Use SimulationEvaluator for multi-turn conversation simulation
@@ -1635,6 +1660,8 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
+        execution_api_key: str | dict | None = None,
+        execution_api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.
@@ -1805,4 +1832,6 @@ class FixYourAgent:
             use_direct_evaluation=use_direct_evaluation,
             execution_model=execution_model,
             api_key_provider=api_key_provider,
+            execution_api_key=execution_api_key,
+            execution_api_key_provider=execution_api_key_provider,
         )

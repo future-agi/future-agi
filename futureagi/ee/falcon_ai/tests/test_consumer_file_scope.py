@@ -144,7 +144,7 @@ def test_own_upload_in_socket_scope_is_attached(user, workspace):
             "name": own.name,
             "size": own.size,
             "content_type": own.content_type,
-            "url": own.storage_url,
+            "url": f"/falcon-ai/files/{own.id}/",
         }
     ]
 
@@ -319,7 +319,7 @@ def test_image_is_read_by_key_when_browser_url_is_unreachable(
     assert browser_fetches == []
     assert stored.closed and stored.released
     # The preview URL saved on the message stays the browser-facing one.
-    assert [entry["url"] for entry in metadata] == [image.storage_url]
+    assert [entry["url"] for entry in metadata] == [f"/falcon-ai/files/{image.id}/"]
 
 
 @pytest.mark.django_db(transaction=True)

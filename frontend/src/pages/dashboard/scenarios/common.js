@@ -1,18 +1,20 @@
+// The last word of each step is joined to the one before it (a no-break
+// space), so a step never ends on a word alone.
 export const LIST_ITEMS = [
   {
-    title: "Define Scenario Details",
+    title: "Define scenario details",
     description:
-      "Set the scenario name, description, agent definition, and number of scenarios you want to generate.",
+      "Name the scenario, pick the agent to test and say how many scenarios to\u00a0generate.",
   },
   {
-    title: "Generate the Workflow ",
+    title: "Build the conversation",
     description:
-      "Use the workflow builder, import a dataset, or upload scripts to create the conversation logic your agent to follow.",
+      "Draw the flow in the workflow builder, import a dataset, or upload scripts for your agent to\u00a0follow.",
   },
   {
-    title: "Add Personas and Inputs",
+    title: "Add personas and inputs",
     description:
-      "Select personas ot set default persona behavior, and add custom columns to generate scenario variations.",
+      "Choose who is calling and add the details that make each scenario\u00a0different.",
   },
 ];
 

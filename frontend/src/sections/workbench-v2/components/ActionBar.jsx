@@ -129,7 +129,7 @@ export default function ActionBar({ items = [], setSortConfig, sortConfig }) {
             color={"text.tertiary"}
             sx={{ ml: 1.5 }}
           >
-            No.of prompts: {totalCount}
+            No. of prompts: {totalCount}
           </Typography>
         )}
       </Stack>
