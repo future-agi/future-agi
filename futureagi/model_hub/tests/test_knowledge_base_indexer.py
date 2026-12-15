@@ -387,12 +387,33 @@ class TestSearchAndDelete:
         assert kwargs["input_cols"] == [KB_INDEX_COL_NAME]
 
     def test_get_subset_kb_id_delegates_with_index_col_type(self, indexer):
-        indexer._test_embedding_manager.get_relevant_chunks.return_value = "kb-subset"
+        indexer._test_embedding_manager.get_relevant_chunks.return_value = ["doc-1"]
 
-        assert indexer.get_subset_kb_id("query", "kb-1") == "kb-subset"
+        assert indexer.get_subset_kb_id("query", "kb-1") == ["doc-1"]
         kwargs = indexer._test_embedding_manager.get_relevant_chunks.call_args.kwargs
         assert kwargs["eval_id"] == "kb-1"
         assert kwargs["table_name"] == KB_TABLE_NAME
+        assert kwargs["filter_by"] is None
+
+    def test_get_subset_kb_id_passes_optional_organization_filter(self, indexer):
+        indexer._test_embedding_manager.get_relevant_chunks.return_value = ["doc-1"]
+
+        assert indexer.get_subset_kb_id("query", "kb-1", organization_id="org-42") == [
+            "doc-1"
+        ]
+        kwargs = indexer._test_embedding_manager.get_relevant_chunks.call_args.kwargs
+        assert kwargs["filter_by"] == {"organization_id": "org-42"}
+
+    @pytest.mark.parametrize(
+        "sentinel",
+        [False, None, "11111111-1111-1111-1111-111111111111"],
+    )
+    def test_get_subset_kb_id_returns_empty_list_for_no_match_or_error_sentinel(
+        self, indexer, sentinel
+    ):
+        indexer._test_embedding_manager.get_relevant_chunks.return_value = sentinel
+
+        assert indexer.get_subset_kb_id("query", "kb-1") == []
 
     def test_get_data_subset_passes_top_k_and_threshold(self, indexer):
         indexer.get_data_subset_kb_id(["a", "b"], "kb-1", top_k=7)

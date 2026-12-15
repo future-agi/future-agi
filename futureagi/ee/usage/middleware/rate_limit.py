@@ -40,9 +40,12 @@ def check_org_api_rate_limit(request, organization):
     http_req._org_api_rate_limit_checked = True
 
     try:
-        from ee.usage.services.rate_limiter import RateLimiter
+        from ee.usage.services import rate_limiter as rate_limiter_mod
 
-        result = RateLimiter.check(str(organization.id), "api")
+        rate_limiter_cls = getattr(rate_limiter_mod, "RateLimiter", None)
+        if rate_limiter_cls is None:
+            return None
+        result = rate_limiter_cls.check(str(organization.id), "api")
         if not result.allowed:
             return result
     except ImportError:
