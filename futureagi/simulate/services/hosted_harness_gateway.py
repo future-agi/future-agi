@@ -4447,6 +4447,7 @@ _EXACT_MODEL_SECRET_ALIASES = frozenset(
         "GOOGLE_GENAI_API_KEY",
         "GOOGLE_API_KEY",
         "GOOGLE_GENERATIVE_AI_API_KEY",
+        *GOOGLE_GENERATIVE_AI_BASE_ALIASES,
         "VERTEX_API_KEY",
         "VERTEX_PROJECT",
         "VERTEX_LOCATION",
@@ -5206,6 +5207,7 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         *OPENAI_BASE_ALIASES,
         *ANTHROPIC_BASE_ALIASES,
         *GEMINI_BASE_ALIASES,
+        *GOOGLE_GENERATIVE_AI_BASE_ALIASES,
         *AGENTCC_BASE_ALIASES,
         "FI_BASE_URL",
     }

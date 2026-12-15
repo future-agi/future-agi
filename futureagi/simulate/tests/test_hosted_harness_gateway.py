@@ -683,6 +683,17 @@ def test_an_agent_s_own_base_url_never_opens_a_refused_host(base):
             "SIMULATOR_LLM_PROVIDER": "gemini",
         },
         {"SIMULATOR_ANTHROPIC_BASE_URL": "https://gateway.example.com"},
+        {"GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta"},
+        {
+            "SIMULATOR_GOOGLE_GENERATIVE_AI_BASE_URL": (
+                "https://gateway.example.com/v1beta"
+            )
+        },
+        {
+            "GOOGLE_GENERATIVE_AI_API_KEY": "k",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta",
+            "SIMULATOR_LLM_PROVIDER": "openai",
+        },
     ],
 )
 def test_a_provider_or_collector_base_url_is_not_opened_as_the_agent_s_own(values):
@@ -1085,6 +1096,19 @@ def test_provider_egress_follows_the_google_generative_ai_base_url():
     }
 
     assert _provider_egress_domains(values) == {"gateway.example.com"}
+
+
+def test_provider_egress_keeps_the_google_host_when_its_base_url_is_refused():
+    values = {
+        "GOOGLE_GENERATIVE_AI_API_KEY": "k",
+        "GOOGLE_GENERATIVE_AI_BASE_URL": "https://internal.example.com/v1beta",
+    }
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        domains = _provider_egress_domains(values)
+
+    assert domains == {"generativelanguage.googleapis.com"}
 
 
 def test_provider_egress_skips_google_generative_ai_when_another_llm_is_selected():
