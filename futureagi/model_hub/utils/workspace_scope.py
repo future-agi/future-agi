@@ -12,6 +12,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
 )
 from tfc.utils.base_viewset import workspace_read_allowed
 
@@ -100,17 +101,39 @@ def _resolve_scope(request=None):
     """Resolve one caller identity and eligibility decision without mixing sources.
 
     When ``request`` is supplied, only its explicit ``user``, ``organization``,
-    and ``workspace`` bindings are inspected (never ambient context or
-    ``user.organization``). Ambient context is assembled only when ``request``
-    is ``None``, and context-assembled callers re-verify active organization
-    membership and workspace access before checking ``workspace_read_allowed``.
+    and ``workspace`` bindings are inspected (never ``user.organization``).
+    When ``request`` carries an explicit ``organization`` but omits the
+    ``workspace`` attribute entirely, an ambient workspace belonging to that
+    same organization that the caller can access is adopted; an explicit
+    ``request.workspace = None`` never falls back to ambient context.
+
+    When ``request`` is ``None`` (background tasks, management commands, Celery
+    tasks, Temporal activities), unmarked ambient contexts with no HTTP user
+    read as before; contexts with a bound user re-verify active organization
+    and workspace access.
     """
     if request is not None:
         raw_org = _authenticated_request_organization(request)
         organization = None if raw_org is _UNSET else raw_org
         workspace = _authenticated_request_workspace(request)
+        if organization is None:
+            return request, None, None, False
         if workspace is _UNSET:
-            return request, organization, None, False
+            ambient_ws = get_current_workspace()
+            user = getattr(request, "user", None)
+            if (
+                ambient_ws is not None
+                and getattr(ambient_ws, "organization_id", None)
+                == getattr(organization, "id", None)
+                and getattr(user, "is_authenticated", False) is True
+                and (
+                    not callable(getattr(user, "can_access_workspace", None))
+                    or user.can_access_workspace(ambient_ws)
+                )
+            ):
+                workspace = ambient_ws
+            else:
+                workspace = None
         caller = (
             request
             if (
@@ -126,10 +149,27 @@ def _resolve_scope(request=None):
         allowed = workspace_read_allowed(caller, organization)
         return caller, organization, workspace, allowed
 
+    if no_workspace_access_bound():
+        return (
+            SimpleNamespace(user=None, organization=None, workspace=None),
+            None,
+            None,
+            False,
+        )
+
     user = get_current_user()
     organization = get_current_organization()
     workspace = get_current_workspace()
     caller = SimpleNamespace(user=user, organization=organization, workspace=workspace)
+    if user is None:
+        if (
+            workspace is not None
+            and organization is not None
+            and getattr(workspace, "organization_id", None)
+            != getattr(organization, "id", None)
+        ):
+            return caller, organization, workspace, False
+        return caller, organization, workspace, True
     if not _context_caller_authorized(user, organization, workspace):
         return caller, organization, workspace, False
     allowed = workspace_read_allowed(caller, organization)
@@ -146,6 +186,8 @@ def request_workspace_filter(request=None, field_name="workspace"):
     if not allowed:
         return Q(pk__in=[])
     if workspace is None:
+        if organization is None:
+            return Q()
         return Q(**{_org_lookup_for(field_name): organization})
     return workspace_filter(workspace, field_name=field_name)
 
@@ -156,6 +198,8 @@ def request_workspace_or_org_filter(request=None, field_name="workspace"):
     if not allowed:
         return Q(pk__in=[])
     if workspace is None:
+        if organization is None:
+            return Q()
         return Q(**{_org_lookup_for(field_name): organization})
     return workspace_filter(workspace, field_name=field_name) | Q(
         **{f"{field_name}__isnull": True}

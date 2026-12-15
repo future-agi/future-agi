@@ -29,12 +29,30 @@ from tfc.middleware.workspace_context import (
 )
 
 
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class _FakeOrg:
+    id: uuid.UUID
+    pk: uuid.UUID
+
+
+@dataclass(frozen=True)
+class _FakeWs:
+    id: uuid.UUID
+    pk: uuid.UUID
+    organization: _FakeOrg
+    organization_id: uuid.UUID
+    is_default: bool = False
+
+
 def _make_org(pk):
-    return SimpleNamespace(id=pk, pk=pk)
+    return _FakeOrg(id=pk, pk=pk)
 
 
 def _make_ws(pk, org, *, is_default=False):
-    return SimpleNamespace(
+    return _FakeWs(
         id=pk, pk=pk, organization=org, organization_id=org.pk, is_default=is_default
     )
 
