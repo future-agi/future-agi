@@ -2,6 +2,7 @@
 
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import Mock, patch
 
@@ -14,6 +15,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
+from tfc.telemetry import instrumentation
 from tfc.utils.path_redaction import (
     redact_path_shape,
     redact_url_for_label,
@@ -246,6 +248,42 @@ def test_redact_urls_in_text_masks_embedded_urls_and_urllib3_paths():
     assert redact_urls_in_text("Too many redirects.") == "Too many redirects."
 
 
+def test_redact_urls_in_text_keeps_leading_run_characters_before_a_url():
+    raw_url = (
+        f"https://u:p@cdn.example/share/{SYNTHETIC_CAP}/doc.pdf?sig={SYNTHETIC_SIG}"
+    )
+
+    redacted = redact_urls_in_text(f"code 9-{raw_url} end")
+
+    assert redacted == "code 9-https://cdn.example/share/[token]/doc.pdf end"
+
+
+# A long run of scheme characters (a hex digest, base64url, a long path
+# segment) once made the embedded-URL pattern quadratic: a 64 KB link path in
+# a urllib3 error took seconds to redact.
+LONG_RUN = "a1b2c3d4e5f6" * (65536 // 12)
+REDACT_BUDGET_S = 0.5
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        LONG_RUN,
+        "Max retries exceeded with url: /" + "z-" * 32768 + " (Caused by error)",
+    ],
+    ids=["delimiter-free-run", "long-path-in-urllib3-error"],
+)
+def test_redact_urls_in_text_is_fast_on_long_scheme_character_runs(text):
+    best = float("inf")
+    for _ in range(3):
+        start = time.perf_counter()
+        redacted = redact_urls_in_text(text)
+        best = min(best, time.perf_counter() - start)
+
+    assert best < REDACT_BUDGET_S
+    assert redacted == text
+
+
 def test_redact_client_span_masks_url_attributes_and_truncates_after_redaction():
     long_prefix = "/a/nested/prefix/before/the/share"
     raw_path = f"{long_prefix}/{SYNTHETIC_CAP}/report.pdf"
@@ -379,7 +417,11 @@ def test_safe_fetch_preserves_query_based_urllib3_exclusions_and_parent_span(
     finally:
         instrumentor.uninstrument()
         if was_instrumented:
-            instrumentor.instrument(tracer_provider=real_provider)
+            instrumentor.instrument(
+                tracer_provider=real_provider,
+                url_filter=instrumentation._http_client_url_filter,
+                request_hook=instrumentation._urllib3_request_hook,
+            )
         server.shutdown()
         server.server_close()
         serving.join(timeout=2)

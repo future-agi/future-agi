@@ -226,7 +226,15 @@ _LONG_ALNUM_RUN = re.compile(r"[A-Za-z0-9]{20,}")
 _SLACK_ID_SEGMENT = re.compile(r"^[TB][A-Z0-9]{8,}$")
 _MALFORMED_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*)://(.*)$", re.DOTALL)
 _SAFE_HOSTPORT = re.compile(r"^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.\-]+)(?::\d{1,5})?$")
-_URL_IN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://(?:\[token\]|[^\s<>\"')\]\}])+")
+# A match only starts where a run of scheme characters starts, so a long run
+# (hex digest, base64url, a long path segment) is scanned once, not once per
+# character. Group 1 is the run's leading digits and punctuation, kept as is;
+# group 2 is the URL, from the first letter of the run: the same text the
+# unanchored pattern matched.
+_URL_IN_TEXT = re.compile(
+    r"(?<![A-Za-z0-9+.\-])([0-9+.\-]*)"
+    r"([A-Za-z][A-Za-z0-9+.\-]*://(?:\[token\]|[^\s<>\"')\]\}])+)"
+)
 _URLLIB3_PATH_IN_TEXT = re.compile(
     r"(\bwith url:\s*)(/(?:\[token\]|[^\s<>\"')\]\}])+)",
     re.IGNORECASE,
@@ -424,7 +432,7 @@ def redact_url_for_label(url: str) -> str:
 
 
 def _replace_url_match(match: re.Match[str]) -> str:
-    return redact_url_for_label(match.group(0))
+    return match.group(1) + redact_url_for_label(match.group(2))
 
 
 def _replace_path_match(match: re.Match[str]) -> str:

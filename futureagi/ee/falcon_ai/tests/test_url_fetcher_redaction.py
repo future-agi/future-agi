@@ -20,6 +20,7 @@ from structlog.testing import capture_logs
 
 from ee.falcon_ai import url_fetcher
 from ee.falcon_ai.url_fetcher import fetch_url_content
+from tfc.telemetry import instrumentation
 
 ALLOWED_HOSTS = frozenset(
     {
@@ -116,7 +117,11 @@ def traced_url_server(monkeypatch):
     finally:
         instrumentor.uninstrument()
         if was_instrumented:
-            instrumentor.instrument(tracer_provider=real_provider)
+            instrumentor.instrument(
+                tracer_provider=real_provider,
+                url_filter=instrumentation._http_client_url_filter,
+                request_hook=instrumentation._urllib3_request_hook,
+            )
         server.shutdown()
         server.server_close()
         serving.join(timeout=2)
