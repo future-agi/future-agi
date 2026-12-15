@@ -1133,10 +1133,14 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             self._reconnected_conversation_id = conv_key
 
         # Get buffered events strictly after last_seq for replay
-        get_after = getattr(stream_buffer, "get_events_after", None)
-        if callable(get_after):
-            events = await database_sync_to_async(get_after)(last_seq)
-        else:
+        events = None
+        if last_seq > 0:
+            get_after = getattr(stream_buffer, "get_events_after", None)
+            if callable(get_after):
+                candidate = await database_sync_to_async(get_after)(last_seq)
+                if isinstance(candidate, (list, tuple)):
+                    events = list(candidate)
+        if events is None:
             all_events = await database_sync_to_async(stream_buffer.get_all_events)()
             events = list(all_events[last_seq:])
         max_seq = last_seq
@@ -1198,7 +1202,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         async def _watch_remote_stop():
             while True:
                 await asyncio.sleep(0.25)
-                if await database_sync_to_async(stream_buffer.is_stop_requested)():
+                if (
+                    await database_sync_to_async(stream_buffer.is_stop_requested)()
+                    is True
+                ):
                     self._request_agent_cancel(run_task)
                     return
 
@@ -1224,7 +1231,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             if isinstance(event, dict):
                 event["seq"] = local_seq
             seq = await database_sync_to_async(stream_buffer.append_event)(event)
-            if seq and isinstance(event, dict):
+            if (
+                isinstance(seq, int)
+                and not isinstance(seq, bool)
+                and seq > 0
+                and isinstance(event, dict)
+            ):
                 event["seq"] = seq
                 local_seq = seq
             await self.send_json(event)
@@ -1492,7 +1504,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     await save_task
                 elif not self._run_was_refused() and (result or turn["content"]):
                     await save_answer(turn)
-                await bill_once(turn)
+                while True:
+                    try:
+                        await bill_once(turn)
+                        break
+                    except asyncio.CancelledError:
+                        if usage_task is not None and usage_task.done():
+                            break
             await database_sync_to_async(stream_buffer.set_status)("cancelled")
             if (
                 not self._run_was_refused()
@@ -1558,7 +1576,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     {
                         "type": "error",
                         "data": {
-                            "error": f"Agent error: {str(e)}",
+                            "error": (
+                                "An internal error occurred while processing your request. "
+                                "Please try again."
+                            ),
                             "conversation_id": conversation_id,
                         },
                     }

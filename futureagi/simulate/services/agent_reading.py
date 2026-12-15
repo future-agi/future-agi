@@ -30,6 +30,9 @@ CONTRACT_MAX_BYTES = 5 * 1_048_576
 _READ_TIMEOUT_SECONDS = 30
 MODEL_ERROR = "agent_reading_model_error"
 _GATEWAY_RETRY_STATUSES = frozenset({401, 403, 429})
+_GATEWAY_REFUSED_STATUSES = frozenset({401, 403})
+PROVIDER_BUSY = "provider_busy"
+PROVIDER_REFUSED = "provider_refused"
 
 
 class ReadingResultInvalid(Exception):
@@ -114,13 +117,22 @@ def _failure(sandbox) -> dict[str, Any] | None:
     return failure
 
 
+def gateway_failure_kind(status: Any) -> str | None:
+    if not isinstance(status, int) or isinstance(status, bool):
+        return None
+    if status in _GATEWAY_REFUSED_STATUSES:
+        return PROVIDER_REFUSED
+    if status in _GATEWAY_RETRY_STATUSES or 500 <= status < 600:
+        return PROVIDER_BUSY
+    return None
+
+
 def _our_gateway_failed(failure: dict[str, Any]) -> bool:
     if failure.get("code") != MODEL_ERROR:
         return False
-    status = (failure.get("details") or {}).get("status")
-    if not isinstance(status, int) or isinstance(status, bool):
-        return False
-    return status in _GATEWAY_RETRY_STATUSES or 500 <= status < 600
+    return (
+        gateway_failure_kind((failure.get("details") or {}).get("status")) is not None
+    )
 
 
 def _download(sandbox, path: str, max_bytes: int) -> bytes:

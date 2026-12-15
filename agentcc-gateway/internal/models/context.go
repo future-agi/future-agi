@@ -1046,6 +1046,13 @@ func (rc *RequestContext) RedactForLog(message string) string {
 	return RedactSecrets(message, rc.secretsForLog()...)
 }
 
+// ProviderSecrets returns a copy of the provider credentials recorded on this
+// request so closures that outlive the request context (such as background
+// response refreshers) can still redact them from upstream responses.
+func (rc *RequestContext) ProviderSecrets() []string {
+	return rc.secretsForLog()
+}
+
 func (rc *RequestContext) secretsForLog() []string {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()

@@ -321,6 +321,7 @@ tools:
     description: List grouped error issues detected in project traces.
     operation: {method: GET, path: "/tracer/feed/issues/"}
     access: read
+    entitlement: error_feed
     pagination:
       limit: {maximum: 100}
   - name: get_error_cluster
@@ -328,6 +329,7 @@ tools:
     description: Return an error issue, its grouped trace information and its stored root-cause analysis. `rca` holds the synthesis, the recommended fix, a confidence and the evidence trace ids; it stays empty (analyzed_at null) until someone runs Analyze Cluster on the issue in the Error Feed. The step-by-step investigation trail is left out because it exceeds the MCP response size limit; read the evidence traces with get_trace instead.
     operation: {method: GET, path: "/tracer/feed/issues/{cluster_id}/"}
     access: read
+    entitlement: error_feed
     response:
       omit: [rca.trace]
   - name: get_error_cluster_overview
@@ -335,6 +337,7 @@ tools:
     description: Return a cluster's pattern summary - the statistical insights that separate its failing traces from the passing baseline - plus its daily error counts and representative traces with their evidence and agent flow. Representative traces carry inputs, outputs and conversation reels, and long conversations can push the response past the MCP size limit, so start with rep_limit=3. If even rep_limit=1 is too large, read list_error_cluster_traces instead - the pattern summary is not available in a smaller form.
     operation: {method: GET, path: "/tracer/feed/issues/{cluster_id}/overview/"}
     access: read
+    entitlement: error_feed
     pagination:
       rep_limit: {maximum: 20}
   - name: list_error_cluster_traces
@@ -342,6 +345,7 @@ tools:
     description: List the traces grouped into a cluster with each one's score, latency, tokens and cost, alongside cluster-wide aggregates. Use the returned trace ids with get_trace.
     operation: {method: GET, path: "/tracer/feed/issues/{cluster_id}/traces/"}
     access: read
+    entitlement: error_feed
     pagination:
       limit: {maximum: 100}
   # annotations
@@ -407,6 +411,7 @@ tools:
     description: List dataset optimization runs.
     operation: {method: GET, path: "/model-hub/dataset-optimization/"}
     access: read
+    entitlement: optimization
     pagination:
       limit: {maximum: 100}
   - name: get_optimization_run
@@ -414,12 +419,14 @@ tools:
     description: Return a dataset optimization run by its identifier.
     operation: {method: GET, path: "/model-hub/dataset-optimization/{id}/"}
     access: read
+    entitlement: optimization
   - name: create_optimization_run
     group: optimization
     description: Create a dataset optimization run.
     operation: {method: POST, path: "/model-hub/dataset-optimization/"}
     access: write
     open_world: true
+    entitlement: optimization
   # agents (same tools the legacy `agents` category exposed on dev; the rest of
   # the simulate surface stays under `simulation`)
   - name: list_agents
