@@ -393,6 +393,42 @@ class PlaceholderTest(unittest.TestCase):
         self.assertEqual(body["phase"], "migrating")
         self.assertIn("Migrating the database", body["message"])
 
+    def test_a_configuration_refusal_names_the_variable_not_its_value(self):
+        # OME-2013: /health/ named nothing while settings refused to start.
+        key = "sk_test_" + "planted0value0for0the0redaction0check"
+        error = ValueError(
+            "WEBHOOK_SECRET_TEST must be set when STRIPE_SECRET_KEY is set: "
+            f"Stripe webhook events cannot be verified ({key})\nsecond line"
+        )
+        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": key}):
+            detail = bootstrap.startup_detail(error)
+        with (
+            mock.patch.object(bootstrap, "_phase", "retrying"),
+            mock.patch.object(bootstrap, "_detail", detail),
+        ):
+            body = json.loads(self.request().read())
+
+        self.assertEqual(body["phase"], "retrying")
+        self.assertIn("A startup step failed", body["message"])
+        self.assertIn(
+            "Configuration error: WEBHOOK_SECRET_TEST must be set when "
+            "STRIPE_SECRET_KEY is set",
+            body["message"],
+        )
+        self.assertIn("([redacted])", body["message"])
+        self.assertNotIn(key, json.dumps(body))
+        self.assertNotIn("second line", body["message"])
+
+    def test_the_refusal_is_capped_and_shown_only_while_retrying(self):
+        detail = bootstrap.startup_detail(ValueError("X" * 1000))
+        self.assertEqual(len(detail), bootstrap.DETAIL_MAX_CHARS)
+        with (
+            mock.patch.object(bootstrap, "_phase", "migrating"),
+            mock.patch.object(bootstrap, "_detail", detail),
+        ):
+            body = json.loads(self.request().read())
+        self.assertNotIn("Configuration error", body["message"])
+
     def test_every_method_and_path(self):
         for method, path in (
             ("POST", "/tracer/v1/traces"),

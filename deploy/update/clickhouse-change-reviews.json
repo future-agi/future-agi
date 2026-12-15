@@ -696,8 +696,8 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "473950a5fe018504ccdac4b96fb9623c783b64e3dec1f37628aadc3aeee43246",
-      "after_sha256": "9c37e204e75cd6643993878bb8cfc84ca4e71149910f21627a5bf524df7c670f",
+      "before_sha256": "9c37e204e75cd6643993878bb8cfc84ca4e71149910f21627a5bf524df7c670f",
+      "after_sha256": "c9a62fae11f45e487144b6459d8092d7c093885279792f08f599cab98c857b24",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -725,8 +725,8 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "No ClickHouse schema or step change. Only adds _handoff_logs_to_appuser() before touching READY (chmod 0644) so standalone api/worker running as appuser can append to tfc/logs/*.log after root bootstrap. Rollback: revert file.",
-        "review": "https://github.com/future-agi/future-agi/pull/4309#discussion_r4657946974",
+        "mitigation": "No ClickHouse schema or step change. Only adds startup_detail() and phase_message(): on an ImproperlyConfigured failure the retrying phase of the /health/ placeholder and status.json carry the refusal's first line, capped at 300 characters with environment values redacted. Rollback: revert file.",
+        "review": "https://github.com/future-agi/future-agi/pull/10098#discussion_r4926959859",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
