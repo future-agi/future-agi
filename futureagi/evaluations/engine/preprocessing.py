@@ -441,11 +441,14 @@ def _preprocess_dead_air_detection(inputs):
         inputs["_dead_air_error"] = f"Audio loader unavailable: {e}"
         return inputs
 
+    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
+    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
+    if org_id is not None:
+        loader_kwargs["organization_id"] = str(org_id)
     try:
         audio_bytes = audio_bytes_from_url_or_base64(
             audio_value,
-            min_duration_seconds=None,
-            pad_silence=False,
+            **loader_kwargs,
         )
     except Exception as e:
         logger.warning(
@@ -546,11 +549,14 @@ def _preprocess_audio_signal_metrics(inputs):
         inputs["_audio_metrics_error"] = f"Audio loader unavailable: {exc}"
         return inputs
 
+    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
+    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
+    if org_id is not None:
+        loader_kwargs["organization_id"] = str(org_id)
     try:
         audio_bytes = audio_bytes_from_url_or_base64(
             audio_value,
-            min_duration_seconds=None,
-            pad_silence=False,
+            **loader_kwargs,
         )
     except Exception as exc:  # noqa: BLE001 - best-effort load; no URL traceback
         logger.warning(

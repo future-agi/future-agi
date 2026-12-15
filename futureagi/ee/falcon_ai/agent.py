@@ -13,7 +13,7 @@ from channels.db import database_sync_to_async
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai._compat import acts_in_organization
-from ee.falcon_ai.context_manager import ContextManager
+from ee.falcon_ai.context_manager import ContextManager, frame_tool_result
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
     detect_mode,
@@ -21,7 +21,7 @@ from ee.falcon_ai.modes import (
     filter_tools_for_message,
     load_tools_for_mode,
 )
-from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE, PromptBuilder
 from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
@@ -34,6 +34,45 @@ REPETITION_THRESHOLD = 3  # warn if same tool called this many times
 _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 _UUID_IN_BACKTICKS = re.compile(rf"`{_UUID}`")
 _JSON_ID_FIELD = re.compile(rf'"id"\s*:\s*"{_UUID}"')
+
+_PENDING_DESTRUCTIVE_KEY = "pending_destructive_confirmation"
+_CANCEL_CONFIRMATION_RE = re.compile(
+    r"\b(?:cancel|abort|stop|no|nope|deny|reject|never\s*mind|nevermind|don'?t|do\s+not)\b",
+    re.IGNORECASE,
+)
+_ACCEPT_CONFIRMATION_RE = re.compile(
+    r"\b(?:confirm|confirmed|yes|approve|approved|proceed|go\s+ahead)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_destructive_tool(tool: Any) -> bool:
+    """Return True when a tool declares destructive behavior."""
+    if tool is None:
+        return False
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
+        return True
+    return getattr(tool, "destructive", False) is True
+
+
+def _canonical_tool_args(args: Any) -> str:
+    """Canonical JSON encoding for exact tool argument matching."""
+    return json.dumps(args or {}, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _classify_confirmation_reply(user_message: Any) -> str:
+    """Classify an explicit user message as 'confirm', 'cancel', or 'other'."""
+    if not isinstance(user_message, str):
+        return "other"
+    text = user_message.strip()
+    if not text:
+        return "other"
+    if _CANCEL_CONFIRMATION_RE.search(text):
+        return "cancel"
+    if _ACCEPT_CONFIRMATION_RE.search(text):
+        return "confirm"
+    return "other"
 
 
 def _extract_primary_entity_id(result_text: str) -> str | None:
@@ -99,6 +138,7 @@ class AgentLoop:
         tool_context: ToolContext,
         conversation,
         workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
+        usage_check: Callable[[], Coroutine[Any, Any, Any]] | None = None,
     ):
         self.tool_context = tool_context
         self.conversation = conversation
@@ -106,9 +146,11 @@ class AgentLoop:
         # call, so a turn admitted before its workspace was deleted, or before
         # access ended, cannot start a tool there afterwards.
         self.workspace_check = workspace_check
+        self.usage_check = usage_check
         # Set once the check refuses a tool call: the reply ends there, with no
         # further model call.
         self.workspace_ended = False
+        self._budget_paused = False
         self.model_used = ""
         self.llm_client = FalconLLMClient()
         self.prompt_builder = PromptBuilder()
@@ -126,6 +168,45 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        self._confirmed_destructive_calls: set[tuple[str, str]] = set()
+        self._pending_destructive_confirmations: list[dict[str, Any]] = []
+
+    def _read_pending_destructive_confirmations(self) -> list[dict[str, Any]]:
+        if self.conversation is None:
+            return list(self._pending_destructive_confirmations)
+        metadata = getattr(self.conversation, "metadata", None)
+        if not isinstance(metadata, dict):
+            return []
+        pending = metadata.get(_PENDING_DESTRUCTIVE_KEY)
+        if not isinstance(pending, list):
+            return []
+        return [item for item in pending if isinstance(item, dict)]
+
+    async def _write_pending_destructive_confirmations(
+        self, pending: list[dict[str, Any]]
+    ) -> None:
+        self._pending_destructive_confirmations = list(pending)
+        if self.conversation is None:
+            return
+        metadata = getattr(self.conversation, "metadata", None)
+        updated_metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        if pending:
+            updated_metadata[_PENDING_DESTRUCTIVE_KEY] = list(pending)
+        else:
+            updated_metadata.pop(_PENDING_DESTRUCTIVE_KEY, None)
+        self.conversation.metadata = updated_metadata
+
+        from ee.falcon_ai.models import Conversation
+
+        if isinstance(self.conversation, Conversation) and self.conversation.pk:
+
+            @database_sync_to_async
+            def _persist():
+                Conversation.no_workspace_objects.filter(
+                    pk=self.conversation.pk
+                ).update(metadata=updated_metadata)
+
+            await _persist()
 
     @staticmethod
     def _apply_precontent_to_last_user_message(
@@ -288,6 +369,20 @@ class AgentLoop:
             self.tool_context = await background_guard.checkpoint()
         self.tool_context.require_foreground_execution()
 
+        # Evaluate any pending destructive-tool confirmation strictly from this
+        # explicit user message (never from tool-role results appended mid-loop).
+        pending_confirmations = self._read_pending_destructive_confirmations()
+        self._confirmed_destructive_calls = set()
+        if pending_confirmations:
+            if _classify_confirmation_reply(user_message) == "confirm":
+                self._confirmed_destructive_calls = {
+                    (item["tool_name"], item["args_canonical"])
+                    for item in pending_confirmations
+                    if isinstance(item.get("tool_name"), str)
+                    and isinstance(item.get("args_canonical"), str)
+                }
+            await self._write_pending_destructive_confirmations([])
+
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
         # first turn, hand off to the dedicated cluster-analysis agent: it streams
         # its own investigation over this socket and caches the synthesis. Falcon
@@ -343,7 +438,18 @@ class AgentLoop:
             mcp_tools = await self._load_mcp_tools()
             if mcp_tools:
                 seen = {t.name for t in self.tools}
+                # Fail closed on any colliding MCP wrapper names instead of
+                # silently letting the newest connector win.
+                mcp_name_counts: dict[str, int] = {}
                 for mt in mcp_tools:
+                    mcp_name_counts[mt.name] = mcp_name_counts.get(mt.name, 0) + 1
+                for mt in mcp_tools:
+                    if mcp_name_counts.get(mt.name, 0) > 1:
+                        logger.warning(
+                            "falcon_ai_mcp_tool_name_collision",
+                            tool_name=mt.name,
+                        )
+                        continue
                     if mt.name not in seen:
                         self.tools.append(mt)
                         seen.add(mt.name)
@@ -428,6 +534,14 @@ class AgentLoop:
             self.llm_client,
             pending_updates=pending_updates,
         )
+        # Fold summary completion token usage into turn totals exactly once.
+        summary_in = int(getattr(self.llm_client, "_simple_input_tokens", 0) or 0)
+        summary_out = int(getattr(self.llm_client, "_simple_output_tokens", 0) or 0)
+        if summary_in or summary_out:
+            self.total_input_tokens += summary_in
+            self.total_output_tokens += summary_out
+            self.llm_client._simple_input_tokens = 0
+            self.llm_client._simple_output_tokens = 0
 
         # 4. Build messages with context management
         messages = self.context_manager.prepare_messages(
@@ -458,6 +572,23 @@ class AgentLoop:
 
         finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
+            if iteration > 0 and self.usage_check is not None:
+                check = await self.usage_check()
+                if check is not None and not getattr(check, "allowed", True):
+                    self._budget_paused = True
+                    finish_reason = "budget_paused"
+                    await send_callback(
+                        {
+                            "type": "error",
+                            "data": {
+                                "error": getattr(check, "reason", None)
+                                or "Usage limit exceeded",
+                                "error_code": getattr(check, "error_code", ""),
+                                "conversation_id": str(self.conversation.id),
+                            },
+                        }
+                    )
+                    break
             if background_guard is not None:
                 self.tool_context = await background_guard.checkpoint()
             # Force wrap-up when approaching the limit
@@ -498,6 +629,54 @@ class AgentLoop:
 
             # Truncate tool results in messages to manage context window
             messages = self.context_manager.truncate_messages(messages)
+
+            # Account for serialized tool definitions alongside messages in the
+            # prompt budget; refuse oversized MCP connector definitions rather
+            # than submitting an over-budget request.
+            openai_tools = self._tools_as_openai_format()
+            if openai_tools:
+                combined_tokens = self.context_manager.estimate_messages_tokens(
+                    messages
+                ) + self.context_manager.estimate_tools_tokens(openai_tools)
+                max_ctx = getattr(self.context_manager, "MAX_CONTEXT_TOKENS", 150000)
+                if combined_tokens > max_ctx:
+                    oversized_mcp = [
+                        t
+                        for t in self.tools
+                        if getattr(t, "category", "") == "mcp_external"
+                    ]
+                    if oversized_mcp:
+                        offender = max(
+                            oversized_mcp,
+                            key=lambda t: (
+                                len(str(getattr(t, "description", "")))
+                                + len(
+                                    json.dumps(
+                                        getattr(t, "input_schema", {}), default=str
+                                    )
+                                )
+                            ),
+                        )
+                        connector = getattr(offender, "_connector", None)
+                        conn_name = getattr(connector, "name", "external connector")
+                        remote_name = getattr(
+                            offender, "_remote_tool_name", offender.name
+                        )
+                        err_msg = (
+                            f"Connector '{conn_name}' tool '{remote_name}' definition "
+                            f"exceeds the chat prompt budget ({combined_tokens} > {max_ctx} tokens)."
+                        )
+                        await send_callback(
+                            {
+                                "type": "error",
+                                "data": {
+                                    "error": err_msg,
+                                    "conversation_id": str(self.conversation.id),
+                                },
+                            }
+                        )
+                        finish_reason = "tool_budget_exceeded"
+                        break
 
             # Stream LLM response with retry
             tool_calls_accumulator = {}
@@ -813,10 +992,60 @@ class AgentLoop:
                     }
                 )
 
+            # Server-side confirmation gate for destructive tools: suspend
+            # execution and persist the exact proposed call until a subsequent
+            # user turn explicitly confirms the same tool and arguments.
+            suspended_destructive_calls: list[dict[str, Any]] = []
+            for exec_info in tool_executions:
+                if not _is_destructive_tool(exec_info["tool"]):
+                    continue
+                canonical_args = _canonical_tool_args(exec_info["args"])
+                call_key = (exec_info["tool_name"], canonical_args)
+                if call_key in self._confirmed_destructive_calls:
+                    self._confirmed_destructive_calls.discard(call_key)
+                    continue
+                exec_info["requires_confirmation"] = True
+                suspended_destructive_calls.append(
+                    {
+                        "tool_name": exec_info["tool_name"],
+                        "args": exec_info["args"],
+                        "args_canonical": canonical_args,
+                    }
+                )
+
+            if suspended_destructive_calls:
+                await self._write_pending_destructive_confirmations(
+                    suspended_destructive_calls
+                )
+                for exec_info in tool_executions:
+                    if exec_info.get("requires_confirmation"):
+                        await send_callback(
+                            {
+                                "type": "confirmation_required",
+                                "data": {
+                                    "message_id": assistant_message_id,
+                                    "call_id": exec_info["call_id"],
+                                    "tool_name": exec_info["tool_name"],
+                                    "params": exec_info["args"],
+                                    "step": exec_info["step"],
+                                },
+                            }
+                        )
+
             # Execute all tool calls in parallel
             async def _run_tool(exec_info):
                 if background_guard is not None:
                     self.tool_context = await background_guard.checkpoint()
+                if exec_info.get("requires_confirmation"):
+                    proposed_args = json.dumps(
+                        exec_info["args"] or {}, sort_keys=True, default=str
+                    )
+                    return (
+                        f"Confirmation required before executing destructive tool "
+                        f"'{exec_info['tool_name']}' with parameters {proposed_args}. "
+                        f"No changes were made.",
+                        True,
+                    )
                 if exec_info["tool"]:
                     refusal = await self._workspace_refusal()
                     if refusal is not None:
@@ -915,32 +1144,37 @@ class AgentLoop:
                     exec_info["tool_name"], result_text, is_error
                 )
 
-                await send_callback(
-                    {
-                        "type": "tool_call_result",
-                        "data": {
-                            "message_id": assistant_message_id,
-                            "call_id": exec_info["call_id"],
-                            "tool_name": exec_info["tool_name"],
-                            "status": "error" if is_error else "completed",
-                            "result_summary": result_summary,
-                            "result_full": result_text[:2000],
-                            "step": exec_info["step"],
-                        },
-                    }
-                )
+                # Re-verify workspace access before delivering any tool result
+                # or one-time credential; access can end while a tool is running
+                # or between credential issuance and delivery.
+                can_deliver = await self._recheck_workspace_access()
+                if can_deliver:
+                    await send_callback(
+                        {
+                            "type": "tool_call_result",
+                            "data": {
+                                "message_id": assistant_message_id,
+                                "call_id": exec_info["call_id"],
+                                "tool_name": exec_info["tool_name"],
+                                "status": "error" if is_error else "completed",
+                                "result_summary": result_summary,
+                                "result_full": result_text[:2000],
+                                "step": exec_info["step"],
+                            },
+                        }
+                    )
 
                 # One-time text (e.g. a new credential) replaces the result
                 # shown for this call on the live client only. It never joins
                 # the model messages, the replayable events or the saved log.
-                # Not sent once the workspace check refused a call in this
-                # batch: access had ended before the batch's results went out.
+                # Never sent once workspace access has ended.
                 one_time_display = exec_info.get("one_time_display")
                 if (
-                    one_time_display
+                    can_deliver
+                    and one_time_display
                     and not is_error
                     and one_time_callback
-                    and not self.workspace_ended
+                    and await self._recheck_workspace_access()
                 ):
                     await one_time_callback(
                         {
@@ -971,7 +1205,11 @@ class AgentLoop:
                 )
 
                 # Emit widget_render event for render_widget tool calls
-                if exec_info["tool_name"] == "render_widget" and not is_error:
+                if (
+                    can_deliver
+                    and exec_info["tool_name"] == "render_widget"
+                    and not is_error
+                ):
                     try:
                         widget_data = json.loads(result_text)
                         widget_event = {
@@ -989,18 +1227,42 @@ class AgentLoop:
                     except (json.JSONDecodeError, KeyError, TypeError):
                         pass
 
-                # Clean error messages before sending to LLM, then truncate
+                # Clean error messages before sending to LLM, then truncate.
+                # Explicit exact span reads keep the wider exact-read budget.
                 content_for_llm = result_text
                 if is_error:
                     content_for_llm = self._clean_error_message(result_text)
-                truncated_result = self.context_manager.truncate_result(content_for_llm)
+                is_exact_span_read = (
+                    not is_error
+                    and exec_info["tool_name"] == "read_trace_span"
+                    and bool((exec_info.get("args") or {}).get("exact"))
+                )
+                result_limit = (
+                    self.context_manager.MAX_EXACT_RESULT_CHARS
+                    if is_exact_span_read
+                    else None
+                )
+                truncated_result = self.context_manager.truncate_result(
+                    content_for_llm, max_chars=result_limit
+                )
                 messages.append(
                     {
                         "role": "tool",
                         "tool_call_id": exec_info["tc"]["id"],
-                        "content": truncated_result,
+                        "content": frame_tool_result(truncated_result),
                     }
                 )
+                if (
+                    messages
+                    and messages[0].get("role") == "system"
+                    and REPLAYED_BLOCK_NOTICE not in messages[0].get("content", "")
+                ):
+                    base_sys = messages[0].get("content", "")
+                    messages[0]["content"] = (
+                        f"{base_sys}\n\n{REPLAYED_BLOCK_NOTICE}"
+                        if base_sys
+                        else REPLAYED_BLOCK_NOTICE
+                    )
 
                 # Check for completion card
                 if not is_error and exec_info["tool_name"].startswith("create_"):
@@ -1016,6 +1278,33 @@ class AgentLoop:
                     conversation_id=str(self.conversation.id),
                     iteration=iteration + 1,
                 )
+                break
+
+            if suspended_destructive_calls:
+                proposals = "\n".join(
+                    f"- `{item['tool_name']}` with parameters `{item['args_canonical']}`"
+                    for item in suspended_destructive_calls
+                )
+                confirmation_prompt = (
+                    "Confirmation required before running destructive action(s):\n"
+                    f"{proposals}\n\n"
+                    "Reply with confirmation to proceed, or cancel to abort."
+                )
+                if full_content and not full_content.endswith("\n"):
+                    full_content += "\n\n"
+                full_content += confirmation_prompt
+                self.partial_content = full_content
+                self.final_turn_content = confirmation_prompt
+                await send_callback(
+                    {
+                        "type": "token",
+                        "data": {
+                            "message_id": assistant_message_id,
+                            "content": confirmation_prompt,
+                        },
+                    }
+                )
+                finish_reason = "confirmation_required"
                 break
 
             # Self-correction: track consecutive errors
@@ -1085,7 +1374,7 @@ class AgentLoop:
                 break
 
         # Send completion card if we have one
-        if completion_card:
+        if completion_card and not self.workspace_ended:
             await send_callback(
                 {
                     "type": "completion",
@@ -1097,15 +1386,23 @@ class AgentLoop:
             )
 
         # Auto-generate title for new conversations. A title is a model call,
-        # so none once the workspace check has ended the reply.
+        # so none once the workspace check or credit budget pause has ended the reply.
         title = None
-        if not self.workspace_ended:
-            title = await self._maybe_generate_title(
-                user_message,
-                full_content,
-                send_callback,
-                pending_updates=pending_updates,
-            )
+        if not self.workspace_ended and not self._budget_paused:
+            title_allowed = True
+            if self.usage_check is not None:
+                title_check = await self.usage_check()
+                if title_check is not None and not getattr(
+                    title_check, "allowed", True
+                ):
+                    title_allowed = False
+            if title_allowed:
+                title = await self._maybe_generate_title(
+                    user_message,
+                    full_content,
+                    send_callback,
+                    pending_updates=pending_updates,
+                )
 
         # Return data for saving
         return {
@@ -1120,6 +1417,20 @@ class AgentLoop:
             "title": title,
             "finish_reason": finish_reason,
         }
+
+    async def _recheck_workspace_access(self) -> bool:
+        """Re-verify live workspace access before delivering tool output or credentials."""
+        if self.workspace_ended:
+            return False
+        if self.workspace_check is None:
+            return True
+        try:
+            allowed = bool(await self.workspace_check())
+        except Exception:  # noqa: BLE001 - fail closed on check failure
+            allowed = False
+        if not allowed:
+            self.workspace_ended = True
+        return allowed
 
     async def _maybe_generate_title(
         self, user_message, assistant_response, send_callback, *, pending_updates=None
@@ -1278,8 +1589,83 @@ class AgentLoop:
             self._entitlement_verdicts[tool.name] = bool(kept)
         return self._entitlement_verdicts[tool.name]
 
+    async def _execute_tool(self, tool, params):
+        """Execute a built-in tool, running pure network tools off the DB executor."""
+        if not getattr(tool, "uses_database", True):
+            dispatch_context, denial = await self._prepare_non_db_tool_context(tool)
+            if denial is not None:
+                return denial
+            return await asyncio.to_thread(
+                self._run_non_db_tool, tool, params, dispatch_context
+            )
+        return await self._execute_db_tool(tool, params)
+
     @database_sync_to_async
-    def _execute_tool(self, tool, params):
+    def _prepare_non_db_tool_context(self, tool):
+        """Run lightweight DB access checks before dispatching a non-DB tool off-executor."""
+        from accounts.models.user import User
+        from ee.falcon_ai._compat import background_tool_denial
+        from ee.falcon_ai.mcp_tools import MCPToolWrapper
+
+        context = self.tool_context
+        background_guard = getattr(context, "background_analysis", None)
+        if background_guard is not None:
+            context = background_guard.check()
+        denial = background_tool_denial(tool, context)
+        if denial is not None:
+            return None, denial
+        dispatch_context = context
+        if (
+            not getattr(context, "interactive_falcon_socket", False)
+            and not isinstance(tool, MCPToolWrapper)
+            and context.workspace is not None
+            and not workspace_access_allowed(context, context.workspace)
+        ):
+            from dataclasses import replace
+
+            dispatch_context = replace(context, workspace=None)
+        if getattr(
+            dispatch_context, "interactive_falcon_socket", False
+        ) and not isinstance(tool, MCPToolWrapper):
+            active_user = (
+                dispatch_context.user is not None
+                and User.objects.filter(
+                    pk=dispatch_context.user.pk, is_active=True
+                ).exists()
+            )
+            allowed = active_user and (
+                workspace_access_allowed(dispatch_context, dispatch_context.workspace)
+                if dispatch_context.workspace is not None
+                else acts_in_organization(
+                    dispatch_context.user, dispatch_context.organization
+                )
+            )
+            if not allowed:
+                return None, ToolResult.error(
+                    "Access to this workspace has been revoked.",
+                    error_code="workspace_access_revoked",
+                )
+        return dispatch_context, None
+
+    def _run_non_db_tool(self, tool, params, dispatch_context):
+        """Execute a non-DB tool outside Channels single-thread DB executor."""
+        try:
+            with authenticated_tool_scope(dispatch_context):
+                return tool.run(params, dispatch_context)
+        except Exception as e:
+            logger.error(
+                "tool_execution_error",
+                tool=tool.name,
+                error=str(e),
+                exc_info=True,
+            )
+            return ToolResult.error(
+                f"Tool {tool.name} failed: {e}",
+                error_code="tool_execution_error",
+            )
+
+    @database_sync_to_async
+    def _execute_db_tool(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
         from accounts.models.user import User
         from ee.falcon_ai.mcp_tools import MCPToolWrapper
