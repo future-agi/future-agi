@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { Box, Button, Chip, Skeleton, Stack, Typography } from "@mui/material";
 import { useNavigate } from "react-router-dom";
@@ -184,7 +185,9 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
   const q = useRowActivity(
     datasetId,
     rowId,
-    historyShown ? {} : { enabled: false },
+    historyShown && isDevelopEndpointOffered(endpoints?.develop?.datasetRows?.activity)
+      ? {}
+      : { enabled: false },
   );
   // A first read that failed (nothing loaded) or is still loading; a
   // failed refresh or older page keeps what is already loaded.

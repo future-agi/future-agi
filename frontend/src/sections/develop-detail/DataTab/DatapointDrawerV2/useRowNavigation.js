@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
+import { endpoints } from "src/utils/axios";
 import { useSearchParams } from "react-router-dom";
 import { useRowInView } from "src/api/develop/row-view";
 import { useAsOfVersion } from "src/api/develop/dataset-versions";
@@ -197,7 +199,12 @@ export default function useRowNavigation({ datasetId, rowId, openRow }) {
   // change), so a row deleted later opens with its as-of neighbours.
   const [searchParams] = useSearchParams();
   const asOf = Boolean(searchParams.get("version"));
-  const asOfState = useAsOfVersion(datasetId);
+  const asOfState = useAsOfVersion(
+    datasetId,
+    ...(isDevelopEndpointOffered(endpoints?.develop?.versions?.list)
+      ? []
+      : [{ enabled: false }]),
+  );
   const asOfView = useAsOfView(datasetId);
   const versionId = asOfState.isAsOf ? asOfState.version?.id ?? null : null;
   // Until N1 names the version, an as-of row is not asked at latest.

@@ -1,4 +1,6 @@
 import React from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { alpha, Box, Chip, IconButton, Typography } from "@mui/material";
 import { useLocation, useNavigate } from "react-router";
@@ -188,7 +190,9 @@ export const RowNumberCell = (props) => {
 /** G2: split chips (max 2), with pending split changes applied. */
 export const SplitsCell = (props) => {
   const datasetId = datasetIdOf(props);
-  const { data: splitData } = useDatasetSplits(datasetId);
+  const { data: splitData } = useDatasetSplits(datasetId, {
+    enabled: isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
+  });
   const { ops } = useChangeSet(datasetId);
   const data = props.data;
   if (!data) return null;

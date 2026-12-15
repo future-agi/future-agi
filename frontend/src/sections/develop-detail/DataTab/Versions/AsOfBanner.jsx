@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -142,18 +144,23 @@ const AsOfBanner = () => {
     isError,
     isUnavailable,
     refetch,
-  } = useAsOfVersion(datasetId);
+  } = useAsOfVersion(
+    datasetId,
+    ...(isDevelopEndpointOffered(endpoints?.develop?.versions?.list)
+      ? []
+      : [{ enabled: false }]),
+  );
   const view = useAsOfView(datasetId);
   const setView = useAsOfViewStore((s) => s.setView);
   const { gridApi } = useDevelopDetailContext();
 
   const since = useVersionChanges(datasetId, version?.id, {
     against: "latest",
-    enabled: isAsOf,
+    enabled: isAsOf && isDevelopEndpointOffered(endpoints?.develop?.versions?.changes),
   });
   const inThis = useVersionChanges(datasetId, version?.id, {
     against: "parent",
-    enabled: isAsOf,
+    enabled: isAsOf && isDevelopEndpointOffered(endpoints?.develop?.versions?.changes),
   });
 
   // Normalize a known latest alias, never an unavailable historical request.

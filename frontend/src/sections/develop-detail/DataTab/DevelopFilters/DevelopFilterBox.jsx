@@ -21,6 +21,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
+import { endpoints } from "src/utils/axios";
 import { isEqual } from "lodash";
 import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -655,7 +657,10 @@ const DevelopFilterBox = () => {
   // (N1 is read only for a version link).
   const [searchParams] = useSearchParams();
   const { liveRowsHeld } = useAsOfVersion(dataset, {
-    enabled: Boolean(dataset) && searchParams.has("version"),
+    enabled:
+      Boolean(dataset) &&
+      searchParams.has("version") &&
+      isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
   });
 
   const expressionShown =

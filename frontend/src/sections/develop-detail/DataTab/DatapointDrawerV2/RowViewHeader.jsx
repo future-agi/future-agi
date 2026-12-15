@@ -1,4 +1,6 @@
 import React from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -323,7 +325,9 @@ export const RowHeaderLine2 = ({
   const anchor = splitAnchor;
   const setAnchor = setSplitAnchor;
   const { kind: datasetKind } = useDatasetKind(datasetId);
-  const { data: versions } = useDatasetVersions(datasetId);
+  const { data: versions } = useDatasetVersions(datasetId, {
+    enabled: isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
+  });
   const meta = row?.row_meta ?? {};
   const kind = rowKindOf(row, datasetKind);
   const source = shownRowSource(meta.source);

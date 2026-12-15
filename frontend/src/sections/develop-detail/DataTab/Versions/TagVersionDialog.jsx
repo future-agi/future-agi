@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -50,7 +51,9 @@ import {
  * what it removes; Enter saves; removing offers Undo.
  */
 const TagVersionDialog = ({ open, datasetId, version, onClose }) => {
-  const { data: versions = [] } = useDatasetVersions(datasetId);
+  const { data: versions = [] } = useDatasetVersions(datasetId, {
+    enabled: isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
+  });
   const update = useUpdateDatasetVersion(datasetId);
   const [tag, setTag] = useState("");
   const [removing, setRemoving] = useState(null);

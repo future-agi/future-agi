@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -85,7 +87,9 @@ const SplitFilterButtonInner = ({ datasetId, disabled }) => {
   const [anchor, setAnchor] = useState(null);
   const [query, setQuery] = useState("");
   const { data, isPending, isError, isFetching, refetch } =
-    useDatasetSplits(datasetId);
+    useDatasetSplits(datasetId, {
+      enabled: isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
+    });
   const catalogUnavailable = isPending || isError;
   const { splitIds, setSplitIds } = useDataGridView(datasetId);
   const openManage = useManageSplitsStore((s) => s.setOpen);

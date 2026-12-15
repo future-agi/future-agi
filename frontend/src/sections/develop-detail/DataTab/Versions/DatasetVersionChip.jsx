@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { datasetCaps } from "src/sections/develop/realBackendCaps";
 import { alpha, Box, ButtonBase, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -27,11 +29,17 @@ import { versionChipMenuItems } from "./versionChipMenu";
 const DatasetVersionChipInner = () => {
   const { datasetId, toggleHistory, historyOpen, openCompare, viewVersion } =
     useVersionUrl();
-  const { version, latest, versions, isAsOf } = useAsOfVersion(datasetId);
+  const versionsOffered = isDevelopEndpointOffered(
+    endpoints?.develop?.versions?.list,
+  );
+  const { version, latest, versions, isAsOf } = useAsOfVersion(
+    datasetId,
+    ...(versionsOffered ? [] : [{ enabled: false }]),
+  );
   const [anchor, setAnchor] = useState(null);
   const { data: since } = useVersionChanges(datasetId, version?.id, {
     against: "latest",
-    enabled: isAsOf,
+    enabled: isAsOf && isDevelopEndpointOffered(endpoints?.develop?.versions?.changes),
   });
   // The chip menu's two verbs by name in Cmd+K (P9): version history moved
   // here from a toolbar icon (A1-10), so it stays findable without the chip.

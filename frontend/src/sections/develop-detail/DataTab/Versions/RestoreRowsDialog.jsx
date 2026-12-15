@@ -1,4 +1,6 @@
 import React from "react";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
+import { endpoints } from "src/utils/axios";
 import PropTypes from "prop-types";
 import { Button, Typography } from "@mui/material";
 import { create } from "src/utils/zustand";
@@ -51,7 +53,12 @@ export function afterRestore({ queryClient, gridApi, datasetId }) {
 const RestoreRowsDialog = ({ datasetId }) => {
   const request = useRestoreRowsDialog((s) => s.request);
   const close = useRestoreRowsDialog((s) => s.close);
-  const { latest } = useAsOfVersion(datasetId);
+  const { latest } = useAsOfVersion(
+    datasetId,
+    ...(isDevelopEndpointOffered(endpoints?.develop?.versions?.list)
+      ? []
+      : [{ enabled: false }]),
+  );
   const { viewVersion } = useVersionUrl();
   const cs = useChangeSet(datasetId);
   const save = useSaveDatasetVersion(datasetId);

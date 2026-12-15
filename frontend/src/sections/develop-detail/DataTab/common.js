@@ -46,6 +46,7 @@ import {
   versionedCellEdit,
 } from "./Versions/versionedCellEdit";
 import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
+import { usesClassicDatasetWrites } from "./dataAccessGate";
 import {
   columnWidthFor,
   ROLE_LABEL,
@@ -344,7 +345,8 @@ export const getColumnConfig = ({
   const onCellValueChanged = cellWriter({ versioned, queryClient, dataset });
   // L1: on the real backend the versioned grid still shows row numbers and
   // stats, but an edit is written at once (no change-set, no versions).
-  const staged = versioned && !gridWritesClassic();
+  const classicWrites = usesClassicDatasetWrites(gridWritesClassic(), endpoints);
+  const staged = versioned && !classicWrites;
 
   const editCell = useEditCellStore.getState().editCell;
   const setEditCell = useEditCellStore.getState().setEditCell;
@@ -751,10 +753,17 @@ const getMainMenuItems =
  * it); scenario grids keep the immediate writer (`update_cell_value`, which
  * CONTRACT row 61 keeps scenario-only).
  */
-export const cellWriter = ({ versioned, queryClient, dataset }) =>
-  versioned && !gridWritesClassic()
-    ? versionedCellEdit({ datasetId: dataset, mediaPending: true })
+export const cellWriter = ({ versioned, queryClient, dataset }) => {
+  const classicWrites = usesClassicDatasetWrites(gridWritesClassic(), endpoints);
+  return versioned && !classicWrites
+    ? versionedCellEdit({
+        datasetId: dataset,
+        mediaPending: true,
+        fallback: onCellValueChangedWrapper(queryClient, dataset),
+        classicWrites,
+      })
     : onCellValueChangedWrapper(queryClient, dataset);
+};
 
 // Display ordering alone cannot stop an older request persisting last. Share
 // the queue across writer instances and row refreshes, keyed by server cell

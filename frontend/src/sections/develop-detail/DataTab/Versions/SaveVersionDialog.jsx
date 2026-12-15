@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -109,7 +111,9 @@ const SaveVersionDialog = ({ open, datasetId, onClose, onSaved }) => {
   const { user } = useAuthContext();
   const { gridApi: gridRef } = useDevelopDetailContext();
   const { data: versions = [], refetch: refetchVersions } =
-    useDatasetVersions(datasetId);
+    useDatasetVersions(datasetId, {
+      enabled: isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
+    });
   const latest = latestOf(versions);
   const baseId = cs.baseVersionId ?? latest?.id ?? null;
   const base = versions.find((v) => v.id === baseId) ?? latest;
