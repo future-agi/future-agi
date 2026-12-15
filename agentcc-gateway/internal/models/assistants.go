@@ -23,6 +23,8 @@ type AssistantsBody struct {
 	Model string
 	// Stream is whether the body asks for a streamed answer.
 	Stream bool
+	// AssistantID is the assistant a run body names; "" when it names none.
+	AssistantID string
 
 	body    []byte
 	members map[string]json.RawMessage // nil for an empty body
@@ -30,9 +32,9 @@ type AssistantsBody struct {
 
 // ParseAssistantsBody reads body, or refuses it with chat's answer to the
 // same body (400 invalid_json; ErrInvalidAssistantsBody): a body that is not
-// one JSON object, and a body with a "model" member (in any case, as Go
-// reads chat's body) that is not a string, or a "stream" member that is not
-// a bool, null aside. Without that refusal, {"model":0,"model":"x"} read as
+// one JSON object, and a body with a "model" or "assistant_id" member (in any
+// case, as Go reads chat's body) that is not a string, or a "stream" member
+// that is not a bool, null aside. Without that refusal, {"model":0,"model":"x"} read as
 // one field of a struct names no model, though OpenAI reads x: the key's
 // model ACL skipped it and the provider got the body as sent. An empty body
 // is {}: it names nothing, and is sent as it came.
@@ -42,8 +44,9 @@ func ParseAssistantsBody(body []byte) (*AssistantsBody, error) {
 		return b, nil
 	}
 	var typed struct {
-		Model  string `json:"model"`
-		Stream bool   `json:"stream"`
+		Model       string `json:"model"`
+		Stream      bool   `json:"stream"`
+		AssistantID string `json:"assistant_id"`
 	}
 	if err := json.Unmarshal(body, &typed); err != nil {
 		return nil, ErrInvalidAssistantsBody(DescribeJSONError(err))
@@ -61,6 +64,9 @@ func ParseAssistantsBody(body []byte) (*AssistantsBody, error) {
 	}
 	if v, ok := b.members["stream"]; ok {
 		_ = json.Unmarshal(v, &b.Stream)
+	}
+	if v, ok := b.members["assistant_id"]; ok {
+		_ = json.Unmarshal(v, &b.AssistantID)
 	}
 	return b, nil
 }

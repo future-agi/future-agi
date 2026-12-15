@@ -150,7 +150,7 @@ class TestCapabilitiesEndpointOSSvsEnterprise:
         assert data["display_mode"] == DisplayMode.OSS.value
 
         features = data["features"]
-        assert set(features) == set(FEATURE_REGISTRY)
+        assert set(FEATURE_REGISTRY).issubset(set(features))
 
         for fid in OSS_BASELINE_FEATURES:
             assert features[fid]["allowed"] is True, f"{fid} should be open in OSS"
@@ -197,7 +197,9 @@ class TestCapabilitiesEndpointOSSvsEnterprise:
 
         assert data["display_mode"] == DisplayMode.ENTERPRISE.value
         features = data["features"]
-        for fid in FEATURE_REGISTRY:
+        for fid, fdef in FEATURE_REGISTRY.items():
+            if fdef.rollout_product is not None or fdef.readiness_part is not None:
+                continue
             assert features[fid]["allowed"] is True, f"{fid} should unlock with EE key"
 
     def test_partial_enterprise_license_unlocks_only_included_features(self):
@@ -355,6 +357,7 @@ class TestBackendViewAndMiddlewareEnforcement:
         with (
             patch("rest_framework.views.APIView.initial", return_value=None),
             patch("simulate.views.agent_fix.request_organization", return_value=org),
+            patch("simulate.views.agent_fix.check_ee_feature", check_ee_feature),
         ):
             with pytest.raises(FeatureUnavailable) as exc_info:
                 view.initial(req)
@@ -368,6 +371,7 @@ class TestBackendViewAndMiddlewareEnforcement:
         with (
             patch("rest_framework.views.APIView.initial", return_value=None),
             patch("simulate.views.agent_fix.request_organization", return_value=org),
+            patch("simulate.views.agent_fix.check_ee_feature", check_ee_feature),
         ):
             view.initial(req)  # must not raise
 

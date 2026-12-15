@@ -3,13 +3,20 @@
 // Routes are mounted in futureagi/model_hub/urls.py and built here rather than
 // through apiPath() (same convention as trace-runs.js).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 export const frozenResultsUrl = (experimentId) =>
-  `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/frozen-results/`;
+  uncontractedApiPath(
+    "/model-hub/experiments/v2/{experiment_id}/frozen-results/",
+    { experiment_id: experimentId },
+  );
 
 export const frozenResultDetailUrl = (experimentId, snapshotId) =>
-  `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/frozen-results/${encodeURIComponent(snapshotId)}/`;
+  uncontractedApiPath(
+    "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/",
+    { experiment_id: experimentId, snapshot_id: snapshotId },
+  );
 
 export const frozenSnapshotsKey = (experimentId) => [
   "experiment",

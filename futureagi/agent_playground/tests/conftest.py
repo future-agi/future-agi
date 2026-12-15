@@ -397,6 +397,48 @@ def store_reference(db):
     return _store
 
 
+@pytest.fixture
+def hold_unusable_link(db, other_org_active_graph_version, store_reference):
+    """Give a version a subgraph link that may not be used. By case: straight
+    to another organization's version ("other-org"); to a version of the
+    same workspace that is then deleted ("deleted-version") or whose graph is
+    then deleted ("deleted-graph"); or to a usable version that itself links
+    another organization's version ("nested-other-org"). Each call links a
+    new version, so cases do not share state."""
+
+    def _link(version, ref_version, name):
+        node = Node(graph_version=version, type=NodeType.SUBGRAPH, name=name)
+        node.save(skip_validation=True)
+        return store_reference(node, ref_version)
+
+    def _own_version(owner):
+        graph = Graph.no_workspace_objects.create(
+            organization=owner.organization,
+            workspace=owner.workspace,
+            name="Linked Graph",
+            created_by=owner.created_by,
+        )
+        return GraphVersion.no_workspace_objects.create(
+            graph=graph, version_number=1, status=GraphVersionStatus.ACTIVE
+        )
+
+    def _hold(version, case):
+        other = other_org_active_graph_version
+        if case == "other-org":
+            _link(version, other, "Linked")
+            return
+        own = _own_version(version.graph)
+        if case == "nested-other-org":
+            _link(own, other, "Nested Link")
+        _link(version, own, "Linked")
+        if case == "deleted-version":
+            GraphVersion.no_workspace_objects.filter(pk=own.pk).update(deleted=True)
+        elif case == "deleted-graph":
+            Graph.no_workspace_objects.filter(pk=own.graph_id).update(deleted=True)
+
+    return _hold
+
+
 # =============================================================================
 # NodeTemplate fixtures
 # =============================================================================

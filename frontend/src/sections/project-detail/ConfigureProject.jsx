@@ -574,5 +574,5 @@ export function getSamplingRatePercent(projectDetail, module) {
   if (projectDetail == null) {
     return module === "observe" ? 0 : undefined;
   }
-  return projectDetail.sampling_rate * 100;
+  return Math.round(projectDetail.sampling_rate * 10000) / 100;
 }

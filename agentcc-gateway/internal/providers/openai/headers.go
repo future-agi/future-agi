@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"syscall"
+
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // do is the dispatch point for every OpenAI-compatible route, including
@@ -20,8 +22,11 @@ func (p *Provider) do(req *http.Request) (*http.Response, error) {
 	if err == nil || req.Context().Err() != nil || !isPreResponseTransportError(err) || req.GetBody == nil {
 		return resp, err
 	}
+	// The log names the kind of failure only: err quotes the whole URL
+	// called, and its cause the host and port dialed, any of which can hold
+	// a piece of the base URL's credentials.
 	slog.Warn("retrying upstream request once after pre-response transport error",
-		"provider", p.id, "error", err)
+		"provider", p.id, "error", common.NativeRelayFailure(err))
 	p.httpClient.CloseIdleConnections()
 	retryBody, bodyErr := req.GetBody()
 	if bodyErr != nil {

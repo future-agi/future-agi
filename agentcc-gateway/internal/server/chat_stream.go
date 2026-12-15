@@ -78,7 +78,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			h.guardrailEngine, h.streamGuardrailCfg,
 			guardrails.RulePolicy(h.tenantStore, h.policyStore, rc.Metadata),
 			guardrails.PermittedRequestPolicy(rc.Metadata), rc.Request, rc.Metadata,
-		)
+		).WithCallerMetadataKeys(rc.CustomMetadataKeys)
 	}
 
 	// A stream that a blocking check on the answer reads is held until the
@@ -183,6 +183,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		}
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, effectiveUsage)
 		markStreamCallEnd(rc, upstreamEnded, ctx, upstreamStreamCtx, clientWriteFailed, streamFailure)
+		if callerStoppedStream(ctx, clientWriteFailed) {
+			rc.SetMetadata("stream_outcome", "cancelled")
+		}
 		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && effectiveUsage.NeedsTokenEstimate() {
 			markDispatchedWithoutUsage(rc, streamAttemptID)
 		}
@@ -452,6 +455,16 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					failUpstream(streamCutError(upstreamStreamCtx, rc))
 					return
 				}
+				if errors.Is(ctx.Err(), context.Canceled) {
+					// The adapter closed the stream because the client left,
+					// and this close was read before the request's end. The
+					// stream ends as the request's end ends it (the ctx.Done
+					// case below, which records the cancel), not as the
+					// upstream's end. The channel is closed, so nothing is
+					// left to drain.
+					chunks = nil
+					continue
+				}
 				// A close the request's end caused (the adapter stops on it)
 				// is a cut, not the upstream's end.
 				upstreamEnded = ctx.Err() == nil
@@ -610,9 +623,6 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			// A server-side timeout counts against the provider; a client that
 			// left does not (recordProviderOutcome).
 			upstreamErr = ctx.Err()
-			if errors.Is(ctx.Err(), context.Canceled) {
-				rc.SetMetadata("outcome", "cancelled")
-			}
 			// The request's context ended before the upstream's stream did:
 			// the client disconnected, or a server-side timeout fired while
 			// it may still be reading (x-agentcc-request-timeout,
@@ -620,10 +630,12 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			// ceiling). streamCancel() in defer will stop guardrail
 			// goroutines. Drain remaining chunks to unblock the provider
 			// goroutine.
-			go func() {
-				for range chunks {
-				}
-			}()
+			if chunks != nil {
+				go func() {
+					for range chunks {
+					}
+				}()
+			}
 			// A deadline ends the stream with its gateway_timeout error event
 			// (streamDeadlineError), recorded first, so the post-plugins see
 			// the 504; a client that left gets none, nobody is reading.

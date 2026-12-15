@@ -18,6 +18,8 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 
+from ee.licensing.validator import derive_heartbeat_key
+
 logger = structlog.get_logger(__name__)
 
 DEFAULT_HEARTBEAT_INTERVAL_HOURS = 24
@@ -111,9 +113,8 @@ def send_heartbeat() -> bool:
         if not _configured_license_key():
             return False
 
-        from ee.licensing.activation_client import _get_configured_license_key
+        from ee.licensing.activation_client import get_heartbeat_secret
         from ee.licensing.state import get_snapshot
-        from ee.licensing.validator import derive_heartbeat_key
         from tfc.deployment_telemetry.config import detect_deployment_type, get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
@@ -126,11 +127,9 @@ def send_heartbeat() -> bool:
         if not snapshot.license_id:
             return False
 
-        license_key = _get_configured_license_key()
+        license_key = _configured_license_key()
         if not license_key:
-            logger.debug("enterprise_heartbeat_skipped_no_license_key")
             return False
-        heartbeat_secret = derive_heartbeat_key(license_key)
 
         payload = build_heartbeat_payload(
             instance_id=str(state.instance_id),
@@ -141,11 +140,18 @@ def send_heartbeat() -> bool:
         )
 
         # The lookups and usage collection above can block; a key removed
-        # meanwhile must stop the check-in.
-        license_key = _get_configured_license_key()
+        # meanwhile must stop the check-in. A blank key counts as removed, and
+        # the skip is logged as it is before any DB work.
+        license_key = _configured_license_key()
         if not license_key:
             return False
-        heartbeat_secret = derive_heartbeat_key(license_key)
+        instance_secret = get_heartbeat_secret()
+        if instance_secret is not None:
+            heartbeat_secret = instance_secret
+            key_scheme = "instance-secret"
+        else:
+            heartbeat_secret = derive_heartbeat_key(license_key)
+            key_scheme = "hmac-v2"
 
         import httpx
 
@@ -153,7 +159,7 @@ def send_heartbeat() -> bool:
         body = json.dumps(payload, separators=(",", ":")).encode()
         headers = {
             "Content-Type": "application/json",
-            "X-FutureAGI-Heartbeat-Key-Scheme": "hmac-v2",
+            "X-FutureAGI-Heartbeat-Key-Scheme": key_scheme,
             "X-FutureAGI-Heartbeat-Signature": hmac.new(
                 heartbeat_secret,
                 body,

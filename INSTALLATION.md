@@ -35,7 +35,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
   - [Ports reference](#ports-reference)
 - [Telemetry and outbound connections](#telemetry-and-outbound-connections)
 - [Services and what they do](#services-and-what-they-do)
-- [Omega gateway (optional)](#omega-gateway-optional)
+- [Sandboxes on Omega EE (optional)](#sandboxes-on-omega-ee-optional)
 - [Configuring LLM providers](#configuring-llm-providers)
 - [Email](#email)
 - [Upgrading](#upgrading)
@@ -79,7 +79,7 @@ branch other than `main`, add `--from-source`; see
    [deployment telemetry](#telemetry-and-outbound-connections) sends and how
    to opt out.
 
-The first boot sets up the databases and takes a few minutes (on a slow or busy
+The first boot sets up the databases and typically takes 10–15 minutes (on a slow or busy
 host, its migrations alone can take over half an hour). In Standalone,
 <http://localhost:3000> meanwhile shows a **Future AGI is starting** page with the
 current phase, and the API answers `503` with
@@ -102,7 +102,7 @@ Useful flags:
 | `--new-instance`       | Next to an existing install, start an isolated copy (`futureagi-2`, ...) instead.                                                                                                                                                                                                                  |
 | `-y`                   | Non-interactive. Reads `FAGI_ADMIN_EMAIL`, `FAGI_ADMIN_NAME` and `FAGI_ADMIN_PASSWORD` for the first account.                                                                                                                                                                                      |
 | `--auto-update MODE`   | After the stack is ready, opt in once to automatic updates: `apply`, `download` or `notify` (Standalone with published images only; refused with `--no-up`, `--from-source` and `--distributed`). Runs `./bin/update setup --mode MODE --yes`. See [Automatic updates](#automatic-updates-opt-in). |
-| `--no-telemetry`       | Turn deployment telemetry off: writes `FUTURE_AGI_TELEMETRY_DISABLED=true` to `.env` before anything starts. See [Telemetry](#telemetry-and-outbound-connections).                                                                                                                                 |
+| `--no-telemetry`       | Writes the opt-out, `FUTURE_AGI_TELEMETRY_DISABLED=true`, to `.env` before anything starts. Containers that read it send nothing; running containers keep their settings until they are recreated. The installer warns when the configuration Docker Compose will use does not turn telemetry off. See [Telemetry](#telemetry-and-outbound-connections). |
 
 On Windows, `.\bin\install.ps1` takes the same options as `-Distributed`,
 `-FromSource`, `-Force`, `-SkipUserCreation`, `-NoUp`, `-WipeVolumes`,
@@ -146,39 +146,6 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py create_u
 ```
 
 On Helm: `kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- python manage.py create_user`.
-
-### Controlling public sign-up on self-hosted installs
-
-Once the first administrator account exists, self-hosted OSS closes public sign-up by default (`POST /accounts/signup/` returns `403` with `SIGNUP_CLOSED`) so only invited users can join. To keep public sign-up open on a self-hosted instance, set one of these environment variables in `.env` (or Helm `config.extraEnv`) and restart the backend:
-
-- `SIGNUP_MODE=open` (default: closed once the first account exists; any value other than `open`, such as `closed` or `invite_only`, keeps sign-up closed)
-- `OSS_ALLOW_PUBLIC_SIGNUP=true` (legacy boolean fallback used only when `SIGNUP_MODE` is unset; accepts `true`, `1`, or `yes`)
-
-When open mode is enabled outside `ENV_TYPE=local`, public sign-ups return a uniform response for known and unknown emails and remain subject to per-IP and per-domain daily caps (`SIGNUP_MAX_PER_IP_PER_DAY`, `SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY`).
-#### Bootstrap a rollout operator without SQL or `manage.py shell`
-
-Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
-`manage.py shell` is refused by design. Use the audited management commands
-`create_user` and `omega_rollout` instead (no direct SQL needed):
-
-```bash
-# 1. Create an active superuser approver and a rollout operator account:
-printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
-  --email approver@example.com --name "Approver" --superuser
-printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
-  --email operator@example.com --name "Operator" --staff
-
-# 2. Grant rollout-operator permission (dual-party audited; --by != --email):
-docker compose exec -T app python manage.py omega_rollout grant-operator \
-  --email operator@example.com --by approver@example.com --reason "initial rollout operator"
-
-# 3. Inspect or change product rollout admission:
-docker compose exec -T app python manage.py omega_rollout status
-docker compose exec -T app python manage.py omega_rollout allow all \
-  --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
-```
-
-> **Security warning (`--staff` & `ADMIN_REQUIRE_2FA`):** `--staff` grants Django admin and SOS user-impersonation access (`is_staff=True`). Reserve `--staff` strictly for break-glass/support operators rather than ordinary rollout operators, and set `ADMIN_REQUIRE_2FA=true` in production so every privileged admin/staff session requires two-factor authentication.
 
 ### Reset a password
 
@@ -290,23 +257,6 @@ Linux). That works, but it is slower and the first boot can take 20+ minutes.
 `bin/install` warns when this happens. `./bin/install --from-source` always
 builds native images.
 
-### Hosted Simulate / RL environments
-
-Running, customizing, or designing hosted Simulate RL environments requires a
-sandbox-reachable public `https://` callback URL so isolated sandboxes can report
-results back to the platform:
-
-- Set `HARNESS_PUBLIC_BASE_URL=https://api.your-domain.example` in `.env` (or, on
-  self-hosted installs without `CLOUD_DEPLOYMENT`, configure a public `https://`
-  `FI_API_PUBLIC_URL` or `BASE_URL`, which Simulate automatically uses as a
-  trusted fallback).
-- For local development without a public hostname, point
-  `HARNESS_PUBLIC_BASE_URL` at an HTTPS tunnel forwarding to the backend API.
-- While no public `https://` callback URL is configured, environment run-plan
-  preflight checks report the environment as not runnable (`public_base_url_missing`
-  or `public_base_url_invalid`) and launch endpoints return HTTP `400` with
-  configuration guidance instead of failing at runtime.
-
 ### Download size
 
 What a fresh install downloads, compressed. Per-image sizes, their budgets and
@@ -345,7 +295,6 @@ application code.
 | Observed-attribute suggestions in filters, widgets and tasks | On: the collector writes them directly                                                                                                                               | On: through Kafka                                                                           | On: the collector writes them directly                                                                                                 |
 | Model serving                                                | Optional (`ml` profile)                                                                                                                                              | Always on                                                                                   | Optional (`serving.enabled`)                                                                                                           |
 | Code-eval sandbox                                            | In-app, unprivileged, Python only; nsjail, Python and JavaScript, with the optional `sandbox` profile. See [Code evals and the sandbox](#code-evals-and-the-sandbox) | nsjail `code-executor` (privileged)                                                         | Off by default: custom code evals are refused until you enable the privileged sandbox                                                  |
-| Omega gateway (`/omega/api`)                                 | Not started; start it yourself: [Omega gateway (optional)](#omega-gateway-optional)                                                                                  | Not started; start it yourself: [Omega gateway (optional)](#omega-gateway-optional)         | With `omega.enabled`; see [Omega gateway (optional)](#omega-gateway-optional)                                                          |
 | Scaling                                                      | One machine                                                                                                                                                          | Per service, on one machine                                                                 | Per service, with autoscaling                                                                                                          |
 | Use it for                                                   | Laptops, evaluation, a small team on one VM (a few people working at once)                                                                                           | High volume on one large host; the [production overlay](deploy/README.md)                   | Production on Kubernetes                                                                                                               |
 
@@ -401,25 +350,45 @@ docker compose --profile sandbox rm -sf code-executor   # after turning sandbox 
 docker compose --profile ml rm -sf serving              # after turning ml off
 ```
 
-#### Sizing and trace throughput
+#### Memory limits per container (optional)
 
-Standalone runs `fi-collector` inside `app` with default soft memory limit
-`GOMEMLIMIT=512MiB` (`FI_COLLECTOR_GOMEMLIMIT=512MiB`), an ingest budget of
-216 MiB (144 MiB work pool), and `FI_INSERT_CONCURRENCY=3`.
+By default the Standalone containers have no memory limit, so on a small host
+one busy container can take memory the others need. To give each its own
+limit on an 8 GB host, use the tested example
+`deploy/docker-compose.memory-limits.standalone.yml` (app 2.5 GB, Postgres
+1 GB, ClickHouse 4 GB):
 
-- **Measured Standalone ceiling:** roughly **3,200–4,100 spans/s** over OTLP
-  HTTP/JSON on an `n2d-standard-32` host at the default `512MiB` / `3`
-  concurrency settings. Sustained bursts above that rate receive HTTP `503`
-  (`"server busy"`, `Retry-After: 1`) so exporters retry instead of OOMing the
-  container.
-- **Tuning on a larger Standalone host:** raise `FI_COLLECTOR_GOMEMLIMIT` (for
-  example `1GiB` or `2GiB`), and if needed tune `FI_INGEST_BUDGET_MIB`,
-  `FI_INSERT_CONCURRENCY`, `FI_INGEST_BATCH_SIZE` (default `5000` rows per
-  ClickHouse flush), and `FI_INGEST_MAX_WAIT` (default `2s`). Keep exporter
-  batches at `4096` spans or fewer when spans carry large attribute payloads.
-- **High-volume workloads:** switch to [Distributed (at scale)](#distributed-at-scale)
-  or [Helm (Distributed on Kubernetes)](#helm-distributed-on-kubernetes) for
-  dedicated collector replicas and higher sustained throughput.
+```bash
+cp deploy/docker-compose.memory-limits.standalone.yml docker-compose.override.yml
+./bin/install                                    # or: docker compose up -d
+```
+
+If you already have a `docker-compose.override.yml`, merge the file's three
+`mem_limit` lines into it instead. If your `.env` sets `COMPOSE_FILE` (the
+installer then reports "Mode: Standalone, with COMPOSE_FILE=..."), Compose does
+not load `docker-compose.override.yml`; add the file to that list instead, keeping
+the files already in it:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.memory-limits.standalone.yml
+```
+
+On native Windows, Compose separates the files with `;` instead of `:`.
+
+ClickHouse sizes its own memory budget to three quarters of its limit. The
+values were tested with a fresh install and steady trace ingestion, not with
+heavy query loads or large data volumes. If a process is killed for memory,
+raise that container's limit. The `app` container restarts a killed process
+inside it, so `docker compose ps` alone can miss it; check each container's
+memory events instead (cgroup v2, the default on current Docker hosts; on an
+older Linux host, `sudo dmesg | grep -i oom`), where an `oom_kill` count above 0
+means something was killed:
+
+```bash
+docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clickhouse
+```
+
+Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
 
 #### Code evals and the sandbox
 
@@ -815,21 +784,11 @@ set, by situation:
 Docker Compose reads `.env` from the directory where you run it. Two lines
 choose what runs: `COMPOSE_FILE` (unset: Standalone;
 `docker-compose.distributed.yml`: Distributed) and `COMPOSE_PROFILES` (optional
-services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: on
-Standalone, empty uses the release tag pinned in `docker-compose.yml` (kept in
-sync by release automation so a checkout never pulls a mismatched floating
-`:latest` image); on Distributed, empty means `latest`. Setting a release such
-as `v1.65.0` pins it explicitly, and `local` uses images built from the
-checkout by `./bin/install --from-source` (recommended on an unreleased
-checkout before the pinned tag is published). After changing `.env`, run
-`docker compose up -d`: it recreates the containers whose settings changed and
-keeps the data.
-
-For self-hosted UI runtime overrides (written to `config.js` at container start
-without rebuilding the frontend image), set `VITE_AG_GRID_LICENSE_KEY` (optional
-AG Grid Enterprise license key) or `VITE_OMEGA_CONSOLE_URL` (optional embedded
-Console URL, e.g. `https://console.example.com/?embed=1` or
-`/omega/console/?embed=1` behind a reverse proxy).
+services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: empty
+means the release pinned in the checked-out `docker-compose.yml` for Standalone
+(`latest` for Distributed), a release such as `v1.42.0` pins it, and `local`
+means images built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
+recreates the containers whose settings changed and keeps the data.
 
 The keys of Future AGI's own cloud service (`HUBSPOT_API_TOKEN`,
 `SLACK_WEBHOOK_CHANNEL`, `POSTHOG_API_KEY`, ...) stay empty
@@ -847,6 +806,16 @@ deployment. Which keys these are, their defaults, how to generate one, what
 the installer does on an existing install and what breaks when you change one
 later are in
 [Generated by the installer](https://docs.futureagi.com/docs/self-hosting/configuration/reference#1-generated-by-the-installer).
+
+By default, the gateway's admin endpoints (`/-/keys`, `/-/orgs`, `/-/config`,
+`/-/metrics`, `/-/batches`, `/-/admin/...`) listen only on an internal port
+(`127.0.0.1:8081` in Standalone, `:8081` on the Compose network in Distributed)
+and are not reachable on the published gateway host port
+(`AGENTCC_GATEWAY_PORT`, default `8090`). To opt in to serving admin endpoints
+on the published gateway port, set `AGENTCC_ADMIN_LISTEN_ADDR=` (empty) and
+`AGENTCC_ADMIN_URL=http://127.0.0.1:8080` (Standalone) or
+`AGENTCC_ADMIN_URL=http://agentcc-gateway:8080` (Distributed) in `.env`, then
+run `docker compose up -d`.
 
 `CH_PASSWORD` is the password of ClickHouse's `default` user. ClickHouse
 reads it at every start, as do the app, the collector and the bootstrap
@@ -973,11 +942,35 @@ URL, without `/mcp`. For MCP OAuth sign-in from another machine, that address
 must use HTTPS. HTTP is supported for sign-in only on `localhost` or
 `127.0.0.1`. The consent page stays on `FRONTEND_URL`.
 
-> **MCP tool naming across Gateway vs Omega CLI:** The AI Gateway `/mcp`
-> endpoint exposes tools as `<server>__<tool>` (double underscore), while the
-> local Omega CLI (`omega mcp`) registers tools as `<server>_<tool>` (single
-> underscore). Adjust the separator when copying tool names between a gateway
-> client and a local Omega agent spec.
+#### The sign-in cookie
+
+The UI keeps no refresh token in browser storage. The API sets it in an
+HttpOnly cookie, `fi_refresh`, at sign-in, and clears it at logout. The API
+sets and reads the cookie only for requests from a trusted UI origin:
+
+- the API's own host name, on any port (the UI on 3000 and the API on 8000);
+- `APP_URL` or `FRONTEND_URL`;
+- `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_REGEXES` or
+  `EXTRA_CSRF_ORIGINS`.
+
+Allowing any origin for CORS does not make an origin trusted. A UI on an
+origin that is not trusted cannot sign in: the browser reports a CORS error
+for the sign-in request, and the API answers 403. SDK, CLI and API clients are
+not affected: they keep the refresh token in the JSON body.
+
+These variables on the backend change the cookie:
+
+| Variable | Default | When to set it |
+| --- | --- | --- |
+| `FI_REFRESH_COOKIE_SAMESITE` | `Lax` | `None` when the UI and the API are on different sites (`app.example.com` and `api.example.net`). `None` makes the cookie Secure, so the API needs HTTPS. |
+| `FI_REFRESH_COOKIE_DOMAIN` | the API host only | A parent domain, to share the cookie between API hosts. |
+| `FI_REFRESH_COOKIE_PATH` | `/accounts/` as the browser requested it | A proxy in front of the API adds or removes a path prefix, such as `/api/accounts/`. |
+
+The cookie is Secure when the UI or the API is served over HTTPS. A plain-HTTP
+install gets a cookie without Secure. Serve both over HTTPS, and send
+`Strict-Transport-Security` (HSTS) from the TLS proxy in front; the images do
+not send it. The UI also sends a `Content-Security-Policy-Report-Only` header;
+violations show in the browser console.
 
 ---
 
@@ -989,17 +982,19 @@ administrator accounts, and then sends usage counts on a schedule. It never
 sends traces, prompts, completions, datasets or any other content. To opt
 out, install with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or
 set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` and run
-`docker compose up -d` (Helm: `config.telemetry=false`). Opting out still
-sends one registration, without email addresses; block `api.futureagi.com` to
-send nothing. The installer shows what telemetry sends before it asks for the
-first account's email.
+`docker compose up -d` (Helm: `config.telemetry=false`). Containers that read
+the setting send nothing, no registration included; running containers keep
+their settings until they are recreated with the same files and environment,
+and a value set in your shell or a compose override can still turn it back on,
+which the installer reports. The installer shows what telemetry sends before
+it asks for the first account's email.
 
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the
 UI's fonts, icons and a few other assets from public hosts.
 
 [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) is the reference: the exact payloads
-and schedule, what the opt-out still sends, how to see what your install
+and schedule, how the opt-out works, how to see what your install
 sent, and every other outbound connection, with what an install that allows
 no outbound traffic must also set.
 
@@ -1008,11 +1003,6 @@ no outbound traffic must also set.
 ## Services and what they do
 
 Image by image (ports, users, health checks, sizes): [Container images](https://docs.futureagi.com/docs/self-hosting/images).
-
-Not in either Compose stack: the Omega gateway (`/omega/api`), which you need
-only to use Omega EE through this install. The Helm chart runs it with
-`omega.enabled`; with Compose you start it yourself, see
-[Omega gateway (optional)](#omega-gateway-optional).
 
 ### Standalone
 
@@ -1052,312 +1042,69 @@ catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
 
 ---
 
-## Omega gateway (optional)
+## Sandboxes on Omega EE (optional)
 
-The Omega gateway (`services/omega-gateway`, not the agentcc LLM gateway on
-port 8090) is the one door from this install to Omega EE, Future AGI's
-separate agent platform: the UI's Omega pages and programs with a personal API
-key call `/omega/api/...` on the UI's origin, and the gateway checks the
-caller, forwards only the routes in its route manifest to Omega EE, and
-refuses the rest.
+The Omega **Sandboxes** product runs on Omega EE, Future AGI's separate agent
+platform (a separate deployment, not in this repository), which this install
+reaches through the Omega gateway
+([services/omega-gateway/README.md](services/omega-gateway/README.md)). An
+organization can create a sandbox only when both of these are on:
 
-**No Compose install starts it.** Standalone, Distributed and the production
-Compose overlay have no gateway container; on Kubernetes the Helm chart runs it
-only with `omega.enabled`. Without a gateway, the UI's nginx answers
-`GET /omega/api/healthz` with `{"live":false}` and the rest of `/omega/` with
-`404`. With `VITE_OMEGA_CONSOLE` unset, the UI shows its **Agent
-infrastructure** (Omega) group only when that probe answers `{"live":true}`;
-`1` or `true` shows it without asking, `0` or `false` hides it. Nothing else
-in Future AGI needs the gateway.
-
-**When you need it.** Only when you run Omega EE (a separate deployment, not
-in this repository) and want to use it through this install. The whole path is:
-
-1. **Omega EE**, reachable from the gateway, trusting your issuer URL and the
-   public key from step 2.
-2. **A signing key pair.** The backend signs short-lived keys with the
-   private half; the gateway and Omega EE check them with the public half:
+1. **Future AGI admits the organization to `sandboxes`.** Self-hosted installs
+   admit new organizations to the Omega products by default, after migrations
+   and when the first owner is created; set `OMEGA_SELFHOST_DEFAULT_ADMIT=false`
+   to opt out. On hosted Future AGI, `sandboxes` stays withheld from every
+   organization until the release declares `hosted_sandboxes` in Future AGI's
+   own `OMEGA_RELEASED_PARTS`. A rollout operator changes one organization with
+   `omega_rollout` (`allow` or `deny`; run it in `app` for Standalone, `backend`
+   for Distributed), and a superuser makes someone an operator first:
 
    ```bash
-   openssl genrsa -out ~/omega-issuer.pem 2048 && chmod 600 ~/omega-issuer.pem
-   node -e 'const c=require("node:crypto"),fs=require("node:fs");const k=c.createPublicKey(fs.readFileSync(process.argv[1]));fs.writeFileSync(process.argv[2],JSON.stringify({keys:[{...k.export({format:"jwk"}),kid:process.argv[3],alg:"RS256",use:"sig"}]})+"\n")' ~/omega-issuer.pem ~/omega-issuer.jwks.json omega-1
+   docker compose exec app python manage.py omega_rollout grant-operator \
+     --email <operator@example.com> --by <superuser@example.com> --reason "<why>"
+   docker compose exec app python manage.py omega_rollout allow sandboxes \
+     --org <org-uuid> --cohort staff --actor <operator@example.com> --reason "<why>"
    ```
 
-   `omega-1` is the key id (`kid`); `~/omega-issuer.jwks.json` holds the
-   public key only.
+   `allow` defaults to `--cohort partner`, which admits nothing until the
+   product reaches stage `S1`; `--cohort staff` admits from `S0`.
 
-3. **The backend's session exchange**, which is off (`503`) until the API
-   process has `OMEGA_SQUAD_DELEGATION_ISSUER` (your https issuer URL),
-   `OMEGA_SQUAD_DELEGATION_KEY_ID` (`omega-1`) and
-   `OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE` (the PEM's absolute path inside
-   the container, owned by the user the API runs as, mode `0400` or `0600`;
-   all rules in [Session exchange](services/omega-gateway/README.md#session-exchange-django)).
-   The Compose files have no setting for these yet: add them, and the PEM as a
-   read-only mount, to `app` (Standalone) or `backend` (Distributed) in a
-   `docker-compose.override.yml`, then `docker compose up -d`. The Helm chart
-   sets them from `omega.issuer`.
-4. **Products admitted.** Self-hosted installs admit new organizations to all
-   five Omega products (`console`, `sandboxes`, `deployments`, `studio_tab`,
-   `hub`) by default during bootstrap and first-owner creation (opt out with
-   `OMEGA_SELFHOST_DEFAULT_ADMIT=false`). To customize admission per
-   organization, create a staff/superuser operator with
-   `manage.py create_user --staff --superuser`, then grant rollout operator
-   access and run `manage.py omega_rollout` with an explicit `--reason`:
+2. **Omega EE has its sandbox runtime on.** Admitting `sandboxes` in Future AGI
+   does not turn it on. EE decides by its own rule, and until it is on EE
+   refuses every sandbox call with `sandboxes_unavailable`:
+   - **Single node:** run Omega EE with the `selfhost` profile
+     (`OMEGA_RELEASE_PROFILE=selfhost`) or a local container binding
+     (`OMEGA_CONTAINER_SANDBOX=1` or `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`),
+     with `OMEGA_WORKSPACE_SANDBOXES=1`. No `OMEGA_RELEASED_PARTS=hosted_sandboxes`
+     declaration is needed on a single node.
+   - **Two machines (a dedicated sandbox host):** declare
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` on **both** the Console daemon and
+     the sandbox-host daemon (the sandbox host runs under EE's hosted profile),
+     then follow Omega EE `docs/sandboxes/SECOND-MACHINE.md` for the sandbox-host
+     role, TLS, the CA (`OMEGA_WORKSPACE_SANDBOX_REMOTE_CA_FILE`), the remote
+     host URL (`OMEGA_WORKSPACE_SANDBOX_REMOTE_HOST`) and the Console daemon's
+     key (`OMEGA_WORKSPACE_SANDBOX_REMOTE_KEY_FILE`).
 
-   ```bash
-   docker compose exec app python manage.py create_user \
-     --email <superuser@example.com> --name "Platform Admin" --staff --superuser
-
-   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
-     -e NO_STARTUP_DB_MUTATIONS=false app python manage.py omega_rollout \
-     grant-operator --email <operator@example.com> --by <superuser@example.com> --reason "initial setup"
-   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
-     -e NO_STARTUP_DB_MUTATIONS=false app python manage.py omega_rollout \
-     allow studio_tab --org <org-uuid> --cohort staff --actor <operator@example.com> --reason "enable studio"
-   ```
-
-   A workspace explicitly denied or opted out gets `404 product_not_admitted`.
-5. **Host-events shared secret and route policy.** The gateway fetches Omega EE's
-   live route manifest from `GET /host/console-route-manifest` (signed with
-   `OMEGA_HOST_EVENTS_SECRETS_FILE`) and applies the route policy named by
-   `OMEGA_GATEWAY_ROUTE_POLICY_FILE`. Generate the `0600` shared secret file
-   once and mount or share it with **both** Omega Gateway and Omega EE:
-
-   ```bash
-   ./services/omega-gateway/scripts/init-selfhost.sh ~/omega-host-events-secrets.json
-   ```
-
-   Point `OMEGA_GATEWAY_ROUTE_POLICY_FILE` at the default self-host policy
-   `services/omega-gateway/config/selfhost-route-policy.json` (which maps each
-   Omega EE route family explicitly to its product with no catch-all rule).
-6. **The gateway and Console assets**, started below (or via the optional
-   Compose stack `services/omega-gateway/docker-compose.selfhost.yml`), and a
-   **prefix-preserving proxy route** (or separate Console origin via
-   `VITE_OMEGA_CONSOLE_URL`) serving `/omega/console/`, `/omega/api/`, and `/ws/`.
-
-**Start it on one machine (local mode).** It needs Node.js 22 or newer and has
-no npm dependencies, so there is nothing else to install. Local mode accepts
-loopback URLs only and listens on `127.0.0.1` only. From the root of the
-checkout:
-
-```bash
-node --version                     # v22.0.0 or newer
-./services/omega-gateway/scripts/init-selfhost.sh ~/omega-host-events-secrets.json
-cp services/omega-gateway/config/local.env.example ~/omega-gateway.env
-# edit ~/omega-gateway.env (table below), then:
-node --env-file="$HOME/omega-gateway.env" services/omega-gateway/src/server.mjs
-```
-
-The copy lives outside the checkout; the template holds no credential. Set
-these lines in it:
-
-| Variable                           | Set it to                                                                                                                                                                                                                                    |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OMEGA_REMOTE_BASE_URL`            | Omega EE's loopback URL (default self-host port `http://127.0.0.1:8787`; note `4318` is Future AGI's trace collector, not Omega EE).                                                                                                         |
-| `OMEGA_SESSION_EXCHANGE_URL`       | `http://127.0.0.1:8000/accounts/omega/session-exchange/` as in the template, with your `BACKEND_PORT` if it is not 8000.                                                                                                                     |
-| `OMEGA_ASSERTION_JWKS_FILE`        | Uncomment it and give the absolute path of `~/omega-issuer.jwks.json`. Without it the gateway starts and its probes pass, but every signed-in Omega request is refused `503 verification_unavailable`.                                       |
-| `OMEGA_GATEWAY_ROUTE_POLICY_FILE`  | `services/omega-gateway/config/selfhost-route-policy.json` (or your deployment-specific `omega-gateway-route-policy/v1` JSON file). Without it every Console route fails closed (`403 route_not_in_manifest`).                                |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE`   | Absolute path to the `0600` `omega-host-events-secrets/v1` JSON file generated by `init-selfhost.sh` and shared with Omega EE. Without it the gateway cannot load EE's route manifest and every Console route returns `403`.                 |
-| `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` | Key id inside `OMEGA_HOST_EVENTS_SECRETS_FILE` (default `selfhost-1`).                                                                                                                                                                       |
-| `OMEGA_CONSOLE_ORIGIN`             | Dedicated Console-origin listener URL (e.g. `http://127.0.0.1:3089` behind the example nginx proxy, or `https://console.example.com` in production). Pair with `OMEGA_CONSOLE_PORT=8089`, `OMEGA_CONSOLE_STATIC_DIR`, and `OMEGA_CONSOLE_FRAME_ANCESTORS`. |
-| `OMEGA_CONSOLE_STATIC_DIR`         | Absolute path to the built Omega EE embedded Console static bundle. Accepts either a flat Vite `dist-embed` directory (`<dir>/console.html` or `<dir>/index.html` plus `<dir>/assets/...`) or a prefixed mount (`<dir>/omega/console/console.html` plus `<dir>/omega/console/assets/...`). |
-| `OMEGA_CONSOLE_FRAME_ANCESTORS`    | Space- or comma-separated Future AGI host origin(s) permitted to iframe the Console in its CSP `frame-ancestors` header (e.g. `http://localhost:3080` locally or `https://app.example.com` in production). Required when `OMEGA_CONSOLE_ORIGIN` is set. |
-| `OMEGA_GATEWAY_TRUSTED_PROXIES`    | Trusted reverse-proxy CIDRs (e.g. `127.0.0.1/32,::1/128`) so `X-Forwarded-For` is parsed right-to-left behind nginx/Caddy.                                                                                                                    |
-| `PORT`                             | The gateway's port: `8088` in the template. Do not leave it unset: the default, `8080`, is the model server's port (`SERVING_PORT`) in Distributed.                                                                                          |
-
-Confirm the gateway has both a healthy dependency probe **and** a loaded route
-manifest (`"event":"omega-gateway.route-manifest","status":"loaded"` in gateway
-stdout — `/readyz` alone checks dependencies, not route admission).
-
-An exported shell variable wins over the file, so `unset PORT` (or the other
-name) if one is set. It is up when it prints
-`{"event":"omega-gateway.listening","listener":"app","url":"http://127.0.0.1:8088","mode":"local","rateStore":"memory","otlp":false}`.
-Check it from another terminal:
-
-```bash
-curl -sS -w ' %{http_code}\n' http://127.0.0.1:8088/healthz   # {"live":true} 200: the gateway runs
-curl -sS -w ' %{http_code}\n' http://127.0.0.1:8088/readyz    # {"ready":true,...} 200: Omega EE and the session exchange answer
-```
-
-Until both answer, `/readyz` is `503` and names the check that failed, for
-example `{"ready":false,"checks":{"ee":"fail","exchange":"ok"},"requestId":"..."}`:
-
-- `ee`: Omega EE did not answer `GET <OMEGA_REMOTE_BASE_URL>/readyz` with
-  `200`, `Content-Type: application/json` and `{"status":"ready","ready":true}`
-  (no redirects). Run `curl -sS -i <OMEGA_REMOTE_BASE_URL>/readyz` to see what
-  it answers.
-- `exchange`: `OMEGA_SESSION_EXCHANGE_URL` did not answer `401` to an
-  unauthenticated `GET`: the API is down or the URL is wrong
-  (`curl -sS -o /dev/null -w '%{http_code}\n' <OMEGA_SESSION_EXCHANGE_URL>`
-  prints `401` when it is right). `ok` proves the URL only, not step 3: a
-  signed-in request still gets `503 omega_issuer_unavailable` while the
-  exchange is off.
-
-The gateway keeps each answer for 2 seconds only, so once a dependency
-recovers `/readyz` turns `200` without a restart. After editing the file, stop the
-gateway (`Ctrl-C`; it logs `omega-gateway.stopped` and exits 0) and start it
-again.
-
-If it does not start:
-
-| You see                                                                            | Do this                                                                                                                                                         |
-| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Error: OMEGA_SESSION_EXCHANGE_URL is required for tenant-bound sessions` (exit 1) | The variable is missing or blank: start with `--env-file` as above and check the line in the file. Any other `Error: OMEGA_...` line names the variable to fix. |
-| `node: /home/you/omega-gateway.env: not found` (exit 9)                            | The `--env-file` path is wrong: `ls -l ~/omega-gateway.env`.                                                                                                    |
-| `Error: listen EADDRINUSE: address already in use 127.0.0.1:8088` (exit 1)         | Another process holds the port (`ss -ltnp 'sport = :8088'` names it). Stop it, or set `PORT` to a free port and use that port in the checks and the proxy.      |
-
-**Console static directory layout (`OMEGA_CONSOLE_STATIC_DIR`).** The Console
-listener serves static files only under `/omega/console/...` and accepts either
-of two layouts inside `OMEGA_CONSOLE_STATIC_DIR`:
-
-1. **Flat Vite `dist-embed` output** (e.g. `omega-ee/apps/console/dist-embed`):
-   - `<OMEGA_CONSOLE_STATIC_DIR>/console.html` (or `index.html`)
-   - `<OMEGA_CONSOLE_STATIC_DIR>/assets/...`
-2. **Prefixed container/archive mount** (e.g. packaged `edge-console` image):
-   - `<OMEGA_CONSOLE_STATIC_DIR>/omega/console/console.html` (or `<OMEGA_CONSOLE_STATIC_DIR>/index.html`)
-   - `<OMEGA_CONSOLE_STATIC_DIR>/omega/console/assets/...`
-
-Set `OMEGA_CONSOLE_FRAME_ANCESTORS` to the Future AGI origin that embeds the
-iframe (for example `http://localhost:3080` in local proxy mode or
-`https://app.example.com` in production) so the Console listener emits the
-matching CSP `frame-ancestors` header.
-
-**Point the UI at it (Embedded Console + API + WebSockets).** The UI frames
-the embedded Console from `VITE_OMEGA_CONSOLE_URL` (default
-`/omega/console/?embed=1`) and sends Omega API requests to `/omega/api/*` on
-its own origin. The gateway's Console listener serves `/omega/console/...`
-**without** stripping the `/omega/console` prefix, so any reverse proxy in
-front of port `8089` **must preserve the `/omega/console` path prefix** (no
-trailing slash on nginx `proxy_pass`, and `handle` rather than `handle_path` in
-Caddy). Choose one of two supported setups:
-
-1. **Recommended (isolated Console origin):** Keep the Console on its own
-   origin so browser storage stays isolated from Future AGI. Configure the
-   gateway with `OMEGA_CONSOLE_ORIGIN=https://console.example.com` (or
-   `http://127.0.0.1:3089` behind `services/omega-gateway/config/nginx.conf.example`),
-   `OMEGA_CONSOLE_PORT=8089`, `OMEGA_CONSOLE_STATIC_DIR=/srv/omega-console`,
-   and `OMEGA_CONSOLE_FRAME_ANCESTORS=https://app.example.com` (or
-   `http://localhost:3080`), then set
-   `VITE_OMEGA_CONSOLE_URL=https://console.example.com/omega/console/?embed=1`
-   in Future AGI's `.env` (on Kubernetes, the Helm chart wires this when
-   `omega.gateway.console.enabled=true`).
-2. **Prefix-preserving self-host reverse proxy (nginx or Caddy):** Start the
-   gateway's Console listener on `127.0.0.1:8089` (serving
-   `OMEGA_CONSOLE_STATIC_DIR` with `OMEGA_CONSOLE_FRAME_ANCESTORS=http://localhost:3080`)
-   and proxy `/omega/console/`, `/omega/api/`, `/ws/`, and `/` while preserving
-   the `/omega/console` prefix:
-
-   **nginx** (full dual-origin copy in `services/omega-gateway/config/nginx.conf.example`):
-
-   ```nginx
-   # Preserve the /omega/console prefix (no trailing slash on proxy_pass).
-   location = /omega/console {
-       return 301 /omega/console/$is_args$args;
-   }
-   location /omega/console/ {
-       proxy_pass http://127.0.0.1:8089;
-       proxy_http_version 1.1;
-       proxy_set_header Host $host;
-       proxy_set_header X-Real-IP $remote_addr;
-       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-       proxy_set_header X-Forwarded-Proto $scheme;
-   }
-   location /omega/api/ {
-       access_log /var/log/nginx/omega-api.log omega_no_query;
-       proxy_pass http://127.0.0.1:8088;
-       proxy_http_version 1.1;
-       proxy_buffering off;
-       proxy_cache off;
-       proxy_read_timeout 3600s;
-       proxy_send_timeout 3600s;
-       proxy_set_header Host $host;
-       proxy_set_header X-Real-IP $remote_addr;
-       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-       proxy_set_header X-Forwarded-Proto $scheme;
-       proxy_set_header Connection "";
-   }
-   location /ws/ {
-       proxy_pass http://127.0.0.1:8000;
-       proxy_http_version 1.1;
-       proxy_read_timeout 3600s;
-       proxy_set_header Host $host;
-       proxy_set_header Upgrade $http_upgrade;
-       proxy_set_header Connection $connection_upgrade;
-   }
-   location / {
-       proxy_pass http://127.0.0.1:3000;
-       proxy_http_version 1.1;
-       proxy_set_header Host $host;
-   }
-   ```
-
-   **Caddy** (`Caddyfile`, `caddy run --config Caddyfile`; uses `handle` so the
-   `/omega/console` prefix is preserved):
-
-   ```
-   http://localhost:3080 {
-       bind 127.0.0.1
-       redir /omega/console /omega/console/ 301
-       handle /omega/console/* {
-           reverse_proxy 127.0.0.1:8089
-       }
-       handle /omega/api/* {
-           reverse_proxy 127.0.0.1:8088 {
-               flush_interval -1
-           }
-       }
-       handle /ws/* {
-           reverse_proxy 127.0.0.1:8000
-       }
-       handle {
-           reverse_proxy 127.0.0.1:3000
-       }
-   }
-   ```
-
-`curl -sS http://localhost:3080/omega/api/healthz` then answers
-`{"live":true}` (the UI's own port answers `{"live":false}`), and
-`curl -sSI http://localhost:3080/omega/console/` answers `200`. Open, or
-reload, the UI at `http://localhost:3080`: it asks once per page load.
-`flush_interval -1` (and `proxy_buffering off` in nginx) keeps event streams
-unbuffered.
-
-You can also run the gateway in Docker via the optional Compose stack
-`services/omega-gateway/docker-compose.selfhost.yml` (mounts the default route
-policy, host-events secret, JWKS, and Console static directory).
+`futureagi/omega_rollout/readiness.py` states the same rule.
 
 ---
 
 ## Configuring LLM providers
 
-There are two separate provider paths on a self-hosted install — pick the one
-that matches how requests are authenticated:
-
-- **Workspace / organization gateway keys (keys created in AI Gateway > Gateway keys):**
-  Add your providers in the UI under **AI Gateway > Providers** (BYOK). Organization
-  gateway keys are scoped to that organization's configured providers (and managed
-  models when enabled); operator providers in `config.yaml` are isolated from
-  organization keys and will not appear in an organization key's `/v1/models` list.
-- **Operator / file-level providers (`config.yaml` + `.env`):**
-  Used for operator/internal gateway keys and platform-level backend tasks. Set a
-  provider key in `.env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`,
-  `OPENROUTER_API_KEY`, or the AWS pair) and run `docker compose up -d`; one
-  provider is enough to start. For any other `*_API_KEY` variable referenced in
-  `config.yaml`, forward it to the `app` (Standalone) or `agentcc-gateway`
-  (Distributed) service in a `docker-compose.override.yml`.
+Set a provider key in `.env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`GOOGLE_API_KEY` or the AWS pair) and run `docker compose up -d`; one provider
+is enough to start. Workspaces can also add their own keys in the UI.
 
 The LLM gateway ships with `agentcc-gateway/config.example.yaml`, which routes
-OpenAI. To route more operator-level providers through it:
+OpenAI. To route more providers through it:
 
 1. Copy the example:
    ```bash
    cp agentcc-gateway/config.example.yaml agentcc-gateway/config.yaml
    ```
-2. Uncomment the providers you want (Anthropic, Gemini, OpenRouter, Bedrock, Vertex, ...).
+2. Uncomment the providers you want (Anthropic, Gemini, Bedrock, Vertex, ...).
 3. Set `AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml` in `.env`.
-4. Set the matching `*_API_KEY` variables in `.env` (Compose forwards
-   `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`,
-   and `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`; add an override for others).
+4. Set the matching `*_API_KEY` variables in `.env`.
 5. Run `docker compose up -d`, which recreates `app` in Standalone and
    `agentcc-gateway` in Distributed. Later edits to `config.yaml` alone need a
    restart: `docker compose restart app` (Distributed: `agentcc-gateway`).
@@ -1369,28 +1116,42 @@ readable by that user (mode `0644`).
 
 ### Gateway response cache
 
-Exact and semantic response caching is off by default on self-hosted installs
-(`cache.enabled: false`). To turn it on:
+The gateway's response cache is **off by default** on a self-hosted install,
+and the console cannot turn it on. Caching needs two switches: the
+gateway-level `cache.enabled` key in the gateway config file, and the
+organization's own cache opt-in.
 
-1. Copy the example config if you have not already:
+1. If you have not already, copy the example config and point `.env` at it
+   (steps 1 and 3 above):
    ```bash
    cp agentcc-gateway/config.example.yaml agentcc-gateway/config.yaml
    ```
-2. Uncomment the `cache:` block in `agentcc-gateway/config.yaml`, set
-   `enabled: true`, choose `backend` (`memory` for a single replica or `redis`
-   for multi-replica installs) and `default_ttl`, and optionally enable the
-   `semantic:` tier for near-duplicate prompt hits.
-3. Set `AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml` in `.env` (and ensure
-   the file is mode `0644` in Distributed).
-4. Restart the gateway container: `docker compose up -d` (or
-   `docker compose restart app` in Standalone; `docker compose restart agentcc-gateway`
-   in Distributed).
+   ```bash
+   AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml
+   ```
+2. In `agentcc-gateway/config.yaml`, uncomment the `cache:` block and set
+   `enabled: true`:
+   ```yaml
+   cache:
+     enabled: true
+     backend: memory        # memory (default), disk, redis, s3, azure-blob, gcs
+     default_ttl: 5m
+     max_entries: 10000
+     # semantic:            # optional similarity cache, off by default
+     #   enabled: true
+     #   threshold: 0.95
+   ```
+   The [gateway README](agentcc-gateway/README.md) describes every cache key and
+   the per-request cache headers.
+3. Apply it. If you just set `AGENTCC_CONFIG_PATH`, run `docker compose up -d`
+   (a restart does not re-read `.env`). Otherwise run
+   `docker compose restart app` (Distributed: `agentcc-gateway`).
+4. Opt the organization in: **AI Gateway > Providers > Cache > Configure
+   Cache** (or **AI Gateway > Settings > Org Config > Edit Config > Cache**), turn
+   caching on and save.
 
-Once gateway caching is enabled, individual organizations can control their
-own cache settings in **AI Gateway → Providers → Cache**. Identical
-non-streaming requests then return `X-Agentcc-Cache: hit_exact` with zero
-upstream cost. See the [Response cache section](agentcc-gateway/README.md) in
-the gateway README for all backend, TTL, and semantic similarity options.
+The Cache tab then shows **Enabled: Yes**, and a second identical
+non-streaming request returns the `X-Agentcc-Cache: hit_exact` header.
 
 ### Gateway video job state
 
@@ -1423,6 +1184,11 @@ JSON file, set `GOOGLE_APPLICATION_CREDENTIALS` to its absolute host path:
 Compose mounts it read-only (see
 [Google Cloud and Vertex AI](https://docs.futureagi.com/docs/self-hosting/configuration/reference#google-cloud-and-vertex-ai)).
 Never commit the file or bake it into an image.
+
+Vertex AI credentials (`GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_ACCESS_TOKEN`
+together with `GCP_PROJECT_ID` and `GCP_LOCATION`) are also required if you use
+synthetic data generation. Without Vertex AI configured, synthetic dataset
+generation requests will fail with a missing provider credentials error.
 
 For an operator-configured Vertex provider on an official Google endpoint, you
 can omit `api_key`. With no explicit provider credentials, the gateway uses the
@@ -1515,10 +1281,36 @@ git pull
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
-start. An install that follows `:latest` (empty version keys) gets the new
-release this way; one whose version keys are set, by you or by `./bin/update`,
-keeps running those versions until you change the keys (or use
-`./bin/update`, below).
+start. A Standalone install with empty version keys runs the release pinned in the
+checked-out `docker-compose.yml`, so it gets the new release this way (a
+Distributed one with empty keys follows `:latest`); one whose version keys are
+set, by you or by `./bin/update`, keeps running those versions until you change
+the keys (or use `./bin/update`, below).
+
+When you upgrade from an earlier release, note these changes:
+
+- An install with telemetry turned off sends nothing, no registration
+  included. Earlier releases still sent one registration, without email
+  addresses.
+- Every installer run makes `.env` private: it is rewritten owner-only
+  (`0600`), and a `.env` that is a symlink is replaced by a private file
+  holding the same values.
+- The installer stops when `.env` has a quoted value that is never closed, or
+  text after a closing quote that is not another assignment (Docker Compose
+  cannot read such a file either). The message names the line number, never a
+  value; fix that line by hand and run the installer again.
+- `--from-source` writes `FUTURE_AGI_VERSION=local` (and, for Distributed, the
+  other image tags) to `.env` only after the images are built, so a failed or
+  interrupted build keeps the tags `.env` had.
+- `code-executor` runs a code eval only when the call carries its bearer
+  token, `CODE_EXECUTOR_API_TOKEN`, which the backend and the workers send.
+  Re-running the installer writes one to `.env`. An install updated another
+  way (`./bin/update`, or a `deploy/setup.sh` production install) has none
+  until you add it: until then every code eval fails with
+  [`Code executor refused the request`](#code-evals-fail-with-code-executor-refused-the-request).
+  Standalone without the `sandbox` profile makes one at every start and needs
+  nothing. Helm generates one in `<release>-secrets`; with
+  `secrets.existingSecret`, add the key to that Secret.
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
@@ -1546,7 +1338,7 @@ git fetch --tags && git checkout vX.Y.Z   # the release's compose files
 ./bin/update apply
 ```
 
-The first update pins the version keys of an install that followed `:latest`;
+The first update pins the version keys of an install that left them empty;
 keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization
@@ -1621,6 +1413,21 @@ Then set `HARNESS_VERSIONING_ENABLED=true` in `.env` and run
 example for environments that were busy the first time. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
+
+**Agent provider keys.** Simulation agents now store their Vapi, Retell or
+Bland API key encrypted with `INTEGRATION_ENCRYPTION_KEY`. Keys saved before
+this release stay readable as they are. Once every service runs the new
+release, encrypt them (in Standalone, use `app` in place of `backend`):
+
+```bash
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py encrypt_agent_api_keys
+```
+
+Add `--dry-run` to only count the plaintext keys. The command is safe to run
+again and does nothing when every key is already encrypted. On Helm:
+`kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py encrypt_agent_api_keys`.
+Keep `INTEGRATION_ENCRYPTION_KEY` unchanged: a key encrypted with a lost
+value cannot be read back.
 
 **Pinning versions.** In Standalone, `FUTURE_AGI_VERSION` tags the app image.
 In Distributed each image is versioned on its own: `FUTURE_AGI_VERSION` for
@@ -2161,6 +1968,26 @@ Code evals run only on `code-executor`. When the workers cannot reach it (contai
 
 If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted: code evals that fall back run inside the worker, with the worker's access to Temporal and the data stores, and without the `executor` network isolation. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
 
+### Code evals fail with `Code executor refused the request`
+
+`code-executor` runs only calls that carry its bearer token,
+`CODE_EXECUTOR_API_TOKEN`. The message says which side is wrong:
+
+- `CODE_EXECUTOR_API_TOKEN is not set on the code executor`: `code-executor`
+  has no token, so it runs nothing.
+- `CODE_EXECUTOR_API_TOKEN is missing here or differs from the code
+  executor's`: the backend or the worker sent none, or another value.
+
+Give all of them the same value and recreate them. With Docker Compose, run
+`./bin/install` again (it writes one to `.env` when it is empty), or add
+`CODE_EXECUTOR_API_TOKEN=<openssl rand -hex 32>` to `.env`
+(`deploy/.env.production` for a production install) and run
+`docker compose up -d`. The nsjail sandbox (`COMPOSE_PROFILES=sandbox`) reads
+it from `.env` only. On Helm the chart generates it; with
+`secrets.existingSecret`, add the `CODE_EXECUTOR_API_TOKEN` key to that Secret
+and restart the pods. `GET /readyz` on `code-executor` answers 503 while it has
+no token.
+
 ### `temporal-server` keeps restarting
 
 Distributed. The Postgres connection is the usual cause. Check
@@ -2230,73 +2057,6 @@ for every option.
   [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist),
   pin image versions ([Tags](https://docs.futureagi.com/docs/self-hosting/images#tags)), and decide on
   [telemetry](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
-
-### Self-hosted Console, gateway policy, and deployment engine
-
-When pairing a self-hosted Future AGI install with an embedded Console / edge
-gateway and deployment control plane:
-
-1. **Gateway route policy and host-events secret:** Configure both
-   `OMEGA_GATEWAY_ROUTE_POLICY_FILE` (pointing at the deployment's route policy
-   JSON) and `OMEGA_HOST_EVENTS_SECRETS_FILE` (shared `0600` secret between the
-   edge gateway and control plane) so the gateway loads the live route manifest
-   instead of failing closed (`403 route_not_in_manifest`).
-2. **Embedded Console routing:** Either host the Console static build on a
-   separate origin and set `VITE_OMEGA_CONSOLE_URL=https://console.example.com/?embed=1`
-   in `.env`, or place a reverse proxy (nginx/Caddy) in front of the UI that
-   forwards `/omega/console/`, `/omega/api/` (with `proxy_buffering off` /
-   `flush_interval -1`), `/ws/` (WebSocket upgrade), and `/` to their respective
-   upstreams.
-3. **Dedicated deployment engine:** When host assertions are enabled on the
-   control plane, project deployments refuse to run on the control-plane host's
-   own Docker daemon (`503 deployments_unavailable`). Provision a dedicated
-   deploy-engine host using the `selfhost` / `deploy-host` profile (isolated
-   mTLS DinD engine and egress firewall) rather than mounting the host Docker
-   socket.
-4. **Operator rollout commands:** Because running containers keep
-   `NO_STARTUP_DB_MUTATIONS=true`, pass explicit operator environment flags
-   (`-e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false`)
-   when running administrative management commands via `docker compose exec`.
-
-### Deployments engine (Omega EE `selfhost` / `deploy-host` profile)
-
-When Future AGI is paired with Omega EE with host assertions enabled, project
-deployments refuse to run on the control-plane host's own Docker engine
-(`503 deployments_unavailable`) unless a dedicated deployment engine is
-configured. Do **not** bind the control-plane host's Docker socket as a
-workaround.
-
-The `selfhost`-profile Omega EE instance is the **same** Omega EE control plane
-that Future AGI's Omega gateway (`OMEGA_REMOTE_BASE_URL`) points at. Both the
-Future AGI gateway and that Omega EE instance must share the same **issuer
-trust** (`OMEGA_ASSERTION_JWKS_FILE` / issuer URL) and the same **host-events
-secret** (`OMEGA_HOST_EVENTS_SECRET`).
-
-1. Provision Omega EE on a dedicated deploy-engine host using its `selfhost`
-   (or `deploy-host`) profile with explicit preview opt-in:
-
-   ```bash
-   sudo env OMEGA_DEPLOYMENTS_PREVIEW=accept sh deploy/selfhost/install.sh <channel> <release>
-   ```
-
-   (Or invoke `OMEGA_DEPLOYMENTS_PREVIEW=accept OMEGA_RELEASE_PROFILE=selfhost sh deploy/release-compose.sh ...`.)
-2. Verify end-to-end project deployments with Omega EE's acceptance script
-   (`deploy/selfhost/verify/deployment.sh`).
-3. Confirm Omega EE has the exact deployment-engine and mTLS Docker variables
-   configured (with your dedicated deploy-host IP, port range, and certificate
-   directory), then reload the Future AGI **Deployments** page:
-
-   ```bash
-   OMEGA_WORKSPACE_DEPLOY_ENGINE_ADDRESS=10.77.0.2
-   OMEGA_WORKSPACE_DEPLOY_PORT_RANGE=20000-20099
-   DOCKER_HOST=tcp://10.77.0.2:2376
-   DOCKER_TLS_VERIFY=1
-   DOCKER_CERT_PATH=/etc/omega/deploy-engine-certs
-   ```
-
-   (Single-host local evaluation only: `OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1`
-   relaxes the host-engine refusal; never enable it on a shared or production
-   server.)
 
 ---
 

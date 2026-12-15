@@ -25,7 +25,7 @@ from typing import Any
 from tracer.utils.adapters.base import (
     BaseTraceAdapter,
     extract_query,
-    first_not_none,
+    first_finite_not_none,
     flatten_input_messages,
     flatten_output_messages,
     guess_provider,
@@ -37,7 +37,8 @@ from tracer.utils.adapters.base import (
 from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
 from tracer.utils.adapters.skill_reads import langfuse_skill_read
 from tracer.utils.attribute_text import text_attribute
-from tracer.utils.otel import SpanAttributes
+from tracer.utils.nonfinite_floats import DROPPED_TOKEN_COUNT_KEY
+from tracer.utils.otel import SpanAttributes, _as_count
 
 # Langfuse observation type → fi.span.kind
 _TYPE_MAP = {
@@ -70,7 +71,7 @@ def _extract_metadata(attributes: dict[str, Any]) -> Any | None:
 
     flattened = {}
     for key, val in attributes.items():
-        if key.startswith(_METADATA_PREFIX):
+        if isinstance(key, str) and key.startswith(_METADATA_PREFIX):
             sub_key = key[len(_METADATA_PREFIX) :]
             if sub_key:
                 flattened[sub_key] = parse_json_attr(val)
@@ -88,7 +89,10 @@ class LangfuseAdapter(BaseTraceAdapter):
         # fallback to prefix scan only when the primary key is absent.
         if "langfuse.observation.type" in attributes:
             return True
-        return any(k.startswith("langfuse.") for k in attributes)
+        for key in attributes:
+            if isinstance(key, str) and key.startswith("langfuse."):
+                return True
+        return False
 
     def normalize_span_data(self, span_data: dict[str, Any]) -> dict[str, Any]:
         """normalize(), plus the unverified skill-read marker for a tool read.
@@ -127,9 +131,17 @@ class LangfuseAdapter(BaseTraceAdapter):
 
         metadata = _extract_metadata(attributes)
 
-        # Parse JSON string values
-        obs_input = parse_json_attr(input_raw) if input_raw is not None else None
-        obs_output = parse_json_attr(output_raw) if output_raw is not None else None
+        # Parse JSON string values (keep non-finite text in input/output as text)
+        obs_input = (
+            parse_json_attr(input_raw, allow_nonfinite=False)
+            if input_raw is not None
+            else None
+        )
+        obs_output = (
+            parse_json_attr(output_raw, allow_nonfinite=False)
+            if output_raw is not None
+            else None
+        )
         params = parse_json_attr(params_raw) if params_raw is not None else None
         tags = parse_json_attr(tags_raw) if tags_raw is not None else None
 
@@ -167,29 +179,35 @@ class LangfuseAdapter(BaseTraceAdapter):
                 attributes[SpanAttributes.LLM_INVOCATION_PARAMETERS] = params
 
             if usage:
-                prompt_val = first_not_none(
-                    usage.get("input_tokens"), usage.get("input")
-                )
+                prompt_candidates = (usage.get("input_tokens"), usage.get("input"))
+                prompt_raw = first_finite_not_none(*prompt_candidates)
+                prompt_val = _as_count("prompt_tokens", prompt_raw)
                 if prompt_val is not None:
-                    attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = int(prompt_val)
+                    attributes[SpanAttributes.LLM_TOKEN_COUNT_PROMPT] = prompt_val
 
-                completion_val = first_not_none(
-                    usage.get("output_tokens"), usage.get("output")
-                )
-                if completion_val is not None:
-                    attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = int(
-                        completion_val
-                    )
+                comp_candidates = (usage.get("output_tokens"), usage.get("output"))
+                comp_raw = first_finite_not_none(*comp_candidates)
+                comp_val = _as_count("completion_tokens", comp_raw)
+                if comp_val is not None:
+                    attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = comp_val
 
-                total_val = first_not_none(
+                total_raw = first_finite_not_none(
                     usage.get("total_tokens"), usage.get("total")
                 )
+                total_val = _as_count("total_tokens", total_raw)
                 if total_val is not None:
-                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(total_val)
-                elif prompt_val is not None and completion_val is not None:
-                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = int(
-                        prompt_val
-                    ) + int(completion_val)
+                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = total_val
+                elif prompt_val is not None and comp_val is not None:
+                    computed = _as_count("total_tokens", prompt_val + comp_val)
+                    if computed is not None:
+                        attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = computed
+
+                saw_prompt = any(v is not None for v in prompt_candidates)
+                saw_comp = any(v is not None for v in comp_candidates)
+                if (saw_prompt and prompt_val is None) or (
+                    saw_comp and comp_val is None
+                ):
+                    attributes[DROPPED_TOKEN_COUNT_KEY] = True
 
             flatten_input_messages(obs_input, attributes)
             flatten_output_messages(obs_output, attributes)

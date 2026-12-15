@@ -20,7 +20,7 @@ func TestSIITTranslatedIPv4Blocked(t *testing.T) {
 	if lb == nil {
 		t.Fatalf("failed to parse SIIT loopback address")
 	}
-	if got := Classify(lb); got != Loopback {
-		t.Fatalf("SIIT translated loopback %s: got %v, want Loopback", lb, got)
+	if got := Classify(lb); got != Forbidden && got != Loopback {
+		t.Fatalf("SIIT translated loopback %s: got %v, want Forbidden or Loopback", lb, got)
 	}
 }

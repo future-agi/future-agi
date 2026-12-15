@@ -22,7 +22,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -34,7 +34,7 @@ except ImportError:
         return None
 
 
-from ee.licensing.validator import hash_key
+from ee.licensing.validator import compute_activation_proof, hash_key
 
 if TYPE_CHECKING:
     import httpx
@@ -71,6 +71,7 @@ class ServiceToken:
     activation_config: tuple[str, str] | None = field(
         default=None, repr=False, compare=False
     )
+    heartbeat_secret: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def refresh_due(self) -> bool:
@@ -194,6 +195,14 @@ def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
     return None
 
 
+def get_heartbeat_secret() -> bytes | None:
+    """Return the per-instance heartbeat secret from a live cached token, if any."""
+    token = cached_service_token()
+    if token is not None and token.heartbeat_secret:
+        return token.heartbeat_secret.encode("utf-8")
+    return None
+
+
 def invalidate_token() -> None:
     global _cached_token
     with _lock:
@@ -232,7 +241,6 @@ def _activate() -> ServiceToken | None:
         return _unexpired_cached_token(config)
 
     try:
-        from ee.licensing.validator import derive_activation_proof
         from tfc.deployment_telemetry.config import get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
@@ -250,30 +258,31 @@ def _activate() -> ServiceToken | None:
     license_key = require_configured_license_key()
     key_hash = hash_key(license_key)
     config = (url, key_hash)
+    # The control plane refuses the stored hash as a credential: it takes the
+    # raw key over TLS, hashes it for the lookup, and checks a fresh proof.
+    ts = int(time.time())
     payload = {
         "instance_id": instance_id,
         "version": version,
-        "license_key_hash": key_hash,
+        "license_key": license_key,
+        "activation_timestamp": ts,
+        "activation_proof": compute_activation_proof(license_key, instance_id, ts),
     }
-    headers: dict[str, str] = {}
-    if key_hash and license_key:
-        ts = str(int(time.time()))
-        headers["X-FutureAGI-Activation-Timestamp"] = ts
-        headers["X-FutureAGI-Activation-Proof"] = derive_activation_proof(
-            license_key, instance_id, ts
-        )
 
     retry_after = None
     status = None
     try:
+        post_fn: Callable[..., Any]
         try:
             from tracer.services.background_transport import httpx_post
+
+            post_fn = httpx_post
         except ImportError:
             import httpx
 
-            httpx_post = httpx.post
+            post_fn = httpx.post
 
-        response = httpx_post(url, json=payload, headers=headers or None, timeout=10.0)
+        response = post_fn(url, json=payload, timeout=10.0)
         status = response.status_code
         if status == 200:
             token = _parse_service_token(response.json(), config)
@@ -310,6 +319,12 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
     if not access_token:
         return None
 
+    raw_hb_secret = data.get("heartbeat_secret")
+    hb_secret = (
+        raw_hb_secret.strip()
+        if isinstance(raw_hb_secret, str) and raw_hb_secret.strip()
+        else None
+    )
     return ServiceToken(
         access_token=access_token,
         gateway_url=data.get("gateway_url", "https://gateway.futureagi.com"),
@@ -319,6 +334,7 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
         scope=data.get("scope", "oss"),
         organization_id=_organization_claim(data),
         activation_config=config,
+        heartbeat_secret=hb_secret,
     )
 
 
@@ -416,14 +432,17 @@ def dispatch_managed_request(
     """
     import httpx
 
+    post_fn: Callable[..., Any]
     try:
         from tracer.services.background_transport import httpx_post
+
+        post_fn = httpx_post
     except ImportError:
-        httpx_post = httpx.post
+        post_fn = httpx.post
 
     try:
         mark_paid_dispatch()
-        response = httpx_post(
+        response = post_fn(
             url,
             json=json_body,
             timeout=timeout,
@@ -446,7 +465,16 @@ def dispatch_managed_request(
         on_unauthorized,
         retry_after=response.headers.get("Retry-After"),
     )
-    return response.json()
+    data = response.json()
+    if isinstance(data, dict):
+        headers = getattr(response, "headers", None)
+        cost_header = headers.get("x-agentcc-cost") if headers is not None else None
+        if cost_header is not None:
+            try:
+                data["_agentcc_cost"] = float(cost_header)
+            except (TypeError, ValueError):
+                logger.debug("invalid_agentcc_cost_header", value=str(cost_header))
+    return data
 
 
 async def dispatch_managed_stream(
@@ -465,16 +493,15 @@ async def dispatch_managed_stream(
         "x-agentcc-include-metadata": "true",
     }
     try:
+        client_options_fn: Callable[[], dict[str, Any]]
         try:
             from tracer.services.background_transport import async_client_options
+
+            client_options_fn = async_client_options
         except ImportError:
+            client_options_fn = dict
 
-            def async_client_options() -> dict:
-                return {}
-
-        async with httpx.AsyncClient(
-            timeout=timeout, **async_client_options()
-        ) as client:
+        async with httpx.AsyncClient(timeout=timeout, **client_options_fn()) as client:
             mark_paid_dispatch()
             async with client.stream(
                 "POST",

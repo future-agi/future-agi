@@ -13,9 +13,11 @@ from agent_playground.models.choices import (
     PortDirection,
 )
 from agent_playground.models.graph import Graph
+from agent_playground.models.graph_execution import GraphExecution
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.port import Port
+from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
 # =============================================================================
@@ -671,6 +673,73 @@ class TestDatasetExecute:
             response = authenticated_client.post(url, data={}, format="json")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_unusable_link_answers_with_the_fixed_message_only(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+        other_org_active_graph_version,
+        hold_unusable_link,
+    ):
+        """No run starts while the active version holds a link that may not
+        be used, at any depth. The answer is the fixed message only, and the
+        same whether the linked version belongs to another organization or
+        it or its graph is gone."""
+        url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+        start_path = "tfc.temporal.agent_playground.client.start_workflow_sync"
+        cases = ("other-org", "nested-other-org", "deleted-version", "deleted-graph")
+        bodies = {}
+
+        with patch(start_path) as start:
+            for case in cases:
+                links = Node.no_workspace_objects.filter(
+                    graph_version=active_graph_version
+                )
+                links.update(deleted=True)
+                hold_unusable_link(active_graph_version, case)
+                response = authenticated_client.post(url, data={}, format="json")
+                assert response.status_code == status.HTTP_400_BAD_REQUEST
+                bodies[case] = response.json()
+
+        body = bodies["other-org"]
+        assert body["message"] == REFERENCE_NOT_FOUND_MESSAGE
+        assert body["result"] == REFERENCE_NOT_FOUND_MESSAGE
+        assert all(other == body for other in bodies.values())
+        text = str(bodies)
+        assert other_org_active_graph_version.graph.name not in text
+        assert str(other_org_active_graph_version.id) not in text
+        start.assert_not_called()
+        runs = GraphExecution.all_objects.filter(graph_version=active_graph_version)
+        assert not runs.exists()
+
+    def test_usable_links_still_start_a_run(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+        active_referenced_graph_version,
+        store_reference,
+    ):
+        """A version whose links may all be used still starts its run."""
+        node = Node(
+            graph_version=active_graph_version, type=NodeType.SUBGRAPH, name="Linked"
+        )
+        node.save(skip_validation=True)
+        store_reference(node, active_referenced_graph_version)
+        start_path = "tfc.temporal.agent_playground.client.start_workflow_sync"
+
+        with patch(start_path) as start:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(url, data={}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        [execution_id] = response.data["result"]["execution_ids"]
+        start.assert_called_once()
+        run = GraphExecution.no_workspace_objects.get(id=execution_id)
+        assert run.graph_version_id == active_graph_version.id
 
     def test_bad_request_empty_row_ids_does_not_dispatch(
         self,

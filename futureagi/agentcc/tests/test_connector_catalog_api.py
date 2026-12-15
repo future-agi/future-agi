@@ -20,9 +20,7 @@ from tfc.constants.levels import Level
 @pytest.mark.unit
 def test_agentcc_mcp_registry_connector_catalog_and_account_pools_routes_resolve():
     assert resolve("/agentcc/mcp-registry/").url_name == "agentcc-mcp-registry"
-    assert (
-        resolve("/agentcc/mcp-registry/42/").url_name == "agentcc-mcp-registry-entry"
-    )
+    assert resolve("/agentcc/mcp-registry/42/").url_name == "agentcc-mcp-registry-entry"
     assert (
         resolve("/agentcc/connectors/catalog/").url_name == "agentcc-connector-catalog"
     )
@@ -134,7 +132,9 @@ def test_connector_catalog_returns_empty_200_when_bundle_absent(tmp_path, monkey
         "AGENTCC_CONNECTOR_CATALOG_PATH", str(tmp_path / "missing-catalog.json")
     )
     org = SimpleNamespace(id="org-2")
-    with patch("agentcc.views.connector_catalog._connected_app_ids", return_value=set()):
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
         req = _make_request("/agentcc/connectors/catalog/", org=org)
         resp = ConnectorCatalogListView.as_view()(req)
     assert resp.status_code == 200

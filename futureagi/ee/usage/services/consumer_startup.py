@@ -86,7 +86,7 @@ async def ensure_usage_consumer_started_async(
             task_queue=USAGE_CONSUMER_TASK_QUEUE,
         )
         return True
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - Temporal RPC boundary; startup auto-start must not fail boot
         logger.warning(
             "billing_consumer_auto_start_deferred",
             workflow_id=USAGE_CONSUMER_WORKFLOW_ID,
@@ -133,7 +133,7 @@ def ensure_usage_consumer_started_sync(*, force: bool = False) -> bool:
             task_queue=USAGE_CONSUMER_TASK_QUEUE,
         )
         return True
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - Temporal RPC boundary; startup auto-start must not fail boot
         logger.warning(
             "billing_consumer_auto_start_deferred",
             workflow_id=USAGE_CONSUMER_WORKFLOW_ID,

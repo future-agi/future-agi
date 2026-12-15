@@ -85,6 +85,18 @@ describe("buildSummaryRow", () => {
     );
     expect(row.passRate).toBe(66.67);
   });
+
+  it("carries capacityQueue onto the summary row when waiting for capacity", () => {
+    const capacityQueue = {
+      state: "waiting_for_capacity",
+      position: 2,
+      reason: "platform_capacity",
+    };
+    expect(
+      buildSummaryRow({ ...run, capacityQueue }, {}).capacityQueue,
+    ).toEqual(capacityQueue);
+    expect(buildSummaryRow(run, {}).capacityQueue).toBeNull();
+  });
 });
 
 describe("buildEvalSeries", () => {
@@ -247,10 +259,7 @@ describe("baselineForRow and baselineRowIds", () => {
 
     expect([...baselineRowIds(rows, row2)]).toEqual(["b"]);
     expect([
-      ...baselineRowIds(
-        rows,
-        mk("b", 2, "v1", "v1", { runState: "grading" }),
-      ),
+      ...baselineRowIds(rows, mk("b", 2, "v1", "v1", { runState: "grading" })),
     ]).toEqual(expect.arrayContaining(["a", "c"]));
     expect([
       ...baselineRowIds(

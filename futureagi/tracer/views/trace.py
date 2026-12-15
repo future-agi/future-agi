@@ -11,7 +11,13 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import DatabaseError, InterfaceError, models, transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    OperationalError,
+    models,
+    transaction,
+)
 from django.db.models import (
     Avg,
     BooleanField,
@@ -244,6 +250,7 @@ from tracer.utils.request_authority import (
     project_workspace_scope_q as _project_workspace_scope_q,
 )
 from tracer.utils.sdk_urls import sdk_url_lines
+from tracer.utils.workspace_scope import request_project_queryset
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
@@ -2215,6 +2222,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         try:
             scrub_pii_in_trace_rows([row])
             serializer.save(**row)
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_write_failed", error_type=type(exc).__name__)
             raise APIException("The trace could not be stored.") from None
@@ -2375,6 +2384,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         responses={
             200: TraceDetailResponseSerializer,
             **ERROR_RESPONSES,
+            404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
         },
     )
@@ -2434,7 +2444,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     query.get("test_execution_id") or query.get("call_execution_id")
                 ),
             )
-            return self._gm.bad_request(
+            return self._gm.not_found(
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
         except TraceDetailReadUnavailable as exc:
@@ -2479,10 +2489,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 outcome="server_error",
                 error_type=type(exc).__name__,
             )
-            return self._gm.custom_error_response(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                "Trace details could not be loaded",
-                code="internal_server_error",
+            return self._gm.internal_server_error_response(
+                "Trace details could not be loaded"
             )
 
     # Keys to strip from the list response (heavy / detail-only fields).
@@ -2933,6 +2941,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
         except Trace.DoesNotExist:
             return self._gm.bad_request("Trace not found")
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
@@ -3468,6 +3478,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("bulk_trace_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
@@ -4249,8 +4261,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "remove_simulation_calls", False
             )
 
-            # Validate project exists
-            _project_queryset_for_request(self.request).get(id=project_id)
+            # Validate project exists within the explicit request scope
+            project = (
+                request_project_queryset(
+                    request, organization=getattr(request, "organization", None)
+                )
+                .filter(id=project_id)
+                .first()
+            )
+            if project is None:
+                raise Project.DoesNotExist
 
             # CH-only path post-migration. D-027: the previous PG fallback
             # body (Trace.objects + has_conversation_root Exists +
@@ -4379,8 +4399,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             test_execution_id = request.validated_query_data.get("test_execution_id")
             call_execution_id = request.validated_query_data.get("call_execution_id")
             run_scope = None
+            run_denied = False
             if test_execution_id is not None or call_execution_id is not None:
                 from tracer.services.simulation_project import (
+                    run_read_denied,
                     run_scope_project_ids,
                     simulation_scope_for_run,
                 )
@@ -4390,6 +4412,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     test_execution_id=test_execution_id,
                     call_execution_id=call_execution_id,
                 )
+                run_denied = run_scope is None and run_read_denied(
+                    request,
+                    test_execution_id=test_execution_id,
+                    call_execution_id=call_execution_id,
+                )
+            if run_denied:
+                # A run the caller may not read finds nothing; it never falls
+                # back to the caller's own projects.
+                return self._gm.not_found("trace_id not found")
             if run_scope is not None:
                 project_ids = run_scope_project_ids(run_scope, pinned_project_id)
             else:
@@ -4411,9 +4442,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 eval_configs_by_project[str(selected_project_id)] = eval_configs
                 return eval_config_ids
 
+            analytics = V2AnalyticsQueryService()
             read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
+            analytics = V2AnalyticsQueryService()
             detail = read_trace_detail(
-                analytics=V2AnalyticsQueryService(),
+                analytics=analytics,
                 project_ids=project_ids,
                 trace_id=str(trace_id),
                 eval_config_ids_resolver=resolve_eval_config_ids,
@@ -4431,6 +4464,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 detail,
                 eval_configs,
                 read_deadline=read_deadline,
+                analytics=analytics,
             )
         except TraceDetailNotFound:
             return self._gm.not_found("trace_id not found")
@@ -4470,13 +4504,24 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
 
     def _voice_call_detail_clickhouse(
-        self, request, trace_id, detail, eval_configs, *, read_deadline=None
+        self,
+        request,
+        trace_id,
+        detail,
+        eval_configs,
+        *,
+        read_deadline=None,
+        analytics=None,
     ):
         """Return heavy voice-call detail fields from ClickHouse.
 
-        ``read_deadline`` is the wall the detail read started; the recording
-        evidence read runs under what is left of it (a wall of its own where
-        none is given)."""
+        ``read_deadline`` is the wall the detail read started, and
+        ``analytics`` the service it read with. The recording evidence read
+        and its candidate probe run under what is left of that wall, the
+        probe through that service; where no wall is given, one of their own
+        starts only where a statement (the probe or the read) is sent, and
+        where no service is given, the probe gets one of its own only where
+        the trace has a stored row the detail does not serve."""
         # Eval navigation must prove its evaluated span in the exact snapshot
         # rendered below, on every load/retry. An earlier readiness read cannot
         # authorize a changed tree, and this payload omits some root ancestry.
@@ -4912,30 +4957,35 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # A deleted or superseded stored row of the trace is not served, yet
         # the recording verdict of the trace detail and the lists reads every
         # stored row: read their evidence, not their content, as the trace
-        # detail does. A read that fails leaves the detail unavailable.
-        span_evidence: tuple[simulation_recordings.SpanEvidence, ...] = ()
-        evidence_strict = False
-        if (
-            not hasattr(detail, "has_unserved_span_rows")
-            or detail.has_unserved_span_rows
-        ):
-            key = simulation_recordings.trace_evidence_key(project_id, trace_id)
-            if read_deadline is None:
-                read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
-            try:
-                evidence = simulation_recordings.read_trace_evidence(
-                    [key],
-                    execute=simulation_recordings.evidence_execute,
-                    deadline=read_deadline,
-                )
-            except simulation_recordings.TraceEvidenceUnavailable as exc:
-                raise TraceDetailReadUnavailable(
-                    "recording_evidence_unavailable"
-                ) from exc
-            evidence_strict = key in evidence.strict
-            if not evidence_strict:
-                span_evidence = tuple(evidence.elements.get(key, ()))
+        # detail does, where the rows served, the organization or one probe
+        # of every stored row start the read (the same gate as the trace
+        # detail and the span detail, ``read_detail_trace_evidence``). Where
+        # no wall is given, one starts only where a statement, the probe or
+        # the read, is sent. A read or a probe that fails leaves the detail
+        # unavailable. A detail read that does not say whether every stored
+        # row was served is treated as one that left some unserved.
         organization = request_organization(request)
+        unserved_rows = not hasattr(detail, "has_unserved_span_rows") or bool(
+            detail.has_unserved_span_rows
+        )
+        if analytics is None and unserved_rows:
+            analytics = V2AnalyticsQueryService()
+        trace_evidence = simulation_recordings.read_detail_trace_evidence(
+            organization,
+            list(zip(gate_attributes, gate_metadata, gate_resources, strict=True)),
+            project_id,
+            trace_id,
+            unserved_rows=unserved_rows,
+            deadline=(
+                read_deadline
+                if read_deadline is not None
+                else lambda: ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
+            ),
+            analytics=analytics,
+            memo=simulation_recordings.request_recording_memo(request),
+        )
+        evidence_strict = trace_evidence.strict
+        span_evidence = trace_evidence.elements
         recording_gate = PageRecordingGate(
             organization,
             gate_attributes,
@@ -6612,6 +6662,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             project_id
             and validated_data.get("include_skill_links")
             and page_number == 0
+            # A cursor resets page_number, but clients read the hint only from
+            # visible page zero. Once the published prefix fills that page,
+            # later continuations would only repeat the project-wide scan.
+            and (cursor_state is None or cursor_state.seen_rows < page_size)
         ):
             from tracer.services.clickhouse.client import ClickHouseClient
 
@@ -8333,7 +8387,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         response = {
             "column_config": column_config,
             "metadata": metadata,
-            "table": table_data,
+            "table": _sanitize_nonfinite_floats(table_data),
         }
 
         return self._gm.success_response(response)

@@ -37,9 +37,10 @@ export default function ContactInformation({
   agentSpeaksFirst,
   onAgentSpeaksFirst,
   phoneOnly = false,
+  webOnly = false,
   inboundOnly = false,
 }) {
-  const effectiveMode = phoneOnly ? "phone" : mode;
+  const effectiveMode = phoneOnly ? "phone" : webOnly ? "web" : mode;
   const inboundLocked = phoneOnly || inboundOnly;
   const [contactTouched, setContactTouched] = useState(false);
   const contactError = contactTouched
@@ -53,7 +54,9 @@ export default function ContactInformation({
         }
       : {
           title: "Web simulation (WebRTC)",
-          body: "No phone call is placed and no telephony provider is needed.",
+          body: webOnly
+            ? "Runs over WebRTC against the sandboxed clone. Phone simulation is available in Connect only mode."
+            : "No phone call is placed and no telephony provider is needed.",
         };
 
   return (
@@ -71,14 +74,16 @@ export default function ContactInformation({
               {header.body}
             </Typography>
           </Box>
-          <SegmentedToggle
-            value={mode}
-            onChange={onMode}
-            options={[
-              { value: "web", label: "Web" },
-              { value: "phone", label: "Phone" },
-            ]}
-          />
+          {!webOnly && (
+            <SegmentedToggle
+              value={mode}
+              onChange={onMode}
+              options={[
+                { value: "web", label: "Web" },
+                { value: "phone", label: "Phone" },
+              ]}
+            />
+          )}
         </Stack>
       )}
 
@@ -137,6 +142,7 @@ ContactInformation.propTypes = {
   agentSpeaksFirst: PropTypes.bool,
   onAgentSpeaksFirst: PropTypes.func,
   phoneOnly: PropTypes.bool,
+  webOnly: PropTypes.bool,
   inboundOnly: PropTypes.bool,
 };
 

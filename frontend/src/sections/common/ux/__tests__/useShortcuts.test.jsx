@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLaunchVisibilityProvider } from "src/utils/launchVisibility";
 import { fireEvent, render, screen } from "@testing-library/react";
 import useShortcuts, {
   unavailableFor,
@@ -102,6 +103,17 @@ describe("routeSurface", async () => {
     );
     expect(surfaceForRoute("/dashboard/develop")).toBe("list");
     expect(surfaceForRoute("/dashboard/observe")).toBeNull();
+  });
+
+  beforeEach(() => {
+    setLaunchVisibilityProvider({
+      isLaunchBuild: () => false,
+      isShortcutShown: () => true,
+    });
+  });
+
+  afterEach(() => {
+    setLaunchVisibilityProvider(null);
   });
 
   it("unavailable keys are named per surface and greyed in the sheet", () => {

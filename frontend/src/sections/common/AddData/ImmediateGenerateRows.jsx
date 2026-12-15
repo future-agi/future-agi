@@ -14,6 +14,7 @@ import {
 import { LoadingButton } from "@mui/lab";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 import CustomModelDropdown from "src/components/custom-model-dropdown/CustomModelDropdown";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useDevelopDetailContext } from "src/sections/develop-detail/Context/DevelopDetailContext";
@@ -26,7 +27,6 @@ const GenerationModelDropdown =
     CustomModelDropdown
   );
 
-const path = (id, action) => `/model-hub/develops/${id}/${action}/`;
 const supported = new Set([
   "text",
   "integer",
@@ -70,12 +70,22 @@ export default function ImmediateGenerateRows({
     queryKey: ["immediate-generation", datasetId],
     queryFn: async () => {
       const [table, config] = await Promise.all([
-        axios.get(path(datasetId, "get-dataset-table"), {
-          params: { current_page_index: 0, page_size: 1 },
-        }),
-        axios.get(path(datasetId, "synthetic-config"), {
-          params: { generation_mode: "append" },
-        }),
+        axios.get(
+          apiPath("/model-hub/develops/{dataset_id}/get-dataset-table/", {
+            dataset_id: datasetId,
+          }),
+          {
+            params: { current_page_index: 0, page_size: 1 },
+          },
+        ),
+        axios.get(
+          apiPath("/model-hub/develops/{dataset_id}/synthetic-config/", {
+            dataset_id: datasetId,
+          }),
+          {
+            params: { generation_mode: "append" },
+          },
+        ),
       ]);
       const savedConfig = config.data.result.data;
       return {
@@ -174,11 +184,22 @@ export default function ImmediateGenerateRows({
         };
     try {
       if (regenerate)
-        await axios.put(path(datasetId, "update-synthetic-config"), {
-          ...config,
-          regenerate: true,
-        });
-      else await axios.post(path(datasetId, "add_synthetic_data"), config);
+        await axios.put(
+          apiPath("/model-hub/develops/{dataset_id}/update-synthetic-config/", {
+            dataset_id: datasetId,
+          }),
+          {
+            ...config,
+            regenerate: true,
+          },
+        );
+      else
+        await axios.post(
+          apiPath("/model-hub/develops/{dataset_id}/add_synthetic_data/", {
+            dataset_id: datasetId,
+          }),
+          config,
+        );
       setSaved(config);
       setSuccess(
         `${config.num_rows} generated rows saved. Existing rows are unchanged.`,

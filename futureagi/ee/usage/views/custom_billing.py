@@ -83,7 +83,11 @@ class CustomBillingSummaryView(APIView):
         org = _resolve_caller_org(request)
         if org is None:
             return Response(
-                {"detail": "You are not a member of an organization."},
+                {
+                    "type": "permission_error",
+                    "code": "permission_denied",
+                    "detail": "You are not a member of an organization.",
+                },
                 status=403,
             )
         summary = _sanitize_custom_billing_summary(get_org_custom_billing_summary(org))

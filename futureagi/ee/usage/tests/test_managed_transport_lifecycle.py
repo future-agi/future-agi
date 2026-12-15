@@ -20,18 +20,34 @@ from ee.usage.services.gateway_metered_ledger import (
 )
 from ee.usage.services.managed_routing import CloudGatewayRouting
 
-cl = pytest.importorskip("model_hub.services.credit_ledger_port")
-mr = pytest.importorskip("model_hub.services.model_route")
-_route_support = pytest.importorskip("model_hub.tests.test_model_route_support")
-chat_response = _route_support.chat_response
-gateway_refusal = _route_support.gateway_refusal
-
 pytestmark = pytest.mark.django_db(transaction=True)
 UNKNOWN_COPY = "This call may have been charged; its outcome is being checked"
 
 
+def _cl():
+    return pytest.importorskip("model_hub.services.credit_ledger_port")
+
+
+def _mr():
+    return pytest.importorskip("model_hub.services.model_route")
+
+
+def _route_support():
+    return pytest.importorskip("model_hub.tests.test_model_route_support")
+
+
+@pytest.fixture(autouse=True)
+def _require_optional_modules():
+    _cl()
+    _mr()
+    _route_support()
+
+
 @pytest.fixture
 def transport(monkeypatch):
+    cl = _cl()
+    mr = _mr()
+    chat_response = _route_support().chat_response
     # Hosted: the request's organization is billed. A self-hosted install
     # bills only its credential's bound organization (see
     # test_managed_routing_org_claim.py).
@@ -233,6 +249,9 @@ def transport(monkeypatch):
 def test_g3_nonreplayable_keeps_dispatch_evidence_and_waits_for_receipt(
     transport, monkeypatch, is_async, code, public
 ):
+    cl = _cl()
+    mr = _mr()
+    gateway_refusal = _route_support().gateway_refusal
     transport.outcomes.append(
         gateway_refusal(
             409,
@@ -283,6 +302,7 @@ def test_g3_nonreplayable_keeps_dispatch_evidence_and_waits_for_receipt(
 def test_g3_unavailable_retries_once_with_same_key_and_sent_fence(
     transport, is_async, attestation
 ):
+    gateway_refusal = _route_support().gateway_refusal
     headers = {"Retry-After": "0.5"}
     if attestation is not None:
         headers["x-agentcc-dispatched"] = attestation
@@ -318,6 +338,8 @@ def test_g3_unavailable_retries_once_with_same_key_and_sent_fence(
 def test_g3_unavailable_unresolved_never_closes_uncharged(
     transport, monkeypatch, is_async, case
 ):
+    cl = _cl()
+    gateway_refusal = _route_support().gateway_refusal
     headers = {
         "Retry-After": "1",
         "x-agentcc-dispatched": "false",
@@ -371,6 +393,9 @@ def test_g3_request_bug_alerts_and_requires_false_dispatch_to_close(
 ):
     from tfc.utils.error_codes import get_error_message
 
+    cl = _cl()
+    mr = _mr()
+    gateway_refusal = _route_support().gateway_refusal
     headers = {"Retry-After": "1"}
     if attestation is not None:
         headers["x-agentcc-dispatched"] = attestation
@@ -403,6 +428,8 @@ def test_g3_request_bug_alerts_and_requires_false_dispatch_to_close(
 def test_first_409_execution_or_malformed_evidence_never_retries_or_releases(
     transport, is_async, dispatch_header
 ):
+    cl = _cl()
+    gateway_refusal = _route_support().gateway_refusal
     first = gateway_refusal(
         409,
         "idempotency_in_progress",
@@ -434,6 +461,7 @@ def test_first_409_execution_or_malformed_evidence_never_retries_or_releases(
 
 @pytest.mark.parametrize("is_async", [False, True])
 def test_ordinary_409_keeps_one_sent_fence_and_identical_key(transport, is_async):
+    gateway_refusal = _route_support().gateway_refusal
     transport.outcomes.append(
         gateway_refusal(409, "idempotency_in_progress", headers={"Retry-After": "0.5"})
     )
@@ -452,6 +480,7 @@ def test_ordinary_409_keeps_one_sent_fence_and_identical_key(transport, is_async
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("confirmation", [False, None, 1, "true", "lost-ack"])
 def test_send_fence_requires_literal_true(transport, is_async, confirmation):
+    cl = _cl()
     if confirmation == "lost-ack":
 
         def lost_ack(hold_id):
@@ -530,6 +559,7 @@ def test_first_byte_link_outage_preserves_output_and_reconcile_obligation(
 def test_transport_timeout_has_unknown_copy_without_retry_or_refund(
     transport, is_async
 ):
+    cl = _cl()
     transport.outcomes.append(TimeoutError("fixture transport failure"))
     with pytest.raises(
         cl.ManagedOutcomePendingReconcileError, match=UNKNOWN_COPY
@@ -547,6 +577,8 @@ def test_transport_timeout_has_unknown_copy_without_retry_or_refund(
 def test_timeout_after_retry_does_not_reuse_first_attempt_refusal(
     transport, is_async, attestation
 ):
+    cl = _cl()
+    gateway_refusal = _route_support().gateway_refusal
     headers = {"Retry-After": "0.5"}
     if attestation is not None:
         headers["x-agentcc-dispatched"] = attestation
@@ -566,6 +598,8 @@ def test_timeout_after_retry_does_not_reuse_first_attempt_refusal(
 
 @pytest.mark.parametrize("is_async", [False, True])
 def test_retry_cannot_borrow_first_409_response_identity(transport, is_async):
+    cl = _cl()
+    gateway_refusal = _route_support().gateway_refusal
     transport.outcomes.append(
         gateway_refusal(
             409,
@@ -589,6 +623,8 @@ def test_retry_cannot_borrow_first_409_response_identity(transport, is_async):
 def test_stream_failure_after_first_byte_stays_unknown_not_uncharged(
     transport, is_async
 ):
+    cl = _cl()
+    mr = _mr()
     transport.chunks = [object(), TimeoutError("partial stream lost")]
     transport.read_second = True
     with pytest.raises(
@@ -607,6 +643,8 @@ def test_stream_failure_after_first_byte_stays_unknown_not_uncharged(
 
 @pytest.mark.parametrize("is_async", [False, True])
 def test_trusted_refusal_still_closes_without_unknown_copy(transport, is_async):
+    cl = _cl()
+    gateway_refusal = _route_support().gateway_refusal
     transport.outcomes.append(
         gateway_refusal(
             402, "managed_credits_exhausted", headers={"x-agentcc-dispatched": "false"}
@@ -627,6 +665,7 @@ def test_trusted_refusal_still_closes_without_unknown_copy(transport, is_async):
 def test_false_attested_409_then_headerless_success_is_delivered_and_linked(
     transport, is_async, stream, public
 ):
+    gateway_refusal = _route_support().gateway_refusal
     transport.outcomes.append(
         gateway_refusal(
             409,
@@ -684,6 +723,9 @@ def test_retry_auth_refusal_keeps_keyed_execution_unknown_until_real_drain(
     kind,
     terminal,
 ):
+    cl = _cl()
+    mr = _mr()
+    gateway_refusal = _route_support().gateway_refusal
     headers = {"Retry-After": "0.5", "x-agentcc-request-id": "gw-pending-attempt"}
     if attestation is not None:
         headers["x-agentcc-dispatched"] = attestation
@@ -813,6 +855,8 @@ def test_unresolved_idempotency_never_refunds_and_late_receipt_closes(
     kind,
     terminal,
 ):
+    cl = _cl()
+    gateway_refusal = _route_support().gateway_refusal
     headers = {"x-agentcc-request-id": "gw-refusal-attempt"}
     if attestation is not None:
         headers["x-agentcc-dispatched"] = attestation
@@ -884,6 +928,9 @@ def test_unresolved_idempotency_never_refunds_and_late_receipt_closes(
 def test_deadline_abandons_false_attested_409_without_closing_refused(
     transport, monkeypatch, kind, terminal
 ):
+    cl = _cl()
+    mr = _mr()
+    gateway_refusal = _route_support().gateway_refusal
     monkeypatch.setattr(mr.time, "monotonic", Mock(return_value=100.0))
     transport.outcomes.append(
         gateway_refusal(
@@ -925,6 +972,9 @@ def test_deadline_abandons_false_attested_409_without_closing_refused(
 def test_abandoned_retry_keeps_keyed_outcome_pending_and_evidence_sticky(
     transport, monkeypatch, is_async, interruption
 ):
+    cl = _cl()
+    mr = _mr()
+    gateway_refusal = _route_support().gateway_refusal
     transport.outcomes.append(
         gateway_refusal(
             409,
@@ -975,6 +1025,7 @@ def test_abandoned_retry_keeps_keyed_outcome_pending_and_evidence_sticky(
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("case", ["timeout", "stream_timeout", "partial_stream"])
 def test_public_pending_outcome_preserves_c4_copy(transport, is_async, case):
+    mr = _mr()
     if case == "partial_stream":
         transport.chunks = [object(), TimeoutError("partial stream lost")]
     else:

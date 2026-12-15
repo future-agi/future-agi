@@ -15,6 +15,7 @@ limited to platform-owned checks and contract-pinned checks (D7, D8):
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import tarfile
@@ -23,9 +24,13 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+import yaml
+
+from simulate.credential_validation import is_reserved_environment_name
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
+    _relative_source_path,
     _source_texts,
 )
 
@@ -139,6 +144,22 @@ _INSPECTION_EXTRA_SUFFIXES: tuple[str, ...] = (
     ".md",
 )
 _INSPECTION_EXTRA_NAMES: frozenset[str] = frozenset()
+
+# Supplied by the harness to the agent's world; mirrors ALK credentials.py
+# ``_HARNESS_PROVIDED``.
+_HARNESS_PROVIDED_ENV_VARS: frozenset[str] = frozenset(
+    {
+        "DATABASE_URL",
+        "POSTGRES_HOST",
+        "POSTGRES_PORT",
+        "POSTGRES_DB",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+        "REDIS_URL",
+        "TOOLS_API_URL",
+        "MCP_URL",
+    }
+)
 
 # Lockfiles are auto-generated dependency graphs; skipping them for secret scanning
 # preserves the <1.5 s budget and avoids noise on integrity hashes.
@@ -263,6 +284,7 @@ class SourceInspection:
     python_extras: tuple[str, ...]
     elapsed_ms: int
     subfolder_candidates: tuple[str, ...] = ()
+    files_read: int = 0
 
     @property
     def has_blocker(self) -> bool:
@@ -478,7 +500,158 @@ def _parse_package_json_entrypoints(rel_path: str, text: str) -> list[str]:
     return found
 
 
-def inspect_source(archive: bytes, *, subfolder: str | None = None) -> SourceInspection:
+ENTRY_CHECK_ID = "source.entrypoints"
+_ENTRY_CODE_SUFFIXES = (".py", ".sh", *_SCRIPT_SUFFIXES)
+
+
+def _archive_paths(archive: bytes) -> tuple[set[str], set[str]] | None:
+    """Every file and folder in the archive, relative to its root, or None when it
+    can't be read."""
+    files: set[str] = set()
+    folders: set[str] = set()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
+            for member in tar:
+                rel_path = _relative_source_path(member.name)
+                if not rel_path:
+                    continue
+                parts = rel_path.split("/")
+                folders.update("/".join(parts[:end]) for end in range(1, len(parts)))
+                if member.isfile():
+                    files.add(rel_path)
+                elif member.isdir():
+                    folders.add(rel_path)
+    except (tarfile.TarError, OSError, EOFError):
+        return None
+    return files, folders
+
+
+def _entry(
+    status: Literal["pass", "warn", "block"], code: str | None, **fields: Any
+) -> SourceFinding:
+    return SourceFinding(
+        id=ENTRY_CHECK_ID,
+        status=status,
+        reason_code=code,
+        attribution="user_actionable" if status != "pass" else None,
+        evidence=((fields["entry"], 1),) if status == "pass" else (),
+        fields=fields,
+    )
+
+
+def entry_finding(
+    archive: bytes, entry: object, subfolder: str | None = None
+) -> SourceFinding | None:
+    """Whether the entry file someone picked is a code file in the source, inside the
+    agent's folder; None when no entry was picked."""
+    from simulate.serializers.harness_job import source_entry
+
+    raw = entry.strip() if isinstance(entry, str) else ""
+    if not raw:
+        return None
+    path = source_entry(raw)
+    if not path:
+        return _entry("block", "entry_path_invalid", entry=raw[:200])
+    folder, folder_valid = _normalize_subfolder(subfolder)
+    if folder_valid and folder and not path.startswith(f"{folder}/"):
+        return _entry("block", "entry_outside_folder", entry=path, folder=folder)
+    paths = _archive_paths(archive)
+    if paths is None:
+        return _entry("warn", "entry_unverified", entry=path)
+    files, folders = paths
+    if path in files:
+        if not path.lower().endswith(_ENTRY_CODE_SUFFIXES):
+            return _entry("warn", "entry_not_code", entry=path)
+        return _entry("pass", None, entry=path, options=[path])
+    if path in folders:
+        return _entry("block", "entry_is_folder", entry=path)
+    same_letters = sorted(name for name in files if name.lower() == path.lower())
+    return _entry(
+        "block",
+        "entry_not_found",
+        entry=path,
+        suggestion=same_letters[0] if same_letters else None,
+    )
+
+
+MANIFEST_CHECK_ID = "source.lifecycle_manifest"
+_MANIFEST_MAX_BYTES = 64 * 1024
+_PROVIDER_NAMES = {"vapi": "Vapi", "retell": "Retell"}
+
+
+def _manifest_text(archive: bytes, path: str) -> str | None:
+    """The repo-root-relative file at ``path``, or None when absent, too big or
+    unreadable."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
+            for member in tar:
+                if not member.isfile() or _relative_source_path(member.name) != path:
+                    continue
+                if member.size > _MANIFEST_MAX_BYTES:
+                    return None
+                handle = tar.extractfile(member)
+                return handle.read().decode("utf-8", "ignore") if handle else None
+    except (tarfile.TarError, OSError, EOFError):
+        return None
+    return None
+
+
+def manifest_finding(
+    archive: bytes, manifest: object, connector: str
+) -> SourceFinding | None:
+    """Whether the lifecycle manifest declares the provider this build is for; None
+    when it can't be read or declares no provider."""
+    raw = str(manifest or "alk.yaml").strip()
+    parts = [part for part in raw.split("/") if part and part != "."]
+    built = "retell" if connector == "retell_chat" else connector.lower()
+    if (
+        raw.startswith("/")
+        or ".." in parts
+        or not parts
+        or built not in _PROVIDER_NAMES
+    ):
+        return None
+    path = "/".join(parts)
+    text = _manifest_text(archive, path)
+    try:
+        data = yaml.safe_load(text) if text is not None else None
+    except yaml.YAMLError:
+        return None
+    provider = data.get("provider") if isinstance(data, dict) else None
+    declared = (
+        str(provider.get("type") or "").strip().lower()
+        if isinstance(provider, dict)
+        else ""
+    )
+    if not declared:
+        return None
+    matches = declared == built
+    return SourceFinding(
+        id=MANIFEST_CHECK_ID,
+        status="pass" if matches else "block",
+        reason_code=None if matches else "lifecycle_connector_mismatch",
+        attribution=None if matches else "user_actionable",
+        evidence=((path, 1),),
+        fields={"path": path, "declared": declared, "connector": built},
+    )
+
+
+def _manifest_detail(finding: SourceFinding) -> str:
+    path = str(finding.fields.get("path") or "alk.yaml")
+    declared = str(finding.fields.get("declared") or "")
+    built = str(finding.fields.get("connector") or "")
+    declared_name = _PROVIDER_NAMES.get(declared, declared)
+    built_name = _PROVIDER_NAMES.get(built, built)
+    if finding.status == "pass":
+        return f"{path} declares a {built_name} agent."
+    return (
+        f"{path} declares a {declared_name} agent, but this build is for {built_name}."
+    )
+
+
+def inspect_source(
+    archive: bytes, *, subfolder: str | None = None, entry: object = None
+) -> SourceInspection:
     """Inspect a gzipped source archive statically with zero network calls."""
     started = time.monotonic()
 
@@ -525,6 +698,7 @@ def inspect_source(archive: bytes, *, subfolder: str | None = None) -> SourceIns
     folder_extras: set[str] = set()
     ancestor_extras: set[str] = set()
     archive_corrupt = False
+    files_read = 0
 
     def observe_member(rel_path: str, _size: int) -> None:
         nonlocal total_files, folder_files, has_container_manifest, has_compose_manifest
@@ -609,6 +783,7 @@ def inspect_source(archive: bytes, *, subfolder: str | None = None) -> SourceIns
             max_elapsed_seconds=DEFAULT_TIME_BUDGET_SECONDS,
             truncated_out=truncated_flags,
         ):
+            files_read += 1
             basename_lower = rel_path.rsplit("/", 1)[-1].lower()
             in_target_folder = _in_folder(rel_path, folder)
 
@@ -798,6 +973,8 @@ def inspect_source(archive: bytes, *, subfolder: str | None = None) -> SourceIns
         name: locs
         for name, locs in sorted(env_reads_map.items())
         if name not in _IGNORED_WARNING_ENV_VARS
+        and name not in _HARNESS_PROVIDED_ENV_VARS
+        and not is_reserved_environment_name(name)
     }
     if non_ignored_env:
         env_evidence: list[tuple[str, int]] = []
@@ -838,7 +1015,10 @@ def inspect_source(archive: bytes, *, subfolder: str | None = None) -> SourceIns
     all_candidates = sorted(
         file_entrypoints | existing_pkg_entries | set(script_entrypoints)
     )[:MAX_CANDIDATES]
-    if len(all_candidates) > 1:
+    picked = entry_finding(archive, entry, subfolder)
+    if picked is not None:
+        findings.append(picked)
+    elif len(all_candidates) > 1:
         ep_evidence: list[tuple[str, int]] = []
         for candidate in all_candidates:
             ev_path = script_entrypoints.get(candidate, candidate)
@@ -884,6 +1064,7 @@ def inspect_source(archive: bytes, *, subfolder: str | None = None) -> SourceIns
         python_extras=python_extras,
         elapsed_ms=elapsed_ms,
         subfolder_candidates=subfolder_candidates,
+        files_read=files_read,
     )
 
 
@@ -906,7 +1087,47 @@ def blocker_error_message(finding: SourceFinding) -> str:
         )
     if code == "source_folder_unusable":
         return "The folder you picked doesn't contain an agent we can build."
+    if code.startswith("entry_"):
+        return _entry_detail(finding)
     return "Your repository couldn't be prepared for building."
+
+
+def _entry_detail(finding: SourceFinding) -> str:
+    """What a picked entry file's check found, in the person's words."""
+    code = finding.reason_code or ""
+    entry = str(finding.fields.get("entry") or "")
+    if code == "entry_path_invalid":
+        return (
+            f"The entry file path {entry} can't be used. Give it relative to the top "
+            "of the folder, like src/server.ts, with no leading / or .. folder, using "
+            "only letters, numbers, dots, dashes and underscores."
+        )
+    if code == "entry_outside_folder":
+        folder = str(finding.fields.get("folder") or "")
+        return f"{entry} is outside the agent's folder, {folder}/."
+    if code == "entry_is_folder":
+        return f"{entry} is a folder, not a file."
+    if code == "entry_not_found":
+        suggestion = finding.fields.get("suggestion")
+        found = f" Did you mean {suggestion}?" if suggestion else ""
+        return f"We can't find {entry} in the source.{found}"
+    if code == "entry_not_code":
+        return (
+            f"{entry} isn't a Python, JavaScript, TypeScript or shell file, "
+            "so it may not start the agent."
+        )
+    if code == "entry_unverified":
+        return f"We couldn't read the source to check {entry}."
+    return f"The agent starts from {entry}."
+
+
+_ENTRY_FIXES = {
+    "entry_path_invalid": "Pick the entry file from the list.",
+    "entry_outside_folder": "Pick a file inside the agent's folder.",
+    "entry_is_folder": "Pick the file inside it that starts the agent.",
+    "entry_not_found": "Pick the entry file from the list, or upload a version that has it.",
+    "entry_not_code": "Check this is the file that starts the agent.",
+}
 
 
 def finding_to_preflight_check(finding: SourceFinding) -> dict[str, Any]:
@@ -917,10 +1138,21 @@ def finding_to_preflight_check(finding: SourceFinding) -> dict[str, Any]:
         "source.secret_in_repo": "No committed secrets",
         "source.env_reads": "Environment variables read by code",
         "source.entrypoints": "Agent entrypoint",
+        MANIFEST_CHECK_ID: "Lifecycle manifest",
     }
     label = labels.get(finding.id, finding.id)
     fix: str | None = None
-    if finding.status == "block":
+    if finding.id == ENTRY_CHECK_ID and "entry" in finding.fields:
+        detail = _entry_detail(finding)
+        fix = _ENTRY_FIXES.get(finding.reason_code or "")
+    elif finding.id == MANIFEST_CHECK_ID:
+        detail = _manifest_detail(finding)
+        if finding.status == "block":
+            fix = (
+                "Build for the platform the manifest declares, or change its "
+                "provider.type."
+            )
+    elif finding.status == "block":
         detail = blocker_error_message(finding)
         if finding.reason_code == "secret_in_repo":
             fix = "Remove the committed secret from the repository and rotate the key."
@@ -990,6 +1222,8 @@ __all__ = [
     "SourceFinding",
     "SourceInspection",
     "blocker_error_message",
+    "entry_finding",
+    "manifest_finding",
     "finding_to_preflight_check",
     "inspect_source",
 ]
