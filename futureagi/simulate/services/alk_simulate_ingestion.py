@@ -439,6 +439,7 @@ _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
     "ogg": "audio/ogg",
+    "opus": "audio/opus",
     "webm": "audio/webm",
     "m4a": "audio/mp4",
 }
@@ -484,8 +485,11 @@ def store_alk_recording(
         raise ALKSimulateIngestionError("recording upload was empty")
 
     hasher = hashlib.sha256()
+    header_prefix = bytearray()
     try:
         for chunk in recording.chunks(_RECORDING_CHUNK_BYTES):
+            if len(header_prefix) < 64:
+                header_prefix.extend(chunk[: 64 - len(header_prefix)])
             hasher.update(chunk)
     except OSError as exc:
         raise ALKSimulateIngestionError("failed to read uploaded recording") from exc
@@ -533,7 +537,7 @@ def store_alk_recording(
         if refuse_finished and is_terminal_call(call_execution):
             raise ALKSimulateFinishedCallError(FINISHED_CALL_WRITE_REFUSAL)
 
-        ext = _extension_from_filename(filename)
+        ext = _extension_from_filename(filename, header=bytes(header_prefix))
         content_type = _CONTENT_TYPE_BY_EXT.get(ext, "application/octet-stream")
         org_id = getattr(
             getattr(call_execution, "run_test", None), "organization_id", None
@@ -630,12 +634,16 @@ def _emit_sim_recording_bytes(
         logger.debug("sim_recording_bytes_emit_failed", exc_info=True)
 
 
-def _extension_from_filename(filename: str | None) -> str:
-    if not filename:
-        return "wav"
-    _, _, tail = filename.rpartition(".")
-    tail = tail.lower().strip()
-    return tail if tail and 1 <= len(tail) <= 5 else "wav"
+def _extension_from_filename(filename: str | None, *, header: bytes = b"") -> str:
+    if filename:
+        _, sep, tail = filename.rpartition(".")
+        if sep:
+            tail = tail.lower().strip()
+            if tail and 1 <= len(tail) <= 5:
+                return tail
+    if header.startswith(b"OggS") and b"OpusHead" in header[:64]:
+        return "opus"
+    return "wav"
 
 
 def _provision_agent_definition(

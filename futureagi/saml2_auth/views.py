@@ -31,11 +31,15 @@ from accounts.gcp_marketplace_utils import (
 from accounts.gcp_marketplace_utils import process_signup as marketplace_signup
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    OAUTH_GITHUB_ORIGIN,
+    OAUTH_GOOGLE_ORIGIN,
+    OAUTH_MICROSOFT_ORIGIN,
     AuthToken,
     AuthTokenType,
 )
 from accounts.models.user import User
 from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
+from accounts.services.token_service import record_last_login
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
 from analytics.utils import (
     MixpanelEvents,
@@ -1315,9 +1319,11 @@ class Auth0CallbackView(APIView):
                 access_token = AuthToken.objects.create(
                     user=user_model,
                     auth_type=AuthTokenType.ACCESS.value,
+                    auth_origin=OAUTH_GOOGLE_ORIGIN,
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
+                record_last_login(user_model)
 
                 access_token_encrypted = generate_encrypted_message(
                     {"user_id": str(user_model.id), "id": str(access_token.id)}
@@ -1486,9 +1492,11 @@ class GithubCallbackView(APIView):
             access_token = AuthToken.objects.create(
                 user=user_model,
                 auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=OAUTH_GITHUB_ORIGIN,
                 last_used_at=timezone.now(),
                 is_active=True,
             )
+            record_last_login(user_model)
 
             access_token_encrypted = generate_encrypted_message(
                 {"user_id": str(user_model.id), "id": str(access_token.id)}
@@ -1880,9 +1888,11 @@ class MicrosoftCallbackView(APIView):
             access_token = AuthToken.objects.create(
                 user=user_model,
                 auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=OAUTH_MICROSOFT_ORIGIN,
                 last_used_at=timezone.now(),
                 is_active=True,
             )
+            record_last_login(user_model)
 
             access_token_encrypted = generate_encrypted_message(
                 {"user_id": str(user_model.id), "id": str(access_token.id)}

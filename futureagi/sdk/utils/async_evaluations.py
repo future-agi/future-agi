@@ -58,8 +58,8 @@ def _start_evaluation_batch_workflow_safely(
                 status=StatusChoices.PENDING.value,
             ).update(
                 status=StatusChoices.FAILED.value,
-                error=START_FAILURE_MESSAGE,
-                completed_at=timezone.now(),
+                error_message=START_FAILURE_MESSAGE,
+                updated_at=timezone.now(),
             )
         except Exception:
             logger.exception(
