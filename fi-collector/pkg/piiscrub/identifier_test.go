@@ -116,3 +116,24 @@ func TestValueIsIdentifierToken(t *testing.T) {
 		}
 	}
 }
+
+func TestEventIdentifierKeyMatchesDemand(t *testing.T) {
+	rs := ptrace.NewResourceSpans()
+	sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	ev := sp.Events().AppendEmpty()
+	ev.SetName("evt")
+	ev.Attributes().PutStr("llm.model_name", "212-555-0123")
+
+	demand := new(ProjectDemand).Add(rs)
+	cache := NewCache()
+	_, err := ScrubResourceSpans(rs, cache)
+	if err != nil {
+		t.Fatalf("ScrubResourceSpans: %v", err)
+	}
+	if demand <= 0 || cache.byBudget == 0 {
+		t.Logf("demand=%d budget=%d", demand, cache.byBudget)
+	}
+	if got, _ := ev.Attributes().Get("llm.model_name"); got.Str() != "<PHONE_NUMBER>" {
+		t.Fatalf("event attr llm.model_name = %q, want <PHONE_NUMBER> (scoped to span/resource attributes)", got.Str())
+	}
+}

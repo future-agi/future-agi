@@ -213,14 +213,17 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 	}
 	if h.catalog != nil && orgCfg.ManagedModelsEnabled() {
 		for _, m := range h.managedModelObjects(orgCfg) {
-			if seen[m.ID] || !keyAllowsProvider(key, m.OwnedBy) {
+			if !keyAllowsProvider(key, m.OwnedBy) {
 				continue
 			}
-			if _, allowed := resolveAllowedModelID(key, m.OwnedBy, m.ID); !allowed {
+			displayID, allowed := resolveAllowedModelID(key, m.OwnedBy, m.ID)
+			if !allowed || seen[displayID] {
 				continue
 			}
-			seen[m.ID] = true
-			applyOrgLimitsAndSwitches(&m, orgdb.Override(orgCfg, m.OwnedBy, m.ID))
+			seen[displayID] = true
+			ov := orgdb.Override(orgCfg, m.OwnedBy, m.ID)
+			m.ID = displayID
+			applyOrgLimitsAndSwitches(&m, ov)
 			out = append(out, m)
 		}
 	}
@@ -568,48 +571,25 @@ func (h *Handlers) lookupHeaderKey(r *http.Request) *authpkg.APIKey {
 }
 
 
-// keyAllowsProvider checks a key's AllowedProviders list case-insensitively
-// against the configured provider key or pool provider name.
+// keyAllowsProvider checks whether key permits provider using exact ACL matching
+// consistent with request-time enforcement (APIKey.CanAccessProvider / CSVContains).
 func keyAllowsProvider(key *authpkg.APIKey, provider string) bool {
-	if key == nil || len(key.AllowedProviders) == 0 {
-		return true
-	}
-	if key.CanAccessProvider(provider) {
-		return true
-	}
-	for _, p := range key.AllowedProviders {
-		if strings.EqualFold(p, provider) {
-			return true
-		}
-	}
-	return false
+	return key == nil || key.CanAccessProvider(provider)
 }
 
 // resolveAllowedModelID returns the externally visible model ID permitted by
-// key's AllowedModels list (supporting both bare and provider-qualified names,
-// with case-insensitive provider prefix matching).
+// key's AllowedModels list using exact ACL matching (supporting either bare or
+// exact provider-qualified form).
 func resolveAllowedModelID(key *authpkg.APIKey, providerID, modelID string) (string, bool) {
 	if key == nil || len(key.AllowedModels) == 0 || key.CanAccessModel(modelID) {
 		return modelID, true
 	}
-	if providerID == "" || hasProviderPrefixFold(modelID, providerID) {
+	if providerID == "" || strings.HasPrefix(modelID, providerID+"/") {
 		return "", false
 	}
 	qualified := providerID + "/" + modelID
 	if key.CanAccessModel(qualified) {
 		return qualified, true
 	}
-	for _, allowed := range key.AllowedModels {
-		if strings.EqualFold(allowed, qualified) {
-			return allowed, true
-		}
-	}
 	return "", false
-}
-
-func hasProviderPrefixFold(modelID, providerID string) bool {
-	if len(modelID) <= len(providerID) {
-		return false
-	}
-	return strings.EqualFold(modelID[:len(providerID)], providerID) && modelID[len(providerID)] == '/'
 }

@@ -243,7 +243,11 @@ func valueScrubOne(v pcommon.Value, s valueScanner) int {
 // shortcut. If the traversal itself fails, count the one surviving marker,
 // not the markers in the discarded subtree.
 func valueScrubSelected(v pcommon.Value, s valueScanner, key string) int {
-	masked, _ := valueScrubResult(v, s, key)
+	return valueScrubSelectedAttr(v, s, key, true)
+}
+
+func valueScrubSelectedAttr(v pcommon.Value, s valueScanner, key string, allowIdentifier bool) int {
+	masked, _ := valueScrubResultAttr(v, s, key, allowIdentifier)
 	return masked
 }
 
@@ -253,6 +257,10 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) int {
 // distinct users would share it. Under a signer, a structured ID with any
 // key or leaf replaced by that marker is dropped the same way.
 func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, dropID bool) {
+	return valueScrubResultAttr(v, s, key, true)
+}
+
+func valueScrubResultAttr(v pcommon.Value, s valueScanner, key string, allowIdentifier bool) (masked int, dropID bool) {
 	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
 	c, _ := s.(*Cache)
 	id, isID := s.(idLeafScanner)
@@ -300,7 +308,7 @@ func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, 
 	w := valueWalk{
 		scanner:    s,
 		metadata:   strings.EqualFold(key, "user.metadata"),
-		identifier: keyIsIdentifier(key),
+		identifier: allowIdentifier && keyIsIdentifier(key),
 	}
 	if cache, ok := s.(*Cache); ok && w.metadata {
 		// Its top-level names follow the flattened user.metadata.* name rule.

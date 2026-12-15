@@ -168,19 +168,26 @@ func TestListModels_ProviderRestrictionFiltersModels(t *testing.T) {
 	}
 }
 
-func TestListAndGetModels_AccountPoolRespectsModelAndProviderACLsAndMixedCaseOrgProviders(t *testing.T) {
+func TestListAndGetModels_AccountPoolRespectsModelAndProviderACLs(t *testing.T) {
 	t.Parallel()
 
 	srv := newKeyAuthRouteServer(t)
 	ts := tenant.NewStore()
 	ts.Set("org-pool-acl", &tenant.OrgConfig{
 		Providers: map[string]*tenant.ProviderConfig{
-			"OpenRouter": {
+			"openrouter": {
 				Enabled:   true,
 				APIKey:    "sk-or-test-placeholder",
 				BaseURL:   "https://openrouter.ai/api/v1",
 				APIFormat: "openai",
 				Models:    []string{"openai/gpt-4o-mini", "openai/gpt-4o"},
+			},
+			"OpenAI": {
+				Enabled:   true,
+				APIKey:    "sk-openai-case-placeholder",
+				BaseURL:   "https://api.openai.com/v1",
+				APIFormat: "openai",
+				Models:    []string{"gpt-4.1"},
 			},
 			"anthropic": {
 				Enabled:   true,
@@ -229,7 +236,7 @@ func TestListAndGetModels_AccountPoolRespectsModelAndProviderACLsAndMixedCaseOrg
 	)
 	provScoped.KeyType = "byok"
 
-	t.Run("model-restricted key sees case-variant BYOK and permitted pooled model only", func(t *testing.T) {
+	t.Run("model-restricted key sees exact ACL BYOK and permitted pooled model only", func(t *testing.T) {
 		rr := serveRouteTest(srv, http.MethodGet, "/v1/models", modelScopedRaw)
 		if rr.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rr.Code, rr.Body.String())
@@ -242,14 +249,31 @@ func TestListAndGetModels_AccountPoolRespectsModelAndProviderACLsAndMixedCaseOrg
 		for _, m := range list.Data {
 			gotIDs[m.ID] = m.OwnedBy
 		}
-		if len(gotIDs) != 2 || gotIDs["openrouter/openai/gpt-4o-mini"] == "" || gotIDs["xai/grok-4.5"] != "xai" {
-			t.Fatalf("got models = %v, want only openrouter/openai/gpt-4o-mini and cliproxy-gpt/gpt-6.3-astra", gotIDs)
+		if len(gotIDs) != 2 || gotIDs["openrouter/openai/gpt-4o-mini"] != "openrouter" || gotIDs["xai/grok-4.5"] != "xai" {
+			t.Fatalf("got models = %v, want only openrouter/openai/gpt-4o-mini and xai/grok-4.5", gotIDs)
 		}
 		if rrGet := serveRouteTest(srv, http.MethodGet, "/v1/models/grok-4.6", modelScopedRaw); rrGet.Code != http.StatusNotFound {
 			t.Fatalf("disallowed pooled GetModel status = %d, want 404", rrGet.Code)
 		}
-		if rrGetOK := serveRouteTest(srv, http.MethodGet, "/v1/models?model=cliproxy-gpt/gpt-6.3-astra", modelScopedRaw); rrGetOK.Code != http.StatusOK {
+		if rrGetOK := serveRouteTest(srv, http.MethodGet, "/v1/models/xai/grok-4.5", modelScopedRaw); rrGetOK.Code != http.StatusOK {
 			t.Fatalf("allowed pooled GetModel status = %d, want 200; body=%s", rrGetOK.Code, rrGetOK.Body.String())
+		}
+	})
+
+	t.Run("case-mismatched provider ACL does not expose uncallable OpenAI models", func(t *testing.T) {
+		_, caseRaw := ks.Create("case-mismatch", "owner", nil, []string{"openai"}, map[string]string{"org_id": "org-pool-acl"}, "off")
+		rr := serveRouteTest(srv, http.MethodGet, "/v1/models", caseRaw)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rr.Code)
+		}
+		var list models.EnrichedModelListResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		for _, m := range list.Data {
+			if m.ID != "auto" {
+				t.Fatalf("unexpected model %q listed when provider ACL casing mismatches org config", m.ID)
+			}
 		}
 	})
 
@@ -269,7 +293,7 @@ func TestListAndGetModels_AccountPoolRespectsModelAndProviderACLsAndMixedCaseOrg
 			}
 		}
 		if len(got) != 2 || !got["grok-4.5"] || !got["grok-4.6"] {
-			t.Fatalf("got pooled models = %v, want only [gpt-6.3-astra, gpt-6-mini]", got)
+			t.Fatalf("got pooled models = %v, want only [grok-4.5, grok-4.6]", got)
 		}
 	})
 }

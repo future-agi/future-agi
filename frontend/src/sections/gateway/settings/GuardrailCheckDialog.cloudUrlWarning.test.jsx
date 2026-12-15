@@ -14,14 +14,14 @@ const FUTUREAGI_META = {
       key: "base_url",
       label: "Base URL",
       type: "text",
-      placeholder: "http://localhost:8000",
+      placeholder: "https://api.futureagi.com",
       helperText:
-        "Leave empty to use this platform. Enter a custom URL only when evaluating against a separate Future AGI API instance.",
+        "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
     },
   ],
 };
 
-describe("OME-1802: GuardrailCheckDialog selfhost cloud Base URL warning", () => {
+describe("GuardrailCheckDialog selfhost cloud Base URL warning", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -44,7 +44,7 @@ describe("OME-1802: GuardrailCheckDialog selfhost cloud Base URL warning", () =>
       />,
     );
 
-    const input = screen.getByPlaceholderText("http://localhost:8000");
+    const input = screen.getByPlaceholderText("https://api.futureagi.com");
     expect(input.value).toBe("");
     expect(
       screen.queryByTestId("selfhost-cloud-base-url-warning"),
@@ -85,7 +85,7 @@ describe("OME-1802: GuardrailCheckDialog selfhost cloud Base URL warning", () =>
       />,
     );
 
-    const input = screen.getByPlaceholderText("http://localhost:8000");
+    const input = screen.getByPlaceholderText("https://api.futureagi.com");
     fireEvent.change(input, { target: { value: "https://api.futureagi.com" } });
     expect(
       screen.queryByTestId("selfhost-cloud-base-url-warning"),

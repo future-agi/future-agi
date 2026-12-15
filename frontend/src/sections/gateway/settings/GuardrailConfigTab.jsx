@@ -266,9 +266,9 @@ export const MODEL_GUARDRAIL_CHECKS = [
         key: "base_url",
         label: "Base URL",
         type: "text",
-        placeholder: "http://localhost:8000",
+        placeholder: "https://api.futureagi.com",
         helperText:
-          "Leave empty to use this platform. Enter a custom URL only when evaluating against a separate Future AGI API instance.",
+          "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
       },
     ],
   },
