@@ -1082,3 +1082,416 @@ def test_exit_78_missing_failure_cause_gets_guest_evidence_and_keep_delivered_cl
     assert attempt.failure_attribution is None
     assert attempt.failure_signature is None
     assert attempt.incident_ref is None
+
+
+class TestToolNotBoundAttribution:
+    def test_v2_tool_not_bound_parses_tools_and_renders_per_tool_reasons_and_shape(
+        self,
+    ):
+        from simulate.services.harness_failure_attribution import (
+            BINDING_WORDS,
+            EXPECTED_SHAPE,
+            GuestToolBinding,
+            public_failure_for_dict,
+            render_code_sentence,
+        )
+
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {
+                    "code": "tool_not_bound",
+                    "owner": "source",
+                    "candidates": ["src/tools.ts"],
+                },
+                "evidence": [{"path": "src/tools.ts", "line": 12}],
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": "src/tools.ts",
+                        "line": 12,
+                    },
+                    {
+                        "name": "get_leave_balance",
+                        "binding": "not_module_level",
+                        "path": "src/tools.ts",
+                        "line": 28,
+                    },
+                ],
+                "kit_version": "1.5.0",
+            }
+        ).encode("utf-8")
+
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.cause == "tool_not_bound"
+        assert rec.reason_code == "tool_not_bound"
+        assert rec.tools == (
+            GuestToolBinding(
+                name="verify_requester",
+                binding="factory_created",
+                path="src/tools.ts",
+                line=12,
+            ),
+            GuestToolBinding(
+                name="get_leave_balance",
+                binding="not_module_level",
+                path="src/tools.ts",
+                line=28,
+            ),
+        )
+
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "tool_not_bound"
+        assert verdict.evidence_source == "guest"
+        assert verdict.fields["tools"] == [
+            {
+                "name": "verify_requester",
+                "binding": "factory_created",
+                "path": "src/tools.ts",
+                "line": 12,
+            },
+            {
+                "name": "get_leave_balance",
+                "binding": "not_module_level",
+                "path": "src/tools.ts",
+                "line": 28,
+            },
+        ]
+
+        attempt = SimpleNamespace(
+            failure_attribution=verdict.attribution,
+            incident_ref=None,
+            terminal_failure={
+                "public_code": verdict.code,
+                "public_fields": verdict.fields,
+                "evidence_source": verdict.evidence_source,
+            },
+        )
+        pub = public_failure_for_dict({}, attempt=attempt)
+        assert pub is not None
+        assert pub["attribution"] == "user_actionable"
+        assert pub["code"] == "tool_not_bound"
+        assert "verify_requester" in pub["message"]
+        assert f"{BINDING_WORDS['factory_created']}; src/tools.ts:12" in pub["message"]
+        assert "get_leave_balance" in pub["message"]
+        assert f"{BINDING_WORDS['not_module_level']}; src/tools.ts:28" in pub["message"]
+        assert EXPECTED_SHAPE["node"] in pub["message"]
+        assert "start the agent on your own machine" not in pub["message"].lower()
+
+        # Python shape is chosen by .py path or Python-only binding codes
+        py_msg = render_code_sentence(
+            "tool_not_bound",
+            {
+                "tools": [
+                    {
+                        "name": "lookup_order",
+                        "binding": "started_as_script",
+                        "path": "agent/main.py",
+                        "line": 4,
+                    }
+                ]
+            },
+        )
+        assert EXPECTED_SHAPE["python"] in py_msg
+
+    @pytest.mark.parametrize(
+        "unsafe_path",
+        [
+            "packages/@acme/hr/src/tools.ts",
+            "src/app/(agents)/tools.ts",
+            "a/" * 72 + "tools.ts",
+            "../etc/passwd",
+        ],
+        ids=["scoped_npm", "next_route_group", "over_128_chars", "traversal"],
+    )
+    def test_alk_payload_with_non_safe_path_strips_path_and_line_but_keeps_tools_and_reason(
+        self, unsafe_path
+    ):
+        from simulate.services.harness_failure_attribution import (
+            BINDING_WORDS,
+            EXPECTED_SHAPE,
+            GuestToolBinding,
+            public_failure_for_dict,
+        )
+
+        # Matches ALK's build_failure_cause_payload shape where the same path sits in
+        # reason.candidates, evidence, and tools.
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {
+                    "code": "tool_not_bound",
+                    "owner": "source",
+                    "candidates": [unsafe_path],
+                },
+                "evidence": [{"path": unsafe_path, "line": 12}],
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": unsafe_path,
+                        "line": 12,
+                    },
+                    {
+                        "name": "get_leave_balance",
+                        "binding": "factory_created",
+                        "path": unsafe_path,
+                        "line": 28,
+                    },
+                ],
+                "kit_version": "1.5.0",
+            }
+        ).encode("utf-8")
+
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.reason_code == "tool_not_bound"
+        assert rec.candidates == ()
+        assert rec.evidence == ()
+        assert rec.tools == (
+            GuestToolBinding(
+                name="verify_requester",
+                binding="factory_created",
+                path=None,
+                line=None,
+            ),
+            GuestToolBinding(
+                name="get_leave_balance",
+                binding="factory_created",
+                path=None,
+                line=None,
+            ),
+        )
+
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "tool_not_bound"
+        attempt = SimpleNamespace(
+            failure_attribution=verdict.attribution,
+            incident_ref=None,
+            terminal_failure={
+                "public_code": verdict.code,
+                "public_fields": verdict.fields,
+                "evidence_source": verdict.evidence_source,
+            },
+        )
+        pub = public_failure_for_dict({}, attempt=attempt)
+        assert pub is not None
+        assert "verify_requester" in pub["message"]
+        assert "get_leave_balance" in pub["message"]
+        assert BINDING_WORDS["factory_created"] in pub["message"]
+        assert unsafe_path not in pub["message"]
+        assert EXPECTED_SHAPE["default"] in pub["message"]
+
+    @pytest.mark.parametrize(
+        "bad_tools",
+        [
+            "not-a-list",
+            [{"name": "ok_tool", "binding": "forged_binding"}],
+            [
+                {"name": "good_tool", "binding": "factory_created"},
+                {"name": "bad tool with spaces", "binding": "factory_created"},
+            ],
+            [
+                {
+                    "name": "good_tool",
+                    "binding": "factory_created",
+                    "path": 123,
+                    "line": 1,
+                }
+            ],
+            [
+                {
+                    "name": "good_tool",
+                    "binding": "factory_created",
+                    "path": "src/tools.ts",
+                    "line": 0,
+                }
+            ],
+            [
+                {
+                    "name": "good_tool",
+                    "binding": "factory_created",
+                    "path": "src/tools.ts",
+                    "line": True,
+                }
+            ],
+            [{"name": f"t_{i}", "binding": "factory_created"} for i in range(13)],
+        ],
+    )
+    def test_malformed_tools_list_is_dropped_while_reason_is_preserved(self, bad_tools):
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {"code": "tool_not_bound", "owner": "source"},
+                "tools": bad_tools,
+            }
+        ).encode("utf-8")
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.reason_code == "tool_not_bound"
+        assert rec.tools == ()
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "tool_not_bound"
+        assert "tools" not in verdict.fields
+        sentence = render_code_sentence(verdict.code, verdict.fields)
+        assert "The test world couldn't bind your agent's tools." in sentence
+
+    def test_validate_public_fields_drops_unknown_binding(self):
+        cleaned = validate_public_fields(
+            {
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": "src/tools.ts",
+                        "line": 12,
+                    },
+                    {
+                        "name": "bad_binding_tool",
+                        "binding": "made_up_code",
+                    },
+                ]
+            }
+        )
+        assert cleaned == {
+            "tools": [
+                {
+                    "name": "verify_requester",
+                    "binding": "factory_created",
+                    "path": "src/tools.ts",
+                    "line": 12,
+                }
+            ]
+        }
+
+
+_AMBIGUOUS = (
+    "failed real-runtime validation: provider_import/spawn_failed: "
+    "provider_import_public_capability_ambiguous: configure public_capability; "
+    "found ['target_http', 'world_door']"
+)
+_TOOL_MISSING = (
+    "failed real-runtime validation: provider_tool_implementation_missing: vapi tool "
+    "'book' is not declared by the submitted environment"
+)
+_KEY_REJECTED = (
+    "failed real-runtime validation: provider_import/spawn_failed: "
+    "provider_api_error: vapi returned HTTP 401"
+)
+_REPAIR_EXHAUSTED = GuestFailureRecord(
+    cause="repair_exhausted", reason_code="repair_exhausted"
+)
+
+
+class TestProviderConfigFailures:
+    @pytest.mark.parametrize(
+        ("message", "code", "fields"),
+        [
+            (
+                _AMBIGUOUS,
+                "entrypoint_ambiguous",
+                {"options": ["target_http", "world_door"]},
+            ),
+            (_TOOL_MISSING, "tool_not_bound", {}),
+            (_KEY_REJECTED, "credentials_rejected", {}),
+            (
+                "provider_import/spawn_failed: external_service_request_rejected: "
+                "HTTP 403",
+                "credentials_rejected",
+                {},
+            ),
+        ],
+        ids=["capability-ambiguous", "tool-missing", "key-401", "rejected-403"],
+    )
+    @pytest.mark.parametrize("guest", [_REPAIR_EXHAUSTED, None])
+    def test_a_provider_config_error_is_the_users_to_fix(
+        self, message, code, fields, guest
+    ):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=guest or GuestFailureRecord(cause="unknown"),
+            preflight_reason=None,
+            message=message,
+        )
+
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == code
+        assert verdict.fields == fields
+        assert verdict.evidence_source == "guest"
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 500",
+            "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 429",
+            "provider_import_public_capability_invalid: 'x' is not an HTTP capability",
+            "provider_lifecycle_connector_mismatch: job=vapi, manifest=retell",
+            "",
+        ],
+    )
+    def test_other_authoring_failures_stay_internal(self, message):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=_REPAIR_EXHAUSTED,
+            preflight_reason=None,
+            message=message,
+        )
+
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
+    def test_the_stored_verdict_reads_the_failure_message(self, settings):
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        attempt = SimpleNamespace(
+            terminal_failure={
+                "code": "authoring_runtime_validation_failed",
+                "message": _AMBIGUOUS,
+            },
+            incident_ref=None,
+        )
+
+        verdict, _ = _apply_failure_attribution(
+            attempt, exit_code=78, guest=_REPAIR_EXHAUSTED
+        )
+
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert attempt.terminal_failure["public_code"] == "entrypoint_ambiguous"
+        assert attempt.terminal_failure["public_fields"] == {
+            "options": ["target_http", "world_door"]
+        }
+        assert attempt.incident_ref is None
+
+    def test_another_failure_code_ignores_the_message(self, settings):
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        attempt = SimpleNamespace(
+            terminal_failure={"code": "guest_crashed", "message": _TOOL_MISSING},
+            incident_ref=None,
+        )
+
+        verdict, _ = _apply_failure_attribution(
+            attempt, exit_code=78, guest=_REPAIR_EXHAUSTED
+        )
+
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL

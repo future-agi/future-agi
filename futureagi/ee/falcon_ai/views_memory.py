@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ai_tools.base import ToolContext
 from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import FalconMemory
 from ee.falcon_ai.serializers_contracts import (
@@ -15,11 +16,24 @@ from ee.falcon_ai.serializers_memory import (
     FalconMemoryCreateSerializer,
     FalconMemorySerializer,
 )
+from ee.falcon_ai.tools.context.memory_access import memory_write_denial
 from ee.falcon_ai.workspace_scope import scoped_workspace
-from tfc.utils.base_viewset import reads_every_workspace, without_workspace
+from tfc.utils.base_viewset import without_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
+
+WRITE_REQUIRED = "Workspace write access is required to change shared memories."
+
+
+def _memory_write_refusal(request, organization, workspace):
+    """The save and delete tools' writer check, applied to a REST request."""
+    context = ToolContext(
+        user=request.user, organization=organization, workspace=workspace
+    )
+    if memory_write_denial(context) is None:
+        return None
+    return _gm.forbidden_response(WRITE_REQUIRED)
 
 
 class MemoryListView(FalconAILicenseRequired, APIView):
@@ -66,6 +80,10 @@ class MemoryListView(FalconAILicenseRequired, APIView):
         organization = getattr(request, "organization", None)
         workspace = scoped_workspace(request)
 
+        refusal = _memory_write_refusal(request, organization, workspace)
+        if refusal is not None:
+            return refusal
+
         if not workspace:
             return _gm.forbidden_response("Organization and workspace context required")
 
@@ -106,15 +124,13 @@ class MemoryDeleteView(FalconAILicenseRequired, APIView):
         organization = getattr(request, "organization", None)
         workspace = scoped_workspace(request)
 
+        # Before any lookup or workspace-presence branch, so unauthorized or
+        # missing-workspace writers always fail closed with one refusal.
+        refusal = _memory_write_refusal(request, organization, workspace)
+        if refusal is not None:
+            return refusal
+
         if not workspace:
-            # Deleting needs a workspace in the organization. A caller who reads
-            # no workspace without one has no memory to delete.
-            if (
-                organization
-                and getattr(request, "workspace", None) is None
-                and not reads_every_workspace(request)
-            ):
-                return _gm.not_found("Memory not found")
             return _gm.forbidden_response("Organization and workspace context required")
 
         try:
@@ -124,5 +140,5 @@ class MemoryDeleteView(FalconAILicenseRequired, APIView):
         except FalconMemory.DoesNotExist:
             return _gm.not_found("Memory not found")
 
-        memory.delete()
+        FalconMemory.objects.filter(pk=memory.pk).delete()
         return Response({"status": True}, status=status.HTTP_204_NO_CONTENT)

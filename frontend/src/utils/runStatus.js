@@ -42,9 +42,17 @@ export const RUN_STATUS = {
   not_seen: { role: "neutral", label: "Not seen after this move" },
   ambiguous: { role: "warning", label: "Ordering uncertain" },
   queued: { role: "neutral", label: "Queued", shape: "hollow" },
+  waiting_for_capacity: {
+    role: "warning",
+    label: "Waiting for capacity",
+    shape: "hollow",
+  },
   pending: { role: "neutral", label: "Pending", shape: "hollow" },
   booting: { role: "info", label: "Provisioning", shape: "live" },
   reading: { role: "info", label: "Reading the agent", shape: "live" },
+  reading_sources: { role: "info", label: "Reading sources", shape: "live" },
+  applying_sources: { role: "info", label: "Applying changes", shape: "live" },
+  adding_sources: { role: "info", label: "Adding sources", shape: "live" },
   building: { role: "info", label: "Building", shape: "live" },
   running: { role: "info", label: "Running", shape: "live" },
   in_progress: { role: "info", label: "In progress", shape: "live" },
@@ -59,7 +67,11 @@ export const RUN_STATUS = {
   failed: { role: "danger", label: "Failed" },
   fail: { role: "danger", label: "Failed" },
   build_failed: { role: "danger", label: "Build failed" },
+  source_failed: { role: "danger", label: "Source failed" },
   error: { role: "danger", label: "Error" },
+  // FA declined on purpose (policy, setup, trust, limit, auth or input): its
+  // own outcome, never a red failed status.
+  refused: { role: "neutral", label: "Refused" },
   flaky: { role: "warning", label: "Flaky" },
   needs_input: { role: "warning", label: "Needs input" },
   parked: { role: "warning", label: "Paused" },
@@ -95,6 +107,7 @@ export const RUN_STATUS = {
   backfilling: { role: "info", label: "Backfilling" },
   timeout: { role: "danger", label: "Timed out" },
   partial: { role: "warning", label: "Partial" },
+  partialcompleted: { role: "warning", label: "Partially completed" },
   supported: { role: "success", label: "Supported" },
   blocked: { role: "danger", label: "Blocked" },
   stale: { role: "warning", label: "Stale" },
@@ -130,7 +143,8 @@ const key = (v) =>
 // Negated and partial forms are checked before success, so "unhealthy",
 // "incomplete" or "not_connected" never read as green. They land where the
 // map puts their nearest entry: unreachable is danger, partial and open are
-// warning, not_run and disconnected are neutral.
+// warning, not_run and disconnected are neutral. Stopped, cancelled and
+// inactive values stay neutral even when they carry a word like "run".
 function inferRole(k) {
   if (!k) return "neutral";
   if (/fail|error|broken|reject|denied|invalid|unsuccess|unhealth/.test(k))
@@ -141,7 +155,8 @@ function inferRole(k) {
     /(^|_)(not|non|no)_|(^|_)(un|dis)(connect|start|run)/.test(k) ||
     /(^|_)(un|in|non|dis)(pass|success|ok|complete|resolved|healthy|connected)/.test(
       k,
-    )
+    ) ||
+    /cancel|stopped|unmeasured|inactive/.test(k)
   )
     return "neutral";
   if (/pass|success|ok\b|^ok|complete|resolved|healthy|connected/.test(k))
@@ -158,7 +173,9 @@ function inferRole(k) {
 /** { role, label, shape } for any status value. */
 export function runStatusOf(status, label) {
   const k = key(status);
-  const known = RUN_STATUS[k];
+  // Own keys only: "constructor" or "__proto__" in an API string must not
+  // resolve to something on Object.prototype.
+  const known = Object.hasOwn(RUN_STATUS, k) ? RUN_STATUS[k] : undefined;
   if (known) return { ...known, label: label ?? known.label };
   const text = status?.toString?.() ?? "";
   return {

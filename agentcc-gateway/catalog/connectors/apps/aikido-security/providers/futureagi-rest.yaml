@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "aikido-security"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aikido-security/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Aikido Security API key"
+      help: "API credential from your Aikido Security developer settings."
+      helpUrl: "https://apidocs.aikido.dev/"
+  verify:
+    tool: "list_aikido_repos"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.aikido.dev/"
+    format: "openapi-3"
+    sha256: "e6f64c8502976a241102d8641bd3a87e17ac3e4e53c8607dd43b0c481f220ed2"
+    licence: "Vendor API specification at aikido.dev"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.aikido.dev/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

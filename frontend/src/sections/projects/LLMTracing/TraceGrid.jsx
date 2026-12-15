@@ -1,5 +1,16 @@
 /* eslint-disable react/prop-types */
-import { Box, useMediaQuery, useTheme } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Checkbox,
+  IconButton,
+  Tooltip,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from "@mui/material";
+import { formatDistanceToNow, parseISO } from "date-fns";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
@@ -16,15 +27,14 @@ import useFitHeight from "src/hooks/use-fit-height";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { readQuery, endpoints } from "src/utils/axios";
 import NumberQuickFilterPopover from "src/components/ComplexFilter/QuickFilterComponents/NumberQuickFilterPopover/NumberQuickFilterPopover";
+import ErrorState from "src/components/error-state";
 import NoRowsOverlay from "src/sections/project-detail/CompareDrawer/NoRowsOverlay";
 import {
   applyQuickFilters,
   TRACE_DEFAULT_COLUMNS,
   getTraceListColumnDefs,
-  FILTER_FOR_HAS_EVAL,
   generateAnnotationColumnsForTracing,
   normalizeConfigKeys,
-  toBackendFilters,
 } from "./common";
 import { RENDERER_CONFIG } from "./Renderers/common";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -77,13 +87,20 @@ import useCursorGridPagination from "./useCursorGridPagination";
 import { getTraceGridRowId } from "./traceGridRowId";
 import { supportsUsageSort, USAGE_SORT_COLUMNS } from "./usageSort";
 import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
+import { endObserveListTimers } from "./observeActionTimers";
 import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
-import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import {
+  formatTraceTimestampParts,
+  getDisplayTimeZone,
+} from "src/utils/format-time";
+import { formatLatency } from "./formatters";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
   skillsColumnDef,
@@ -92,6 +109,254 @@ import {
 } from "./Renderers/SkillsCell";
 
 const AgentPanel = React.lazy(() => import("src/sections/skills/runtime/AgentPanel"));
+
+export const TRACE_CARD_ROW_HEIGHT = 108;
+
+function resolveCardStatusColor(status) {
+  const normalized = String(status || "").toLowerCase();
+  if (normalized === "error" || normalized === "failed") return "error.main";
+  if (normalized === "ok" || normalized === "success") return "success.main";
+  return "text.secondary";
+}
+
+function formatCardTimestamp(value) {
+  if (!value) return null;
+  try {
+    const date = typeof value === "string" ? parseISO(value) : new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    const { day, clock } = formatTraceTimestampParts(
+      date,
+      getDisplayTimeZone(),
+    );
+    return {
+      iso: typeof value === "string" ? value : date.toISOString(),
+      relative: formatDistanceToNow(date, { addSuffix: true }),
+      full: `${day} ${clock}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const TracePhoneCard = React.memo(function TracePhoneCard({
+  data,
+  node,
+  api,
+  context,
+  openTrace,
+  onSelectionChanged,
+}) {
+  const [selected, setSelected] = useState(() =>
+    Boolean(node?.isSelected?.()),
+  );
+
+  useEffect(() => {
+    setSelected(Boolean(node?.isSelected?.()));
+    if (!node?.addEventListener) return undefined;
+    const syncSelection = () => setSelected(Boolean(node.isSelected?.()));
+    node.addEventListener("rowSelected", syncSelection);
+    return () => node.removeEventListener?.("rowSelected", syncSelection);
+  }, [node]);
+
+  if (!data) return null;
+
+  const traceName =
+    data.trace_name || data.operation_name || data.trace_id || "Untitled trace";
+  const statusLabel = data.status || "-";
+  const statusColor = resolveCardStatusColor(data.status);
+  const stamp = formatCardTimestamp(data.start_time);
+  const canBookmark = context?.canBookmark !== false;
+
+  const handleOpen = () => {
+    if (typeof openTrace === "function") {
+      openTrace(data);
+    }
+  };
+
+  const handleSelectToggle = (event) => {
+    event.stopPropagation();
+    const next = !selected;
+    setSelected(next);
+    node?.setSelected?.(next);
+    if (typeof onSelectionChanged === "function") {
+      onSelectionChanged({ api });
+    }
+  };
+
+  return (
+    <Box
+      data-testid="trace-card"
+      onClick={handleOpen}
+      sx={{
+        width: "100%",
+        maxWidth: "100%",
+        minWidth: 0,
+        height: "100%",
+        overflow: "hidden",
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        px: 1.5,
+        py: 1,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+        bgcolor: "background.paper",
+        cursor: "pointer",
+      }}
+    >
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "flex-start",
+          gap: 1,
+          minWidth: 0,
+          width: "100%",
+        }}
+      >
+        <Checkbox
+          size="small"
+          checked={selected}
+          onClick={(event) => event.stopPropagation()}
+          onChange={handleSelectToggle}
+          inputProps={{ "aria-label": `Select trace ${traceName}` }}
+          sx={{ p: 0.25, mt: -0.25, flexShrink: 0 }}
+        />
+        <ButtonBase
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            handleOpen();
+          }}
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            textAlign: "left",
+            justifyContent: "flex-start",
+            alignItems: "flex-start",
+            borderRadius: 0.5,
+          }}
+        >
+          <Box
+            component="span"
+            sx={{
+              fontSize: 13,
+              fontWeight: 500,
+              lineHeight: 1.35,
+              color: "text.primary",
+              overflowWrap: "anywhere",
+              whiteSpace: "normal",
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              WebkitLineClamp: 2,
+              overflow: "hidden",
+            }}
+          >
+            {traceName}
+          </Box>
+        </ButtonBase>
+        <Box
+          data-testid="trace-card-status"
+          sx={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 0.5,
+            flexShrink: 0,
+            whiteSpace: "nowrap",
+            fontSize: 12,
+            fontWeight: 500,
+            color: statusColor,
+          }}
+        >
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              bgcolor: "currentColor",
+              flexShrink: 0,
+            }}
+          />
+          {statusLabel}
+        </Box>
+        <IconButton
+          size="small"
+          aria-label="Bookmark trace"
+          disabled={!canBookmark}
+          onClick={(event) => event.stopPropagation()}
+          sx={{ p: 0.25, flexShrink: 0 }}
+        >
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{ fontSize: 14, lineHeight: 1 }}
+          >
+            ☆
+          </Box>
+        </IconButton>
+      </Box>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1,
+          minWidth: 0,
+          pl: 3.5,
+        }}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.25,
+            minWidth: 0,
+            overflow: "hidden",
+            color: "text.secondary",
+            fontSize: 12,
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {data.latency != null && (
+            <Typography component="span" variant="caption" color="text.secondary">
+              {formatLatency(data.latency)}
+            </Typography>
+          )}
+          {data.total_tokens != null && (
+            <Typography component="span" variant="caption" color="text.secondary">
+              {`${data.total_tokens} total`}
+            </Typography>
+          )}
+          {data.cost != null && (
+            <Typography component="span" variant="caption" color="text.secondary">
+              {`$${data.cost}`}
+            </Typography>
+          )}
+        </Box>
+        {stamp && (
+          <Tooltip title={stamp.full} arrow placement="top">
+            <Typography
+              component="time"
+              dateTime={stamp.iso}
+              tabIndex={0}
+              variant="caption"
+              color="text.secondary"
+              onClick={(event) => event.stopPropagation()}
+              sx={{
+                flexShrink: 0,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {stamp.relative}
+            </Typography>
+          </Tooltip>
+        )}
+      </Box>
+    </Box>
+  );
+});
 
 const traceRowIdentity = (row) => {
   const id = row?.trace_id || row?.id;
@@ -137,7 +402,9 @@ const TraceGrid = React.forwardRef(
       pendingCustomColumnsRef,
       canonicalOrderRef,
       canonicalColumnsRef,
-      enabled = true,
+      // The parent's switch; the list also stays off while it is paused for a
+      // skill filter (see useObserveListScope).
+      enabled: parentEnabled = true,
       // False while the list runs on a remembered project source that project
       // detail has not confirmed yet: responses are held until it is.
       sourceConfirmed = true,
@@ -154,6 +421,9 @@ const TraceGrid = React.forwardRef(
   ) => {
     const theme = useTheme();
     const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
+    const [phoneCardsEnabled, setPhoneCardsEnabled] = useState(true);
+    const [loadedRowCount, setLoadedRowCount] = useState(0);
+    const showPhoneCards = isPhone && phoneCardsEnabled;
     const gridThemeParams = useMemo(
       () => ({
         columnBorder: false,
@@ -203,13 +473,27 @@ const TraceGrid = React.forwardRef(
     const [usageSort, setUsageSort] = useState([]);
     // Skill traces (SKILL-TRACES §7.1, lane ST9): the Skills column reads the
     // loads of the traces on the shown page in one bounded request.
-    const skillTracesEnabled = useSkillTracesEnabled();
+    const listScope = useObserveListScope({
+      filters,
+      extraFilters,
+      metricFilters,
+      hasEvalFilter,
+    });
+    const { skillTracesEnabled } = listScope;
+    const enabled = parentEnabled && !listScope.blocked;
     const [pageTraceIds, setPageTraceIds] = useState([]);
     // The list's probe for skill loads in the window: true, false, or null
     // while unknown (an older server, or a contract without the field). The
     // Skills column is hidden while the probe says there are none (§10 ST9).
     const [skillLinksExist, setSkillLinksExist] = useState(null);
     const [openAgent, setOpenAgent] = useState(null);
+    // The agent panel is a skill-traces screen: it unmounts as soon as they
+    // turn off, and its agent is forgotten so it does not reopen by itself
+    // when they turn back on.
+    const shownAgent = skillTracesEnabled ? openAgent : null;
+    useEffect(() => {
+      if (openAgent && !skillTracesEnabled) setOpenAgent(null);
+    }, [openAgent, skillTracesEnabled]);
     const needsSkillHydration =
       skillTracesEnabled &&
       skillLinksExist !== false &&
@@ -253,15 +537,7 @@ const TraceGrid = React.forwardRef(
     useEffect(() => {
       if (needsSkillHydration) syncShownTraceIds(gridRef?.current?.api);
     }, [gridRef, needsSkillHydration, syncShownTraceIds]);
-    const canUsageSort = supportsUsageSort(
-      projectId,
-      toBackendFilters([
-        ...filters,
-        ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-        ...(extraFilters || EMPTY_EXTRA_FILTERS),
-        ...(metricFilters || []),
-      ]),
-    );
+    const canUsageSort = supportsUsageSort(projectId, listScope.backendFilters);
     const listSortKey = JSON.stringify(runtimeLatencySort ? [runtimeLatencySort] : canUsageSort ? usageSort : []);
     useEffect(() => {
       if (!canUsageSort && usageSort.length) {
@@ -615,7 +891,6 @@ const TraceGrid = React.forwardRef(
                   // project_id as org-scoped (used by the cross-project user
                   // detail page).
                   ...(projectId ? { project_id: projectId } : {}),
-                  ...(projectId && skillTracesEnabled ? { include_skill_links: true } : {}),
                   page_size: requestPageSize,
                   ...(listSortKey !== "[]"
                     ? { sort_params: listSortKey }
@@ -625,14 +900,11 @@ const TraceGrid = React.forwardRef(
                   ...(requestedAttributeKeysKey === "[]"
                     ? {}
                     : { attribute_keys: requestedAttributeKeysKey }),
-                  filters: JSON.stringify(
-                    toBackendFilters([
-                      ...filters,
-                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-                      ...(extraFilters || EMPTY_EXTRA_FILTERS),
-                      ...(metricFilters || []),
-                    ]),
-                  ),
+                  // `filters`, plus `include_skill_links` on a project list
+                  // while skill traces are on. Throws a cancellation, before
+                  // any request, when the list has a skill filter and skill
+                  // traces turned off since this datasource was built.
+                  ...listScope.requestParams(Boolean(projectId)),
                   ...(dateInterval && { interval: dateInterval }),
                 });
 
@@ -784,6 +1056,7 @@ const TraceGrid = React.forwardRef(
               }
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
+              setLoadedRowCount(rows.length);
               setContinuationNotice(null);
 
               // Collect all loaded trace rows for prev/next navigation
@@ -871,6 +1144,7 @@ const TraceGrid = React.forwardRef(
                 // sets loading again, so an older request cannot settle a newer
                 // in-flight page.
                 setGridLoading(false);
+                endObserveListTimers(pageLoadSucceeded ? "ok" : "error");
               }
               if (
                 !continuationPending &&
@@ -1119,6 +1393,36 @@ const TraceGrid = React.forwardRef(
       [filters, removeEvalFocus, setEvalFocus, setTraceDetailDrawerOpen],
     );
 
+    const handleOpenPhoneTrace = useCallback(
+      (row) => {
+        const traceId = row?.trace_id;
+        if (!traceId) return;
+        removeEvalFocus();
+        setTraceDetailDrawerOpen({
+          traceId,
+          ...(row.project_id ? { projectId: row.project_id } : {}),
+          filters,
+        });
+      },
+      [filters, removeEvalFocus, setTraceDetailDrawerOpen],
+    );
+
+    const fullWidthCellRendererParams = useMemo(
+      () =>
+        showPhoneCards
+          ? {
+              openTrace: handleOpenPhoneTrace,
+              onSelectionChanged,
+            }
+          : undefined,
+      [showPhoneCards, handleOpenPhoneTrace, onSelectionChanged],
+    );
+
+    const isFullWidthRow = useMemo(
+      () => (showPhoneCards ? ({ rowNode }) => Boolean(rowNode?.data) : undefined),
+      [showPhoneCards],
+    );
+
     const shouldDisable = useMemo(() => {
       return (
         openReplaySessionDrawer?.[REPLAY_MODULES.TRACES] &&
@@ -1127,6 +1431,26 @@ const TraceGrid = React.forwardRef(
       );
     }, [openReplaySessionDrawer, currentStep, validatedSteps]);
     const isGridReadPending = gridLoading || transitionLoading;
+    const isQueryError = readMessage === QUERY_FAILED_RETRY_MESSAGE;
+
+    // After every hook: the paused list mounts no grid, so nothing reads it.
+    // Both returns are rooted at a Box holding gridElementRef, so React keeps
+    // one root element across a pause and useFitHeight, which reads the ref
+    // once, goes on measuring the mounted list.
+    if (listScope.blocked) {
+      return (
+        <Box
+          ref={gridElementRef}
+          sx={{
+            height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <SkillFilterPausedState />
+        </Box>
+      );
+    }
 
     return (
       <Box
@@ -1137,10 +1461,38 @@ const TraceGrid = React.forwardRef(
           height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
           display: "flex",
           flexDirection: "column",
+          ...(showPhoneCards && {
+            "& .ag-pinned-left-cols-container": {
+              visibility: "hidden",
+              pointerEvents: "none",
+            },
+          }),
         }}
         className={cellHeight && cellHeight !== "Short" ? "cell-wrap" : ""}
       >
-        {readMessage && (
+        {isPhone && (
+          <Box
+            sx={{
+              display: "flex",
+              justifyContent: "flex-end",
+              px: 1,
+              py: 0.5,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              aria-pressed={showPhoneCards}
+              onClick={() => setPhoneCardsEnabled((prev) => !prev)}
+            >
+              Trace cards
+            </Button>
+          </Box>
+        )}
+                {readMessage && !isQueryError && (
           <Box
             role="status"
             sx={{
@@ -1167,15 +1519,45 @@ const TraceGrid = React.forwardRef(
           pending={Boolean(continuationNotice)}
           onContinue={continueCursorSearch}
         />
+        {isQueryError && (
+          <ErrorState
+            role="alert"
+            title="Couldn't load traces"
+            detail={readMessage}
+            onRetry={() => refreshGrid(true)}
+            sx={{ flex: 1 }}
+          />
+        )}
+        <Box
+          sx={{
+            display: isQueryError ? "none" : "flex",
+            flex: 1,
+            minHeight: 0,
+            flexDirection: "column",
+          }}
+        >
         <AgGridReact
           key={`trace-grid-${pageSize}`}
           style={{ flex: 1, minHeight: 0 }}
+          containerStyle={
+            showPhoneCards && loadedRowCount > 0
+              ? { height: loadedRowCount * TRACE_CARD_ROW_HEIGHT + 33 }
+              : undefined
+          }
           className={`clean-data-table ${continuationNotice ? "ag-grid-cursor-paused" : ""} ${shouldDisable ? "ag-grid-disabled" : ""}`}
           theme={agTheme}
           animateRows={false}
-          headerHeight={32}
+          headerHeight={showPhoneCards ? 0 : 32}
           ref={gridRef}
-          rowHeight={userTraceRowHeightMapping[cellHeight]?.height ?? 40}
+          rowHeight={
+            showPhoneCards
+              ? TRACE_CARD_ROW_HEIGHT
+              : (userTraceRowHeightMapping[cellHeight]?.height ?? 40)
+          }
+          suppressHorizontalScroll={showPhoneCards || undefined}
+          isFullWidthRow={isFullWidthRow}
+          fullWidthCellRenderer={showPhoneCards ? TracePhoneCard : undefined}
+          fullWidthCellRendererParams={fullWidthCellRendererParams}
           columnDefs={columnDefs}
           defaultColDef={defaultColDef}
           context={gridContext}
@@ -1259,6 +1641,7 @@ const TraceGrid = React.forwardRef(
             return null;
           }}
         />
+        </Box>
         <CursorGridPagination
           disabled={
             !enabled ||
@@ -1276,9 +1659,9 @@ const TraceGrid = React.forwardRef(
           onPageChange={goToPage}
           onPageSizeChange={changePageSize}
         />
-        {openAgent && (
+        {shownAgent && (
           <React.Suspense fallback={null}>
-            <AgentPanel open agent={openAgent} onClose={() => setOpenAgent(null)} />
+            <AgentPanel open agent={shownAgent} onClose={() => setOpenAgent(null)} />
           </React.Suspense>
         )}
         {!hideDetailDrawer && detailDrawerMounted && (

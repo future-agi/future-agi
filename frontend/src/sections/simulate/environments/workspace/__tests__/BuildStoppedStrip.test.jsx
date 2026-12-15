@@ -54,7 +54,7 @@ describe("BuildStoppedStrip attribution rendering", () => {
     const supportLink = screen.getByRole("link", { name: "What we support" });
     expect(supportLink).toHaveAttribute(
       "href",
-      "https://docs.futureagi.com/docs/environments/supported-agents",
+      "https://docs.futureagi.com/docs/environments/reference/supported-agents",
     );
   });
 
@@ -252,5 +252,98 @@ describe("BuildStoppedStrip attribution rendering", () => {
     expect(
       screen.queryByRole("link", { name: "Check the connection" }),
     ).toBeNull();
+  });
+
+  it("renders tool_not_bound with a Supported tool shapes docs link and per-tool message", () => {
+    const publicFailure = {
+      attribution: "user_actionable",
+      code: "tool_not_bound",
+      title: "Your repo needs a change",
+      message:
+        "The test world couldn't bind 1 of your agent's tools: verify_requester (built inside a function per conversation, not at module level at src/tools.ts:12). Export each Node/TypeScript tool at module level or serve it over HTTP.",
+      actions: ["edit_source", "retry"],
+      incident_ref: null,
+      charge_waived: false,
+      retryable: true,
+    };
+
+    render(
+      <BuildStoppedStrip
+        envId="env-1"
+        publicFailure={publicFailure}
+        status={{
+          stage: "failed",
+          retry_from: "start",
+          public_failure: publicFailure,
+        }}
+        step={{
+          no: 3,
+          phase: "world",
+          stage: "validating_environment",
+          label: "Validating environment",
+        }}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(publicFailure.message)).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Supported tool shapes" }),
+    ).toHaveAttribute(
+      "href",
+      "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
+    );
+  });
+
+  it("sends a Clone & rewire build with more than one service to a new build, not a resume", () => {
+    const publicFailure = {
+      attribution: "user_actionable",
+      code: "entrypoint_ambiguous",
+      title: "Your repo needs a change",
+      message: "We found more than one way to start your agent: api, tools.",
+      actions: ["edit_source", "retry"],
+      fields: { options: ["api", "tools"] },
+    };
+    const strip = (providerImport) => (
+      <BuildStoppedStrip
+        envId="env-1"
+        publicFailure={publicFailure}
+        status={{
+          stage: "failed",
+          retry_from: "validation",
+          public_failure: publicFailure,
+        }}
+        step={STEP}
+        counts={{ scenarios: 2 }}
+        providerImport={providerImport}
+        newBuildHref="/dashboard/simulate/environments?build=vapi"
+        onRetry={vi.fn()}
+      />
+    );
+    const hint = /set to the one that serves your tools/;
+
+    const { rerender } = render(strip(false));
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Resume from validation/ }),
+    ).toBeVisible();
+
+    rerender(strip(true));
+    expect(screen.getByText(hint)).toHaveTextContent(
+      "Start a new build with Public HTTP capability set to the one that serves your tools.",
+    );
+    expect(
+      screen.queryByRole("button", { name: /Resume from validation/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Start over from step 1" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/resuming starts at validation/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "New build" })).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments?build=vapi",
+    );
   });
 });

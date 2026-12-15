@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "glitchtip"
+version: "1.0.0"
+name: "GlitchTip"
+description: "Manage open-source GlitchTip error issues, uptime monitors, performance transactions, and projects."
+vendor:
+  name: "GlitchTip"
+  domains:
+    - "glitchtip.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "error-tracking"
+  - "uptime-monitoring"
+  - "open-source"
+tags:
+  - "glitchtip"
+  - "open-source"
+  - "errors"
+  - "uptime"
+docsUrl: "https://glitchtip.com/documentation/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://glitchtip.com/documentation/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

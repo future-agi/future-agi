@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,9 +40,10 @@ const (
 
 	otlpBatchSize     = 512              // flush as soon as this many spans are queued
 	otlpFlushInterval = 5 * time.Second  // ...and at least this often
-	otlpMaxQueue      = 4096             // hard ceiling; spans past it are dropped
+	otlpMaxQueue      = 32768            // hard ceiling; spans past it are dropped
 	otlpHTTPTimeout   = 10 * time.Second // per-request budget for the collector
-	otlpMaxRetries    = 3                // consecutive failures before dropping a batch
+	otlpMaxRetries    = 5                // consecutive failures before dropping a batch
+	otlpMaxRetryAfter = 30 * time.Second // cap on collector Retry-After backoff
 
 	// Spans carrying prompts and completions are unbounded in a way ordinary
 	// telemetry is not — a single one can be megabytes — so the queue and the
@@ -68,14 +70,18 @@ type OTLPExporter struct {
 	resource      *resourcepb.Resource
 	headers       map[string]string
 	flushInterval time.Duration
+	maxQueue      int
+	maxRetries    int
 
 	mu               sync.Mutex
 	buffer           []*Span
 	bufferBytes      int
 	consecutiveFails int
+	backoffUntil     time.Time
 
 	dropped atomic.Int64
 
+	flushCh  chan struct{}
 	stopCh   chan struct{}
 	doneCh   chan struct{}
 	stopOnce sync.Once
@@ -101,6 +107,14 @@ type OTLPOptions struct {
 	// FlushInterval overrides how often buffered spans flush. Zero or negative
 	// keeps otlpFlushInterval (5s).
 	FlushInterval time.Duration
+
+	// MaxQueueSize overrides the maximum queued spans before dropping. Zero or
+	// negative keeps otlpMaxQueue (32768).
+	MaxQueueSize int
+
+	// MaxRetries overrides consecutive retryable failures before dropping a batch.
+	// Zero or negative keeps otlpMaxRetries (5).
+	MaxRetries int
 }
 
 // NewOTLPExporter creates an exporter posting to opts.Endpoint and starts its
@@ -126,6 +140,14 @@ func NewOTLPExporter(opts OTLPOptions) (*OTLPExporter, error) {
 	if opts.FlushInterval > 0 {
 		flushInterval = opts.FlushInterval
 	}
+	maxQueue := otlpMaxQueue
+	if opts.MaxQueueSize > 0 {
+		maxQueue = opts.MaxQueueSize
+	}
+	maxRetries := otlpMaxRetries
+	if opts.MaxRetries > 0 {
+		maxRetries = opts.MaxRetries
+	}
 
 	e := &OTLPExporter{
 		url:           u.String(),
@@ -133,7 +155,10 @@ func NewOTLPExporter(opts OTLPOptions) (*OTLPExporter, error) {
 		resource:      buildResource(opts.ServiceName, opts.Resource),
 		headers:       headers,
 		flushInterval: flushInterval,
+		maxQueue:      maxQueue,
+		maxRetries:    maxRetries,
 		buffer:        make([]*Span, 0, otlpBatchSize),
+		flushCh:       make(chan struct{}, 1),
 		stopCh:        make(chan struct{}),
 		doneCh:        make(chan struct{}),
 	}
@@ -141,7 +166,8 @@ func NewOTLPExporter(opts OTLPOptions) (*OTLPExporter, error) {
 	return e, nil
 }
 
-// run flushes on a ticker until Shutdown, then flushes whatever is left.
+// run flushes on a ticker or full-batch signal until Shutdown, honoring any
+// collector Retry-After backoff window before attempting the next export.
 func (e *OTLPExporter) run() {
 	defer close(e.doneCh)
 	ticker := time.NewTicker(e.flushInterval)
@@ -150,12 +176,30 @@ func (e *OTLPExporter) run() {
 	for {
 		select {
 		case <-e.stopCh:
-			e.flush()
+			e.flushNow()
 			return
 		case <-ticker.C:
-			e.flush()
+			e.flushWithBackoff()
+		case <-e.flushCh:
+			e.flushWithBackoff()
 		}
 	}
+}
+
+func (e *OTLPExporter) flushWithBackoff() {
+	e.mu.Lock()
+	until := e.backoffUntil
+	e.mu.Unlock()
+	if wait := time.Until(until); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-e.stopCh:
+			return
+		case <-timer.C:
+		}
+	}
+	e.flushNow()
 }
 
 // Export queues spans for delivery. It does not block on the collector.
@@ -168,7 +212,7 @@ func (e *OTLPExporter) Export(spans []*Span) error {
 	var accepted, acceptedBytes, dropped int
 	for _, s := range spans {
 		size := spanSize(s)
-		if len(e.buffer)+accepted >= otlpMaxQueue || e.bufferBytes+acceptedBytes+size > otlpMaxQueueBytes {
+		if len(e.buffer)+accepted >= e.maxQueue || e.bufferBytes+acceptedBytes+size > otlpMaxQueueBytes {
 			dropped = len(spans) - accepted
 			break
 		}
@@ -192,7 +236,10 @@ func (e *OTLPExporter) Export(spans []*Span) error {
 	}
 
 	if full {
-		go e.flush()
+		select {
+		case e.flushCh <- struct{}{}:
+		default:
+		}
 	}
 	return nil
 }
@@ -215,11 +262,13 @@ func (e *OTLPExporter) Shutdown() error {
 // Dropped reports how many spans were discarded because the queue was full.
 func (e *OTLPExporter) Dropped() int64 { return e.dropped.Load() }
 
-// flush sends one batch. Retry semantics match the request-log flusher:
-// transport failures, 5xx and 429 are re-queued until otlpMaxRetries
-// consecutive failures; every other 4xx is dropped immediately because
-// retrying sends the same bytes to the same complaint.
+// flush sends one batch (capped at otlpBatchSize so oversized queues drain in
+// bounded chunks). Retry semantics honor Retry-After on 429/503.
 func (e *OTLPExporter) flush() {
+	e.flushNow()
+}
+
+func (e *OTLPExporter) flushNow() {
 	e.mu.Lock()
 	if len(e.buffer) == 0 {
 		e.mu.Unlock()
@@ -279,25 +328,28 @@ func (e *OTLPExporter) send(spans []*Span) {
 
 	switch {
 	case resp.StatusCode >= 500:
+		e.applyRetryAfter(resp.Header.Get("Retry-After"))
 		e.retry(spans, "collector server error", slog.Int("status", resp.StatusCode))
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		// Called out separately: every span will be discarded for as long as
 		// the credential is wrong, and nothing else in the gateway looks broken.
 		e.mu.Lock()
 		e.consecutiveFails = 0
+		e.backoffUntil = time.Time{}
 		e.mu.Unlock()
 		e.dropped.Add(int64(len(spans)))
 		slog.Error("otlp exporter: collector rejected the credentials, dropping spans — check otel.headers",
 			"status", resp.StatusCode, "count", len(spans), "url", e.url,
 			"header_names", headerNames(e.headers))
 	case resp.StatusCode == http.StatusTooManyRequests:
-		// Overloaded, not wrong. Retryable by spec; the flush interval is the
-		// backoff, and otlpMaxRetries still bounds how long we hold the batch.
+		// Overloaded, not wrong. Honor Retry-After if supplied.
+		e.applyRetryAfter(resp.Header.Get("Retry-After"))
 		e.retry(spans, "collector rate limited", slog.Int("status", resp.StatusCode))
 	case resp.StatusCode >= 400:
 		// Malformed payload or wrong endpoint — a retry sends the same bytes.
 		e.mu.Lock()
 		e.consecutiveFails = 0
+		e.backoffUntil = time.Time{}
 		e.mu.Unlock()
 		e.dropped.Add(int64(len(spans)))
 		slog.Error("otlp exporter: collector rejected batch, dropping spans",
@@ -305,18 +357,55 @@ func (e *OTLPExporter) send(spans []*Span) {
 	default:
 		e.mu.Lock()
 		e.consecutiveFails = 0
+		e.backoffUntil = time.Time{}
 		e.mu.Unlock()
 		slog.Debug("otlp exporter: sent spans", "count", len(spans), "status", resp.StatusCode)
 	}
 }
 
+func (e *OTLPExporter) applyRetryAfter(val string) {
+	wait := parseRetryAfter(val, time.Now())
+	if wait <= 0 {
+		return
+	}
+	if wait > otlpMaxRetryAfter {
+		wait = otlpMaxRetryAfter
+	}
+	until := time.Now().Add(wait)
+	e.mu.Lock()
+	if until.After(e.backoffUntil) {
+		e.backoffUntil = until
+	}
+	e.mu.Unlock()
+}
+
+// parseRetryAfter parses an HTTP Retry-After header (delta-seconds or HTTP-date).
+func parseRetryAfter(val string, now time.Time) time.Duration {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(val); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(val); err == nil {
+		if d := t.Sub(now); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
 // retry re-queues a failed batch, or drops it once the collector has failed
-// otlpMaxRetries times in a row.
+// maxRetries times in a row.
 func (e *OTLPExporter) retry(spans []*Span, reason string, attr slog.Attr) {
 	e.mu.Lock()
 	e.consecutiveFails++
 	fails := e.consecutiveFails
-	if fails > otlpMaxRetries {
+	if fails > e.maxRetries {
 		e.consecutiveFails = 0
 		e.mu.Unlock()
 		e.dropped.Add(int64(len(spans)))
@@ -325,7 +414,7 @@ func (e *OTLPExporter) retry(spans []*Span, reason string, attr slog.Attr) {
 		return
 	}
 
-	room := otlpMaxQueue - len(e.buffer)
+	room := e.maxQueue - len(e.buffer)
 	if room <= 0 {
 		e.mu.Unlock()
 		e.dropped.Add(int64(len(spans)))
@@ -424,6 +513,9 @@ func encodeSpan(s *Span) *tracepb.Span {
 		Kind:              tracepb.Span_SPAN_KIND_CLIENT,
 		StartTimeUnixNano: uint64(s.StartTime.UnixNano()),
 		Attributes:        attrs,
+	}
+	if s.Kind == KindServer {
+		pb.Kind = tracepb.Span_SPAN_KIND_SERVER
 	}
 	if s.ParentID != "" {
 		pb.ParentSpanId = normalizeID(s.ParentID, 8)

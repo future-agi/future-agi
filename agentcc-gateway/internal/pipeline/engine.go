@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +14,12 @@ import (
 
 // ProviderFunc is the function that calls the LLM provider.
 type ProviderFunc func(ctx context.Context, rc *models.RequestContext) error
+
+// ResponseCommit makes a response durable once the response-side checks have
+// accepted it, for example by storing it for later retrieval. See
+// ProcessWithResponseCommit. The error it returns is written to the caller as
+// it is, so it carries a fixed message.
+type ResponseCommit func(ctx context.Context, rc *models.RequestContext) *models.APIError
 
 // Engine orchestrates the plugin pipeline.
 //
@@ -28,6 +35,7 @@ type Engine struct {
 
 	// Partitioned post-plugin lists for parallel execution.
 	postSequential []Plugin // Must run sequentially (write shared state)
+	postCommit     []Plugin // Publish an accepted response (the cache)
 	postParallel   []Plugin // Safe to run concurrently (read-only observers)
 }
 
@@ -45,10 +53,12 @@ func NewEngine(plugins ...Plugin) *Engine {
 	}
 	slog.Info("pipeline initialized", "plugins", names)
 
-	// Partition post-plugins into sequential and parallel groups.
-	var seq, par []Plugin
+	// Partition post-plugins into sequential, publishing and parallel groups.
+	var seq, pub, par []Plugin
 	for _, p := range sorted {
-		if pp, ok := p.(PostParallel); ok && pp.IsPostParallel() {
+		if pc, ok := p.(PostCommit); ok && pc.IsPostCommit() {
+			pub = append(pub, p)
+		} else if pp, ok := p.(PostParallel); ok && pp.IsPostParallel() {
 			par = append(par, p)
 		} else {
 			seq = append(seq, p)
@@ -70,20 +80,42 @@ func NewEngine(plugins ...Plugin) *Engine {
 	return &Engine{
 		plugins:        sorted,
 		postSequential: seq,
+		postCommit:     pub,
 		postParallel:   par,
 	}
 }
 
 // Process executes the plugin pipeline: pre-plugins → provider call → post-plugins.
 func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc) error {
+	return e.process(ctx, rc, providerCall, nil)
+}
+
+// ProcessWithResponseCommit is Process for a handler that makes the response
+// durable, such as storing it for later retrieval. commit runs at most once,
+// after the provider has answered and every sequential post-plugin has
+// accepted the response, and before the publishers (the cache) and the
+// parallel observers (logging, tracing). A commit that fails refuses the
+// response: its content is dropped and its usage kept, nothing publishes it,
+// the observers see the error, and Process returns it for the handler to
+// write. The provider is not called again.
+//
+// A refused, short-circuited or streamed request has no accepted response
+// here, so commit does not run for it.
+func (e *Engine) ProcessWithResponseCommit(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit ResponseCommit) error {
+	return e.process(ctx, rc, providerCall, commit)
+}
+
+func (e *Engine) process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit ResponseCommit) error {
+	// Admission ends before all pre-plugins (including rate consumption and
+	// credit reserve), upstream dispatch, and post-plugin settlement/export.
+	if rc.Flags.AdmissionDryRun != nil {
+		return nil
+	}
 	attachInspection(ctx, rc)
 	// Make the authoritative request context available to plugins without
 	// copying correlation fields into client-visible metadata or changing the
 	// context passed to the provider.
 	pluginCtx := models.WithRequestContext(ctx, rc)
-	// The fallback model rc.Provider was resolved for, if any, and that
-	// provider. Once another candidate takes its place, the handler resolves
-	// the provider again.
 	boundFallback := rc.FallbackModel
 	boundProvider := rc.Provider
 
@@ -97,7 +129,7 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 		if result.Error != nil {
 			slog.Warn("pre-plugin error, short-circuiting",
 				"plugin", p.Name(),
-				"error", result.Error.Message,
+				"error", rc.RedactForLog(result.Error.Message),
 				"request_id", rc.RequestID,
 				"elapsed", elapsed,
 			)
@@ -106,11 +138,6 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 			e.RunPostPlugins(ctx, rc)
 			return result.Error
 		}
-		// A fallback model chosen before the pre-plugins ran passes each
-		// plugin's model check at that plugin's place in the order, as the
-		// requested model does, and so does the provider resolved for it. A
-		// refused one is replaced by the next candidate the checks run so far
-		// admit, if the handler offered any.
 		if rc.FallbackModel != "" {
 			var err *models.APIError
 			providerRefused := false
@@ -129,35 +156,20 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 					"error", rc.RedactForLog(err.Message),
 					"request_id", rc.RequestID,
 				)
-				// The provider resolved for the bound fallback is not called
-				// once that fallback was refused, and not for any fallback
-				// once the provider itself was refused.
 				rc.FallbackUnbound = true
 				if providerRefused && boundProvider != "" {
 					rc.RefusedFallbackProvider = boundProvider
 				}
 				if next := e.nextAdmittedFallback(pluginCtx, rc, i, boundFallback, boundProvider); next != "" {
 					rc.FallbackModel = next
-					// The request still carries the refused fallback's model
-					// name. Later plugins, the cache among them, see the
-					// requested model's name instead, as they do for a fallback
-					// taken after a failed provider call.
 					if rc.Request != nil {
 						rc.Request.Model = rc.Model
 					}
-					// What was recorded for the refused fallback, its provider
-					// among it, no longer describes the request. A response
-					// served without a provider call, such as a cache hit,
-					// reports none of it; the handler records the provider and
-					// fallback it calls when it calls one.
 					rc.Provider = ""
 					rc.Flags.FallbackUsed = false
 					delete(rc.Metadata, "original_model")
 					delete(rc.Metadata, "fallback_model")
 				} else {
-					// The caller asked for the requested model; it is told
-					// why that one could not be served, not about a
-					// fallback it did not ask for.
 					var refusal error = err
 					if rc.FallbackRefusal != nil {
 						refusal = rc.FallbackRefusal
@@ -194,18 +206,17 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 	}
 
 	start := time.Now()
-	if err := providerCall(ctx, rc); err != nil {
+	// Any HTTP request the provider call makes marks the request as sent to
+	// a model (x-agentcc-dispatched), on every route.
+	if err := providerCall(models.WithDispatchTrace(ctx), rc); err != nil {
 		providerElapsed := time.Since(start)
 		rc.RecordTiming("provider", providerElapsed)
 		rc.AddError(err)
-		// A decision vendor's error text can quote the content being judged,
-		// and any upstream's can quote the request's provider key;
-		// rc.LoggedError leaves both out.
 		slog.Warn("provider call failed",
 			"request_id", rc.RequestID,
 			"provider", rc.Provider,
 			"model", rc.Model,
-			"error", rc.LoggedError(err),
+			"error", loggedError(rc, err),
 			"elapsed", providerElapsed,
 		)
 		e.RunPostPlugins(ctx, rc)
@@ -216,8 +227,72 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 	// Post-plugins — skip for streaming requests; the stream handler
 	// will call RunPostPlugins after the stream completes with final usage.
 	if !rc.IsStream {
-		if err := e.RunPostPlugins(ctx, rc); err != nil {
+		if err := e.runPostPlugins(ctx, rc, commit); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// RunRequestPlugins runs the request stage of the plugins named, in
+// priority order, and returns the first error, which it records on rc. It is
+// for a handler that sends the request to the provider without Process (a
+// video job), so the plugins named still refuse a request before the
+// provider gets it: the auth plugin, which writes the key's identity the
+// guardrail plugin reads, and the guardrail plugin. A plugin that
+// short-circuits is passed over: such a handler has no answer to serve in
+// place of the provider's. No post-plugin runs.
+func (e *Engine) RunRequestPlugins(ctx context.Context, rc *models.RequestContext, names ...string) *models.APIError {
+	if rc.Flags.AdmissionDryRun != nil {
+		return nil
+	}
+	if e == nil {
+		return nil
+	}
+	for _, p := range e.plugins {
+		if !slices.Contains(names, p.Name()) {
+			continue
+		}
+		start := time.Now()
+		result := p.ProcessRequest(ctx, rc)
+		rc.RecordTiming("pre_"+p.Name(), time.Since(start))
+		if result.Error != nil {
+			rc.AddError(result.Error)
+			return result.Error
+		}
+		if apiErr := models.WithheldAnswerError(rc); apiErr != nil {
+			return apiErr
+		}
+	}
+	return nil
+}
+
+// RunResponsePlugins runs the response stage of the plugins named, in post
+// order, and returns the first error, which it records on rc. It is for a
+// handler that receives an answer outside Process (a background response's
+// answer, refreshed on GET), so the plugins named still check that answer
+// before it is served: the guardrail plugin's output checks. No other plugin
+// runs, so nothing is priced, logged or counted again.
+func (e *Engine) RunResponsePlugins(ctx context.Context, rc *models.RequestContext, names ...string) *models.APIError {
+	if rc.Flags.AdmissionDryRun != nil {
+		return nil
+	}
+	if e == nil {
+		return nil
+	}
+	for _, p := range append(slices.Clone(e.postSequential), e.postParallel...) {
+		if !slices.Contains(names, p.Name()) {
+			continue
+		}
+		start := time.Now()
+		result := p.ProcessResponse(ctx, rc)
+		rc.RecordTiming("post_"+p.Name(), time.Since(start))
+		if result.Error != nil {
+			rc.AddError(result.Error)
+			return result.Error
+		}
+		if apiErr := models.WithheldAnswerError(rc); apiErr != nil {
+			return apiErr
 		}
 	}
 	return nil
@@ -228,6 +303,9 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 // provider without Process, such as a lifecycle read, calls it first so the
 // caller is admitted or refused as Process would.
 func (e *Engine) CheckAccess(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	if rc.Flags.AdmissionDryRun != nil {
+		return nil
+	}
 	attachInspection(ctx, rc)
 	ctx = models.WithRequestContext(ctx, rc)
 	for _, p := range e.plugins {
@@ -248,40 +326,21 @@ func (e *Engine) CheckAccess(ctx context.Context, rc *models.RequestContext) *mo
 	return nil
 }
 
-// AdmitModel runs the ModelAdmission checks for model, in priority order, and
-// returns the first refusal. It runs after the pre-plugins, whose results
-// (the key's team, owner and role) these checks read.
-func (e *Engine) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
-	if e == nil || model == "" {
-		return nil
+// HasModelAdmission reports whether the RBAC plugin implementing ModelAdmission
+// is registered on the engine.
+func (e *Engine) HasModelAdmission() bool {
+	if e == nil {
+		return false
 	}
-	ctx = models.WithRequestContext(ctx, rc)
 	for _, p := range e.plugins {
-		if admission, ok := p.(ModelAdmission); ok {
-			if err := admission.AdmitModel(ctx, rc, model); err != nil {
-				return err
-			}
+		if p.Name() != "rbac" {
+			continue
+		}
+		if _, ok := p.(ModelAdmission); ok {
+			return true
 		}
 	}
-	return nil
-}
-
-// AdmitProvider runs the ProviderAdmission checks for provider, in priority
-// order, and returns the first refusal. Like AdmitModel it runs after the
-// pre-plugins, whose results these checks read.
-func (e *Engine) AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError {
-	if e == nil || provider == "" {
-		return nil
-	}
-	ctx = models.WithRequestContext(ctx, rc)
-	for _, p := range e.plugins {
-		if admission, ok := p.(ProviderAdmission); ok {
-			if err := admission.AdmitProvider(ctx, rc, provider); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return false
 }
 
 // nextAdmittedFallback takes candidates from rc.FallbackCandidates, in order,
@@ -326,26 +385,52 @@ func (e *Engine) nextAdmittedFallback(ctx context.Context, rc *models.RequestCon
 	return ""
 }
 
+// loggedError is what the failure log records. A decision vendor's error
+// text can quote the content being judged, so decision calls log only the
+// error code and status, as the request log and span do. A provider that
+// cannot be reached fails with the URL it called, which can carry its key,
+// so credentials are redacted from what is left: URL credentials, registered
+// values, and the provider credentials recorded for this request, such as an
+// org's own key, which an upstream's error text can quote back.
+func loggedError(rc *models.RequestContext, err error) string {
+	return models.RedactCredentials(rc.LoggedError(err))
+}
+
 // RunPostPlugins runs post-processing plugins with optimized execution:
-//  1. Sequential plugins run first (in priority order).
-//  2. Parallel-safe plugins run concurrently after sequential ones complete.
-//  3. Plugins implementing SkipOnCacheHit are skipped on cache hits.
+//  1. Sequential plugins run first (in PostPriority order).
+//  2. PostCommit plugins (the cache) publish the response, only when every
+//     sequential plugin accepted it and the request recorded no error.
+//  3. Parallel-safe plugins run concurrently after the others complete.
+//  4. Plugins implementing SkipOnCacheHit are skipped on cache hits.
 //
 // Exported so that streaming handlers can call it after the stream completes,
 // when rc.Response and usage data are populated.
 //
-// It returns the first error a sequential plugin reported: an output
-// guardrail's block, which Process hands to the handler so a non-streamed
+// It returns the first error a sequential or publishing plugin reported: an
+// output guardrail's block, which Process hands to the handler so a non-streamed
 // response is refused instead of sent. The error is also recorded on rc, so
 // the plugins after it, logging among them, see the request as refused. A
 // streamed response is already sent, so its caller has nothing to refuse.
 func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	return e.runPostPlugins(ctx, rc, nil)
+}
+
+// runPostPlugins is RunPostPlugins with the handler's optional response
+// commit, which runs between the sequential plugins and the publishers.
+func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, commit ResponseCommit) *models.APIError {
+	// Includes direct streaming cleanup: no settlement, logging, metrics or spans.
+	if rc.Flags.AdmissionDryRun != nil {
+		return nil
+	}
+	if reason := models.MetadataValidationError(ctx); reason != "" {
+		rc.Metadata["metadata_error"] = reason
+	}
 	attachInspection(ctx, rc)
 	// Streaming handlers can invoke RunPostPlugins directly after Process returns,
 	// so reattach RequestContext here as well.
 	ctx = models.WithRequestContext(ctx, rc)
 
-	isCacheHit := rc.Flags.ShortCircuited && (rc.Flags.CacheHit || strings.HasPrefix(rc.Metadata["cache_status"], "hit"))
+	isCacheHit := rc.Flags.CacheHit || (rc.Flags.ShortCircuited && strings.HasPrefix(rc.Metadata["cache_status"], "hit"))
 	var blocked *models.APIError
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).
@@ -373,7 +458,18 @@ func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) 
 		}
 	}
 
-	// Phase 2: Parallel post-plugins (logging, audit, metrics, alerting, otel).
+	// Phase 2: commit and publish a response every sequential plugin accepted.
+	// A publisher such as the cache serves the response to later requests, so
+	// it runs only after all the response-side checks, accounting included,
+	// and after the handler's commit has succeeded.
+	if commit != nil && blocked == nil && len(rc.Errors) == 0 {
+		blocked = commitResponse(ctx, rc, commit)
+	}
+	if blocked == nil && len(rc.Errors) == 0 {
+		blocked = e.publish(ctx, rc, isCacheHit)
+	}
+
+	// Phase 3: Parallel post-plugins (logging, audit, metrics, alerting, otel).
 	//
 	// All of them read the same RequestContext, whose Metadata and Timings are
 	// plain maps. Nothing may write to rc inside this window: a concurrent map
@@ -426,15 +522,57 @@ func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) 
 	return blocked
 }
 
-// postPriority is where p's response-side work runs among the sequential
-// post-plugins.
-func postPriority(p Plugin) int {
-	if pp, ok := p.(PostPriority); ok {
-		return pp.PostPriority()
+// commitResponse runs the handler's commit once. When it fails, the response
+// is refused the way an output guardrail's block refuses it: the content goes
+// and the usage stays, since the provider billed the request and the
+// sequential plugins have already counted it.
+func commitResponse(ctx context.Context, rc *models.RequestContext, commit ResponseCommit) *models.APIError {
+	start := time.Now()
+	err := commit(ctx, rc)
+	rc.RecordTiming("response_commit", time.Since(start))
+	if err == nil {
+		return nil
 	}
-	return p.Priority()
+	slog.Warn("response commit failed",
+		"code", err.Code,
+		"request_id", rc.RequestID,
+	)
+	rc.AddError(err)
+	if rc.Response != nil {
+		rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
+	}
+	return err
 }
 
+// publish runs the PostCommit plugins in order. Their errors are handled as a
+// sequential plugin's are: recorded on rc, and the first one returned.
+func (e *Engine) publish(ctx context.Context, rc *models.RequestContext, isCacheHit bool) *models.APIError {
+	var blocked *models.APIError
+	for _, p := range e.postCommit {
+		if isCacheHit {
+			if skipper, ok := p.(SkipOnCacheHit); ok && skipper.ShouldSkipOnCacheHit() {
+				continue
+			}
+		}
+
+		start := time.Now()
+		result := p.ProcessResponse(ctx, rc)
+		rc.RecordTiming("post_"+p.Name(), time.Since(start))
+
+		if result.Error != nil {
+			slog.Warn("post-plugin error",
+				"plugin", p.Name(),
+				"error", result.Error.Message,
+				"request_id", rc.RequestID,
+			)
+			rc.AddError(result.Error)
+			if blocked == nil {
+				blocked = result.Error
+			}
+		}
+	}
+	return blocked
+}
 // PluginCount returns the number of registered plugins.
 func (e *Engine) PluginCount() int {
 	return len(e.plugins)
@@ -445,6 +583,52 @@ func (e *Engine) Plugin(name string) Plugin {
 	for _, p := range e.plugins {
 		if p.Name() == name {
 			return p
+		}
+	}
+	return nil
+}
+
+// ModelAdmission is an optional interface implemented by plugins that admit
+// resolved or fallback models after the initial pre-plugin pass.
+type ModelAdmission interface {
+	AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError
+}
+
+// ProviderAdmission is an optional interface implemented by plugins that admit
+// a resolved provider ID after the initial pre-plugin pass.
+type ProviderAdmission interface {
+	AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError
+}
+
+// AdmitModel runs the ModelAdmission checks for model, in priority order, and
+// returns the first refusal.
+func (e *Engine) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
+	if e == nil || model == "" {
+		return nil
+	}
+	ctx = models.WithRequestContext(ctx, rc)
+	for _, p := range e.plugins {
+		if admission, ok := p.(ModelAdmission); ok {
+			if err := admission.AdmitModel(ctx, rc, model); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AdmitProvider runs the ProviderAdmission checks for provider, in priority
+// order, and returns the first refusal.
+func (e *Engine) AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError {
+	if e == nil || provider == "" {
+		return nil
+	}
+	ctx = models.WithRequestContext(ctx, rc)
+	for _, p := range e.plugins {
+		if admission, ok := p.(ProviderAdmission); ok {
+			if err := admission.AdmitProvider(ctx, rc, provider); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

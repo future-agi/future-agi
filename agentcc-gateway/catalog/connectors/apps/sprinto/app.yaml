@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sprinto"
+version: "1.0.0"
+name: "Sprinto"
+description: "Continuous security compliance automation mapping entity checks to SOC 2, ISO 27001, and GDPR."
+vendor:
+  name: "Sprinto"
+  domains:
+    - "sprinto.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "grc"
+  - "compliance"
+  - "security"
+tags:
+  - "sprinto"
+  - "continuous-compliance"
+  - "soc2"
+  - "gdpr"
+docsUrl: "https://docs.sprinto.com/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sprinto.com/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

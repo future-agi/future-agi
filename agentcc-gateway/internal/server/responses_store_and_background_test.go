@@ -13,6 +13,7 @@ import (
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -47,8 +48,20 @@ func (p *stubResponsesProvider) CreateResponse(_ context.Context, _ []byte) ([]b
 func (p *stubResponsesProvider) StreamResponse(context.Context, []byte) (io.ReadCloser, int, error) {
 	return nil, http.StatusNotImplemented, nil
 }
+func (p *stubResponsesProvider) GetResponse(context.Context, string) ([]byte, int, error) {
+	return p.respBody, http.StatusOK, nil
+}
 
-func newResponsesTestHandlers(t *testing.T, p providers.Provider, model string) (*Handlers, string, string) {
+type responsesTestHarness struct {
+	h        *Handlers
+	keyStore *authpkg.KeyStore
+}
+
+func (rt *responsesTestHarness) serve(fn http.HandlerFunc, rec *httptest.ResponseRecorder, req *http.Request) {
+	middleware.KeyAuth(rt.keyStore, true, nil)(fn).ServeHTTP(rec, req)
+}
+
+func newResponsesTestHandlers(t *testing.T, p providers.Provider, model string) (*responsesTestHarness, string, string) {
 	t.Helper()
 	reg, err := providers.NewRegistry(config.DefaultConfig())
 	if err != nil {
@@ -57,14 +70,14 @@ func newResponsesTestHandlers(t *testing.T, p providers.Provider, model string) 
 	reg.RegisterProvider(p.ID(), p, []string{model})
 	engine := pipeline.NewEngine()
 	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
-	kA, orgAKey := keyStore.Create("org-a", "owner", nil, nil, map[string]string{"org_id": "org-a"})
+	kA, orgAKey := keyStore.Create("org-a", "owner", nil, nil, map[string]string{"org_id": "org-a"}, "off")
 	kA.KeyType = "internal"
-	kB, orgBKey := keyStore.Create("org-b", "owner", nil, nil, map[string]string{"org_id": "org-b"})
+	kB, orgBKey := keyStore.Create("org-b", "owner", nil, nil, map[string]string{"org_id": "org-b"}, "off")
 	kB.KeyType = "internal"
 
 	h := NewHandlers(reg, engine, 1<<20, 5*time.Second, 10*time.Second, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenant.NewStore(), nil, keyStore)
 	h.responsesStore = responses.NewStore(responses.DefaultResponseTTL)
-	return h, orgAKey, orgBKey
+	return &responsesTestHarness{h: h, keyStore: keyStore}, orgAKey, orgBKey
 }
 
 func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut(t *testing.T) {
@@ -87,7 +100,7 @@ func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut
 	createReq := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"openai/gpt-4o-mini","input":"hi"}`))
 	createReq.Header.Set("Authorization", "Bearer "+orgAKey)
 	createRec := httptest.NewRecorder()
-	h.CreateResponse(createRec, createReq)
+	h.serve(h.h.CreateResponse, createRec, createReq)
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create status = %d, want 200; body=%s", createRec.Code, createRec.Body.String())
 	}
@@ -96,7 +109,7 @@ func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut
 	getReq := httptest.NewRequest(http.MethodGet, "/v1/responses/resp-or-123?id=resp-or-123", nil)
 	getReq.Header.Set("Authorization", "Bearer "+orgAKey)
 	getRec := httptest.NewRecorder()
-	h.GetResponse(getRec, getReq)
+	h.serve(h.h.GetResponse, getRec, getReq)
 	if getRec.Code != http.StatusOK {
 		t.Fatalf("same-org GET status = %d, want 200; body=%s", getRec.Code, getRec.Body.String())
 	}
@@ -105,7 +118,7 @@ func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut
 	getOther := httptest.NewRequest(http.MethodGet, "/v1/responses/resp-or-123?id=resp-or-123", nil)
 	getOther.Header.Set("Authorization", "Bearer "+orgBKey)
 	getOtherRec := httptest.NewRecorder()
-	h.GetResponse(getOtherRec, getOther)
+	h.serve(h.h.GetResponse, getOtherRec, getOther)
 	if getOtherRec.Code != http.StatusNotFound {
 		t.Fatalf("cross-org GET status = %d, want 404", getOtherRec.Code)
 	}
@@ -114,7 +127,7 @@ func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut
 	delReq := httptest.NewRequest(http.MethodDelete, "/v1/responses/resp-or-123?id=resp-or-123", nil)
 	delReq.Header.Set("Authorization", "Bearer "+orgAKey)
 	delRec := httptest.NewRecorder()
-	h.DeleteResponse(delRec, delReq)
+	h.serve(h.h.DeleteResponse, delRec, delReq)
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("same-org DELETE status = %d, want 200; body=%s", delRec.Code, delRec.Body.String())
 	}
@@ -124,14 +137,14 @@ func TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut
 	zdrReq := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"openai/gpt-4o-mini","input":"hi","store":false}`))
 	zdrReq.Header.Set("Authorization", "Bearer "+orgAKey)
 	zdrRec := httptest.NewRecorder()
-	h.CreateResponse(zdrRec, zdrReq)
+	h.serve(h.h.CreateResponse, zdrRec, zdrReq)
 	if zdrRec.Code != http.StatusOK {
 		t.Fatalf("store:false create status = %d, want 200", zdrRec.Code)
 	}
 	getZdr := httptest.NewRequest(http.MethodGet, "/v1/responses/resp-zdr-456?id=resp-zdr-456", nil)
 	getZdr.Header.Set("Authorization", "Bearer "+orgAKey)
 	getZdrRec := httptest.NewRecorder()
-	h.GetResponse(getZdrRec, getZdr)
+	h.serve(h.h.GetResponse, getZdrRec, getZdr)
 	if getZdrRec.Code != http.StatusNotFound {
 		t.Fatalf("caller store:false response should not be stored, got status %d", getZdrRec.Code)
 	}
@@ -150,7 +163,7 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"openai/gpt-4o-mini","input":"hi","background":true}`))
 		req.Header.Set("Authorization", "Bearer "+orgAKey)
 		rec := httptest.NewRecorder()
-		h.CreateResponse(rec, req)
+		h.serve(h.h.CreateResponse, rec, req)
 
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
@@ -173,7 +186,7 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-4o-mini","input":"hi","background":true}`))
 		req.Header.Set("Authorization", "Bearer "+orgAKey)
 		rec := httptest.NewRecorder()
-		h.CreateResponse(rec, req)
+		h.serve(h.h.CreateResponse, rec, req)
 
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
@@ -193,7 +206,7 @@ func TestResponses_BackgroundTrueRefusedWhenUnsupported(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-4o-mini","input":"hi","background":true}`))
 		req.Header.Set("Authorization", "Bearer "+orgAKey)
 		rec := httptest.NewRecorder()
-		h.CreateResponse(rec, req)
+		h.serve(h.h.CreateResponse, rec, req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())

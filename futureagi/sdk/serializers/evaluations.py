@@ -1,3 +1,5 @@
+import ast
+
 from django.db.models import Q
 from rest_framework import serializers
 
@@ -6,10 +8,45 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 
 
-def _composite_accepted_keys(eval_template):
-    """Collect the union of accepted input keys across a composite's active children.
+def _code_eval_parameters(code: str) -> tuple[list[str], bool]:
+    """Return ``(parameter_names, accepts_any)`` for a custom code eval body.
 
-    Returns ``(has_children, accepted, named)``.
+    Returns ``([], True)`` when the entry function accepts ``**kwargs`` or
+    cannot be statically parsed, so valid SDK inputs are never wrongly refused.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return [], True
+
+    entry = None
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            if node.name == "evaluate":
+                entry = node
+                break
+            if entry is None:
+                entry = node
+    if entry is None:
+        return [], True
+    if entry.args.kwarg is not None:
+        return [], True
+
+    params = [
+        arg.arg
+        for arg in (*entry.args.posonlyargs, *entry.args.args, *entry.args.kwonlyargs)
+    ]
+    return params, False
+
+
+def _composite_accepted_keys(
+    eval_template: EvalTemplate,
+) -> tuple[bool, list[str], list[str], bool]:
+    """Union of accepted input keys across active children of a composite eval.
+
+    Returns ``(has_children, accepted, named, accepts_any)``. When any active
+    user-owned ``CustomCodeEval`` child accepts ``**kwargs`` or cannot be
+    parsed statically, ``accepts_any`` is True so callers can pass any keys.
     """
     from model_hub.models.evals_metric import CompositeEvalChild
 
@@ -45,10 +82,15 @@ def _composite_accepted_keys(eval_template):
                 child_entry = code_eval_entry(child_code)
             except ImportError:
                 child_entry = None
-            if child_entry is None:
+            if child_entry is not None:
+                code_params = list(child_entry.parameters)
+                accepts_any = False
+            else:
+                code_params, accepts_any = _code_eval_parameters(child_code)
+            if accepts_any:
                 return True, [], [], True
-            child_keys = [*child_entry.parameters, *child_keys]
-            child_named = [*child_entry.parameters, *child_named]
+            child_keys = [*code_params, *child_keys]
+            child_named = [*code_params, *child_named]
         accepted.extend(child_keys)
         named.extend(child_named)
 
@@ -145,13 +187,13 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
                         f"Unexpected keys provided: {', '.join(unexpected_keys)}."
                     )
                     if named:
-                        message = f"{provided} Accepted keys are: {', '.join(named)}"
+                        msg = f"{provided} Accepted keys are: {', '.join(named)}"
                     else:
-                        message = (
+                        msg = (
                             f"{provided} Composite evaluation '{eval_template.name}' "
                             "declares no input keys."
                         )
-                    raise serializers.ValidationError({"inputs": message})
+                    raise serializers.ValidationError({"inputs": msg})
         else:
             required_keys = eval_template.config.get("required_keys", [])
             optional_keys = eval_template.config.get("optional_keys", [])

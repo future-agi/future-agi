@@ -11,7 +11,6 @@ import requests
 from model_hub.utils.provider_key_probe import (
     KEY_FORBIDDEN_MESSAGE,
     KEY_MALFORMED_MESSAGE,
-    KEY_PROBE_UNREACHABLE_MESSAGE,
     KEY_REJECTED_MESSAGE,
     ProviderKeyValidationError,
     validate_provider_api_key,
@@ -76,10 +75,9 @@ def test_validate_provider_api_key_rejects_401_403_google_400_and_network_error(
         "model_hub.utils.provider_key_probe.requests.get",
         side_effect=requests.exceptions.Timeout("timed out"),
     ):
-        with pytest.raises(
-            ProviderKeyValidationError, match=KEY_PROBE_UNREACHABLE_MESSAGE
-        ):
-            validate_provider_api_key("anthropic", "sk-ant-timeout")
+        assert (
+            validate_provider_api_key("anthropic", "sk-ant-timeout") == "not_verified"
+        )
 
 
 def test_validate_provider_api_key_allows_deepgram_403_and_skips_when_disabled(

@@ -17,6 +17,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
@@ -24,6 +25,7 @@ import httpx
 import structlog
 from django.core.cache import cache
 
+from accounts.models.organization import Organization
 from simulate.models import (
     AgentVersion,
     HarnessSuiteRelease,
@@ -63,6 +65,102 @@ _CACHE_SECONDS = 24 * 60 * 60
 # that runs out, or finds another already asking, is answered by names instead of waiting.
 _MODEL_BUDGET_SECONDS = 12.0
 _FLIGHT_SECONDS = int(_MODEL_BUDGET_SECONDS) + 5
+# Pairing tools needs little thinking: at low effort the model answers as well, in a fraction
+# of the time it takes by default. A pairing the model didn't answer is not asked again for a
+# while, so each change the person makes isn't held up by it.
+_PAIRING_EFFORT = "low"
+_UNANSWERED_SECONDS = 2 * 60
+
+# Where a fit has got, kept while the page polls it (`FitProgress`).
+_PROGRESS_SECONDS = 10 * 60
+FIT_STEPS = (
+    ("agent", "Reading your agent's tools"),
+    ("map", "Mapping tools"),
+    ("count", "Counting the cases it can measure"),
+)
+
+
+def _progress_key(organization: Organization, progress_id: str) -> str:
+    # Kept per organization, so one organization never reads another's fit. A UUID reads the
+    # same in either case.
+    return f"harness-fit:progress:{organization.id}:{progress_id.lower()}"
+
+
+class FitProgress:
+    """Where one fit has got, step by step: each step pending, running, done, skipped or failed,
+    with a word on what it found or why it failed. Kept in the cache under an id the page makes,
+    so the page can read it (`fit_progress`) while the fit request is still running. Without an
+    id nothing is kept."""
+
+    def __init__(self, key: str | None):
+        self.key = key
+        self.steps = [
+            {"key": step, "label": label, "state": "pending", "detail": None}
+            for step, label in FIT_STEPS
+        ]
+        self._save()
+
+    @classmethod
+    def silent(cls) -> "FitProgress":
+        return cls(None)
+
+    @classmethod
+    def for_request(
+        cls, organization: Organization, progress_id: str | None
+    ) -> "FitProgress":
+        return cls(_progress_key(organization, progress_id) if progress_id else None)
+
+    def state(self) -> dict[str, Any]:
+        running = next((s for s in self.steps if s["state"] == "running"), None)
+        return {
+            "steps": self.steps,
+            "done": sum(s["state"] in ("done", "skipped") for s in self.steps),
+            "total": len(self.steps),
+            "current": running["key"] if running else None,
+            "failed": any(s["state"] == "failed" for s in self.steps),
+        }
+
+    def _save(self) -> None:
+        if self.key:
+            cache.set(self.key, self.state(), _PROGRESS_SECONDS)
+
+    def _mark(self, step: str, state: str, detail: str | None) -> None:
+        for one in self.steps:
+            if one["key"] == step:
+                one["state"], one["detail"] = state, detail
+        self._save()
+
+    def start(self, step: str, detail: str | None = None) -> None:
+        self._mark(step, "running", detail)
+
+    def done(self, step: str, detail: str | None = None) -> None:
+        self._mark(step, "done", detail)
+
+    def skip(self, step: str, detail: str | None = None) -> None:
+        self._mark(step, "skipped", detail)
+
+    def failed(self, reason: str, step: str | None = None) -> None:
+        """`step` failed for `reason`; by default the step under way (the first not finished,
+        if none is). Only the first failure is kept."""
+        if any(s["state"] == "failed" for s in self.steps):
+            return
+        found = next(
+            (
+                s
+                for s in self.steps
+                if s["key"] == step or (step is None and s["state"] == "running")
+            ),
+            next((s for s in self.steps if s["state"] == "pending"), None),
+        )
+        if found is not None:
+            self._mark(str(found["key"]), "failed", reason)
+
+
+def fit_progress(organization: Organization, progress_id: str) -> dict[str, Any] | None:
+    """Where the fit the page asked for under `progress_id` has got; None before it starts."""
+    progress = cache.get(_progress_key(organization, progress_id))
+    return progress if isinstance(progress, dict) else None
+
 
 # Verbs that say what a tool does; two tools that read alike share one of these groups.
 _VERBS = (
@@ -113,17 +211,31 @@ def _score(agent_tool: dict[str, Any], world_tool: dict[str, Any]) -> float:
     )
 
 
+def same_names(
+    agent_tools: list[dict[str, Any]], world_tools: list[dict[str, Any]]
+) -> dict[str, str | None]:
+    """World tool → the agent tool with the same name, read without casing or separators
+    (`getOrder` is `get_order`), or None. A plural is another name: `getTransactions` lists
+    what `get_transaction` reads one of."""
+    by_name: dict[str, str] = {}
+    for tool in agent_tools:
+        by_name.setdefault(_plain(tool["name"]), tool["name"])
+    return {tool["name"]: by_name.get(_plain(tool["name"])) for tool in world_tools}
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
 def suggested_pairing(
     agent_tools: list[dict[str, Any]], world_tools: list[dict[str, Any]]
 ) -> dict[str, str | None]:
     """World tool → the agent tool it is paired with: the same name first, then the closest
     reading pairs, each tool used once."""
-    pairing: dict[str, str | None] = {tool["name"]: None for tool in world_tools}
+    pairing = same_names(agent_tools, world_tools)
     free = {tool["name"]: tool for tool in agent_tools}
-    for name in pairing:
-        if name in free:
-            pairing[name] = name
-            del free[name]
+    for name in pairing.values():
+        free.pop(name or "", None)
     candidates = sorted(
         (
             (_score(agent, world), world["name"], agent["name"])
@@ -142,21 +254,30 @@ def suggested_pairing(
     return pairing
 
 
+@dataclass(frozen=True)
+class _SolutionRoute:
+    tools: frozenset[str]
+
+    @classmethod
+    def from_steps(cls, steps: list[dict[str, Any]]) -> "_SolutionRoute":
+        return cls(frozenset(str(step["tool"]) for step in steps))
+
+
 @lru_cache(maxsize=32)
 def _solution_tools(
     object_key: str, suite_json: str
-) -> tuple[tuple[str, str, tuple[frozenset, ...]], ...]:
-    """(key, name, the tools each of its routes calls) per scenario: the reference solution
-    first, then every alternative route the scenario allows. The binding proof scores a
-    scenario on any of them, so the fit counts it the same way. A sealed suite never changes
-    under its object key."""
+) -> tuple[tuple[str, str, tuple[_SolutionRoute, ...]], ...]:
+    """Allowed tool routes; optional reference arguments are not capabilities.
+
+    Keep sealed reference values and field names out of the public fit response.
+    """
     files = archive_files(_download(object_key))
     return tuple(
         (
             document["scenario_key"],
             str(document.get("name") or document["scenario_key"]),
             tuple(
-                frozenset(str(step.get("tool")) for step in route or [])
+                _SolutionRoute.from_steps(route)
                 for route in (
                     document.get("solution") or [],
                     *(document.get("alternatives") or []),
@@ -164,6 +285,31 @@ def _solution_tools(
             ),
         )
         for document in scenario_documents(json.loads(suite_json), files.__getitem__)
+    )
+
+
+def _schema_fixed_value(schema: Any) -> bool:
+    """A binding can supply an explicit schema default or a single allowed value."""
+    return isinstance(schema, dict) and (
+        "default" in schema
+        or isinstance(schema.get("enum"), list)
+        and len(schema["enum"]) == 1
+    )
+
+
+def _field_key(name: str) -> str:
+    # Preserve ordinary identifier renames (order_id -> order, approvalId -> approval_id)
+    # without guessing that unrelated fields such as text can carry an approval.
+    words = _words(name)
+    return "_".join(words[:-1] if words and words[-1] == "id" else words)
+
+
+def _missing_fields(required: set[str], available: list[str]) -> list[str]:
+    return sorted(
+        name
+        for name in required
+        if name not in available
+        and sum(_field_key(name) == _field_key(other) for other in available) != 1
     )
 
 
@@ -221,8 +367,15 @@ def _post(url: str, *, timeout: float, **options: Any) -> httpx.Response:
         worker.shutdown(wait=False)
 
 
-def _ask_model(task: str, material: dict[str, Any]) -> dict[str, Any]:
-    """One JSON answer from the model the environment builder uses, through AgentCC."""
+def _ask_model(
+    task: str,
+    material: dict[str, Any],
+    *,
+    effort: str | None = None,
+) -> dict[str, Any]:
+    """One JSON answer from the model the environment builder uses, through AgentCC, within
+    `_MODEL_BUDGET_SECONDS`. `effort` is how hard a Gemini model thinks first (`reasoning_effort`);
+    unset, the model decides."""
     url, key = platform_model_gateway()
     model = (
         os.environ.get("ALK_HARNESS_MODEL")
@@ -237,6 +390,9 @@ def _ask_model(task: str, material: dict[str, Any]) -> dict[str, Any]:
             {"role": "system", "content": task},
             {"role": "user", "content": json.dumps(material)},
         ],
+        **(
+            {"reasoning_effort": effort} if effort and "gemini" in model.lower() else {}
+        ),
     }
     # One retry: a dropped connection or a gateway hiccup is common. Both tries share the one
     # budget, so the request never waits longer than it in total.
@@ -275,14 +431,16 @@ class _Busy(Exception):
     """Another request is already asking the model this question."""
 
 
-def _one_at_a_time(key: str, task: str, material: dict[str, Any]) -> dict[str, Any]:
+def _one_at_a_time(
+    key: str, task: str, material: dict[str, Any], **options: Any
+) -> dict[str, Any]:
     """`_ask_model`, by one request at a time per cache key: concurrent cold requests do not
     each hold a worker on the same call. The others raise `_Busy` and answer without the model;
     the next request after this one finds its answer cached."""
     if not cache.add(f"{key}:asking", 1, _FLIGHT_SECONDS):
         raise _Busy
     try:
-        return _ask_model(task, material)
+        return _ask_model(task, material, **options)
     finally:
         cache.delete(f"{key}:asking")
 
@@ -307,23 +465,45 @@ _CONFLICTS_TASK = (
 
 
 def _describe(tool: dict[str, Any]) -> dict[str, Any]:
+    """A tool as the model reads it: its arguments by type, the required ones named."""
+    schema = tool.get("parameters") or {}
+    properties = schema.get("properties") if isinstance(schema, dict) else None
     return {
         "name": tool["name"],
-        "description": tool.get("description") or "",
-        "arguments": tool.get("parameters") or {},
+        "description": str(tool.get("description") or "")[:400],
+        "arguments": {
+            name: (spec or {}).get("type") if isinstance(spec, dict) else None
+            for name, spec in (
+                properties if isinstance(properties, dict) else {}
+            ).items()
+        },
+        "required": list(schema.get("required") or [])
+        if isinstance(schema, dict)
+        else [],
     }
 
 
 def model_pairing(
-    agent: dict[str, Any], world_tools: list[dict[str, Any]], world_digest: str
+    agent: dict[str, Any],
+    world_tools: list[dict[str, Any]],
+    world_digest: str,
+    progress: FitProgress | None = None,
 ) -> dict[str, str | None]:
-    """World tool → agent tool, as the model pairs them, or by names when it can't answer. The
-    same names always pair."""
+    """World tool → agent tool, as the model pairs them in one call over every tool, or by names
+    when it can't answer. The same names always pair, and when every world tool has its
+    namesake the model isn't asked."""
+    progress = progress or FitProgress.silent()
+    progress.start("map")
     if not world_tools or not agent["tools"]:
-        return {tool["name"]: None for tool in world_tools}
-    # v2: one agent tool may pair with several world tools.
-    key = f"harness-fit:pairing:v2:{agent['digest']}:{world_digest}"
+        return _mapped(progress, {tool["name"]: None for tool in world_tools})
+    pairing = same_names(agent["tools"], world_tools)
+    if all(pairing.values()):
+        return _mapped(progress, pairing)
+    # v4: compact descriptions, at low effort.
+    key = f"harness-fit:pairing:v4:{agent['digest']}:{world_digest}"
     found = cache.get(key)
+    if found is None and cache.get(f"{key}:unanswered"):
+        return _mapped(progress, suggested_pairing(agent["tools"], world_tools))
     if found is None:
         try:
             answer = _one_at_a_time(
@@ -333,6 +513,7 @@ def model_pairing(
                     "world_tools": [_describe(tool) for tool in world_tools],
                     "agent_tools": [_describe(tool) for tool in agent["tools"]],
                 },
+                effort=_PAIRING_EFFORT,
             )
             found = [one for one in answer.get("pairs") or [] if isinstance(one, dict)]
             cache.set(key, found, _CACHE_SECONDS)
@@ -343,18 +524,26 @@ def model_pairing(
             KeyError,
             ValueError,
             TypeError,
-        ):
+        ) as exc:
             logger.warning("harness_fit_pairing_by_names", world=world_digest)
-            return suggested_pairing(agent["tools"], world_tools)
+            if not isinstance(exc, _Busy):
+                cache.set(f"{key}:unanswered", 1, _UNANSWERED_SECONDS)
+            return _mapped(progress, suggested_pairing(agent["tools"], world_tools))
     names = {tool["name"] for tool in agent["tools"]}
-    pairing: dict[str, str | None] = {
-        tool["name"]: tool["name"] if tool["name"] in names else None
-        for tool in world_tools
-    }
     for one in found:
         world, agent_tool = str(one.get("world") or ""), str(one.get("agent") or "")
         if pairing.get(world, "") is None and agent_tool in names:
             pairing[world] = agent_tool
+    return _mapped(progress, pairing)
+
+
+def _mapped(
+    progress: FitProgress, pairing: dict[str, str | None]
+) -> dict[str, str | None]:
+    # Only real pairs count as mapped: a world tool left without one is not.
+    progress.done(
+        "map", f"{sum(1 for a in pairing.values() if a)} of {len(pairing)} tools mapped"
+    )
     return pairing
 
 
@@ -443,6 +632,7 @@ def resolved_pairing(
     edits: dict[str, str | None] | None = None,
     *,
     agent: dict[str, Any] | None = None,
+    progress: FitProgress | None = None,
 ) -> dict[str, str | None]:
     """The complete pairing, every world tool onto one of the agent's or onto none: the
     suggestion with the person's `edits` applied. This one map is what the fit shows, what the
@@ -453,7 +643,9 @@ def resolved_pairing(
     opens a dispute) is bound with a step to each, as ALK's routed binding allows."""
     agent = agent or agent_of(agent_version)
     names = {tool["name"] for tool in agent["tools"]}
-    paired = model_pairing(agent, _world_tools(suite), _world_digest(suite))
+    paired = model_pairing(
+        agent, _world_tools(suite), _world_digest(suite), progress=progress
+    )
     edits = dict(edits or {})
     problems = [
         f"{world!r} is not one of this world's tools"
@@ -489,32 +681,94 @@ def release_fit(
     pairing: dict[str, str | None] | None = None,
     *,
     frozen: bool = False,
+    progress: FitProgress | None = None,
 ) -> dict[str, Any]:
     """The pairing table, the cases it can measure and the agent's platform actions. `pairing`
     is the person's edits over the suggestion (`resolved_pairing`), or, with `frozen`, the
-    complete map an adaptation stored, shown as it was reviewed and never suggested again."""
+    complete map an adaptation stored, shown as it was reviewed and never suggested again.
+    `progress` follows each step, and names the one that failed and why."""
+    progress = progress or FitProgress.silent()
+    try:
+        return _release_fit(suite, agent_version, pairing, frozen, progress)
+    except HostedHarnessError as exc:
+        progress.failed(exc.message)
+        raise
+    except Exception:
+        progress.failed("Something went wrong on our side. Try again.")
+        raise
+
+
+def _release_fit(
+    suite: HarnessSuiteRelease,
+    agent_version: AgentVersion,
+    pairing: dict[str, str | None] | None,
+    frozen: bool,
+    progress: FitProgress,
+) -> dict[str, Any]:
+    progress.start("agent")
     world_tools = _world_tools(suite)
     allow_empty_tools = is_public_benchmark_suite(suite)
     agent = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
     agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
+    progress.done("agent", f"{len(agent_tools)} tools")
     names = {tool["name"] for tool in agent_tools}
-    paired = (_frozen_pairing(pairing, world_tools, names) if frozen else None) or (
-        resolved_pairing(suite, agent_version, pairing, agent=agent)
-    )
+    paired = _frozen_pairing(pairing, world_tools, names) if frozen else None
+    if paired:
+        progress.skip("map", "Mapped when it was reviewed")
+    else:
+        try:
+            paired = resolved_pairing(
+                suite, agent_version, pairing, agent=agent, progress=progress
+            )
+        except HostedHarnessError as exc:
+            # The person's own pairing is checked once the tools are mapped.
+            progress.failed(exc.message, "map")
+            raise
     reached = {world for world, agent_tool in paired.items() if agent_tool}
+    progress.start("count")
     scenarios = _solution_tools(
         suite.object_key, json.dumps(suite.manifest, sort_keys=True)
+    )
+    tools_by_name = {tool["name"]: tool for tool in agent_tools}
+    available = {
+        name: _parameters(tools_by_name[agent_tool]) if agent_tool else []
+        for name, agent_tool in paired.items()
+    }
+    required = {
+        tool["name"]: {
+            name
+            for name in (tool.get("parameters") or {}).get("required") or []
+            if not _schema_fixed_value(
+                (tool.get("parameters") or {}).get("properties", {}).get(name, {})
+            )
+        }
+        for tool in world_tools
+    }
+    # Coverage is per route, not the union of every case's fields. An ordinary reply
+    # remains measurable even when the approval-dependent reply cannot be measured.
+    measurable = {
+        key
+        for key, _name, routes in scenarios
+        if any(
+            route.tools <= reached
+            and all(
+                not _missing_fields(required[name], available[name])
+                for name in route.tools
+            )
+            for route in routes
+        )
+    }
+    # Missing tools can leave cases unscorable. A paired route with missing inputs
+    # needs a reviewed binding; ALK must not silently discard a failed proof.
+    requires_mapping_review = any(
+        key not in measurable and any(route.tools <= reached for route in routes)
+        for key, _name, routes in scenarios
     )
     from simulate.models import HarnessReleaseLock
 
     published = HarnessReleaseLock._base_manager.filter(suite=suite).first()
     split_coverage = None
     if published is not None:
-        measurable = {
-            key
-            for key, _name, routes in scenarios
-            if any(route <= reached for route in routes)
-        }
         assignments = published.document["splits"]
         split_coverage = {
             split: {
@@ -527,8 +781,13 @@ def release_fit(
             }
             for split in ("train", "test")
         }
+    progress.done(
+        "count",
+        f"{len(measurable)} of {len(scenarios)} cases",
+    )
     return {
         "split_coverage": split_coverage,
+        "requires_mapping_review": requires_mapping_review,
         "agent": {
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",
@@ -538,6 +797,9 @@ def release_fit(
             {
                 "world": tool["name"],
                 "agent": paired[tool["name"]],
+                "missing_fields": _missing_fields(
+                    required[tool["name"]], available[tool["name"]]
+                ),
                 "kind": (
                     "missing"
                     if not paired[tool["name"]]
@@ -556,7 +818,7 @@ def release_fit(
         "unmeasured": [
             {"key": key, "title": name}
             for key, name, routes in scenarios
-            if not any(route <= reached for route in routes)
+            if key not in measurable
         ],
     }
 
@@ -597,6 +859,37 @@ def adaptation_failure(
             else public_failure_for_dict(raw, can_retry=False)
         )
     return raw
+
+
+# Endings the person chose in the chat (cancel, or change the mapping or agent): not retried.
+_ENDED_BY_THE_PERSON = frozenset(
+    {"adaptation_declined", "adaptation_revision_requested"}
+)
+
+
+def adaptation_retry(job: HostedHarnessJob, suite) -> dict[str, Any] | None:
+    """What starts a failed adaptation again (`POST harness-adaptations/`): the same ready
+    environment, agent version and reviewed pairing. None unless the job itself failed."""
+    if job.state != HostedHarnessJob.State.FAILED or (
+        (job.failure or {}).get("code") in _ENDED_BY_THE_PERSON
+    ):
+        return None
+    adaptation = adaptation_of(job) or {}
+    request: dict[str, Any] = {
+        "suite_id": str(suite.id),
+        "agent_version_id": str(adaptation["agent_version_id"]),
+        "name": str(
+            ((job.payload or {}).get("metadata") or {}).get("name")
+            or job.name
+            or "Adaptation"
+        ),
+        "mode": adaptation.get("mode") or "review",
+    }
+    if adaptation.get("pairing"):
+        request["pairing"] = adaptation["pairing"]
+    if adaptation.get("target_id"):
+        request["environment_id"] = adaptation["target_id"]
+    return request
 
 
 def connect_status(
@@ -658,6 +951,7 @@ def adaptation_design(job, *, audience: str = "customer") -> dict[str, Any]:
         "failure": (
             adaptation_failure(job, audience=audience) if state == "failed" else None
         ),
+        "retry": adaptation_retry(job, suite),
         "composition_id": result.get("composition_id"),
         "recovery": recovery if state == "needs_input" else None,
         "ready_environment_id": str(environment.id),

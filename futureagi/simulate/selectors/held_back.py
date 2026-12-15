@@ -30,6 +30,7 @@ from simulate.services.harness_versioning.read import locked_version_ref
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
+    BUNDLE_SOURCE_STALE,
     RUNTIME_VALIDATION_FAILED,
     UNKNOWN_FAILURE_CAUSE,
     FailureCause,
@@ -211,6 +212,7 @@ START_TIMEOUT_LINE = (
 _FAILURE_LABELS = {
     "authoring_runtime_validation_failed": RUNTIME_VALIDATION_FAILED,
     "authoring_failed": AUTHORING_FAILED,
+    "bundle_source_mismatch": BUNDLE_SOURCE_STALE,
     START_TIMEOUT_CODE: START_TIMEOUT_LINE,
 }
 # What each cause means and what to do next, in plain words; the stable code stays beside it.
@@ -247,6 +249,11 @@ CAUSE_WORDS = {
     FailureCause.VOICE_TRANSPORT_UNSUPPORTED: (
         "This agent's voice transport isn't one we can connect to yet. "
         "Changing the repo won't fix this today."
+    ),
+    FailureCause.TOOL_NOT_BOUND: (
+        "We couldn't connect your agent's tools to the test world. "
+        "Your agent started and answered, so this isn't a start-up problem. "
+        "Change the unbindable tools to a shape the world can bind, then build again."
     ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (

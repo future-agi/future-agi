@@ -1559,9 +1559,8 @@ class TestQueueLevelCrossOrg:
         )
         assert resp.status_code == status.HTTP_404_NOT_FOUND, resp.status_code
 
-    def test_other_org_cannot_restore(self, auth_client, other_org_client, queue):
-        archived = auth_client.delete(_queue_detail_url(queue))
-        assert archived.status_code == status.HTTP_200_OK, archived.data
+    def test_other_org_cannot_restore(self, other_org_client, queue):
+        AnnotationQueue.all_objects.get(pk=queue).delete()
         resp = other_org_client.post(_restore_url(queue), {}, format="json")
         assert resp.status_code == status.HTTP_404_NOT_FOUND, resp.status_code
 

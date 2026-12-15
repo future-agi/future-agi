@@ -24,7 +24,7 @@ func New(store *rbacpkg.Store, enabled bool) *Plugin {
 }
 
 func (p *Plugin) Name() string  { return "rbac" }
-func (p *Plugin) Priority() int { return 30 } // After auth (20), before budget/guardrails.
+func (p *Plugin) Priority() int { return 30 } // After auth (20), before the quota (33), guardrails (34) and budget (40).
 
 // ProcessRequest checks role-based permissions.
 func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
@@ -42,17 +42,41 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	rc.Metadata["rbac_role"] = role
 	rc.Metadata["rbac_team"] = team
 
-	// Check model access permission.
-	if err := p.modelRefusal(role, team, rc.Model); err != nil {
-		return pipeline.ResultError(err)
+	// Check model access permission on the model named and, when a routing
+	// override sent the request to another model, on that model too
+	// (OME-1005): both must be allowed, so an alias never widens access. A
+	// refusal on the routed model names the requested one.
+	if rc.Model != "" {
+		for _, model := range rc.PolicyModels() {
+			denied := "model '" + rc.Model + "'"
+			if model != rc.Model {
+				denied += " as routed"
+			}
+			modelPerm := rbacpkg.Permission("models:" + model)
+			if !p.store.HasPermission(role, modelPerm) {
+				return pipeline.ResultError(models.ErrForbidden(
+					"RBAC: role '" + role + "' does not have access to " + denied,
+				))
+			}
+
+			// Also check team-level model restrictions (admins bypass).
+			if team != "" && !p.store.HasPermission(role, "*") && !p.store.TeamModelAllowed(team, model) {
+				return pipeline.ResultError(models.ErrForbidden(
+					"RBAC: team '" + team + "' does not have access to " + denied,
+				))
+			}
+		}
 	}
 
 	// Check provider access permission. A provider resolved for a fallback
 	// model is checked by Engine.Process through AdmitProvider instead, so a
 	// refusal moves the request to a later fallback rather than ending it.
-	if rc.FallbackModel == "" {
-		if err := p.providerRefusal(role, rc.Provider); err != nil {
-			return pipeline.ResultError(err)
+	if rc.Provider != "" && rc.FallbackModel == "" {
+		providerPerm := rbacpkg.Permission("providers:" + rc.Provider)
+		if !p.store.HasPermission(role, providerPerm) {
+			return pipeline.ResultError(models.ErrForbidden(
+				"RBAC: role '" + role + "' does not have access to provider '" + rc.Provider + "'",
+			))
 		}
 	}
 
@@ -68,55 +92,32 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	return pipeline.ResultContinue()
 }
 
-// AdmitModel applies the role and team model checks to a model the gateway
-// uses in place of the requested one (pipeline.ModelAdmission).
-func (p *Plugin) AdmitModel(_ context.Context, rc *models.RequestContext, model string) *models.APIError {
+// CheckHop holds a hop of the request (a failover pick or a model fallback,
+// OME-1057) to the role and team model checks and the provider check the
+// first target passed, on the hop's model and provider. A refusal names the
+// requested model, as a routed refusal does, not the hop's.
+func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, providerID, model string) *models.APIError {
 	if !p.enabled || p.store == nil {
 		return nil
 	}
 	team := rc.Metadata["key_team"]
 	role := p.store.ResolveRole(team, rc.Metadata["auth_key_owner"], rc.Metadata["key_role"])
-	return p.modelRefusal(role, team, model)
-}
-
-// AdmitProvider applies the role's provider permission to a provider the
-// gateway moves the request to after this plugin ran (pipeline.ProviderAdmission).
-func (p *Plugin) AdmitProvider(_ context.Context, rc *models.RequestContext, provider string) *models.APIError {
-	if !p.enabled || p.store == nil {
-		return nil
+	if model != "" {
+		denied := "model '" + rc.Model + "'"
+		if rc.Model == "" {
+			denied = "model '" + model + "'"
+		} else if model != rc.Model {
+			denied += " as routed"
+		}
+		if !p.store.HasPermission(role, rbacpkg.Permission("models:"+model)) {
+			return models.ErrForbidden("RBAC: role '" + role + "' does not have access to " + denied)
+		}
+		if team != "" && !p.store.HasPermission(role, "*") && !p.store.TeamModelAllowed(team, model) {
+			return models.ErrForbidden("RBAC: team '" + team + "' does not have access to " + denied)
+		}
 	}
-	role := p.store.ResolveRole(rc.Metadata["key_team"], rc.Metadata["auth_key_owner"], rc.Metadata["key_role"])
-	return p.providerRefusal(role, provider)
-}
-
-// providerRefusal reports why role may not use provider, or nil if it may.
-func (p *Plugin) providerRefusal(role, provider string) *models.APIError {
-	if provider == "" {
-		return nil
-	}
-	if !p.store.HasPermission(role, rbacpkg.Permission("providers:"+provider)) {
-		return models.ErrForbidden(
-			"RBAC: role '" + role + "' does not have access to provider '" + provider + "'",
-		)
-	}
-	return nil
-}
-
-// modelRefusal reports why role, on team, may not use model, or nil if it may.
-func (p *Plugin) modelRefusal(role, team, model string) *models.APIError {
-	if model == "" {
-		return nil
-	}
-	if !p.store.HasPermission(role, rbacpkg.Permission("models:"+model)) {
-		return models.ErrForbidden(
-			"RBAC: role '" + role + "' does not have access to model '" + model + "'",
-		)
-	}
-	// Also check team-level model restrictions (admins bypass).
-	if team != "" && !p.store.HasPermission(role, "*") && !p.store.TeamModelAllowed(team, model) {
-		return models.ErrForbidden(
-			"RBAC: team '" + team + "' does not have access to model '" + model + "'",
-		)
+	if providerID != "" && !p.store.HasPermission(role, rbacpkg.Permission("providers:"+providerID)) {
+		return models.ErrForbidden("RBAC: role '" + role + "' does not have access to provider '" + providerID + "'")
 	}
 	return nil
 }
@@ -124,4 +125,14 @@ func (p *Plugin) modelRefusal(role, team, model string) *models.APIError {
 // ProcessResponse is a no-op for RBAC.
 func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	return pipeline.ResultContinue()
+}
+
+// AdmitModel implements pipeline.ModelAdmission.
+func (p *Plugin) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
+	return p.CheckHop(ctx, rc, "", model)
+}
+
+// AdmitProvider implements pipeline.ProviderAdmission.
+func (p *Plugin) AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError {
+	return p.CheckHop(ctx, rc, provider, "")
 }

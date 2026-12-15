@@ -4,6 +4,10 @@ Probes the provider's lightweight authentication / model-listing endpoint before
 persisting a plain API key via ``/model-hub/api-keys/`` so dead or invalid keys
 are rejected immediately instead of being saved silently.
 
+Air-gapped or egress-restricted deployments can disable save-time upstream
+probing by setting ``VALIDATE_PROVIDER_KEYS_ON_SAVE=false`` (env or Django
+setting).
+
 Security invariants:
 - Never logs or echoes the submitted API key or raw upstream response bodies.
 - Disables HTTP redirects (``allow_redirects=False``) so credentials cannot be
@@ -24,6 +28,8 @@ from django.conf import settings
 logger = structlog.get_logger(__name__)
 
 _PROBE_TIMEOUT_SECONDS = 10
+_FALSY_ENV_VALUES = frozenset({"0", "false", "no", "off"})
+_TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
 
 KEY_REJECTED_MESSAGE = (
     "The provider rejected this API key. "
@@ -95,7 +101,7 @@ def _google_key_rejected(response: Any) -> bool:
         return False
     try:
         body = response.json()
-    except (AttributeError, TypeError, ValueError):
+    except (ValueError, TypeError, AttributeError):
         return False
     if not isinstance(body, dict):
         return False
@@ -114,24 +120,36 @@ def _google_key_rejected(response: Any) -> bool:
 def should_validate_provider_keys_on_save() -> bool:
     """Whether save-time upstream key probing is enabled in this environment.
 
-    Operators on offline/air-gapped installs may set
-    ``VALIDATE_PROVIDER_KEYS_ON_SAVE=false`` in the environment to disable
-    outbound provider validation calls.
+    Checks ``os.environ["VALIDATE_PROVIDER_KEYS_ON_SAVE"]`` when explicitly set
+    (supporting ``false``/``0``/``no``/``off`` for air-gapped installs), then
+    ``settings.VALIDATE_PROVIDER_KEYS_ON_SAVE``, defaulting to ``True`` outside
+    tests.
     """
-    env_override = os.environ.get("VALIDATE_PROVIDER_KEYS_ON_SAVE")
-    if env_override is not None and env_override.strip() != "":
-        return env_override.strip().lower() not in ("0", "false", "no", "off")
-    return bool(
-        getattr(
-            settings,
-            "VALIDATE_PROVIDER_KEYS_ON_SAVE",
-            not getattr(settings, "TESTING", False),
-        )
-    )
+    raw_env = os.getenv("VALIDATE_PROVIDER_KEYS_ON_SAVE")
+    if raw_env is not None and raw_env.strip() != "":
+        normalized = raw_env.strip().lower()
+        if normalized in _FALSY_ENV_VALUES:
+            return False
+        if normalized in _TRUTHY_ENV_VALUES:
+            return True
+
+    explicit_setting = getattr(settings, "VALIDATE_PROVIDER_KEYS_ON_SAVE", None)
+    if explicit_setting is not None:
+        return bool(explicit_setting)
+
+    return not bool(getattr(settings, "TESTING", False))
 
 
-def validate_provider_api_key(provider: str | None, api_key: str | None) -> None:
+KEY_VERIFICATION_VERIFIED = "verified"
+KEY_VERIFICATION_NOT_VERIFIED = "not_verified"
+
+
+def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
     """Validate a plain provider API key against the provider's read-only endpoint.
+
+    Returns ``"verified"`` when the upstream probe succeeded, or
+    ``"not_verified"`` when save-time validation is disabled or the provider
+    does not have a read-only probe endpoint.
 
     Raises ``ProviderKeyValidationError`` if the key is malformed, rejected by
     the provider (401/403/Google API_KEY_INVALID), or cannot be validated.
@@ -140,12 +158,12 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> None
         raise ProviderKeyValidationError(KEY_MALFORMED_MESSAGE, code="invalid_api_key")
 
     if not should_validate_provider_keys_on_save():
-        return
+        return KEY_VERIFICATION_NOT_VERIFIED
 
     canonical = (provider or "").strip().lower()
     spec = _PROVIDER_PROBES.get(canonical)
     if spec is None:
-        return
+        return KEY_VERIFICATION_NOT_VERIFIED
 
     url, auth_mode = spec
     secret = api_key.strip()
@@ -175,16 +193,16 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> None
             provider=canonical,
             error_type=type(exc).__name__,
         )
-        raise ProviderKeyValidationError(
-            KEY_PROBE_UNREACHABLE_MESSAGE, code="provider_unreachable"
-        ) from None
+        # Allow saving when the upstream provider is temporarily unreachable,
+        # marking the key explicitly as "not_verified" instead of failing 400.
+        return KEY_VERIFICATION_NOT_VERIFIED
 
     status_code = getattr(response, "status_code", 0)
     if 200 <= status_code < 300:
-        return
+        return KEY_VERIFICATION_VERIFIED
     if auth_mode == "deepgram" and status_code == HTTPStatus.FORBIDDEN:
         # Deepgram returns 403 when the key is valid but lacks project:read scope.
-        return
+        return KEY_VERIFICATION_VERIFIED
     if status_code == HTTPStatus.UNAUTHORIZED or (
         auth_mode == "google" and _google_key_rejected(response)
     ):
@@ -211,6 +229,4 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> None
         provider=canonical,
         status_code=status_code,
     )
-    raise ProviderKeyValidationError(
-        KEY_PROBE_FAILED_MESSAGE, code="provider_validation_failed"
-    )
+    return KEY_VERIFICATION_NOT_VERIFIED

@@ -2365,16 +2365,14 @@ describe("useCallTraces", () => {
       expect(traceIdsOf(result)).toEqual(["trace-first"]);
 
       await act(async () => answerSecond());
-      await waitFor(() =>
-        expect(traceIdsOf(result)).toEqual(["trace-second"]),
-      );
+      await waitFor(() => expect(traceIdsOf(result)).toEqual(["trace-second"]));
       expect(result.current.isFetching).toBe(false);
       expect(result.current.isLoading).toBe(false);
     });
 
-    it("keeps the rows it has when a read again fails, and leaves that failure to the app's error toast", async () => {
-      // Stands in for the app's QueryCache handler, which toasts a failed read unless the query's
-      // meta.errorHandled says its caller reports the failure itself.
+    it("keeps the rows it has when a read again fails, and marks the failure handled so no duplicate toast fires", async () => {
+      // Stands in for the app's QueryCache handler, which skips toasting a failed read when the query's
+      // meta.errorHandled says its caller reports the failure inline.
       const onError = vi.fn();
       const client = new QueryClient({
         queryCache: new QueryCache({ onError }),
@@ -2402,7 +2400,34 @@ describe("useCallTraces", () => {
       expect(onError).toHaveBeenCalledTimes(1);
       const [error, query] = onError.mock.calls[0];
       expect(error).toBe(unavailable);
-      expect(query.meta?.errorHandled).toBeFalsy();
+      expect(query.meta?.errorHandled).toBe(true);
+    });
+
+    it("reports isLoading=true when the first read is paused offline", () => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, networkMode: "online" } },
+      });
+      const originalOnline = navigator.onLine;
+      Object.defineProperty(navigator, "onLine", {
+        configurable: true,
+        value: false,
+      });
+      const Wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      Wrapper.propTypes = { children: PropTypes.node };
+      try {
+        const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+          wrapper: Wrapper,
+        });
+        expect(result.current.isLoading).toBe(true);
+        expect(result.current.traces).toEqual([]);
+      } finally {
+        Object.defineProperty(navigator, "onLine", {
+          configurable: true,
+          value: originalOnline,
+        });
+      }
     });
   });
 
@@ -2926,5 +2951,159 @@ describe("CUA audit safety nets in runDetail", () => {
       chat_messages: [],
     });
     expect(mapped.durationS).toBe(69);
+  });
+
+  it("keeps a pending run waiting for capacity stoppable and maps capacityQueue", async () => {
+    axios.get.mockResolvedValue({
+      status: 200,
+      data: {
+        execution: {
+          id: "ex-waiting-capacity",
+          status: "pending",
+          agent_type: "text",
+          capacity_queue: {
+            state: "waiting_for_capacity",
+            position: 3,
+            reason: "platform_capacity",
+          },
+          summary: {
+            total: 2,
+            outcomes: { passed: 2, failed: 0, queued: 0, in_progress: 0 },
+          },
+        },
+        summary: { scoring: { pending: 0 } },
+        results: [],
+      },
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const w = ({ children }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useRunDetail("rt-1", "ex-waiting-capacity"),
+      { wrapper: w },
+    );
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+    expect(result.current.identity.runState).toBe("waiting_for_capacity");
+    expect(result.current.identity.stoppable).toBe(true);
+    expect(result.current.identity.capacityQueue).toEqual({
+      state: "waiting_for_capacity",
+      position: 3,
+      reason: "platform_capacity",
+    });
+  });
+
+  it("maps ttfw_ms, media_connected_offset_ms, and provider_end_reason in mapCallDetail", () => {
+    const mapped = mapCallDetail({
+      id: "call-retell",
+      ttfw_ms: 1500,
+      media_connected_offset_ms: 12_000,
+      provider_end_reason: "inactivity",
+      transcript: [],
+    });
+    expect(mapped.stats.ttfwMs).toBe(1500);
+    expect(mapped.mediaConnectedOffsetMs).toBe(12_000);
+    expect(mapped.providerEndReason).toBe("inactivity");
+  });
+});
+
+describe("chat call detail tool-call isolation, words, and traces", () => {
+  it("counts only conversation text in stats.words", () => {
+    const mapped = mapCallDetail({
+      id: "chat-words-1",
+      simulation_call_type: "text",
+      transcript: [
+        {
+          role: "user",
+          speaker_role: "user",
+          start_time_ms: 0,
+          content: [{ role: "user", content: "Check order one" }],
+        },
+        {
+          role: "assistant",
+          speaker_role: "assistant",
+          start_time_ms: 5000,
+          content: [
+            {
+              role: "assistant",
+              kind: "tool_calls",
+              content: "lookup_order arguments payload ignored here",
+            },
+            {
+              role: "assistant",
+              kind: "tool_call_result",
+              content: "status packed extra tool output words",
+            },
+            {
+              role: "assistant",
+              kind: "system",
+              content: "internal system instruction text",
+            },
+            { role: "assistant", content: "Order is packed" },
+          ],
+        },
+      ],
+      function_calls: [
+        {
+          name: "lookup_order",
+          kind: "agent_call",
+          arguments: { order_id: "A-100", notes: "must not count as words" },
+          result: { status: "packed", details: "also excluded from words" },
+          start_time_ms: 2000,
+        },
+        {
+          name: "approve_refund",
+          kind: "world_actor_action",
+          actor_id: "manager",
+          actor_name: "Pat",
+          outcome: "committed",
+          arguments: { reason: "excluded world action words" },
+          start_time_ms: 3000,
+        },
+      ],
+      tool_call_count: 1,
+    });
+
+    expect(mapped.stats.words).toBe(6);
+    expect(mapped.stats.toolCalls).toBe(1);
+  });
+
+  it("preserves transcript tool calls supplied by the server", () => {
+    const rows = callTranscript({
+      transcript: [
+        {
+          id: "u1",
+          role: "user",
+          speaker_role: "user",
+          content: "Where is my parcel?",
+          start_time_ms: 0,
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          speaker_role: "assistant",
+          content: "It ships today.",
+          start_time_ms: 4000,
+          tool_calls: [{ name: "lookup_order", arguments: { id: "A-1" } }],
+        },
+      ],
+      function_calls: [
+        {
+          id: "fc-1",
+          name: "lookup_order",
+          kind: "agent_call",
+          arguments: { id: "A-1" },
+          start_time_ms: 2000,
+        },
+      ],
+    });
+
+    const assistantRow = rows.find((row) => row.id === "a1");
+    const toolRows = rows.filter((row) => row.speaker_role === "tool");
+    expect(assistantRow.tool_calls).toEqual([{ name: "lookup_order", arguments: { id: "A-1" } }]);
+    expect(toolRows).toHaveLength(1);
+    expect(rows.map((row) => row.id)).toEqual(["u1", "fc-1", "a1"]);
   });
 });

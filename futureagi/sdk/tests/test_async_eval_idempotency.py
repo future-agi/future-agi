@@ -15,6 +15,15 @@ from sdk.views.evaluations import _standalone_error_response
 from tfc.utils.general_methods import GeneralMethods
 
 
+def _run_on_commit_now():
+    """These tests use no database: run the workflow start the async helper
+    defers to commit right away, as Django does outside a transaction."""
+    return patch(
+        "sdk.utils.async_evaluations.transaction.on_commit",
+        side_effect=lambda callback: callback(),
+    )
+
+
 def test_async_single_eval_invokes_on_evaluation_created():
     created_ids = []
     fake_eval = SimpleNamespace(id=uuid4())
@@ -30,6 +39,7 @@ def test_async_single_eval_invokes_on_evaluation_created():
         ),
         patch("sdk.utils.async_evaluations.get_current_organization", return_value=org),
         patch("tfc.temporal.evaluations.start_evaluation_workflow", return_value=None),
+        _run_on_commit_now(),
     ):
         result = _handle_async_eval(
             eval_template=eval_template,
@@ -63,6 +73,7 @@ def test_async_batched_eval_invokes_on_evaluation_created_per_item():
         ),
         patch("sdk.utils.async_evaluations.get_current_organization", return_value=org),
         patch("tfc.temporal.evaluations.start_evaluation_workflow", return_value=None),
+        _run_on_commit_now(),
     ):
         results = _handle_async_eval(
             eval_template=eval_template,

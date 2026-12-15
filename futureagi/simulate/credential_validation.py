@@ -1,5 +1,6 @@
 """Credential names and values shared by transport and stored-file decoding."""
 
+import re
 from collections.abc import Iterable, Mapping
 
 RUNNER_RESERVED_ENVIRONMENT = frozenset(
@@ -26,6 +27,87 @@ PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
 MAX_AGENT_ENV_NAMES = 200
 MAX_ENV_CHOICES = 8
 MAX_CHOICE_NAMES = 20
+
+_SENSITIVE_EXACT = frozenset(
+    {
+        "secret",
+        "secrets",
+        "secretkey",
+        "token",
+        "password",
+        "passwords",
+        "pass",
+        "passwd",
+        "passphrase",
+        "pwd",
+        "apikey",
+        "api_key",
+        "private_key",
+        "authorization",
+        "auth_header",
+        "bearer",
+        "dsn",
+        "cookie",
+        "cookies",
+        "credential",
+        "credentials",
+        "connection_string",
+        "conn_str",
+        "connstr",
+    }
+)
+_SENSITIVE_KEY_RE = re.compile(
+    r"(?:^|_)(?:"
+    r"secrets?|secretkey"
+    r"|passwords?|passwd|passphrases?"
+    r"|credentials?"
+    r"|cookies?"
+    r"|authorization|auth_header|bearer"
+    r"|connection_?string|conn_?str"
+    r"|service_role"
+    r"|apikey"
+    r"|(?:api|access|secret|private|priv|auth|signing|encryption|master|client|session|webhook|hmac|ssh|tls|ssl|pem)_?keys?"
+    r"|(?:api|auth|access|bearer|refresh|bot|session|oauth|signing|webhook|csrf|xsrf|id|client|app|user|service)_tokens?"
+    r"|token_(?:secret|value|key)"
+    r")(?:$|_)"
+    r"|(?:^|_)(?:pass|pwd|dsn|sk)$",
+    re.IGNORECASE,
+)
+_TOKEN_SUFFIX_RE = re.compile(r"_token$", re.IGNORECASE)
+_NON_SECRET_TOKEN_PREFIXES = frozenset(
+    {
+        "max",
+        "min",
+        "num",
+        "total",
+        "prompt",
+        "input",
+        "output",
+        "completion",
+        "context",
+        "avg",
+        "mean",
+        "target",
+        "budget",
+        "limit",
+        "count",
+    }
+)
+
+
+def is_sensitive_environment_name(name: object) -> bool:
+    """Whether a field/environment name denotes secret material that must never enter plaintext."""
+    if not isinstance(name, str):
+        return False
+    cleaned = re.sub(r"[-\s]+", "_", name.strip()).lower()
+    if not cleaned:
+        return False
+    if cleaned in _SENSITIVE_EXACT or _SENSITIVE_KEY_RE.search(cleaned):
+        return True
+    if _TOKEN_SUFFIX_RE.search(cleaned):
+        prefix = cleaned[: -len("_token")].rsplit("_", 1)[-1]
+        return prefix not in _NON_SECRET_TOKEN_PREFIXES
+    return False
 
 
 def is_runner_reserved_environment(name: str) -> bool:

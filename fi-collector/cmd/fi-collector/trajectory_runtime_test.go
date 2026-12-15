@@ -191,8 +191,98 @@ func TestRedisClientErrorsNeverEchoTheAddress(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "sup3rsecret") {
 		t.Fatalf("invalid URL error must not include the value: %v", err)
 	}
-	if _, err := newRedisClient("cache:6379", "", func(string) string { return "sometimes" }); err == nil {
+	if _, err := newRedisClient("cache:6379", "", func(k string) string {
+		if k == "FI_REDIS_TLS" {
+			return "sometimes"
+		}
+		return ""
+	}); err == nil {
 		t.Fatal("an invalid FI_REDIS_TLS must be rejected")
+	}
+	for _, bad := range []string{"-1", "abc", "1.5"} {
+		if _, err := newRedisClient("cache:6379", "", func(k string) string {
+			if k == "FI_AUTH_REDIS_DB" {
+				return bad
+			}
+			return ""
+		}); err == nil {
+			t.Fatalf("invalid FI_AUTH_REDIS_DB %q must be rejected", bad)
+		}
+	}
+}
+
+func TestRedisClientSelectsDatabaseFromEnvOrURL(t *testing.T) {
+	c, err := newRedisClient("cache:6379", "", func(k string) string {
+		if k == "FI_AUTH_REDIS_DB" {
+			return "4"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.Options().DB != 4 {
+		t.Fatalf("expected DB 4 from FI_AUTH_REDIS_DB, got %d", c.Options().DB)
+	}
+
+	cURL, err := newRedisClient("redis://cache:6379/3", "", noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cURL.Close()
+	if cURL.Options().DB != 3 {
+		t.Fatalf("expected DB 3 from redis URL, got %d", cURL.Options().DB)
+	}
+
+	cDefault, err := newRedisClient("cache:6379", "", noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cDefault.Close()
+	if cDefault.Options().DB != 0 {
+		t.Fatalf("expected default DB 0, got %d", cDefault.Options().DB)
+	}
+
+	// Startup Redis-DB mismatch guard: conflicting FI_AUTH_REDIS_ADDR URL DB vs FI_AUTH_REDIS_DB
+	if _, err := newRedisClient("redis://cache:6379/3", "", func(k string) string {
+		if k == "FI_AUTH_REDIS_DB" {
+			return "4"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("mismatched FI_AUTH_REDIS_DB vs FI_AUTH_REDIS_ADDR URL DB must fail startup")
+	}
+
+	// Startup Redis-DB mismatch guard: conflicting REDIS_URL DB vs collector Redis DB
+	if _, err := newRedisClient("cache:6379", "", func(k string) string {
+		if k == "FI_AUTH_REDIS_DB" {
+			return "7"
+		}
+		if k == "REDIS_URL" {
+			return "redis://cache:6379/0"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("mismatched collector Redis DB vs REDIS_URL DB must fail startup")
+	}
+
+	// Matching REDIS_URL DB and FI_AUTH_REDIS_DB succeeds
+	cMatch, err := newRedisClient("cache:6379", "", func(k string) string {
+		if k == "FI_AUTH_REDIS_DB" {
+			return "4"
+		}
+		if k == "REDIS_URL" {
+			return "redis://cache:6379/4"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("matching collector Redis DB and REDIS_URL DB should succeed: %v", err)
+	}
+	defer cMatch.Close()
+	if cMatch.Options().DB != 4 {
+		t.Fatalf("expected DB 4, got %d", cMatch.Options().DB)
 	}
 }
 

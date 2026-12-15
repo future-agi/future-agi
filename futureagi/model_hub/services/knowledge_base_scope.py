@@ -85,17 +85,18 @@ def resolve_request_knowledge_base(kb_id, request):
     """Return knowledge base ``kb_id`` if the request's workspace can use it.
 
     The workspace must be an active workspace of the request's organization.
-    A request without a workspace can use no knowledge base. Raises
+    A request without a workspace falls back to the organization's default
+    workspace, matching ``scope_workspace`` for stored records. Raises
     ``KnowledgeBaseUnavailable`` otherwise.
     """
     organization = getattr(request, "organization", None) or getattr(
         getattr(request, "user", None), "organization", None
     )
-    workspace = getattr(request, "workspace", None)
-    if organization is None or workspace is None:
+    if organization is None:
         raise KnowledgeBaseUnavailable()
+    workspace = getattr(request, "workspace", None)
     return resolve_scoped_knowledge_base(
         kb_id,
         organization_id=organization.pk,
-        workspace_id=workspace.pk,
+        workspace_id=workspace.pk if workspace is not None else None,
     )

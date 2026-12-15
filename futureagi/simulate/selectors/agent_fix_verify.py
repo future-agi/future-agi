@@ -44,6 +44,7 @@ from simulate.services.harness_verify import pick_held_back
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
+from simulate.services.run_reliability_v3 import majority_passed
 
 OUTSIDE_CANDIDATE_Q = Q(request__outside_candidate__number__isnull=False)
 VERIFY_MODE_Q = VERIFY_CHANGE_Q | OUTSIDE_CANDIDATE_Q
@@ -61,6 +62,9 @@ class VerifySplit(NamedTuple):
     protected_keys: list[str]
     failing_sub_goals: list[str]
     locked_version_id: UUID | None
+    # Every failing target still passed in most of its baseline trials: no change can
+    # show a fix against this run.
+    flaky_only: bool = False
 
 
 def is_verify_change(fix_run: AgentFixRun) -> bool:
@@ -271,8 +275,11 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
 
     Held-back cases are never zeroed for browser sessions: locked versions use their
     test split, and unlocked runs sample via ``split_held_back`` or ``pick_held_back``.
+    A held-back case the baseline failed in most of its trials is checked as a plain
+    target instead: with nothing to hold, it could never fail the held-back check.
     """
     ran = scenario_results(source_run)
+    in_most_trials = {r.key: majority_passed(r.trial_outcomes) for r in ran}
     failing_by_scenario = {
         r.key: r.failing_sub_goals for r in ran if r.failing_sub_goals
     }
@@ -297,14 +304,20 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
         )
         if not held_back and len(target_keys) >= 3:
             held_back = pick_held_back(str(source_run.id), target_keys)
+    held_back = [key for key in held_back if in_most_trials.get(key) is True]
     held_set = set(held_back)
     locked_test = (
         locked_version.test_keys if locked_version is not None else frozenset()
     )
+    # Must-pass reads the gate's rule: a case the baseline passed in most of its trials,
+    # and not a failing target.
     protected_keys = [
         r.key
         for r in ran
-        if r.passed is True and r.key not in held_set and r.key not in locked_test
+        if in_most_trials.get(r.key) is True
+        and r.key not in failing_by_scenario
+        and r.key not in held_set
+        and r.key not in locked_test
     ]
     return VerifySplit(
         total_count=len(ran),
@@ -313,6 +326,8 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
         protected_keys=protected_keys,
         failing_sub_goals=failing_sub_goals,
         locked_version_id=locked_version.id if locked_version is not None else None,
+        flaky_only=bool(failing_by_scenario)
+        and all(in_most_trials.get(key) is True for key in target_keys),
     )
 
 

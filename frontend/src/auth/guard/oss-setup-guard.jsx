@@ -12,12 +12,18 @@ import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 
 // Signup is the end of the first-run flow, so anyone arriving before the checks
 // gets them first. Signed-in users already have an account and bypass setup.
+// Once an owner account already exists on a self-hosted install, public
+// registration is closed and visitors are sent to login.
 export default function OssSetupGuard({ children }) {
   const { authenticated } = useAuthContext();
-  const { isOSS, isLoading, isSuccess } = useDeploymentMode();
+  const { isOSS, accountExists, isLoading, isSuccess } = useDeploymentMode();
 
   if (authenticated) return children;
   if (isLoading) return <SplashScreen />;
+
+  if (isSuccess && isOSS && accountExists) {
+    return <Navigate to={paths.auth.jwt.login} replace />;
+  }
 
   if (isSuccess && isOSS && !isValidationDone()) {
     return <Navigate to={paths.ossSetup} replace />;

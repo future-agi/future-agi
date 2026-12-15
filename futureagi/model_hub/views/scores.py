@@ -1,4 +1,6 @@
 import uuid
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 import structlog
 from django.db import transaction
@@ -33,10 +35,12 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_default_queue_item_for_source,
     resolve_source_object,
     source_project,
+    span_source_trace_id,
     tracer_project_id_for_source,
 )
+from model_hub.utils.score_recording_gate import ScoreRecordingGate, ScoreTarget
 from tfc.constants.roles import OrganizationRoles
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.error_codes import get_error_message
@@ -59,19 +63,8 @@ ERROR_RESPONSES = {
 
 
 def _span_source_trace_id(source_type, source_obj):
-    """Valid-UUID trace_id of an observation_span source, else None.
-
-    Stamped as a denormalized locator on span Scores so they roll up to the trace
-    in reads (incl. CH-only spans with no PG row to join)."""
-    if source_type != "observation_span":
-        return None
-    import uuid
-
-    tid = getattr(source_obj, "trace_id", None)
-    try:
-        return str(uuid.UUID(str(tid)))
-    except (ValueError, TypeError, AttributeError):
-        return None
+    """Valid-UUID trace_id of an observation_span source, else None."""
+    return span_source_trace_id(source_type, source_obj)
 
 
 def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
@@ -321,6 +314,10 @@ def _auto_create_queue_items_for_default_queues(
             defaults={
                 "organization": queue.organization,
                 "workspace": queue.workspace,
+                "project_id": (
+                    getattr(project, "id", None)
+                    or getattr(source_obj, "project_id", None)
+                ),
                 "status": QueueItemStatus.PENDING.value,
             },
         )
@@ -380,10 +377,28 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         return qs.order_by("-created_at")
 
-    @validated_request(query_serializer=ScoreListQuerySerializer)
+    @validated_request(
+        query_serializer=ScoreListQuerySerializer,
+        auto_schema=ExplicitQueryAutoSchema,
+        framework_query_params=("page", "limit"),
+    )
     def list(self, request, *args, **kwargs):
         self._validated_score_list_query = request.validated_query_data
-        return super().list(request, *args, **kwargs)
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        scores = list(page) if page is not None else list(queryset)
+        serializer = self.get_serializer(scores, many=True)
+        gate = ScoreRecordingGate.for_request(request)
+        served = gate.serve_scores(scores, serializer.data)
+        if page is not None:
+            return self.get_paginated_response(served)
+        return Response(served)
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+        gate = ScoreRecordingGate.for_request(request)
+        return Response(gate.serve_score(instance, serializer.data))
 
     @validated_request(
         request_serializer=CreateScoreSerializer,
@@ -684,8 +699,11 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # mirror the voice/trace-call note wouldn't reload on reopen.
             # The SpanNote stays as legacy/cross-queue context.
             from model_hub.models.annotation_queues import QueueItemNote
+            from model_hub.views.annotation_queues import _user_exclusively_in_org
 
-            if span_notes_target is not None:
+            if span_notes_target is not None and _user_exclusively_in_org(
+                request.user, request.organization
+            ):
                 if span_notes:
                     SpanNotes.objects.update_or_create(
                         span_id=span_notes_pk,
@@ -779,7 +797,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 setattr(score, field_name, request.validated_data[field_name])
                 update_fields.append(field_name)
         score.save(update_fields=[*update_fields, "updated_at"])
-        return Response(ScoreSerializer(score).data)
+        gate = ScoreRecordingGate.for_request(request)
+        return Response(gate.serve_score(score, ScoreSerializer(score).data))
 
     @validated_request(
         request_serializer=UpdateScoreSerializer,
@@ -839,7 +858,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             if pinned_project_ids:
                 project_filter |= Q(tracer_project_id__isnull=True)
 
-        scores = (
+        scores = list(
             Score.objects.filter(
                 project_filter,
                 # Pin source_type: span Scores carry a denormalized trace_id (for the
@@ -852,8 +871,11 @@ class ScoreViewSet(viewsets.ModelViewSet):
             .select_related("label", "annotator", "queue_item__queue")
             .order_by("label__name", "-created_at")
         )
-
-        response = self._gm.success_response(ScoreSerializer(scores, many=True).data)
+        serialized_scores = cast(
+            Sequence[Mapping[str, Any]],
+            ScoreSerializer(scores, many=True).data,
+        )
+        score_targets = [ScoreRecordingGate.target_for_score(s) for s in scores]
 
         if source_type == "observation_span":
             # The trace-detail "Span Notes" panel should show every
@@ -930,6 +952,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             )
 
             payloads = []
+            note_targets: list[ScoreTarget] = []
             seen_user_queue = set()
             users_with_queue_notes = set()
             for note in queue_notes:
@@ -960,6 +983,9 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 if key in seen_user_queue:
                     continue
                 seen_user_queue.add(key)
+                note_targets.append(
+                    ScoreRecordingGate.target_for_queue_item(note.queue_item)
+                )
                 payloads.append(
                     {
                         "id": str(note.id),
@@ -971,14 +997,19 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 )
 
             # Legacy SpanNotes (annotator never wrote a queue-scoped note
-            # for this span) — keep them in the list as backward-compat
-            # context until the SpanNotes backfill runs. Gated on the
-            # org-scoped span check above so cross-org callers can't read
-            # this org's legacy notes. SpanNotes carry no project, so a pinned
-            # read keeps them on every copy.
+            # for this span) — keep only rows whose tenant ownership can be
+            # proven for this organization (and workspace) as backward-compat
+            # context until the SpanNotes schema migration/backfill runs.
+            from model_hub.views.annotation_queues import _proven_org_span_notes
+
             legacy_notes = (
                 (
-                    SpanNotes.objects.filter(span_id=source_id)
+                    _proven_org_span_notes(
+                        source_id,
+                        request.organization,
+                        workspace=getattr(request, "workspace", None),
+                        pinned_project_ids=pinned_project_ids,
+                    )
                     .exclude(created_by_user_id__in=users_with_queue_notes)
                     .select_related("created_by_user")
                     .order_by("-created_at")
@@ -1002,9 +1033,36 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     }
                 )
 
-            response.data["span_notes"] = payloads
+            resolved_scope = span_scope if span_belongs_to_org else None
+            legacy_target = ScoreRecordingGate.target_for_span(
+                str(source_id),
+                project_id=resolved_scope.project_id if resolved_scope else None,
+                trace_id=trace_id,
+            )
+            if len(note_targets) < len(payloads):
+                note_targets.extend(
+                    [legacy_target] * (len(payloads) - len(note_targets))
+                )
 
-        return response
+            gate = ScoreRecordingGate.for_request(
+                request,
+                project_ids=pinned_project_ids,
+                span_scopes={str(source_id): resolved_scope},
+            )
+            gate.prime_targets([*score_targets, *note_targets])
+            response = self._gm.success_response(
+                gate.serve_serialized_scores(score_targets, serialized_scores)
+            )
+            for payload, target in zip(payloads, note_targets, strict=True):
+                payload["notes"] = gate.serve_text(target, payload["notes"])
+            response.data["span_notes"] = payloads
+            return response
+
+        gate = ScoreRecordingGate.for_request(request, project_ids=pinned_project_ids)
+        gate.prime_targets(score_targets)
+        return self._gm.success_response(
+            gate.serve_serialized_scores(score_targets, serialized_scores)
+        )
 
     @swagger_auto_schema(
         responses={200: ScoreDeleteResponseSerializer, **ERROR_RESPONSES}
@@ -1029,7 +1087,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             request.organization
         ) in (OrganizationRoles.OWNER, OrganizationRoles.ADMIN)
         if score.annotator_id != request.user.pk and not is_owner_or_admin:
-            return self._gm.bad_request(
+            return self._gm.forbidden_response(
                 "You do not have permission to delete this score."
             )
 

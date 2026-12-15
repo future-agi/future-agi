@@ -1926,6 +1926,31 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
         )
         == f"{chat_ingress_message} unsupported_chat_ingress: interactive console REPL detected"
     )
+    tool_not_bound_message = coding_agent_failure_message(
+        {**failure, "cause": FailureCause.TOOL_NOT_BOUND}
+    )
+    assert tool_not_bound_message == (
+        f"{CAUSE_WORDS[FailureCause.TOOL_NOT_BOUND]} "
+        f"(cause: {FailureCause.TOOL_NOT_BOUND})"
+    )
+    assert "start the agent on your own machine" not in tool_not_bound_message.lower()
+    person_tool_msg = person_failure_message(
+        {
+            **failure,
+            "cause": FailureCause.TOOL_NOT_BOUND,
+            "message": (
+                f"{RUNTIME_VALIDATION_FAILED}: Every tool call stopped before the world ran it. "
+                "verify_requester: factory-created (createTools in src/tools.ts:12)"
+            ),
+        },
+        audience="staff",
+    )
+    assert CAUSE_WORDS[FailureCause.TOOL_NOT_BOUND] in person_tool_msg
+    assert (
+        "verify_requester: factory-created (createTools in src/tools.ts:12)"
+        in person_tool_msg
+    )
+    assert "start the agent on your own machine" not in person_tool_msg.lower()
     # Exit 78 with no recorded cause: words only, with a next step and no code.
     assert coding_agent_failure_message({**failure, "cause": "unknown"}) == (
         "We couldn't run this agent version in its environment. "
@@ -2197,3 +2222,47 @@ class TestPerCaseReadsOfAVerifyRun:
         read = _as(api_client, keys.user, "get", f"{JOBS}/{environment.id}/scenarios/")
 
         assert read.status_code == 200, read.content
+
+    def test_job_metadata_read_omits_held_back_keys(self, environment):
+        from simulate.services.harness_provider import serialize_job
+
+        chosen = ensure_held_back(environment)
+        environment.refresh_from_db()
+        assert "verify_held_back" in (environment.payload.get("metadata") or {})
+
+        serialized = serialize_job(environment)
+        metadata = serialized["job"]["metadata"]
+
+        assert "verify_held_back" not in metadata
+        metadata_json = json.dumps(metadata)
+        for key in chosen.scenario_keys:
+            assert key not in metadata_json
+
+    def test_coding_agent_job_detail_omits_held_back_keys(
+        self, api_client, environment, keys
+    ):
+        chosen = ensure_held_back(environment)
+        shown = [
+            key for key in _suite_keys(environment) if key not in chosen.scenario_keys
+        ]
+        created = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": shown, "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-meta-check",
+        )
+        assert created.status_code == 202, created.content
+        run_id = created.json()["job_id"]
+
+        run_read = _as(api_client, keys.coder, "get", f"{JOBS}/{run_id}/")
+        assert run_read.status_code == 200, run_read.content
+        body = run_read.json()
+        assert "verify_held_back" not in (body.get("job", {}).get("metadata") or {})
+        body_json = json.dumps(body)
+        for key in chosen.scenario_keys:
+            assert key not in body_json
+
+        env_job_read = _as(api_client, keys.coder, "get", f"{JOBS}/{environment.id}/")
+        assert env_job_read.status_code == 404, env_job_read.content

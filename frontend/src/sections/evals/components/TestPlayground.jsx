@@ -71,10 +71,14 @@ const CustomJsonInput = ({
   instructions,
   evalName,
   onColumnsLoaded,
+  onJsonErrorChange,
   onJsonValidChange,
 }) => {
   const [jsonText, setJsonText] = useState("");
   const [jsonError, setJsonError] = useState(null);
+  useEffect(() => {
+    onJsonErrorChange?.(jsonError);
+  }, [jsonError, onJsonErrorChange]);
   const followUpRef = useRef(null);
   const { enqueueSnackbar } = useSnackbar();
 
@@ -651,6 +655,7 @@ CustomJsonInput.propTypes = {
   instructions: PropTypes.string,
   evalName: PropTypes.string,
   onColumnsLoaded: PropTypes.func,
+  onJsonErrorChange: PropTypes.func,
   onJsonValidChange: PropTypes.func,
 };
 
@@ -942,10 +947,15 @@ const TestPlayground = React.forwardRef(
       );
     }, [functionParamsSchema, variables]);
 
-    // Per-tab readiness - Custom always allows running (empty strings are
-    // a valid input for exploratory testing); Dataset/Tracing/Simulation
-    // report up via their own onReadyChange callbacks because they require
-    // a row / dataset selection.
+    // Per-tab readiness - Custom allows running when its JSON input parses
+    // cleanly; Dataset/Tracing/Simulation report up via their own onReadyChange
+    // callbacks because they require a row / dataset selection.
+    const [customJsonError, setCustomJsonError] = useState(null);
+    const customJsonErrorRef = useRef(null);
+    useEffect(() => {
+      customJsonErrorRef.current = customJsonError;
+    }, [customJsonError]);
+
     const [tabReady, setTabReady] = useState({
       Custom: true,
       Dataset: false,
@@ -953,14 +963,14 @@ const TestPlayground = React.forwardRef(
       Simulation: false,
     });
 
-    const handleCustomJsonValid = useCallback(
-      (isValid) => {
-        setTabReady((prev) =>
-          prev.Custom === !!isValid ? prev : { ...prev, Custom: !!isValid },
-        );
-      },
-      [],
-    );
+    const handleCustomJsonErrorChange = useCallback((err) => {
+      const nextErr = err || null;
+      setCustomJsonError(nextErr);
+      setTabReady((prev) => {
+        const nextReady = !nextErr;
+        return prev.Custom === nextReady ? prev : { ...prev, Custom: nextReady };
+      });
+    }, []);
 
     const handleDatasetReady = useCallback(
       (isReady, mapping) => {
@@ -1000,10 +1010,11 @@ const TestPlayground = React.forwardRef(
     const executeCompositeAdhoc = useExecuteCompositeEvalAdhoc();
 
     const handleRunTest = useCallback(async () => {
-      if (activeTab === "Custom" && !tabReady.Custom) {
-        const msg = "Fix invalid JSON input before running a test.";
-        setError(msg);
-        onTestResult?.(false, msg);
+      if (activeTab === "Custom" && (customJsonErrorRef.current || !tabReady.Custom)) {
+        const invalidMsg =
+          "Fix invalid JSON input before running the evaluation.";
+        setError(invalidMsg);
+        onTestResult?.(false, invalidMsg);
         return;
       }
       const tid = templateIdRef.current;
@@ -1302,7 +1313,7 @@ const TestPlayground = React.forwardRef(
                     instructions={instructions}
                     evalName={evalName}
                     onColumnsLoaded={onColumnsLoaded}
-                    onJsonValidChange={handleCustomJsonValid}
+                    onJsonErrorChange={handleCustomJsonErrorChange}
                   />
 
                   {/* Result display */}

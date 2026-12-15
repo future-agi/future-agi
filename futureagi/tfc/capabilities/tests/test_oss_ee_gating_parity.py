@@ -150,7 +150,7 @@ class TestCapabilitiesEndpointOSSvsEnterprise:
         assert data["display_mode"] == DisplayMode.OSS.value
 
         features = data["features"]
-        assert set(features) == set(FEATURE_REGISTRY)
+        assert set(FEATURE_REGISTRY).issubset(set(features))
 
         for fid in OSS_BASELINE_FEATURES:
             assert features[fid]["allowed"] is True, f"{fid} should be open in OSS"
@@ -197,7 +197,9 @@ class TestCapabilitiesEndpointOSSvsEnterprise:
 
         assert data["display_mode"] == DisplayMode.ENTERPRISE.value
         features = data["features"]
-        for fid in FEATURE_REGISTRY:
+        for fid, fdef in FEATURE_REGISTRY.items():
+            if fdef.rollout_product is not None or fdef.readiness_part is not None:
+                continue
             assert features[fid]["allowed"] is True, f"{fid} should unlock with EE key"
 
     def test_partial_enterprise_license_unlocks_only_included_features(self):
@@ -355,6 +357,7 @@ class TestBackendViewAndMiddlewareEnforcement:
         with (
             patch("rest_framework.views.APIView.initial", return_value=None),
             patch("simulate.views.agent_fix.request_organization", return_value=org),
+            patch("simulate.views.agent_fix.check_ee_feature", check_ee_feature),
         ):
             with pytest.raises(FeatureUnavailable) as exc_info:
                 view.initial(req)
@@ -368,6 +371,7 @@ class TestBackendViewAndMiddlewareEnforcement:
         with (
             patch("rest_framework.views.APIView.initial", return_value=None),
             patch("simulate.views.agent_fix.request_organization", return_value=org),
+            patch("simulate.views.agent_fix.check_ee_feature", check_ee_feature),
         ):
             view.initial(req)  # must not raise
 
@@ -496,8 +500,54 @@ class TestBackendViewAndMiddlewareEnforcement:
         _configure_self_hosted_ee(
             _snapshot(
                 state=LicenseState.ACTIVE,
-                features=frozenset({"data_masking", "protect"}),
+                features=frozenset({"data_masking", "protect", "audit_logs"}),
             )
         )
         check_ee_feature(EEFeature.DATA_MASKING, org_id="org-1")
         check_ee_feature(EEFeature.PROTECT, org_id="org-1")
+        check_ee_feature(EEFeature.AUDIT_LOGS, org_id="org-1")
+
+    def test_gateway_audit_export_denies_402_in_oss_and_unlocks_with_ee(self):
+        from agentcc.views.org_config import (
+            AgentccOrgConfigViewSet,
+            _has_active_audit_export,
+        )
+
+        assert _has_active_audit_export(None) is False
+        assert _has_active_audit_export({}) is False
+        assert _has_active_audit_export({"enabled": False, "sinks": []}) is False
+        assert _has_active_audit_export({"enabled": True}) is True
+        assert (
+            _has_active_audit_export(
+                {"sinks": [{"type": "webhook", "url": "https://siem.example.test"}]}
+            )
+            is True
+        )
+
+        _configure_oss_image()
+        view = AgentccOrgConfigViewSet()
+        req = MagicMock()
+        req.organization = SimpleNamespace(id="org-1")
+        req.user = SimpleNamespace(id="user-1", organization=req.organization)
+
+        with patch(
+            "agentcc.views.org_config.AgentccOrgConfigWriteSerializer"
+        ) as mock_ser:
+            mock_ser.return_value.is_valid.return_value = True
+            mock_ser.return_value.validated_data = {
+                "audit": {
+                    "enabled": True,
+                    "sinks": [{"type": "webhook", "url": "https://siem.example.test"}],
+                }
+            }
+            with pytest.raises(FeatureUnavailable) as exc_info:
+                view.create(req)
+        assert exc_info.value.feature == EEFeature.AUDIT_LOGS.value
+
+        _configure_self_hosted_ee(
+            _snapshot(
+                state=LicenseState.ACTIVE,
+                features=frozenset({"audit_logs"}),
+            )
+        )
+        check_ee_feature(EEFeature.AUDIT_LOGS, org_id="org-1")

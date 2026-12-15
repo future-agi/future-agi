@@ -20,6 +20,7 @@ import {
   useIntegrationConnections,
   useCancelGitHubInstallRequest,
   useCompleteGitHubInstall,
+  useGitHubConnection,
   useGitHubInstallRequest,
   useStartGitHubInstall,
   useStartSlackInstall,
@@ -60,6 +61,10 @@ export default function IntegrationsList() {
   const { mutate: cancelGitHubRequest, isPending: cancelingGitHubRequest } =
     useCancelGitHubInstallRequest();
   const githubRequested = Boolean(githubRequest?.requested);
+  const { data: githubConnection } = useGitHubConnection();
+  const githubConnected = githubConnection?.status === "active";
+  const githubSettled = githubConnected || githubRequested;
+  const settled = (platformId) => platformId === "github" && githubSettled;
   const wasGitHubRequested = useRef(false);
   const completingGitHub = useRef(false);
   const autoStartedInstall = useRef(false);
@@ -364,7 +369,7 @@ export default function IntegrationsList() {
             <Section
               variant="panel"
               sx={{ opacity: platform.available ? 1 : 0.5 }}
-              disabled={!platform.available}
+              disabled={!platform.available || settled(platform.id)}
               onClick={() => selectPlatform(platform.id)}
             >
               <Box display="flex" alignItems="center" gap={theme.spacing(1.5)}>
@@ -391,9 +396,12 @@ export default function IntegrationsList() {
                         variant="outlined"
                       />
                     )}
-                    {platform.id === "github" && githubRequested && (
-                      <StatusBadge status="requested" />
+                    {platform.id === "github" && githubConnected && (
+                      <StatusBadge status="active" />
                     )}
+                    {platform.id === "github" &&
+                      !githubConnected &&
+                      githubRequested && <StatusBadge status="requested" />}
                   </Box>
                   <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
                     {platform.id === "github" && githubRequested
@@ -419,7 +427,7 @@ export default function IntegrationsList() {
                       </Button>
                     )}
                 </Box>
-                {platform.available && (
+                {platform.available && !settled(platform.id) && (
                   <Iconify
                     icon="solar:alt-arrow-right-linear"
                     width={16}

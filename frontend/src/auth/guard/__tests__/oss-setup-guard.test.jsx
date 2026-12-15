@@ -1,67 +1,115 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import OssSetupGuard from "../oss-setup-guard";
 
-const mocks = vi.hoisted(() => ({
+const state = vi.hoisted(() => ({
   authenticated: false,
   isOSS: true,
+  accountExists: false,
   isLoading: false,
   isSuccess: true,
   validationDone: false,
+  redirectTo: null,
 }));
 
 vi.mock("react-router-dom", () => ({
-  // eslint-disable-next-line react/prop-types
-  Navigate: ({ to }) => <div data-testid="navigate-target">{to}</div>,
+  Navigate: ({ to }) => {
+    state.redirectTo = to;
+    return null;
+  },
 }));
+
 vi.mock("src/routes/paths", () => ({
-  paths: { ossSetup: "/setup" },
+  paths: {
+    ossSetup: "/setup",
+    auth: { jwt: { login: "/auth/jwt/login" } },
+  },
 }));
+
 vi.mock("src/components/loading-screen", () => ({
-  SplashScreen: () => <div data-testid="splash" />,
+  SplashScreen: () => <div>Loading</div>,
 }));
+
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ authenticated: mocks.authenticated }),
+  useAuthContext: () => ({ authenticated: state.authenticated }),
 }));
+
 vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => ({
-    isOSS: mocks.isOSS,
-    isLoading: mocks.isLoading,
-    isSuccess: mocks.isSuccess,
+    isOSS: state.isOSS,
+    accountExists: state.accountExists,
+    isLoading: state.isLoading,
+    isSuccess: state.isSuccess,
   }),
 }));
+
 vi.mock("src/sections/oss-first-run/ossFlowState", () => ({
-  isValidationDone: () => mocks.validationDone,
+  isValidationDone: () => state.validationDone,
 }));
 
-import OssSetupGuard from "../oss-setup-guard";
+beforeEach(() => {
+  state.authenticated = false;
+  state.isOSS = true;
+  state.accountExists = false;
+  state.isLoading = false;
+  state.isSuccess = true;
+  state.validationDone = false;
+  state.redirectTo = null;
+});
 
 describe("OssSetupGuard", () => {
-  beforeEach(() => {
-    mocks.authenticated = false;
-    mocks.isOSS = true;
-    mocks.isLoading = false;
-    mocks.isSuccess = true;
-    mocks.validationDone = false;
-  });
-
-  it("redirects unauthenticated OSS users to /setup before validation", () => {
-    render(
-      <OssSetupGuard>
-        <div>protected</div>
-      </OssSetupGuard>,
-    );
-    expect(screen.getByTestId("navigate-target").textContent).toBe("/setup");
-  });
-
   it("never redirects signed-in users back to /setup", () => {
-    mocks.authenticated = true;
+    state.authenticated = true;
     render(
       <OssSetupGuard>
-        <div>protected</div>
+        <div>Register Form</div>
       </OssSetupGuard>,
     );
-    expect(screen.queryByTestId("navigate-target")).toBeNull();
-    expect(screen.getByText("protected")).toBeTruthy();
+    expect(state.redirectTo).toBeNull();
+    expect(screen.getByText("Register Form")).toBeTruthy();
+  });
+
+  it("redirects /register to login on self-hosted installs once an owner exists", () => {
+    state.accountExists = true;
+    render(
+      <OssSetupGuard>
+        <div>Register Form</div>
+      </OssSetupGuard>,
+    );
+    expect(state.redirectTo).toBe("/auth/jwt/login");
+    expect(screen.queryByText("Register Form")).toBeNull();
+  });
+
+  it("redirects to /setup on a fresh self-hosted install before preflight", () => {
+    render(
+      <OssSetupGuard>
+        <div>Register Form</div>
+      </OssSetupGuard>,
+    );
+    expect(state.redirectTo).toBe("/setup");
+  });
+
+  it("allows first-owner registration once preflight has completed", () => {
+    state.validationDone = true;
+    render(
+      <OssSetupGuard>
+        <div>Register Form</div>
+      </OssSetupGuard>,
+    );
+    expect(state.redirectTo).toBeNull();
+    expect(screen.getByText("Register Form")).toBeTruthy();
+  });
+
+  it("allows registration on cloud deployments", () => {
+    state.isOSS = false;
+    state.accountExists = true;
+    render(
+      <OssSetupGuard>
+        <div>Register Form</div>
+      </OssSetupGuard>,
+    );
+    expect(state.redirectTo).toBeNull();
+    expect(screen.getByText("Register Form")).toBeTruthy();
   });
 });

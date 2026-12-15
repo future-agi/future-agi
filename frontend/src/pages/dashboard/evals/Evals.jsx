@@ -18,13 +18,25 @@ const Evals = () => {
   const covered = useDrawerCovered(drawerOpen);
   const [drawerDirty, setDrawerDirty] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [escapeSuppressedCount, setEscapeSuppressedCount] = useState(0);
 
   useEffect(() => {
     if (!drawerOpen) {
       setDrawerDirty(false);
       setConfirmDiscardOpen(false);
+      setEscapeSuppressedCount(0);
     }
   }, [drawerOpen]);
+
+  const registerEscapeSuppress = useCallback(() => {
+    setEscapeSuppressedCount((count) => count + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      setEscapeSuppressedCount((count) => Math.max(0, count - 1));
+    };
+  }, []);
 
   const closeImmediately = useCallback(() => {
     setDrawerDirty(false);
@@ -48,8 +60,9 @@ const Evals = () => {
     () => ({
       setDrawerDirty,
       requestCloseDrawer: handleCloseDrawer,
+      registerEscapeSuppress,
     }),
-    [handleCloseDrawer],
+    [handleCloseDrawer, registerEscapeSuppress],
   );
 
   return (
@@ -77,9 +90,11 @@ const Evals = () => {
         />
         <EvalsListView />
       </Box>
+
       <Drawer
         anchor="right"
         open={drawerOpen}
+        disableEscapeKeyDown={escapeSuppressedCount > 0}
         onClose={handleCloseDrawer}
         sx={coveredDrawerSx(covered)}
         PaperProps={{
@@ -101,6 +116,7 @@ const Evals = () => {
           {outlet}
         </EvalDrawerContext.Provider>
       </Drawer>
+
       <ConfirmDialog
         open={confirmDiscardOpen}
         onClose={handleKeepEditing}

@@ -12,12 +12,12 @@ import re
 import tarfile
 import uuid
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import structlog
 from django.conf import settings
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from simulate.models import (
@@ -508,7 +508,14 @@ def _existing_agent_credential_names(job: HostedHarnessJob) -> set[str]:
 
             pinned = pinned_credential_values(job) or {}
             names.update(str(k).upper() for k in pinned)
-        except Exception as exc:  # noqa: BLE001 - fail closed on credential lookup error
+        except (
+            HostedHarnessError,
+            DatabaseError,
+            ValueError,
+            TypeError,
+            RuntimeError,
+            OSError,
+        ) as exc:  # noqa: BLE001 - fail closed on credential lookup error
             logger.warning(
                 "build_question_credential_lookup_failed",
                 job_id=str(job.id),
@@ -1489,7 +1496,14 @@ def answer_build_secret(
                     user=user,
                     activate=False,
                 )
-        except Exception as exc:
+        except (
+            HostedHarnessError,
+            DatabaseError,
+            ValueError,
+            TypeError,
+            RuntimeError,
+            OSError,
+        ) as exc:
             if created_keys:
                 HostedHarnessSecret.no_workspace_objects.filter(
                     organization=locked_job.organization,
@@ -1899,7 +1913,7 @@ def _parse_iso_datetime(raw: Any) -> datetime | None:
     except ValueError:
         return None
     if timezone.is_naive(dt):
-        dt = timezone.make_aware(dt, timezone.utc)
+        dt = timezone.make_aware(dt, UTC)
     return dt
 
 

@@ -35,8 +35,11 @@ LANGFUSE = {
 def jev_gateway(monkeypatch):
     """A gateway address and internal key for the default Jev transport. Every
     test patches httpx.post, so neither is ever dialled."""
-    for name in ("AGENTCC_INTERNAL_URL", "AGENTCC_GATEWAY_URL"):
+    from django.conf import settings
+
+    for name in ("AGENTCC_INTERNAL_URL", "AGENTCC_GATEWAY_URL", "EE_LICENSE_KEY"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(settings, "EE_LICENSE_KEY", "", raising=False)
     monkeypatch.setenv(
         "AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway.test:8080"
     )
@@ -138,7 +141,7 @@ def test_a_jev_run_bills_once_with_the_metering_event(
     [event] = events
     assert event.event_type == "jev_evaluator"
     assert event.amount == billing.calculate_ai_credits(billing.get_eval_per_run_fee())
-    assert event.event_id == usage_event_id(str(log.log_id), 1)
+    assert event.event_id == usage_event_id(str(log.log_id))
     assert event.org_id == str(user.organization.id)
     assert event.properties["requested_model"] == "jev-latest"
     assert event.properties["mapping_revision"].startswith("jev-map-v1:")
@@ -384,7 +387,7 @@ def test_a_jev_composite_bills_only_its_children_jev_events(
     children = config.eval_results["children"]
     assert [child["status"] for child in children] == ["completed"] * 2
     assert sorted(event.event_id for event in events) == sorted(
-        usage_event_id(child["log_id"], 1) for child in children
+        usage_event_id(child["log_id"]) for child in children
     )
 
 
