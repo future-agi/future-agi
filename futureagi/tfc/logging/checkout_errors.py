@@ -47,7 +47,7 @@ def handle_error(handler, record):
             output.write("Message: %r\nArguments: %s\n" % (record.msg, record.args))  # noqa: UP031
         except RecursionError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 - logging's own handleError fallback: a broken record never raises into the caller
             output.write(
                 "Unable to print the message and arguments"
                 " - possible formatting error.\nUse the"

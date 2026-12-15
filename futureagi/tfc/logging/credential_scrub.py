@@ -1132,7 +1132,7 @@ def scrub_text(s):
         if not merged:
             return s
         return _render(text, merged)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
         return _SCRUB_FAILED
 
 
@@ -1222,7 +1222,7 @@ def scrub_bytes(b, *, charset=None):
         return b
     try:
         return _scrub_bytes_checked(b, charset)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
         return _same_kind(b, _SCRUB_FAILED_BYTES)
 
 
@@ -1240,7 +1240,7 @@ def count_matches(text):
             name = FAMILIES[index].name
             counts[name] = counts.get(name, 0) + 1
         return counts
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
         return {"scrub-failed": 1}
 
 
@@ -1292,7 +1292,7 @@ def _credential_header_rule():
     """agentcc.services.credential_headers.is_credential_header, imported
     lazily. None while it cannot be imported: the failure is retried after
     _RULE_RETRY_SECONDS and never stored as the rule (SIF-6)."""
-    global _header_rule, _header_rule_retry_at
+    global _header_rule, _header_rule_retry_at  # noqa: PLW0603 - the process-wide compiled rule and its retry time
     rule = _header_rule
     if rule is not None:
         return rule
@@ -1301,7 +1301,7 @@ def _credential_header_rule():
         return None
     try:
         from agentcc.services.credential_headers import is_credential_header
-    except Exception:
+    except Exception:  # noqa: BLE001 - the optional header rule is retried later; a missing rule fails closed
         _header_rule_retry_at = now + _RULE_RETRY_SECONDS
         return None
     _header_rule = is_credential_header
@@ -1329,7 +1329,7 @@ def _names_a_credential(name):
         return _fallback_names_a_credential(name)
     try:
         return bool(rule(name))
-    except Exception:
+    except Exception:  # noqa: BLE001 - a failing rule reads as a credential (fail closed)
         return True  # a failing rule reads as a credential (fail closed)
 
 
@@ -1346,7 +1346,7 @@ def _is_credential_name(key):
             key = key if type(key) is str else str.__str__(key)
         else:
             return False
-    except Exception:
+    except Exception:  # noqa: BLE001 - a failing rule reads as a credential (fail closed)
         return True
     if _credential_header_rule() is None:
         return _fallback_names_a_credential(key)
@@ -1552,7 +1552,7 @@ def scrub_value(value, *, mask_credential_keys=True, charset=None):
     """
     try:
         return _ValueScrubber(mask_credential_keys, charset).scrub(value, 0)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
         return _SCRUB_FAILED
 
 
@@ -1577,7 +1577,7 @@ def scrub_credentials_event(logger, method_name, event_dict):
             if key in event_dict:
                 scrubbed[key] = event_dict[key]
         return scrubbed
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
         failed = {"event": _SCRUB_FAILED}
         for key in _SAFE_EVENT_FIELDS:
             value = event_dict.get(key) if isinstance(event_dict, dict) else None
@@ -1639,7 +1639,7 @@ def scrub_sentry_event(event, hint=None):
                 result = dict(result)
                 result["request"] = safe_request
         return result
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
         failed = {"message": _SCRUB_FAILED}
         for key in _SENTRY_SCHEMA_FIELDS:
             value = event.get(key)
@@ -1914,7 +1914,7 @@ def redact_known_values(data, values, *, marker=None, min_length=8, charset=None
         if isinstance(data, str):
             return safe
         return _same_kind(data, prefix + safe.encode(codec, errors))
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: never raises; the result is the scrub-failed marker
         return failed
 
 
@@ -1955,14 +1955,14 @@ def _drop_header(headers, name):
     try:
         if name in headers:
             del headers[name]
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - best-effort header edit on an already-failed error response
         pass
 
 
 def _set_header(headers, name, value):
     try:
         headers[name] = value
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - best-effort header edit on an already-failed error response
         pass
 
 
@@ -2000,7 +2000,7 @@ def _brotli_codec():
     for name in ("brotli", "brotlicffi"):
         try:
             return importlib.import_module(name)
-        except Exception:
+        except Exception:  # noqa: BLE001, S112 - an optional codec module that cannot load is skipped
             continue
     return None
 
@@ -2031,7 +2031,7 @@ def _fail_closed(response):
     a matching Content-Length (SIF-2, SIF-7)."""
     try:
         response.content = _SCRUB_FAILED_BYTES
-    except Exception:
+    except Exception:  # noqa: BLE001 - best effort: the body could not be replaced either
         return
     headers = getattr(response, "headers", None)
     if headers is None:
@@ -2041,7 +2041,7 @@ def _fail_closed(response):
     try:
         if "Content-Length" in headers:
             headers["Content-Length"] = str(len(_SCRUB_FAILED_BYTES))
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - best-effort header edit on an already-failed error response
         pass
     for name in _BODY_VALIDATORS:
         _drop_header(headers, name)
@@ -2102,7 +2102,7 @@ def _scrub_content(response):
         if safe is plain:
             return None  # nothing to hide: the encoded body is left as it is
         _rewrite(response, safe, drop_encoding=True)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: the error body is replaced with the marker
         _fail_closed(response)
     return None
 
@@ -2110,14 +2110,14 @@ def _scrub_content(response):
 def _scrub_headers(headers):
     try:
         items = list(headers.items())
-    except Exception:
+    except Exception:  # noqa: BLE001 - best effort: unreadable headers are left for the body scrub
         return
     for name, value in items:
         try:
             safe = scrub_text(value) if isinstance(value, str) else scrub_bytes(value)
             if safe is not value:
                 headers[name] = safe
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail closed: an unscrubbable header value becomes the marker
             _set_header(headers, name, _SCRUB_FAILED)
 
 
@@ -2141,7 +2141,7 @@ def _scrub_error_response(response):
             # A deferred-rendering response: scrub once it is rendered.
             response.add_post_render_callback(_scrub_content)
             return response
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed: the error body is replaced with the marker
         _fail_closed(response)
         return response
     _scrub_content(response)

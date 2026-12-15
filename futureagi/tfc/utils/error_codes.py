@@ -2682,7 +2682,7 @@ def managed_gateway_display(error):
         return classify_managed_refusal(
             status, code, body, wait
         ) or _generic_managed_display(status)
-    except Exception:
+    except Exception:  # noqa: BLE001 - enrichment is optional; the generic managed message is kept
         # Enrichment is optional. A broken descriptor/parser cannot escape in
         # place of the ValueError the frozen ledger already selected.
         return _generic_managed_display()
@@ -2776,7 +2776,7 @@ def _managed_safe_text(item):
         return item
     try:
         return str(item)
-    except Exception:
+    except Exception:  # noqa: BLE001 - display text is best effort; an unprintable item renders as empty
         return ""
 
 

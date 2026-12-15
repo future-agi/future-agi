@@ -31,7 +31,7 @@ def _record_values(record):
     """
     try:
         return find_checkout_values(dict(instance_storage(record, logging.LogRecord)))
-    except Exception:
+    except Exception:  # noqa: BLE001 - discovery is best effort; the session-shape redaction still applies
         return ()
 
 

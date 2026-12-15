@@ -18,6 +18,7 @@ import structlog
 from django.http import HttpResponse
 from django.test import Client, override_settings
 from django.urls import path
+
 from tfc.settings.settings import MIDDLEWARE as DEPLOYED
 
 pytestmark = pytest.mark.integration

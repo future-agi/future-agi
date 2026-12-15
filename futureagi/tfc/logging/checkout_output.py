@@ -305,7 +305,7 @@ def _general(output, text, correlated):
     """Correlated forms first, then any session identifier by its shape."""
     try:
         result = redact_session_ids(_sanitized(text, correlated))
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed at the output boundary: unredactable text is replaced, never written
         result = _unavailable(text)
     return _as_output(output, text, result)
 
@@ -333,7 +333,7 @@ _checked = ((), True)
 
 def _identifiers_only(values):
     """Whether every correlated value is a Checkout Session identifier."""
-    global _checked
+    global _checked  # noqa: PLW0603 - a one-entry cache of the last checked value set
     last = _checked
     if last[0] is values:
         return last[1]
@@ -361,7 +361,7 @@ def _shaped(text, correlated):
 def _identifiers(text):
     try:
         return redact_session_ids(text)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed at the output boundary: unredactable text is replaced, never written
         return _unavailable(text)
 
 
@@ -395,7 +395,7 @@ def install_output_boundaries():
             self.flush()
         except RecursionError:  # See issue 36272
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 - mirrors logging.StreamHandler.emit: a handler failure goes to handleError
             self.handleError(record)
 
     from .checkout_errors import handle_error
