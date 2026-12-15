@@ -1,11 +1,11 @@
-import { Box, Drawer, Stack } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, Stack } from "@mui/material";
 import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import PlaygroundHeader from "./PlaygroundHeader";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TopEvaluateSection from "./TopEvaluationSection/TopEvaluateSection";
 import BottomEvaluationSection from "./BottomEvaluationSection/BottomEvaluationSection";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const EvalPlaygroundChild = ({ evaluation, onClose }) => {
   const tableRef = useRef(null);
@@ -58,21 +58,16 @@ EvalPlaygroundChild.propTypes = {
 };
 
 const EvalPlayground = ({ open, onClose, evaluation }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          width: "85vw",
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -82,7 +77,7 @@ const EvalPlayground = ({ open, onClose, evaluation }) => {
       }}
     >
       <EvalPlaygroundChild evaluation={evaluation} onClose={onClose} />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

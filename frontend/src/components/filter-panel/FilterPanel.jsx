@@ -24,11 +24,13 @@
 import {
   Box,
   Button,
+  Checkbox,
   Chip,
   IconButton,
   InputAdornment,
   MenuItem,
   Popover,
+  Radio,
   Select,
   Stack,
   Tab,
@@ -250,24 +252,22 @@ function EnumValuePicker({
                   e.stopPropagation();
                   onChange(value.filter((x) => x !== v));
                 }}
-                deleteIcon={<Iconify icon="mdi:close" width={10} />}
+                deleteIcon={<Iconify icon="solar:close-linear" width={10} />}
                 sx={{
-                  height: 20,
-                  fontSize: 10,
                   maxWidth: 80,
                   "& .MuiChip-label": { px: 0.5 },
                 }}
               />
             ))}
             {value.length > 2 && (
-              <Typography sx={{ fontSize: 10, color: "text.disabled" }}>
+              <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                 +{value.length - 2}
               </Typography>
             )}
           </>
         )}
         <Iconify
-          icon={anchorEl ? "mdi:chevron-up" : "mdi:chevron-down"}
+          icon={anchorEl ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
           width={14}
           sx={{ color: "text.disabled", ml: "auto", flexShrink: 0 }}
         />
@@ -298,7 +298,7 @@ function EnumValuePicker({
               startAdornment: (
                 <InputAdornment position="start">
                   <Iconify
-                    icon="mdi:magnify"
+                    icon="solar:magnifer-linear"
                     width={14}
                     sx={{ color: "text.disabled" }}
                   />
@@ -308,7 +308,7 @@ function EnumValuePicker({
             }}
           />
           <Typography
-            sx={{ fontSize: 10, color: "text.disabled", mt: 0.5, px: 0.25 }}
+            sx={{ fontSize: 11, color: "text.disabled", mt: 0.5, px: 0.25 }}
           >
             {single
               ? "Select a value"
@@ -345,14 +345,15 @@ function EnumValuePicker({
                 "&:hover": { bgcolor: "action.selected" },
               }}
             >
-              <Iconify
-                icon={
-                  filtered.every((o) => value.includes(o))
-                    ? "mdi:checkbox-intermediate"
-                    : "mdi:checkbox-blank-outline"
+              <Checkbox
+                size="small"
+                tabIndex={-1}
+                checked={filtered.every((o) => value.includes(o))}
+                indeterminate={
+                  !filtered.every((o) => value.includes(o)) &&
+                  filtered.some((o) => value.includes(o))
                 }
-                width={18}
-                sx={{ color: "primary.main", flexShrink: 0 }}
+                sx={{ p: 0, flexShrink: 0 }}
               />
               <Typography
                 sx={{ fontSize: 12, color: "primary.main", fontWeight: 600 }}
@@ -384,19 +385,11 @@ function EnumValuePicker({
                 "&:hover": { bgcolor: "action.hover" },
               }}
             >
-              <Iconify
-                icon={
-                  value.includes(search)
-                    ? "mdi:checkbox-marked"
-                    : "mdi:checkbox-blank-outline"
-                }
-                width={18}
-                sx={{
-                  color: value.includes(search)
-                    ? "primary.main"
-                    : "text.secondary",
-                  flexShrink: 0,
-                }}
+              <Checkbox
+                size="small"
+                tabIndex={-1}
+                checked={value.includes(search)}
+                sx={{ p: 0, flexShrink: 0 }}
               />
               <Typography sx={{ fontSize: 12 }}>
                 Specify: <strong>{search}</strong>
@@ -433,22 +426,21 @@ function EnumValuePicker({
                   "&:hover": { bgcolor: "action.hover" },
                 }}
               >
-                <Iconify
-                  icon={
-                    single
-                      ? isSelected
-                        ? "mdi:radiobox-marked"
-                        : "mdi:radiobox-blank"
-                      : isSelected
-                        ? "mdi:checkbox-marked"
-                        : "mdi:checkbox-blank-outline"
-                  }
-                  width={18}
-                  sx={{
-                    color: isSelected ? "primary.main" : "text.secondary",
-                    flexShrink: 0,
-                  }}
-                />
+                {single ? (
+                  <Radio
+                    size="small"
+                    tabIndex={-1}
+                    checked={isSelected}
+                    sx={{ p: 0, flexShrink: 0 }}
+                  />
+                ) : (
+                  <Checkbox
+                    size="small"
+                    tabIndex={-1}
+                    checked={isSelected}
+                    sx={{ p: 0, flexShrink: 0 }}
+                  />
+                )}
                 <Typography
                   noWrap
                   sx={{
@@ -481,8 +473,6 @@ function EnumValuePicker({
               size="small"
               onClick={() => onChange([])}
               sx={{
-                textTransform: "none",
-                fontSize: 11,
                 p: 0,
                 minWidth: 0,
                 color: "text.secondary",
@@ -690,7 +680,7 @@ function FilterRow({
       )}
 
       <IconButton size="small" onClick={() => onRemove(index)} sx={{ p: 0.25 }}>
-        <Iconify icon="mdi:close" width={14} />
+        <Iconify icon="solar:close-linear" width={14} />
       </IconButton>
     </Stack>
   );
@@ -1077,7 +1067,7 @@ const FilterPanel = ({
               startAdornment: (
                 <InputAdornment position="start">
                   <Iconify
-                    icon={aiLoading ? "mdi:loading" : "mdi:creation"}
+                    icon={aiLoading ? "solar:refresh-linear" : "solar:stars-minimalistic-linear"}
                     width={16}
                     sx={{
                       color: "primary.main",
@@ -1102,7 +1092,7 @@ const FilterPanel = ({
                       onClick={handleAiFilter}
                       sx={{ p: 0.25 }}
                     >
-                      <Iconify icon="mdi:arrow-right" width={16} />
+                      <Iconify icon="solar:arrow-right-linear" width={16} />
                     </IconButton>
                   </InputAdornment>
                 ) : null,
@@ -1126,18 +1116,8 @@ const FilterPanel = ({
             value={activeTab}
             onChange={(_, v) => setActiveTab(v)}
             sx={{
-              boxShadow: "none",
-              minHeight: 28,
               borderBottom: "1px solid",
               borderColor: "divider",
-              "& .MuiTab-root": {
-                minHeight: 28,
-                py: 0.5,
-                px: 1,
-                textTransform: "none",
-                fontWeight: 500,
-                minWidth: 0,
-              },
             }}
           >
             <Tab value="basic" label="Basic" />
@@ -1153,7 +1133,6 @@ const FilterPanel = ({
                 sx={{
                   color: "text.secondary",
                   fontSize: 11,
-                  textTransform: "uppercase",
                   letterSpacing: "0.5px",
                   px: 0.5,
                 }}
@@ -1192,7 +1171,7 @@ const FilterPanel = ({
               <Button
                 size="small"
                 color={compact ? "inherit" : "primary"}
-                startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={handleAddRow}
                 disabled={!nextAvailableField}
                 sx={
@@ -1231,7 +1210,6 @@ const FilterPanel = ({
               sx={{
                 color: "text.secondary",
                 fontSize: 11,
-                textTransform: "uppercase",
                 letterSpacing: "0.5px",
                 px: 0.5,
               }}
@@ -1249,7 +1227,7 @@ const FilterPanel = ({
             />
             <Typography
               variant="caption"
-              sx={{ fontSize: 10, color: "text.disabled", px: 0.5 }}
+              sx={{ fontSize: 11, color: "text.disabled", px: 0.5 }}
             >
               Type property → pick operator → pick/type value. Backspace to
               undo. Click chip to edit.

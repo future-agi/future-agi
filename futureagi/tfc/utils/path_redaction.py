@@ -4,8 +4,11 @@ Some links carry their credential in the URL path:
 
 - account activation, password reset and invitation links
   (``/accounts/<route>/<uidb64>/<token>/``);
+- invite join links
+  (``/accounts/organization/invite/join/<invite_id>/<token>/``);
 - public shared trace links (``/tracer/shared/<token>/...``);
-- hosted harness ingress (``/simulate/api/harness/ingress/<token>/...``).
+- hosted harness ingress (``/simulate/api/harness/ingress/<token>/...``);
+- Falcon file downloads (``/falcon-ai/files/download/<token>/``).
 
 Request logs record the path, so each place that logs one passes it through
 ``redact_token_path``. Only the logged text changes: views still receive the
@@ -25,14 +28,19 @@ _TOKEN_PATH = re.compile(
     r"("
     r"/accounts/(?:activate|password-reset-confirm|accept-invitation)/"
     r"[^/?#\s\"']+/"
+    r"|/accounts/organization/invite/join/[^/?#\s\"']+/"
     r"|/tracer/shared/"
     r"|/simulate/api/harness/ingress/"
+    r"|/falcon-ai/files/download/"
     r")[^/?#\s\"']+"
 )
 
-# Django logs the request path in these: "Bad Request: <path>" and the like
-# from django.request, and the request line from runserver's django.server.
-REQUEST_LOGGERS = ("django.request", "django.server")
+# These log the request path: "Bad Request: <path>" and the like from
+# django.request, the request line from runserver's django.server, and the
+# access line from Granian's granian.access. Granian logs each request as
+# ``access_logger.info(fmt, {"path": ..., ...})`` in the worker process that
+# imported the application, so the path is a mapping argument the filter reads.
+REQUEST_LOGGERS = ("django.request", "django.server", "granian.access")
 
 
 def redact_token_path(text: str) -> str:
@@ -66,7 +74,7 @@ TOKEN_PATH_FILTER = TokenPathFilter()
 
 
 def install_request_log_filter() -> None:
-    """Attach the filter to Django's request loggers.
+    """Attach the filter to the request loggers: Django's and Granian's.
 
     Safe to call more than once: a logger holds a given filter only once.
     """

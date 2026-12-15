@@ -62,6 +62,20 @@ PROVIDER_UNKNOWN = (
 VERTEX_AUDIO_NOT_SUPPORTED = (
     "Vertex AI speech and transcription can't use saved Vertex AI credentials yet."
 )
+VERTEX_SIGN_IN_FAILED = (
+    "Vertex AI could not sign in with the saved service account. Check the key "
+    "in your Vertex AI credentials."
+)
+VERTEX_LOCATION_INVALID = (
+    "The saved Vertex AI location is not valid. Enter a Google Cloud region "
+    "such as us-central1, or global."
+)
+
+# Google's own sign-in addresses. A saved service account always signs in
+# here, whatever addresses the saved key gives.
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
+GOOGLE_UNIVERSE_DOMAIN = "googleapis.com"
 
 _AWS_PROVIDERS = ("bedrock", "sagemaker")
 _AWS_FIELDS = ("aws_access_key_id", "aws_secret_access_key", "aws_region_name")
@@ -282,6 +296,9 @@ def service_account_info(config):
     ``vertex_credentials``. Only a ``service_account`` key with its private
     key, client email and project ID counts: any other credential type can
     make Google's client fall back on the platform's own identity.
+
+    The token URI, auth URI and universe domain are always Google's own,
+    whatever the saved key gives.
     """
     if isinstance(config, str):
         try:
@@ -299,21 +316,92 @@ def service_account_info(config):
         is_filled_secret(info.get(field)) for field in _SERVICE_ACCOUNT_REQUIRED
     ):
         return None
-    return {
+    service_account = {
         field: info[field]
         for field in _SERVICE_ACCOUNT_FIELDS
         if info.get(field) is not None
     }
+    # The platform signs in only at Google's own addresses: Google's client
+    # sends the signed sign-in request to the token URI, so a saved value is
+    # never used for these three fields.
+    service_account["token_uri"] = GOOGLE_TOKEN_URI
+    service_account["auth_uri"] = GOOGLE_AUTH_URI
+    service_account["universe_domain"] = GOOGLE_UNIVERSE_DOMAIN
+    return service_account
+
+
+def _google_sign_in_error_types():
+    try:
+        from google.auth.exceptions import RefreshError, TransportError
+    except ImportError:  # google-auth is a base dependency; be safe anyway.
+        return ()
+    return (RefreshError, TransportError)
+
+
+def vertex_sign_in_failed(exc):
+    """True when Google's token exchange for a service account failed.
+
+    LiteLLM wraps google-auth's ``RefreshError`` (Google answered the token
+    request with an error) or ``TransportError`` (the token request did not
+    complete) in one of its own exceptions, chosen from the error text, and
+    keeps the original in the exception chain. Both ``__cause__`` and
+    ``__context__`` are followed, since the wrapper is raised while the
+    google-auth error is being handled.
+    """
+    error_types = _google_sign_in_error_types()
+    if not error_types:
+        return False
+    seen: set[int] = set()
+    stack = [exc]
+    while stack and len(seen) < 20:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, error_types):
+            return True
+        stack.append(getattr(current, "__cause__", None))
+        stack.append(getattr(current, "__context__", None))
+    return False
+
+
+def _is_vertex_location(location):
+    """True for "global" or a Google Cloud region name such as us-central1."""
+    import re
+
+    return isinstance(location, str) and bool(
+        re.fullmatch(r"[a-z][a-z0-9-]{1,62}", location)
+    )
 
 
 def vertex_location(config):
-    """The saved Vertex AI location, from the config or its ``config_json``."""
+    """The saved Vertex AI location, from the config or its ``config_json``.
+
+    The location becomes part of the address Vertex AI is called at, so only
+    "global" or a region name is used. Any other saved value raises
+    ``CustomModelCredentialError`` with ``VERTEX_LOCATION_INVALID`` rather than
+    falling back on a default region.
+    """
     if not isinstance(config, Mapping):
         return None
     for layer in _credential_layers(config):
-        if layer.get("location"):
-            return layer["location"]
+        location = layer.get("location")
+        if location:
+            if not _is_vertex_location(location):
+                raise CustomModelCredentialError(VERTEX_LOCATION_INVALID)
+            return location
     return None
+
+
+def _validated_aws_region(region):
+    import re
+
+    if not isinstance(region, str):
+        return None
+    cleaned = region.strip()
+    if not re.fullmatch(r"[a-z]{2,4}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+", cleaned):
+        raise ValueError("Invalid AWS region name.")
+    return cleaned
 
 
 def aws_credential_kwargs(config, provider):
@@ -329,13 +417,18 @@ def aws_credential_kwargs(config, provider):
         if is_filled_secret(api_key):
             kwargs = {"api_key": api_key}
             if is_filled_secret(config.get("aws_region_name")):
-                kwargs["aws_region_name"] = config["aws_region_name"]
+                kwargs["aws_region_name"] = _validated_aws_region(
+                    config["aws_region_name"]
+                )
             return kwargs
-    return {
+    kwargs = {
         field: config[field]
         for field in _AWS_STATIC_FIELDS
         if is_filled_secret(config.get(field))
     }
+    if "aws_region_name" in kwargs:
+        kwargs["aws_region_name"] = _validated_aws_region(kwargs["aws_region_name"])
+    return kwargs
 
 
 def literal_azure_ad_token(config):
@@ -348,6 +441,17 @@ def literal_azure_ad_token(config):
     if not is_filled_secret(token) or token.startswith(("oidc/", "os.environ/")):
         return None
     return token
+
+
+def validate_custom_api_base(url: object) -> str:
+    """Validate a custom endpoint URL before creating a direct upstream client."""
+    from tfc.utils.ssrf_httpx import SsrfBlocked, check_outbound_url
+
+    if not isinstance(url, str):
+        raise SsrfBlocked("URL must be a string.")
+    cleaned = url.strip()
+    check_outbound_url(cleaned, allow_private=False, allow_unresolvable=True)
+    return cleaned
 
 
 def api_key_kwargs(config):
@@ -363,7 +467,9 @@ def api_key_kwargs(config):
     if is_filled_secret(api_key):
         kwargs["api_key"] = api_key
     if config.get("api_base"):
-        kwargs["api_base"] = config["api_base"]
+        if is_secret_reference(config["api_base"]):
+            raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
+        kwargs["api_base"] = validate_custom_api_base(config["api_base"])
     return kwargs
 
 
@@ -415,7 +521,13 @@ def custom_model_credential_error(provider, config):
         for layer in _credential_layers(config):
             if any(field in layer for field in _VERTEX_NON_CREDENTIAL_KEYS):
                 return VERTEX_CREDENTIALS_REQUIRED
-        return None if service_account_info(config) else VERTEX_CREDENTIALS_REQUIRED
+        if not service_account_info(config):
+            return VERTEX_CREDENTIALS_REQUIRED
+        try:
+            vertex_location(config)
+        except CustomModelCredentialError as error:
+            return str(error)
+        return None
 
     if provider in _AWS_PROVIDERS:
         # Bedrock takes a saved API key as its bearer token, with its region
@@ -504,14 +616,19 @@ def check_litellm_payload_credentials(
         elif payload.get("api_key") not in (None, ""):
             raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
 
-    # A user-supplied endpoint never goes out without its own API key; AWS
-    # providers sign with their own access keys, which count as that key.
+    # A user-supplied endpoint must carry its own API key (or AWS credentials
+    # for AWS providers) and target a permitted outbound address.
     if any(payload.get(field) for field in _ENDPOINT_FIELDS):
-        if is_filled_secret(payload.get("api_key")):
-            return
-        if effective in _AWS_PROVIDERS and has_aws_credentials(payload):
-            return
-        raise CustomModelCredentialError(API_KEY_REQUIRED)
+        has_cred = is_filled_secret(payload.get("api_key")) or (
+            effective in _AWS_PROVIDERS and has_aws_credentials(payload)
+        )
+        if not has_cred:
+            raise CustomModelCredentialError(API_KEY_REQUIRED)
+        for field in _ENDPOINT_FIELDS:
+            endpoint_url = payload.get(field)
+            if endpoint_url:
+                validate_custom_api_base(endpoint_url)
+        return
 
 
 def audio_api_key(api_key, provider, model):

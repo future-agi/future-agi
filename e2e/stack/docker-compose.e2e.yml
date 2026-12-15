@@ -10,16 +10,40 @@ services:
       -c max_wal_senders=25
       -c max_replication_slots=25
       -c max_connections=300
+      -c shared_buffers=256MB
+      -c maintenance_work_mem=128MB
+      -c work_mem=16MB
       -c fsync=off
       -c synchronous_commit=off
       -c full_page_writes=off
       -c checkpoint_timeout=1h
       -c max_wal_size=2GB
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  redis:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  minio:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
   clickhouse:
     # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
     mem_limit: 3g
     volumes:
       - ./e2e/stack/clickhouse-metric-log.xml:/etc/clickhouse-server/config.d/e2e-metric-log.xml:ro
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  property-catalog-kafka:
+    healthcheck:
+      start_interval: 1s
   temporal:
     # Temporal opens a pool per internal service. Its default 20/10 pools can
     # exhaust the shared 100-connection test Postgres alongside CDC and the API.
@@ -28,6 +52,19 @@ services:
       SQL_MAX_IDLE_CONNS: "2"
       SQL_VIS_MAX_CONNS: "2"
       SQL_VIS_MAX_IDLE_CONNS: "1"
+    healthcheck:
+      interval: 5s
+      start_interval: 1s
+  peerdb-catalog:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  peerdb-minio:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
   # A live process is not namespace readiness; the one-shot must not race it.
   peerdb-temporal:
     healthcheck:
@@ -43,6 +80,8 @@ services:
           "--address",
           "peerdb-temporal:7233",
         ]
+      interval: 5s
+      start_interval: 1s
   backend:
     # Here the executor is on link-public instead of the base file's executor
     # network; !override keeps each caller's membership exact (managed-mock
@@ -60,7 +99,7 @@ services:
       interval: 2s
       timeout: 10s
       start_period: 600s
-      start_interval: 2s
+      start_interval: 1s
       retries: 3
     restart: "no"
     # Replace the production outbox: the ONLY application mount permitted by
@@ -89,6 +128,9 @@ services:
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       E2E_SKILLS_FIXTURES: "1"
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      # Per-deploy switch for the scheduled label-consequence job (off in
+      # settings.py). The job runs on tasks_l; API and workers keep one value.
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and worker must share one key to decrypt OAuth credentials.
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
@@ -110,6 +152,14 @@ services:
       # Public-shaped for preflight's egress check (AGENT-E2E-003), and HTTPS because a
       # hosted callback URL must be (an evidence batch's builder turn, SIM-E2E-054).
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      HOSTED_SANDBOX_PROVIDER: daytona
+      DAYTONA_API_URL: http://mock-daytona:8080/api
+      DAYTONA_API_KEY: e2e-mock
+      DAYTONA_TARGET: e2e
+      DAYTONA_USE_DEPRECATED_POLLING: "true"
+      ALK_DAYTONA_SNAPSHOT: e2e-mock
+      AGENTCC_BASE_URL: http://agentcc-gateway:8080
+      AGENTCC_HARNESS_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
       # Metrics (/dashboard/metrics, /tracer/derived-metrics/) is a deployment
@@ -121,6 +171,10 @@ services:
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
       # E2E throughput & latency tuning (production defaults stay unchanged).
+      # postgres-schema-bootstrap already migrated Postgres and depends_on gates
+      # postgres: service_healthy, so backend skips redundant wait_for_db (and
+      # collect_static skips when the image baked /etc/futureagi/static-collected).
+      FAST_STARTUP: "true"
       GRANIAN_RELOAD: "false"
       ENABLE_GRPC: "false"
       GRANIAN_WORKERS: "2"
@@ -148,6 +202,8 @@ services:
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       E2E_SKILLS_FIXTURES: "1"
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      # The ALL_QUEUES worker runs record_skill_label_consequences (tasks_l).
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SLACK_API_URL: http://mock-slack:8080/api
@@ -157,9 +213,21 @@ services:
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      TEMPORAL_WORKER_RELOAD: "false"
+    # Stagger Temporal workers behind backend readiness so Granian does not
+    # compete with 4 cold Django worker imports on 4-vCPU runners.
     depends_on:
+      backend:
+        condition: service_healthy
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck: &worker-health
+      test: ["CMD", "python", "-I", "-S", "/usr/local/lib/futureagi/healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      start_period: 600s
+      start_interval: 1s
+      retries: 3
   # Keep explicit queue workers connected too when a profile selects them.
   # Their base YAML anchor is expanded before this overlay is merged.
   worker-default:
@@ -183,6 +251,8 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       METRICS_ENABLED: "1"
+      # Shares tasks_l with the worker above when a profile starts it.
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
     depends_on:
       metrics-schema-bootstrap:
         condition: service_completed_successfully
@@ -202,13 +272,18 @@ services:
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       # Metric calculation and snapshot activities run on exact_aggregation.
       METRICS_ENABLED: "1"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
+      backend:
+        condition: service_healthy
       sql-workbench-bootstrap:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck: *worker-health
   worker-trace-ingestion:
     networks: !override [default, link-public]
     environment:
@@ -241,6 +316,8 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       TEMPORAL_ALL_QUEUES: "false"
       TEMPORAL_TASK_QUEUE: simulation_runner
@@ -252,9 +329,13 @@ services:
       DAYTONA_USE_DEPRECATED_POLLING: "true"
       ALK_DAYTONA_SNAPSHOT: e2e-mock
       AGENTCC_BASE_URL: http://agentcc-gateway:8080
+      AGENTCC_HARNESS_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
     depends_on:
+      backend:
+        condition: service_healthy
       mock-daytona:
         condition: service_started
+    healthcheck: *worker-health
   mock-daytona:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
@@ -271,11 +352,16 @@ services:
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
+      backend:
+        condition: service_healthy
       sql-workbench-bootstrap:
         condition: service_completed_successfully
+    healthcheck: *worker-health
   sql-workbench-bootstrap:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
     entrypoint: ["python", "/app/backend/bootstrap_sql.py"]
@@ -335,6 +421,24 @@ services:
     ports:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
+  # PostHog feature flags for posthog-js (e2e/lib/posthog-flags.ts). Defined
+  # here so every bin/e2e command knows it, but started only for the one Skills
+  # cohort that runs with PostHog on: docker-compose.posthog-e2e.yml gives that
+  # cohort's frontend a test key and a same-origin /ingest/ route to it. The
+  # frontend gets no PostHog key from this file.
+  posthog-flags:
+    image: node:22-alpine
+    command: ["node", "/srv/server.mjs"]
+    volumes:
+      - ./e2e/stack/posthog-flags/server.mjs:/srv/server.mjs:ro
+    ports:
+      - "127.0.0.1:${E2E_POSTHOG_FLAGS_PORT:-28086}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    restart: "no"
   mock-llm:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
@@ -342,6 +446,7 @@ services:
       # Compose resolves paths in an override file against the project
       # directory (the first -f file's dir = repo root), not this file's dir.
       - ./e2e/stack/mock-llm/server.mjs:/srv/server.mjs:ro
+      - ./e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     restart: "no"
   mock-slack:
     image: node:22-alpine
@@ -358,6 +463,7 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
       FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
       FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
@@ -462,6 +568,13 @@ services:
     environment:
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
+      VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
+      VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}
+      VITE_SKILL_INSTALL_DECISIONS: ${VITE_SKILL_INSTALL_DECISIONS:-}
+      VITE_SKILL_ROTATION: ${VITE_SKILL_ROTATION:-}
+      VITE_SKILLS_IMPORT_REVIEW: ${VITE_SKILLS_IMPORT_REVIEW:-}
+      VITE_PROMPT_SKILL_NAV: ${VITE_PROMPT_SKILL_NAV:-}
+      VITE_SKILL_LIBRARY_ORDERING: ${VITE_SKILL_LIBRARY_ORDERING:-}
 
 networks:
   link-public:

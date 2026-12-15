@@ -10,11 +10,14 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.utils import timezone
 
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.v11.inventory import canonical_json, fingerprint
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from model_hub.services.skills_hub.v11.types import CompletionResult, SkillScope
 
 ADAPTER_VERSION = "skills-litellm-v1.1"
@@ -262,6 +265,17 @@ def _normal_message(raw: dict) -> dict:
     return message
 
 
+class EvidenceExpiredBeforeSendError(SkillsHubError):
+    """The local expiry check stopped the request before provider transport."""
+
+
+def require_live_evidence(expires_at: datetime | None) -> None:
+    if expires_at is not None and timezone.now() >= expires_at:
+        raise EvidenceExpiredBeforeSendError(
+            "evidence_expired", "Detailed evidence expired.", status=410
+        )
+
+
 async def complete_skill_turn(
     *,
     connection: ResolvedConnection,
@@ -269,6 +283,7 @@ async def complete_skill_turn(
     tools: list[dict],
     parameters: dict,
     timeout_ms: int,
+    evidence_expires_at: datetime | None = None,
 ) -> CompletionResult:
     import litellm
 
@@ -323,6 +338,7 @@ async def complete_skill_turn(
     payload["api_base"] = STANDARD_PROVIDER_BASES[connection.provider]
     payload["custom_llm_provider"] = connection.provider
     started = time.monotonic()
+    require_live_evidence(evidence_expires_at)
     try:
         response = await asyncio.wait_for(
             litellm.acompletion(

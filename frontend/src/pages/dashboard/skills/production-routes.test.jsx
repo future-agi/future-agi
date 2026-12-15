@@ -534,7 +534,7 @@ const mountWithAssistant = (path) =>
       </HelmetProvider>
     </QueryClientProvider>,
   );
-it("puts the assistant in the Skills navigation row instead of a floating button, and keeps Cmd+K", async () => {
+it("puts the assistant in the Skills navigation row instead of a floating button, and does not hijack Cmd+K when unlicensed", async () => {
   mountWithAssistant("/dashboard/skills/contexts");
   await screen.findByRole("button", { name: "policy-context" });
   const nav = screen.getByRole("navigation", { name: "Skills navigation" });
@@ -546,7 +546,7 @@ it("puts the assistant in the Skills navigation row instead of a floating button
     ) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(document.querySelector(".MuiFab-root")).toBeNull();
-  // Same action as the floating button: this deployment has no Falcon AI licence, so it opens the full page.
+  // Same action as the floating button: this deployment has no Falcon AI licence, so clicking opens the full page.
   fireEvent.click(assistant);
   await waitFor(() =>
     expect(
@@ -556,12 +556,11 @@ it("puts the assistant in the Skills navigation row instead of a floating button
   cleanup();
   mountWithAssistant("/dashboard/skills/contexts");
   await screen.findByRole("button", { name: "policy-context" });
+  // When Falcon AI is unlicensed, Ctrl/Cmd+K stays free for the command palette instead of opening an upsell.
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-  await waitFor(() =>
-    expect(
-      screen.getByRole("status", { name: "Current path" }),
-    ).toHaveTextContent("/dashboard/falcon-ai"),
-  );
+  expect(
+    screen.getByRole("status", { name: "Current path" }),
+  ).toHaveTextContent("/dashboard/skills/contexts");
 });
 it("shows no floating assistant on Skills routes on phones either, only the navigation-row button", async () => {
   const original = window.matchMedia;
@@ -585,16 +584,14 @@ it("shows no floating assistant on Skills routes on phones either, only the navi
     ).toBeVisible();
     expect(document.querySelector(".MuiFab-root")).toBeNull();
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-    await waitFor(() =>
-      expect(
-        screen.getByRole("status", { name: "Current path" }),
-      ).toHaveTextContent("/dashboard/falcon-ai"),
-    );
+    expect(
+      screen.getByRole("status", { name: "Current path" }),
+    ).toHaveTextContent("/dashboard/skills/contexts");
   } finally {
     window.matchMedia = original;
   }
 });
-it("keeps the floating assistant on pages outside Skills", () => {
+it("hides the floating assistant outside Skills when Falcon AI is unlicensed", () => {
   render(
     <QueryClientProvider client={client}>
       <HelmetProvider>
@@ -606,7 +603,7 @@ it("keeps the floating assistant on pages outside Skills", () => {
       </HelmetProvider>
     </QueryClientProvider>,
   );
-  expect(document.querySelector(".MuiFab-root")).not.toBeNull();
+  expect(document.querySelector(".MuiFab-root")).toBeNull();
 });
 it("starts editing from the explicitly viewed release, recognizing normalized missing-draft errors", async () => {
   mount(`/dashboard/skills/contexts/${id}?version=4`);

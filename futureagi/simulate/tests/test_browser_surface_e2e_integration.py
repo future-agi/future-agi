@@ -19,10 +19,11 @@ import time
 import urllib.request
 import zlib
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from django.test import override_settings
+from minio.error import S3Error
 from rest_framework.test import APIClient
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
@@ -358,6 +359,11 @@ class _InMemoryArtifactStorage:
 
     def get_object(self, bucket_name: str, object_name: str) -> _FakeArtifactResponse:
         return _FakeArtifactResponse(self._objects[(bucket_name, object_name)])
+
+    def stat_object(self, bucket_name: str, object_name: str):
+        if (bucket_name, object_name) not in self._objects:
+            raise S3Error(Mock(), "NoSuchKey", "missing", object_name, "req", "host")
+        return Mock()
 
     def remove_object(self, bucket_name: str, object_name: str) -> None:
         self._objects.pop((bucket_name, object_name), None)
@@ -715,6 +721,7 @@ def test_ingest_artifact_budget_exceeded_rolls_back_db_row_and_deletes_object(
         job=job,
         attempt_number=1,
         expires_at=timezone.now() + timedelta(minutes=10),
+        uploaded_artifact_bytes=10,
     )
     payload_bytes = b'{"steps": ["exceeds-budget-1234567890"]}'
     digest = hashlib.sha256(payload_bytes).hexdigest()
@@ -722,7 +729,7 @@ def test_ingest_artifact_budget_exceeded_rolls_back_db_row_and_deletes_object(
     fake_storage = MagicMock()
 
     def _consume_budget(*_args, **_kwargs):
-        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
             uploaded_artifact_bytes=95
         )
 

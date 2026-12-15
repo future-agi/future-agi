@@ -536,17 +536,24 @@ def _pushed_guardrails(client, organization):
     return payload["guardrails"]
 
 
-def _assert_settings_kept_and_checks_replaced(organization, client):
+def _assert_settings_kept_and_checks_replaced(
+    organization, client, *, expected_rules=None
+):
     config = _active_config(organization)
     guardrails = config.guardrails
     assert {key: guardrails[key] for key in PIPELINE_SETTINGS} == PIPELINE_SETTINGS
     assert isinstance(guardrails["checks"], list)
     assert [check["name"] for check in guardrails["checks"]] == ["pii-detector"]
-    assert "rules" not in guardrails
+    if expected_rules is None:
+        assert "rules" not in guardrails
+        expected_wire_checks = {"pii-detection"}
+    else:
+        assert guardrails["rules"] == expected_rules
+        expected_wire_checks = {"pii-detection"} | {r["name"] for r in expected_rules}
     wire = _pushed_guardrails(client, organization)
     _assert_canonical(wire, True, "sequential")
     assert wire["timeout_ms"] == 1500
-    assert set(wire["checks"]) == {"pii-detection"}
+    assert set(wire["checks"]) == expected_wire_checks
 
 
 @pytest.mark.integration
@@ -591,7 +598,11 @@ def test_manual_policy_sync_keeps_pipeline_settings(client, auth_client, user):
     response = auth_client.post("/agentcc/guardrail-policies/sync/")
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True
-    _assert_settings_kept_and_checks_replaced(user.organization, client)
+    _assert_settings_kept_and_checks_replaced(
+        user.organization,
+        client,
+        expected_rules=[{"name": "keyword-blocklist", "action": "block"}],
+    )
 
 
 @pytest.mark.integration
@@ -618,20 +629,39 @@ def test_manual_sync_keeps_legacy_settings_with_empty_rules(client, auth_client,
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "saved,expected",
+    "saved,expected,expect_empty_wire_checks",
     [
-        ({"checks": SETTINGS_CHECKS}, {"checks": {}}),
-        ({"enabled": False, "checks": []}, {"checks": {}}),
+        # Direct (non-policy) org-wide checks and rules are preserved across sync.
+        ({"checks": SETTINGS_CHECKS}, {"checks": SETTINGS_CHECKS}, False),
+        (
+            {
+                "checks": {
+                    "keyword-blocklist": {
+                        "enabled": True,
+                        "action": "block",
+                        "_policy": "removed-policy",
+                    }
+                }
+            },
+            {"checks": {}},
+            True,
+        ),
+        ({"enabled": False, "checks": []}, {"checks": {}}, True),
         (
             {"rules": [{"name": "keyword-blocklist", "action": "block"}]},
-            {"checks": {}},
+            {
+                "rules": [{"name": "keyword-blocklist", "action": "block"}],
+                "checks": {},
+            },
+            False,
         ),
         (
             {**PIPELINE_SETTINGS, "checks": SETTINGS_CHECKS},
-            {**PIPELINE_SETTINGS, "checks": {}},
+            {**PIPELINE_SETTINGS, "checks": SETTINGS_CHECKS},
+            False,
         ),
-        # Only pipeline settings survive: other saved keys are rebuilt from the
-        # policies, as before, so nothing skips the checks it was saved under.
+        # Only pipeline settings, direct org-wide checks, and org-wide rules
+        # survive: inline key policies and unknown keys are stripped.
         (
             {
                 **PIPELINE_SETTINGS,
@@ -639,11 +669,12 @@ def test_manual_sync_keeps_legacy_settings_with_empty_rules(client, auth_client,
                 "key_policies": [{"id": "inline", "checks": {}}],
             },
             {**PIPELINE_SETTINGS, "checks": {}},
+            True,
         ),
     ],
 )
 def test_sync_without_global_policies_stores_the_empty_checks_shape(
-    user, saved, expected
+    user, saved, expected, expect_empty_wire_checks
 ):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
@@ -655,7 +686,10 @@ def test_sync_without_global_policies_stores_the_empty_checks_shape(
     assert synced.guardrails == expected
     assert _active_config(user.organization).guardrails == expected
     wire = _build_payload(str(user.organization_id), synced)["guardrails"]
-    assert wire["checks"] == {}
+    if expect_empty_wire_checks:
+        assert wire["checks"] == {}
+    else:
+        assert wire["checks"] != {}
     assert wire.get("timeout_ms") == expected.get("timeout_ms")
 
 
@@ -1070,3 +1104,139 @@ def test_policy_save_is_kept_when_a_newer_version_wins_delivery(
     checks = _active_config(organization).guardrails["checks"]
     assert [check["name"] for check in checks] == ["pii-detector"]
     push.assert_called_once()
+
+
+@pytest.mark.unit
+def test_nested_checks_map_inside_check_config_still_masks_credential_dicts():
+    from agentcc.services.org_config_secrets import (
+        contains_plaintext_guardrail_secret,
+        mask_guardrail_secrets,
+    )
+    from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+
+    guardrails = {
+        "checks": {
+            "secret-detection": {
+                "enabled": True,
+                "config": {
+                    "checks": {
+                        "api_key": {"value": "synthetic-nested-api-key"},
+                        "headers": {"Authorization": "Bearer synthetic-nested-header"},
+                    }
+                },
+            }
+        },
+        "key_policies": [
+            {
+                "id": "policy-1",
+                "checks": {
+                    "secret-detection": {
+                        "enabled": True,
+                        "config": {
+                            "checks": {
+                                "auth": {"value": "synthetic-policy-nested-auth"}
+                            }
+                        },
+                    }
+                },
+            }
+        ],
+    }
+
+    assert contains_plaintext_guardrail_secret(guardrails) is True
+    masked = mask_guardrail_secrets(guardrails)
+    nested_checks = masked["checks"]["secret-detection"]["config"]["checks"]
+    assert nested_checks["api_key"] == {"value": ENCRYPTED_SENTINEL}
+    assert nested_checks["headers"] == {"Authorization": ENCRYPTED_SENTINEL}
+    policy_nested = masked["key_policies"][0]["checks"]["secret-detection"]["config"][
+        "checks"
+    ]
+    assert policy_nested["auth"] == {"value": ENCRYPTED_SENTINEL}
+    assert contains_plaintext_guardrail_secret(masked) is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("field_name", ["max_secrets"])
+@pytest.mark.parametrize(
+    "non_numeric_value",
+    [
+        ["synthetic-list-value"],
+        {"raw": "synthetic-dict-value"},
+        True,
+        False,
+    ],
+)
+def test_non_numeric_limit_field_values_are_detected_masked_and_extracted(
+    field_name, non_numeric_value
+):
+    from agentcc.serializers.guardrail_policy import _extract_secrets
+    from agentcc.services.org_config_secrets import (
+        contains_plaintext_guardrail_secret,
+        mask_guardrail_secrets,
+    )
+    from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+
+    guardrails = {
+        "checks": {
+            "secret-detection": {
+                "enabled": True,
+                "config": {field_name: non_numeric_value},
+            }
+        }
+    }
+    assert contains_plaintext_guardrail_secret(guardrails) is True
+    masked = mask_guardrail_secrets(guardrails)
+    masked_val = masked["checks"]["secret-detection"]["config"][field_name]
+    if isinstance(non_numeric_value, dict):
+        assert masked_val == {"raw": ENCRYPTED_SENTINEL}
+    else:
+        assert masked_val == ENCRYPTED_SENTINEL
+    assert contains_plaintext_guardrail_secret(masked) is False
+
+    sanitized, extracted = _extract_secrets(
+        [
+            {
+                "name": "secret-detection",
+                "enabled": True,
+                "config": {field_name: non_numeric_value},
+            }
+        ]
+    )
+    assert "secret-detection" in extracted
+    assert extracted["secret-detection"][field_name] == non_numeric_value
+    sanitized_val = sanitized[0]["config"][field_name]
+    if isinstance(non_numeric_value, dict):
+        assert sanitized_val == {"raw": ENCRYPTED_SENTINEL}
+    else:
+        assert sanitized_val == ENCRYPTED_SENTINEL
+
+
+@pytest.mark.unit
+def test_numeric_limit_fields_remain_unmasked_and_unextracted():
+    from agentcc.serializers.guardrail_policy import _extract_secrets
+    from agentcc.services.org_config_secrets import (
+        contains_plaintext_guardrail_secret,
+        mask_guardrail_secrets,
+    )
+
+    guardrails = {
+        "checks": {
+            "secret-detection": {
+                "enabled": True,
+                "config": {"max_secrets": 3, "max_tokens": 512.0},
+            }
+        }
+    }
+    assert contains_plaintext_guardrail_secret(guardrails) is False
+    assert mask_guardrail_secrets(guardrails) == guardrails
+    sanitized, extracted = _extract_secrets(
+        [
+            {
+                "name": "secret-detection",
+                "enabled": True,
+                "config": {"max_secrets": 3, "max_tokens": 512.0},
+            }
+        ]
+    )
+    assert extracted == {}
+    assert sanitized[0]["config"] == {"max_secrets": 3, "max_tokens": 512.0}

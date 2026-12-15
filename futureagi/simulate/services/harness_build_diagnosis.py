@@ -1,0 +1,405 @@
+"""Classify a stopped environment build's failure into a secret-safe summary for its owner."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from simulate.services.hosted_harness_diagnostics import (
+    cached_attempt_redaction_values,
+    redact_log_text,
+)
+
+_INTERNAL_PATH_RE = re.compile(
+    r"(?:/opt/alk-venv|/work/alk-src|/work/alk-chat-src|/home/svc-control|/usr/local/bin/e2b-)[^\s'\"`)\]]*"
+)
+_SOURCE_PREFIX_RE = re.compile(r"/work/source/")
+
+_SECRET_MATERIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"generated_runtime_secret_material_detected:.*"),
+        "A hardcoded secret or key-like string was detected in your agent repository.",
+    ),
+)
+
+_AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    *_SECRET_MATERIAL_PATTERNS,
+    (
+        re.compile(r"\bruntime_node_[a-z0-9_]+\b.*"),
+        "Your Node.js agent repository is missing a valid package.json, lockfile, or Node runtime configuration.",
+    ),
+    (
+        re.compile(
+            r"(?:generated_runtime_entrypoint_ambiguous|component_ambiguous):.*"
+        ),
+        "Could not uniquely determine your agent's entrypoint in the repository.",
+    ),
+    (
+        re.compile(r"(?:runtime_dockerfile_unsupported|managed_name_unsupported):.*"),
+        "Your repository's Docker or Compose configuration uses an unsupported setup.",
+    ),
+    (
+        re.compile(r"psql:.*ERROR:\s+.*"),
+        "Your repository's database schema or seed SQL failed to execute in PostgreSQL.",
+    ),
+    (
+        re.compile(r"(?:anthropic|openai|google\.genai)\.\w*Error:.*"),
+        "Your agent code made a model API call that the provider rejected.",
+    ),
+    (
+        re.compile(r"\b(SyntaxError|IndentationError|TabError)\b.*"),
+        "Your agent code has a syntax error and could not be loaded.",
+    ),
+    (
+        re.compile(r"\b(ModuleNotFoundError|ImportError)\b.*"),
+        "Your agent code is missing a Python dependency or has a broken import.",
+    ),
+    (
+        re.compile(r"(?:Cannot find module|ERR_MODULE_NOT_FOUND).*"),
+        "Your agent code is missing a Node.js module or dependency.",
+    ),
+    (
+        re.compile(
+            r"\b(NameError|TypeError|AttributeError|ValueError|ZeroDivisionError|ReferenceError)\b.*"
+        ),
+        "Your agent raised an unhandled error while starting or handling requests.",
+    ),
+    (
+        re.compile(
+            r"(?:TimeoutExpired:.*timed out|submitted command (?:exited|produced no stdout)|Failed to spawn:|depends_on/spawn_failed|exited before started_check passed).*"
+        ),
+        "Your agent command crashed, timed out, or exited before becoming ready during validation.",
+    ),
+    (
+        re.compile(
+            r"(?:build/build_failed|ERROR:\s*Could not find a version|No matching distribution found|npm ERR!|ERR_PNPM_|uv sync.*failed).*",
+            re.IGNORECASE,
+        ),
+        "Installing your agent's dependencies failed.",
+    ),
+    (
+        re.compile(
+            r"(?:depends_on_timeout|readiness probe did not pass|started_check did not pass).*"
+        ),
+        "Your agent started, but its server or readiness probe did not pass in time (check bound port and health endpoint).",
+    ),
+    (
+        re.compile(
+            r"(?:Address already in use|EADDRINUSE|failed to bind|could not start server).*",
+            re.IGNORECASE,
+        ),
+        "Your agent server failed to bind and start cleanly.",
+    ),
+)
+
+_HARNESS_INTERNAL_ERROR_RE = re.compile(
+    r"(?:StoreError:\s*no_world_role|Source data invariant review|Completed tool evidence collection failed|Tool contract certification rejected|platform ingress request was rejected)",
+    re.IGNORECASE,
+)
+
+_CAUSE_DIAGNOSES: dict[str, tuple[str, str, str, str]] = {
+    "agent_exited_before_ready": (
+        "agent_code",
+        "Your agent crashed during startup",
+        "Your agent process exited before passing its health/readiness check.",
+        "Check your agent's startup code, dependencies, and entrypoint, push a fix (or upload an updated archive), then rebuild.",
+    ),
+    "agent_not_ready_in_time": (
+        "agent_code",
+        "Your agent did not become ready in time",
+        "Your agent started, but its server or readiness endpoint did not respond before the startup timeout.",
+        "Check that your agent listens on the expected port/host and finishes initialization promptly, then update your code and try again.",
+    ),
+    "chat_ingress_unsupported": (
+        "agent_code",
+        "Unsupported agent interface",
+        "Your agent does not expose a supported HTTP/chat server interface (for example, it only runs as an interactive CLI/REPL).",
+        "Expose an HTTP or supported framework endpoint in your agent code, update your repository or archive, and rebuild.",
+    ),
+    "voice_transport_unsupported": (
+        "agent_code",
+        "Unsupported voice transport in your agent",
+        "Your agent's voice transport could not be wired into the hosted test harness.",
+        "Update your agent to use a supported voice transport configuration, then rebuild.",
+    ),
+    "chat_target_refused": (
+        "agent_code",
+        "Your agent refused incoming requests",
+        "The test harness could not connect to your agent's endpoint (connection refused).",
+        "Verify your agent binds to the configured host/port and stays running, then push a fix and try again.",
+    ),
+    "chat_target_timeout": (
+        "agent_code",
+        "Your agent timed out responding to test messages",
+        "Your agent started, but did not respond to validation messages before timing out.",
+        "Check your agent's request handler for hangs or unhandled errors, update your code, and try again.",
+    ),
+    "dependency_not_ready_in_time": (
+        "agent_code",
+        "A service your agent depends on failed to start",
+        "A dependency service declared by your repository (for example, in Docker Compose) did not become ready in time.",
+        "Check your service definitions, migrations, and startup scripts in your repository, fix the issue, and rebuild.",
+    ),
+    "tool_not_bound": (
+        "agent_code",
+        "Your agent's tools couldn't be bound to the test world",
+        "Your agent started and answered, but its tools aren't in a shape the test world can bind.",
+        "Change the listed tools to module-level definitions or HTTP endpoints (see Supported agents -> Tool shapes), then rebuild.",
+    ),
+}
+
+_CODE_OWNER_CODES = frozenset(
+    {
+        "source_subfolder_not_found",
+        "unsupported_chat_ingress",
+        "generated_runtime_plan_invalid",
+        "agent_exited_before_ready",
+        "agent_not_ready_in_time",
+        "chat_ingress_unsupported",
+        "voice_transport_unsupported",
+        "dependency_install_failed",
+        "source_build_failed",
+        "build_failed",
+        "seed_failed",
+        "depends_on_timeout",
+        "bundle_secret_material_detected",
+        "generated_runtime_secret_material_detected",
+        "runtime_node_package_manager_missing",
+        "runtime_node_lock_required",
+        "runtime_dockerfile_unsupported",
+        "managed_name_unsupported",
+        "component_ambiguous",
+        "runtime_environment_reserved_name",
+        "agent_type_unsupported",
+        "tool_not_bound",
+    }
+)
+
+_CONFIG_OWNER_CODES = frozenset(
+    {
+        "credential_unavailable",
+        "provider_credentials_invalid",
+        "livekit_agent_name_missing",
+        "phone_number_invalid",
+        "agent_prompt_missing",
+        "agent_prompt_too_long",
+        "provider_import_public_capability_invalid",
+        "provider_import_public_capability_ambiguous",
+        "build_input_rounds_exceeded",
+    }
+)
+
+
+def _sanitize_excerpt(text: str, secret_values: Iterable[str] = ()) -> str:
+    cleaned = _INTERNAL_PATH_RE.sub("[harness]", text)
+    cleaned = _SOURCE_PREFIX_RE.sub("", cleaned)
+    return redact_log_text(cleaned, secret_values).strip()
+
+
+def _extract_code_evidence(
+    raw_texts: list[str],
+    patterns: tuple[tuple[re.Pattern[str], str], ...] = _AGENT_CODE_ERROR_PATTERNS,
+    secret_values: Iterable[str] = (),
+) -> tuple[str | None, str | None]:
+    """Return ``(friendly_message, sanitized_excerpt)`` for recognizable user-code errors."""
+    for text in raw_texts:
+        if not text:
+            continue
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        for pattern, friendly in patterns:
+            for idx, line in enumerate(lines):
+                if not pattern.search(line):
+                    continue
+                snippet_lines: list[str] = []
+                if idx > 0 and (
+                    "File " in lines[idx - 1]
+                    or "/work/source/" in lines[idx - 1]
+                    or lines[idx - 1].startswith("at ")
+                ):
+                    snippet_lines.append(lines[idx - 1])
+                snippet_lines.append(line)
+                excerpt = _sanitize_excerpt("\n".join(snippet_lines), secret_values)[
+                    :400
+                ]
+                return friendly, excerpt
+    return None, None
+
+
+def diagnose_build_failure(
+    failure: Mapping[str, Any] | None,
+    *,
+    secret_values: Iterable[str] = (),
+    attempt_id: Any = None,
+) -> dict[str, Any] | None:
+    """Classify a non-input build failure into an actionable, secret-safe user summary.
+
+    Clearly distinguishes issues in the user's own agent code (``owner="agent_code"``)
+    from configuration issues, environment authoring issues, and transient platform
+    failures so the UI shows a concrete explanation instead of a generic error.
+    """
+    if not isinstance(failure, Mapping) or not failure:
+        return None
+
+    code = str(failure.get("code") or "").strip()
+    cause = str(failure.get("cause") or "").strip()
+    domain = str(failure.get("domain") or "").strip().lower()
+    raw_message = str(failure.get("message") or "").strip()
+    cached = (
+        cached_attempt_redaction_values(attempt_id) if attempt_id is not None else None
+    )
+    secrets = (*secret_values, *(cached or ()))
+    raw_details = failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    raw_harness = details.get("harness_failure")
+    harness_failure: Mapping[str, Any] = (
+        raw_harness if isinstance(raw_harness, Mapping) else {}
+    )
+    raw_sources = [
+        str(details.get("process_logs") or ""),
+        str(harness_failure.get("message") or ""),
+        str(harness_failure.get("detail") or ""),
+        raw_message,
+        str(details.get("guest_log_tail") or ""),
+    ]
+
+    # Do not blame user agent code when the primary failure is a known harness/platform error.
+    primary_failure_text = "\n".join(
+        p for p in (str(harness_failure.get("message") or ""), raw_message) if p
+    )
+    harness_internal = bool(_HARNESS_INTERNAL_ERROR_RE.search(primary_failure_text))
+
+    friendly_code_msg, excerpt = (
+        (None, None)
+        if harness_internal
+        else _extract_code_evidence(raw_sources, secret_values=secrets)
+    )
+    secret_msg, secret_excerpt = (
+        (None, None)
+        if harness_internal
+        else _extract_code_evidence(raw_sources, _SECRET_MATERIAL_PATTERNS, secrets)
+    )
+    if secret_msg is not None:
+        return {
+            "owner": "agent_code",
+            "title": "Hardcoded secret in your agent code",
+            "message": secret_msg,
+            "action_hint": (
+                "Remove the hardcoded key or key-like string from the listed file, "
+                "load it from an environment variable instead, then rebuild."
+            ),
+            "evidence_excerpt": secret_excerpt,
+            "cause": cause or None,
+            "code": "generated_runtime_secret_material_detected",
+        }
+
+    if code == "agent_type_unsupported":
+        return {
+            "owner": "agent_code",
+            "title": "Unsupported agent type",
+            "message": _sanitize_excerpt(
+                raw_message or "This agent type is not supported yet.",
+                secrets,
+            )[:500],
+            "action_hint": "Use a supported chat, tool-calling, or voice agent repository/archive.",
+            "evidence_excerpt": None,
+            "cause": cause or None,
+            "code": code,
+        }
+
+    if cause in _CAUSE_DIAGNOSES:
+        owner, title, default_msg, action_hint = _CAUSE_DIAGNOSES[cause]
+        message = friendly_code_msg or default_msg
+        return {
+            "owner": owner,
+            "title": title,
+            "message": _sanitize_excerpt(message, secrets)[:500],
+            "action_hint": action_hint,
+            "evidence_excerpt": excerpt,
+            "cause": cause,
+            "code": code or cause,
+        }
+
+    if (
+        friendly_code_msg is not None
+        or code in _CODE_OWNER_CODES
+        or code.startswith("runtime_node_")
+    ):
+        return {
+            "owner": "agent_code",
+            "title": "Issue in your agent code",
+            "message": _sanitize_excerpt(
+                friendly_code_msg
+                or raw_message
+                or "Your agent failed to build or start cleanly.",
+                secrets,
+            )[:500],
+            "action_hint": (
+                "Fix this issue in your agent's code (push a fix to your repository or "
+                "upload an updated archive), then rebuild or resume."
+            ),
+            "evidence_excerpt": excerpt,
+            "cause": cause or None,
+            "code": code or "agent_code_error",
+        }
+
+    if code in _CONFIG_OWNER_CODES:
+        return {
+            "owner": "agent_config",
+            "title": "Agent configuration issue",
+            "message": _sanitize_excerpt(
+                raw_message
+                or "The agent configuration needs to be updated before the build can continue.",
+                secrets,
+            )[:500],
+            "action_hint": "Update the agent settings or credentials and try again.",
+            "evidence_excerpt": None,
+            "cause": cause or None,
+            "code": code,
+        }
+
+    combined_raw = "\n".join(raw_sources)
+    if (
+        "the harness did not finish the build in time" in combined_raw.lower()
+        or "capabilities_expired" in combined_raw.lower()
+    ):
+        return {
+            "owner": "infrastructure",
+            "title": "Build timed out before finishing",
+            "message": "The build ran out of time in the sandbox before completing all steps.",
+            "action_hint": "Resume from the last saved step; earlier completed steps are kept.",
+            "evidence_excerpt": None,
+            "cause": cause or None,
+            "code": code or "build_timed_out",
+        }
+
+    if domain == "infrastructure":
+        return {
+            "owner": "infrastructure",
+            "title": "Temporary build infrastructure issue",
+            "message": _sanitize_excerpt(
+                raw_message
+                or "The build sandbox encountered a temporary infrastructure error.",
+                secrets,
+            )[:500],
+            "action_hint": "Try again to resume from the last completed step.",
+            "evidence_excerpt": None,
+            "cause": cause or None,
+            "code": code or "infrastructure_error",
+        }
+
+    return {
+        "owner": "environment",
+        "title": "Environment build could not complete",
+        "message": _sanitize_excerpt(
+            raw_message or "The build stopped before finishing validation.",
+            secrets,
+        )[:500],
+        "action_hint": (
+            "Review the error details below. If this comes from your agent code or setup, "
+            "update your agent and rebuild; otherwise try resuming from the last completed step."
+        ),
+        "evidence_excerpt": excerpt,
+        "cause": cause or None,
+        "code": code or "build_failed",
+    }

@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton, Typography } from "@mui/material";
 import React, { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
@@ -22,7 +23,6 @@ import {
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
 import { isJsonColumn } from "./columnFilterUtils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const getDefaultValue = () => {
   return {
@@ -285,12 +285,10 @@ const ExtractJsonKey = ({ initialData, onFormSubmit }) => {
     select: (data) => data?.data?.result?.metadata,
   });
 
-  const covered = useDrawerCovered(openExtractJsonKey);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openExtractJsonKey}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       variant="persistent"
       PaperProps={{
@@ -298,8 +296,6 @@ const ExtractJsonKey = ({ initialData, onFormSubmit }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -333,7 +329,7 @@ const ExtractJsonKey = ({ initialData, onFormSubmit }) => {
           </ShowComponent>
         </>
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

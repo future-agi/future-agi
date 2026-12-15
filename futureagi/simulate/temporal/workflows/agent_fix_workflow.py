@@ -13,6 +13,7 @@ from simulate.temporal.constants import (
 )
 from simulate.temporal.types.agent_fix import (
     AgentFixCloseInput,
+    AgentFixEndedSignal,
     AgentFixInput,
     AgentFixLaunch,
     AgentFixOutput,
@@ -43,10 +44,17 @@ _WATCH_RETRY = RetryPolicy(
 _WATCH_PAUSE = timedelta(seconds=15)
 # Before an engine is started again: long enough for a model or platform blip to pass.
 _RELAUNCH_PAUSE = timedelta(minutes=2)
-# Before a fix held back by the running-fix caps asks again.
+# Before a fix held back by the running-fix caps asks again (legacy pre-signal patch).
 _QUEUE_PAUSE = timedelta(minutes=1)
+# Safety fallback timer while waiting for an admission signal.
+_QUEUE_FALLBACK_PAUSE = timedelta(minutes=10)
 # Fixes started before the first step existed replay without it.
 _VARIATIONS_PATCH = "agent-fix-variations"
+# Fixes started before admission signaling replay with the legacy 1-minute pause.
+_ADMISSION_SIGNAL_PATCH = "agent-fix-admission-signal"
+# Fixes started before ended-signal wake replay with the legacy 120-second watch tick.
+_ENDED_SIGNAL_PATCH = "agent-fix-ended-signal-v1"
+_LEGACY_WATCH_TICK_SECONDS = 120
 
 
 @workflow.defn
@@ -59,13 +67,25 @@ class AgentFixWorkflow:
 
     def __init__(self) -> None:
         self.cancel_requested = False
+        self.admitted = False
+        self.ended_segments: set[int] = set()
+        self._segment = 0
 
     @workflow.signal
     def cancel(self) -> None:
         self.cancel_requested = True
 
+    @workflow.signal
+    def admit(self) -> None:
+        self.admitted = True
+
+    @workflow.signal
+    def ended(self, signal: AgentFixEndedSignal) -> None:
+        self.ended_segments.add(signal.segment)
+
     @workflow.run
     async def run(self, input: AgentFixInput) -> AgentFixOutput:
+        self._segment = input.segment
         try:
             observation = None
             if workflow.patched(_VARIATIONS_PATCH):
@@ -111,7 +131,13 @@ class AgentFixWorkflow:
             if step == VariationsStep.STOPPING:
                 return Observation.STOPPING
             if step == VariationsStep.WAITING:
-                await self._wait(_QUEUE_PAUSE)
+                await self._wait_for_slot()
+                if (
+                    workflow.patched(_ENDED_SIGNAL_PATCH)
+                    and self._is_ended(input.segment)
+                    and not self.cancel_requested
+                ):
+                    return Observation.ENDED
                 continue
             began = began or workflow.now()
             cap = result.minutes
@@ -124,7 +150,15 @@ class AgentFixWorkflow:
                     f" {cap} minutes",
                 )
                 return Observation.ENDED
-            await self._wait(timedelta(seconds=AGENT_FIX_VARIATIONS_TICK_SECONDS))
+            if workflow.patched(_ENDED_SIGNAL_PATCH):
+                await self._wait_watch(
+                    timedelta(seconds=AGENT_FIX_VARIATIONS_TICK_SECONDS),
+                    segment=input.segment,
+                )
+                if self._is_ended(input.segment) and not self.cancel_requested:
+                    return Observation.ENDED
+            else:
+                await self._wait(timedelta(seconds=AGENT_FIX_VARIATIONS_TICK_SECONDS))
         return Observation.STOPPING
 
     async def _drive(self, input: AgentFixInput) -> Observation:
@@ -144,6 +178,12 @@ class AgentFixWorkflow:
             except ActivityError as exc:
                 if isinstance(exc.cause, CancelledError):
                     raise
+                if (
+                    workflow.patched(_ENDED_SIGNAL_PATCH)
+                    and self._is_ended(input.segment)
+                    and not self.cancel_requested
+                ):
+                    return Observation.ENDED
                 workflow.logger.error(
                     "Agent fix %s could not start its sandbox: %s",
                     input.fix_run_id,
@@ -152,13 +192,21 @@ class AgentFixWorkflow:
                 await self._close(input, "failed", "fix_sandbox_failed", _cause(exc))
                 return Observation.ENDED
             if launch.observation == Observation.WAITING:
-                await self._wait(_QUEUE_PAUSE)
+                await self._wait_for_slot()
+                if (
+                    workflow.patched(_ENDED_SIGNAL_PATCH)
+                    and self._is_ended(input.segment)
+                    and not self.cancel_requested
+                ):
+                    return Observation.ENDED
                 continue
             if launch.observation != Observation.RUNNING:
                 return launch.observation
             observation = await self._watch(
                 AgentFixWatchInput(
-                    fix_run_id=input.fix_run_id, command_id=launch.command_id
+                    fix_run_id=input.fix_run_id,
+                    command_id=launch.command_id,
+                    segment=input.segment,
                 )
             )
             if observation != Observation.ENGINE_GONE:
@@ -166,8 +214,16 @@ class AgentFixWorkflow:
             # The engine died, or stopped on a failure a later launch may not meet (a model or
             # platform outage). The next launch starts it again, or ends the run once its
             # sandboxes are used up; a stop during the pause ends it at once.
-            await self._wait(_RELAUNCH_PAUSE)
+            if workflow.patched(_ENDED_SIGNAL_PATCH):
+                await self._wait_watch(_RELAUNCH_PAUSE, segment=input.segment)
+                if self._is_ended(input.segment) and not self.cancel_requested:
+                    return Observation.ENDED
+            else:
+                await self._wait(_RELAUNCH_PAUSE)
         return Observation.STOPPING
+
+    def _is_ended(self, segment: int) -> bool:
+        return segment in self.ended_segments
 
     async def _wait(self, pause: timedelta) -> None:
         """Wait without holding a worker slot; a stop ends the wait at once."""
@@ -176,9 +232,46 @@ class AgentFixWorkflow:
         except TimeoutError:
             pass
 
+    async def _wait_watch(self, pause: timedelta, *, segment: int) -> None:
+        """Wait without holding a worker slot; stop or matching-segment end wakes at once."""
+        try:
+            await workflow.wait_condition(
+                lambda: self.cancel_requested or self._is_ended(segment),
+                timeout=pause,
+            )
+        except TimeoutError:
+            pass
+
+    async def _wait_for_slot(self) -> None:
+        """Wait until promoted by ``admit`` signal, cancelled, ended, or fallback expires."""
+        if workflow.patched(_ADMISSION_SIGNAL_PATCH):
+            use_ended_signal = workflow.patched(_ENDED_SIGNAL_PATCH)
+            if self.admitted:
+                self.admitted = False
+                return
+            if use_ended_signal and self._is_ended(self._segment):
+                return
+            try:
+                await workflow.wait_condition(
+                    lambda: (
+                        self.cancel_requested
+                        or self.admitted
+                        or (use_ended_signal and self._is_ended(self._segment))
+                    ),
+                    timeout=_QUEUE_FALLBACK_PAUSE,
+                )
+            except TimeoutError:
+                pass
+            self.admitted = False
+        else:
+            await self._wait(_QUEUE_PAUSE)
+
     async def _watch(self, input: AgentFixWatchInput) -> Observation:
         """Watch the engine until something changes."""
+        use_ended_signal = workflow.patched(_ENDED_SIGNAL_PATCH)
         while not self.cancel_requested:
+            if use_ended_signal and self._is_ended(input.segment):
+                return Observation.ENDED
             try:
                 watch = await workflow.execute_activity(
                     "watch_agent_fix_engine",
@@ -200,11 +293,20 @@ class AgentFixWorkflow:
                 workflow.logger.warning(
                     "Agent fix %s watch unavailable: %s", input.fix_run_id, exc
                 )
-                await workflow.sleep(_WATCH_PAUSE)
+                if use_ended_signal:
+                    await self._wait_watch(_WATCH_PAUSE, segment=input.segment)
+                else:
+                    await workflow.sleep(_WATCH_PAUSE)
                 continue
             if watch.observation != Observation.RUNNING:
                 return watch.observation
-            await self._wait(timedelta(seconds=AGENT_FIX_WATCH_TICK_SECONDS))
+            if use_ended_signal:
+                await self._wait_watch(
+                    timedelta(seconds=AGENT_FIX_WATCH_TICK_SECONDS),
+                    segment=input.segment,
+                )
+            else:
+                await self._wait(timedelta(seconds=_LEGACY_WATCH_TICK_SECONDS))
         return Observation.STOPPING
 
     async def _release(self, input: AgentFixInput) -> None:
@@ -234,7 +336,11 @@ class AgentFixWorkflow:
         await workflow.execute_activity(
             "close_agent_fix_run",
             AgentFixCloseInput(
-                fix_run_id=input.fix_run_id, state=state, code=code, message=message
+                fix_run_id=input.fix_run_id,
+                state=state,
+                code=code,
+                message=message,
+                segment=input.segment,
             ),
             task_queue=QUEUE_RUNNER,
             start_to_close_timeout=timedelta(minutes=1),

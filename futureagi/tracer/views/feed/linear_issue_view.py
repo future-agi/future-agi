@@ -9,10 +9,12 @@ import uuid as _uuid
 
 import structlog
 from django.conf import settings
+from django.db.models import Q
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from integrations.models.integration_connection import IntegrationPlatform
 from integrations.services.credentials import CredentialManager
 from tfc.utils.api_contracts import validated_request
@@ -153,10 +155,104 @@ def _build_issue_description(cluster: TraceErrorGroup, trace_id: str | None) -> 
     return "\n\n".join(parts)
 
 
+def _linear_request_organization(request):
+    """Return the organization this request may use Linear in, or None.
+
+    Only the organization and workspace that authentication resolved for
+    this request (after confirming an active membership) are used. The
+    user's stored organization is never consulted: it can still name an
+    organization the user has switched away from or no longer belongs to.
+    Returns None when no organization was resolved or when the resolved
+    workspace is outside it. A request with no resolved workspace may use
+    the organization only when the user is an Admin or Owner of it.
+    """
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return None
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        if str(workspace.organization_id) != str(organization.id):
+            return None
+        return organization
+    has_global_access = getattr(request.user, "has_global_workspace_access", None)
+    if has_global_access is None or not has_global_access(organization):
+        return None
+    return organization
+
+
+def _linear_connection_in_scope(organization, workspace):
+    """Return the newest usable Linear connection in this scope, or None.
+
+    ``workspace`` None spans the organization; callers pass None only for a
+    request whose user is an Admin or Owner of the organization.
+    """
+    from integrations.models.integration_connection import (
+        ConnectionStatus,
+        IntegrationConnection,
+    )
+
+    scope = Q(organization=organization)
+    if workspace is not None:
+        if getattr(workspace, "is_default", False):
+            # Same rule as the default model manager: the default workspace
+            # also sees rows saved under its organization's default workspace.
+            scope &= Q(workspace=workspace) | Q(
+                workspace__is_default=True,
+                workspace__organization_id=organization.id,
+            )
+        else:
+            scope &= Q(workspace=workspace)
+
+    return (
+        IntegrationConnection.objects.filter(
+            scope,
+            platform=IntegrationPlatform.LINEAR,
+            deleted=False,
+        )
+        .exclude(status=ConnectionStatus.ERROR)
+        .order_by("-created_at")
+        .first()
+    )
+
+
+def _linear_connection_for_request(request):
+    """Return the request scope's usable Linear connection, or None."""
+    organization = _linear_request_organization(request)
+    if organization is None:
+        return None
+    return _linear_connection_in_scope(
+        organization, getattr(request, "workspace", None)
+    )
+
+
+def _linear_connection_for_cluster(request, cluster):
+    """Return the Linear connection of the cluster's own workspace, or None.
+
+    An issue goes only to the Linear account connected in the workspace that
+    owns the cluster's project, whichever workspace the request resolved.
+    Returns None when the request may not use the organization, when the
+    project is outside it, or when the project has no workspace.
+    """
+    organization = _linear_request_organization(request)
+    if organization is None:
+        return None
+    project = cluster.project
+    workspace = project.workspace
+    if (
+        workspace is None
+        or str(project.organization_id) != str(organization.id)
+        or str(workspace.organization_id) != str(organization.id)
+    ):
+        return None
+    return _linear_connection_in_scope(organization, workspace)
+
+
 class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
     """POST /tracer/feed/issues/{cluster_id}/create-linear-issue/"""
 
-    permission_classes = [IsAuthenticated]
+    # A support session signs in as the user but may not act in the
+    # organization's connected Linear account.
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -187,25 +283,8 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
                 }
             )
 
-        # Find active Linear connection for this org: the one authentication
-        # resolved (request.organization, always set here by the default
-        # APIKeyAuthentication outside /accounts/), not the legacy
-        # User.organization FK. Without one, no connection is found.
-        from integrations.models.integration_connection import (
-            ConnectionStatus,
-            IntegrationConnection,
-        )
-
-        connection = (
-            IntegrationConnection.objects.filter(
-                organization=getattr(request, "organization", None),
-                platform=IntegrationPlatform.LINEAR,
-                deleted=False,
-            )
-            .exclude(status=ConnectionStatus.ERROR)
-            .order_by("-created_at")
-            .first()
-        )
+        # Find the active Linear connection of the cluster's own workspace
+        connection = _linear_connection_for_cluster(request, cluster)
         if connection is None:
             return self._gm.bad_request(
                 "No active Linear integration found. "
@@ -313,29 +392,17 @@ class LinearTeamsView(ErrorFeedLicenseRequired, APIView):
     Requires an active Linear integration for the user's org.
     """
 
-    permission_classes = [IsAuthenticated]
+    # The integration is the one connected for the request's organization and
+    # workspace (``_linear_connection_for_request``), never the profile org's.
+    # A support session may not read it.
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
     _gm = GeneralMethods()
 
     @validated_request(
         responses={200: LinearTeamsResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        from integrations.models.integration_connection import (
-            ConnectionStatus,
-            IntegrationConnection,
-        )
-
-        # The organization authentication resolved, as above.
-        connection = (
-            IntegrationConnection.objects.filter(
-                organization=getattr(request, "organization", None),
-                platform=IntegrationPlatform.LINEAR,
-                deleted=False,
-            )
-            .exclude(status=ConnectionStatus.ERROR)
-            .order_by("-created_at")
-            .first()
-        )
+        connection = _linear_connection_for_request(request)
         if connection is None:
             return self._gm.success_response(
                 {

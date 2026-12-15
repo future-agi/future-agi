@@ -2,7 +2,7 @@ import os
 import random
 import uuid
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -129,7 +129,7 @@ class TraceErrorAnalysisDB:
         limit: int,
     ) -> QuerySet:
         try:
-            qs = (
+            qs: QuerySet[TraceErrorAnalysis] = (
                 TraceErrorAnalysis.objects.filter(
                     project_id=project_id, analysis_date__gte=cutoff_date
                 )
@@ -139,7 +139,7 @@ class TraceErrorAnalysisDB:
             return qs[:limit]
         except Exception as e:
             logger.exception(f"Error in get_recent_trace_error_analyses: {str(e)}")
-            return TraceErrorAnalysis.objects.none()
+            return cast(QuerySet, TraceErrorAnalysis.objects.none())
 
     def get_analysis_project_ids(
         self,
@@ -204,7 +204,7 @@ class TraceErrorAnalysisDB:
                 project_id__in=[str(pid) for pid in project_ids],
             )
 
-            result = (
+            result: TraceErrorAnalysis | None = (
                 query.select_related("trace", "project")
                 .prefetch_related("error_details", "analysis_error_groups")
                 .order_by("-analysis_date")
@@ -228,7 +228,7 @@ class TraceErrorAnalysisDB:
             return analysis.error_details.all()
         except Exception as e:
             logger.exception(f"Error in get_error_details_for_analysis: {str(e)}")
-            return TraceErrorDetail.objects.none()
+            return cast(QuerySet, TraceErrorDetail.objects.none())
 
     def get_error_groups_for_analysis(self, analysis: TraceErrorAnalysis) -> QuerySet:
         """
@@ -238,7 +238,7 @@ class TraceErrorAnalysisDB:
             return analysis.analysis_error_groups.all()
         except Exception as e:
             logger.exception(f"Error in get_error_groups_for_analysis: {str(e)}")
-            return AnalysisErrorGroup.objects.none()
+            return cast(QuerySet, AnalysisErrorGroup.objects.none())
 
     def get_error_annotations_for_trace(
         self, trace: Any, *, project_id: Any
@@ -339,7 +339,8 @@ class TraceErrorAnalysisDB:
 
     def get_error_category_aggregates(self, project_id, cutoff_date) -> QuerySet:
         try:
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.filter(
                     analysis__project_id=project_id,
                     analysis__analysis_date__gte=cutoff_date,
@@ -351,11 +352,12 @@ class TraceErrorAnalysisDB:
                     medium_impact_count=Count("id", filter=Q(impact="MEDIUM")),
                     low_impact_count=Count("id", filter=Q(impact="LOW")),
                 )
-                .order_by("-error_count")
+                .order_by("-error_count"),
             )
         except Exception as e:
             logger.exception(f"Error in get_error_category_aggregates: {str(e)}")
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.none()
                 .values("category")
                 .annotate(
@@ -364,14 +366,14 @@ class TraceErrorAnalysisDB:
                     medium_impact_count=Count("id", filter=Q(impact="MEDIUM")),
                     low_impact_count=Count("id", filter=Q(impact="LOW")),
                 )
-                .order_by("-error_count")
+                .order_by("-error_count"),
             )
 
     def get_tool_error_patterns(
         self, project_id, cutoff_date, limit: int = 10
     ) -> QuerySet:
         try:
-            qs = TraceErrorDetail.objects.filter(
+            qs: QuerySet[TraceErrorDetail] = TraceErrorDetail.objects.filter(
                 analysis__project_id=project_id,
                 analysis__analysis_date__gte=cutoff_date,
                 location_spans__isnull=False,
@@ -381,18 +383,24 @@ class TraceErrorAnalysisDB:
             ]
         except Exception as e:
             logger.exception(f"Error in get_tool_error_patterns: {str(e)}")
-            return TraceErrorDetail.objects.none().values(
-                "category", "impact", "recommendation", "immediate_fix"
-            )[:limit]
+            return cast(
+                QuerySet,
+                TraceErrorDetail.objects.none().values(
+                    "category", "impact", "recommendation", "immediate_fix"
+                )[:limit],
+            )
 
     def get_analyses_for_similarity(self, project_id, cutoff_date) -> QuerySet:
         try:
-            return TraceErrorAnalysis.objects.filter(
-                project_id=project_id, analysis_date__gte=cutoff_date
-            ).select_related("trace", "trace__project_version")
+            return cast(
+                QuerySet,
+                TraceErrorAnalysis.objects.filter(
+                    project_id=project_id, analysis_date__gte=cutoff_date
+                ).select_related("trace", "trace__project_version"),
+            )
         except Exception as e:
             logger.exception(f"Error in get_analyses_for_similarity: {str(e)}")
-            return TraceErrorAnalysis.objects.none()
+            return cast(QuerySet, TraceErrorAnalysis.objects.none())
 
     def get_or_create_memory(
         self,
@@ -514,7 +522,8 @@ class TraceErrorAnalysisDB:
 
     def get_error_category_statistics(self, project_id) -> QuerySet:
         try:
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.filter(analysis__project_id=project_id)
                 .values("category")
                 .annotate(
@@ -523,11 +532,11 @@ class TraceErrorAnalysisDB:
                     medium_impact_count=Count("id", filter=Q(impact="MEDIUM")),
                     low_impact_count=Count("id", filter=Q(impact="LOW")),
                 )
-                .order_by("-total_count")
+                .order_by("-total_count"),
             )
         except Exception as e:
             logger.exception(f"Error in get_error_category_statistics: {str(e)}")
-            return TraceErrorDetail.objects.none().values("category")
+            return cast(QuerySet, TraceErrorDetail.objects.none().values("category"))
 
     def list_diverse_error_patterns(self, project_id) -> QuerySet:
         try:
@@ -553,7 +562,8 @@ class TraceErrorAnalysisDB:
         self, project_id, min_count: int = 2, limit: int = 10
     ) -> QuerySet:
         try:
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.filter(
                     analysis__project_id=project_id,
                     location_spans__isnull=False,
@@ -562,12 +572,15 @@ class TraceErrorAnalysisDB:
                 .values("category", "recommendation", "immediate_fix")
                 .annotate(error_count=Count("id"))
                 .filter(error_count__gte=min_count)
-                .order_by("-error_count")[:limit]
+                .order_by("-error_count")[:limit],
             )
         except Exception as e:
             logger.exception(f"Error in get_tool_error_aggregates: {str(e)}")
-            return TraceErrorDetail.objects.none().values(
-                "category", "recommendation", "immediate_fix"
+            return cast(
+                QuerySet,
+                TraceErrorDetail.objects.none().values(
+                    "category", "recommendation", "immediate_fix"
+                ),
             )
 
     def list_unresolved_error_patterns(
@@ -704,17 +717,18 @@ class TraceErrorAnalysisDB:
         """
         try:
             cutoff = datetime.now() - timedelta(days=days)
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.filter(
                     analysis__project_id=project_id,
                     analysis__analysis_date__gte=cutoff,
                 )
                 .select_related("analysis")
-                .order_by("-analysis__analysis_date")[:limit]
+                .order_by("-analysis__analysis_date")[:limit],
             )
         except Exception as e:
             logger.exception(f"Error in list_recent_error_details: {str(e)}")
-            return TraceErrorDetail.objects.none()
+            return cast(QuerySet, TraceErrorDetail.objects.none())
 
     def list_error_details_since(
         self,
@@ -728,17 +742,18 @@ class TraceErrorAnalysisDB:
         """
         try:
             cutoff = datetime.now() - timedelta(days=days)
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.filter(
                     analysis__project_id=project_id,
                     analysis__analysis_date__gte=cutoff,
                 )
                 .select_related("analysis", "analysis__trace", "analysis__project")
-                .order_by("-analysis__analysis_date")[:limit]
+                .order_by("-analysis__analysis_date")[:limit],
             )
         except Exception as e:
             logger.exception(f"Error in list_error_details_since: {str(e)}")
-            return TraceErrorDetail.objects.none()
+            return cast(QuerySet, TraceErrorDetail.objects.none())
 
     def upsert_trace_error_group(
         self,
@@ -1144,19 +1159,20 @@ class TraceErrorAnalysisDB:
         are read. No project: no rows.
         """
         if not project_id:
-            return TraceErrorDetail.objects.none()
+            return cast(QuerySet, TraceErrorDetail.objects.none())
         try:
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.filter(
                     analysis__trace_id__in=trace_ids,
                     analysis__project_id=project_id,
                 )
                 .select_related("analysis", "analysis__trace", "analysis__project")
-                .order_by("-analysis__analysis_date", "error_id")
+                .order_by("-analysis__analysis_date", "error_id"),
             )
         except Exception as e:
             logger.exception(f"Error in get_error_details_for_traces: {str(e)}")
-            return TraceErrorDetail.objects.none()
+            return cast(QuerySet, TraceErrorDetail.objects.none())
 
     def get_analyses_for_traces(
         self, trace_ids: list[str], *, project_id: Any
@@ -1170,19 +1186,20 @@ class TraceErrorAnalysisDB:
         rows.
         """
         if not project_id:
-            return TraceErrorAnalysis.objects.none()
+            return cast(QuerySet, TraceErrorAnalysis.objects.none())
         try:
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorAnalysis.objects.filter(
                     trace_id__in=trace_ids, project_id=project_id
                 )
                 .select_related("trace", "project")
                 .order_by("trace_id", "-analysis_date")
-                .distinct("trace_id")
+                .distinct("trace_id"),
             )
         except Exception as e:
             logger.exception(f"Error in get_analyses_for_traces: {str(e)}")
-            return TraceErrorAnalysis.objects.none()
+            return cast(QuerySet, TraceErrorAnalysis.objects.none())
 
     # ============= TraceErrorAnalysisTask Methods =============
 

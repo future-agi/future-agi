@@ -236,22 +236,30 @@ def calculate_total_cost(
         if fallback_pricing:
             pricing = fallback_pricing
             fallback_type = "custom"
-        elif "images_generated" in token_usage:
+        elif (token_usage.get("images_generated") or 0) > 0:
             # Image generation model
             pricing = DEFAULT_IMAGE_FALLBACK_PRICING
             fallback_type = "default_image"
-        elif "input_characters" in token_usage:
+        elif (token_usage.get("input_characters") or 0) > 0:
             # TTS model
             pricing = DEFAULT_TTS_FALLBACK_PRICING
             fallback_type = "default_tts"
-        elif "audio_seconds" in token_usage:
+        elif (token_usage.get("audio_seconds") or 0) > 0:
             # STT model
             pricing = DEFAULT_STT_FALLBACK_PRICING
             fallback_type = "default_stt"
         else:
-            # Default to LLM token-based pricing
-            pricing = DEFAULT_FALLBACK_PRICING
-            fallback_type = "default"
+            logger.warning(
+                "unknown_model_pricing",
+                model=model_name,
+                fallback_type="unknown",
+            )
+            return {
+                "total_cost": None,
+                "prompt_cost": None,
+                "completion_cost": None,
+                "pricing_source": "unknown",
+            }
 
         logger.warning(
             f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",

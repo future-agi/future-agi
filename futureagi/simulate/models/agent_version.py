@@ -325,6 +325,7 @@ class AgentVersion(BaseModel):
         # the same destination; never move it or copy a key from history.
         provider = snapshot.get("provider")
         assistant = snapshot.get("assistant_id")
+        previous_provider = agent.provider
         current = (logical(agent.provider), agent.assistant_id or "")
         if current != (logical(provider), assistant or ""):
             agent.api_key = ""
@@ -348,7 +349,15 @@ class AgentVersion(BaseModel):
         for name in fields.intersection(snapshot):
             setattr(agent, name, snapshot[name])
         if "knowledge_base" in snapshot:
-            agent.knowledge_base_id = snapshot["knowledge_base"]
+            from simulate.services.agent_definition import knowledge_base_in_scope
+
+            kb_id = snapshot["knowledge_base"]
+            if kb_id is not None and knowledge_base_in_scope(kb_id, agent=agent):
+                agent.knowledge_base_id = (
+                    kb_id if isinstance(kb_id, uuid.UUID) else uuid.UUID(str(kb_id))
+                )
+            else:
+                agent.knowledge_base_id = None
         from simulate.models.agent_skill import AgentVersionSkill
         from simulate.models.harness_versioning import HarnessAgentVersionRuntime
         from simulate.services.agent_skills import (
@@ -417,4 +426,17 @@ class AgentVersion(BaseModel):
                 )
                 copy_version_skills(version, restored_version)
                 self._restored_version = restored_version
+        from simulate.services.voice_binding_writer import provider_change_clears
+
+        if provider_change_clears(previous_provider, agent.provider):
+            # A key saved for one provider never reaches another, and a voice
+            # provider's endpoint URL could change freely. Cleared once the
+            # restored version is written, so a key it copied goes too.
+            from simulate.services.agent_definition import clear_moved_endpoint_keys
+
+            clear_moved_endpoint_keys(
+                agent,
+                providers=(previous_provider, agent.provider),
+                keep_definition_key=False,
+            )
         return agent

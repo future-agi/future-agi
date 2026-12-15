@@ -24,6 +24,32 @@ uv run python manage.py generate_swagger "${TEMP_OUTPUT_PATH}" \
   --settings "${DJANGO_SETTINGS}" \
   --verbosity 0
 
+node - "${TEMP_OUTPUT_PATH}" <<'NODE'
+const fs = require("fs");
+const spec = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const defs = new Set(Object.keys(spec.definitions || {}));
+const dangling = new Set();
+const walk = (node) => {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    node.forEach(walk);
+    return;
+  }
+  if (typeof node.$ref === "string") {
+    const match = node.$ref.match(/^#\/definitions\/(.+)$/);
+    if (match && !defs.has(match[1])) dangling.add(node.$ref);
+  }
+  Object.values(node).forEach(walk);
+};
+walk(spec);
+if (dangling.size > 0) {
+  console.error(
+    `Refusing to write OpenAPI contract with ${dangling.size} dangling $ref(s): ${[...dangling].sort().slice(0, 20).join(", ")}`,
+  );
+  process.exit(1);
+}
+NODE
+
 if [[ -f "${OUTPUT_PATH}" && "${ALLOW_SURFACE_SHRINK}" != "true" ]]; then
   node - "${OUTPUT_PATH}" "${TEMP_OUTPUT_PATH}" <<'NODE'
 const fs = require("fs");

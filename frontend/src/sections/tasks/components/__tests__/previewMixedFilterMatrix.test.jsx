@@ -510,7 +510,9 @@ describe("offline mixed-filter preview matrix", () => {
           screen.queryByText(QUERY_FAILED_RETRY_MESSAGE),
         ).not.toBeInTheDocument();
         if (surface === "Tasks")
-          expect(screen.getByText("No matching rows")).toBeVisible();
+          expect(
+            screen.getByText("No matching rows in this window yet"),
+          ).toBeVisible();
       },
     );
   });
@@ -541,7 +543,9 @@ describe("offline mixed-filter preview matrix", () => {
         screen.queryByText(QUERY_FAILED_RETRY_MESSAGE),
       ).not.toBeInTheDocument();
       if (surface === "Tasks")
-        expect(screen.getByText("No matching rows")).toBeVisible();
+        expect(
+          screen.getByText("No matching rows in this window yet"),
+        ).toBeVisible();
     },
   );
 
@@ -561,7 +565,9 @@ describe("offline mixed-filter preview matrix", () => {
       expect(
         screen.queryByPlaceholderText("Loading columns..."),
       ).not.toBeInTheDocument();
-      expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("No matching rows in this window yet"),
+      ).not.toBeInTheDocument();
       expect(
         screen.queryByText("private backend query detail"),
       ).not.toBeInTheDocument();
@@ -604,7 +610,9 @@ describe("offline mixed-filter preview matrix", () => {
       expect(
         screen.queryByPlaceholderText("Loading columns..."),
       ).not.toBeInTheDocument();
-      expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("No matching rows in this window yet"),
+      ).not.toBeInTheDocument();
       await act(async () =>
         screen.getByRole("button", { name: "Continue search" }).click(),
       );

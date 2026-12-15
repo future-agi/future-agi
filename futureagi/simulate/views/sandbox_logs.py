@@ -163,7 +163,11 @@ class RunSandboxLogsV3View(APIView):
                 host=resolve_execution_host(execution),
             )
         else:
-            payload = build_job_sandbox_logs(job, scope="run", filters=filters)
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            payload = build_job_sandbox_logs(
+                job, scope="run", filters=filters, audience=viewer_audience(request)
+            )
         return sandbox_log_response(
             request,
             payload,

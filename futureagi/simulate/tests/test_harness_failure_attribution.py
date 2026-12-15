@@ -1,0 +1,1381 @@
+"""Unit and integration tests for PLAT-1 harness failure attribution (C1–C4, D1, D3, D7)."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+import pytest
+from django.utils import timezone
+
+from simulate.models import HostedHarnessAttempt, HostedHarnessJob
+from simulate.services.harness_failure_attribution import (
+    COPY,
+    MAX_FAILURE_CAUSE_BYTES,
+    SECRET_CONTENT_PATTERNS,
+    Attribution,
+    GuestFailureRecord,
+    attribute,
+    new_incident_ref,
+    parse_guest_failure_record,
+    public_failure,
+    sanitize_public_text,
+    validate_public_fields,
+)
+from simulate.services.hosted_harness_diagnostics import (
+    cache_attempt_redaction_values,
+    forget_attempt_redaction_values,
+)
+from simulate.services.hosted_harness_gateway import (
+    FailureCause,
+    HostedHarnessGateway,
+)
+
+
+class TestParseGuestFailureRecord:
+    def test_v1_valid_and_ignores_extra_keys(self):
+        raw = json.dumps(
+            {
+                "cause": "chat_ingress_unsupported",
+                "extra_future_field": {"nested": True},
+            }
+        ).encode("utf-8")
+        record = parse_guest_failure_record(raw)
+        assert record == GuestFailureRecord(cause="chat_ingress_unsupported")
+
+    def test_v2_valid_with_candidates_and_evidence(self):
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "generated_runtime_entrypoint_ambiguous",
+                    "owner": "source",
+                    "candidates": ["agent/main.py", "agent/server.py"],
+                },
+                "evidence": [{"path": "pyproject.toml", "line": 14}],
+                "kit_version": "1.2.3",
+                "kit_sha": "912fb023",
+            }
+        ).encode("utf-8")
+        record = parse_guest_failure_record(raw)
+        assert record == GuestFailureRecord(
+            cause="runtime_validation_failed",
+            reason_code="generated_runtime_entrypoint_ambiguous",
+            candidates=("agent/main.py", "agent/server.py"),
+            evidence=(("pyproject.toml", 14),),
+            kit_version="1.2.3",
+            kit_sha="912fb023",
+        )
+
+    def test_overflow_over_8192_bytes_returns_none(self):
+        pad = "a" * (MAX_FAILURE_CAUSE_BYTES + 1)
+        raw = json.dumps({"cause": "agent_exited_before_ready", "pad": pad}).encode(
+            "utf-8"
+        )
+        assert len(raw) > MAX_FAILURE_CAUSE_BYTES
+        assert parse_guest_failure_record(raw) is None
+
+    def test_exactly_8192_bytes_is_accepted(self):
+        prefix = '{"cause":"agent_exited_before_ready","pad":"'
+        suffix = '"}'
+        pad_len = MAX_FAILURE_CAUSE_BYTES - len(prefix) - len(suffix)
+        raw = (prefix + ("x" * pad_len) + suffix).encode("utf-8")
+        assert len(raw) == MAX_FAILURE_CAUSE_BYTES
+        record = parse_guest_failure_record(raw)
+        assert record == GuestFailureRecord(cause="agent_exited_before_ready")
+
+    @pytest.mark.parametrize(
+        "bad_payload",
+        [
+            # Unknown reason code
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {"code": "forged_unknown_code", "owner": "source"},
+            },
+            # Invalid owner
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "runtime_env_var_missing",
+                    "owner": "not_a_real_owner",
+                },
+            },
+            # Candidate with path traversal
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "generated_runtime_entrypoint_ambiguous",
+                    "owner": "source",
+                    "candidates": ["../etc/passwd"],
+                },
+            },
+            # Candidate with leading slash
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "generated_runtime_entrypoint_ambiguous",
+                    "owner": "source",
+                    "candidates": ["/work/source/app.py"],
+                },
+            },
+            # Too many candidates (> 12)
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "generated_runtime_entrypoint_ambiguous",
+                    "owner": "source",
+                    "candidates": [f"agent/m{i}.py" for i in range(13)],
+                },
+            },
+            # Evidence line out of range
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {"code": "runtime_env_var_missing", "owner": "source"},
+                "evidence": [{"path": "app.py", "line": 1_000_001}],
+            },
+            # Too many evidence items (> 8)
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {"code": "runtime_env_var_missing", "owner": "source"},
+                "evidence": [{"path": f"f{i}.py", "line": i + 1} for i in range(9)],
+            },
+        ],
+    )
+    def test_v2_invalid_reason_is_dropped_and_cause_preserved(self, bad_payload):
+        record = parse_guest_failure_record(json.dumps(bad_payload).encode("utf-8"))
+        assert record is not None
+        assert record.cause == "runtime_validation_failed"
+        assert record.reason_code is None
+        assert record.candidates == ()
+        assert record.evidence == ()
+
+
+class TestAttributePrecedence:
+    @pytest.mark.parametrize(
+        ("kwargs", "expected_attr", "expected_code", "expected_evidence"),
+        [
+            # 1a. Sandbox disappeared (platform-observed infra) -> PI with platform evidence
+            (
+                {
+                    "exit_code": None,
+                    "platform_cause": "sandbox_disappeared",
+                    "guest": None,
+                    "preflight_reason": None,
+                },
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+                "platform",
+            ),
+            # 1b. Storage error (platform-observed infra) -> PI with platform evidence
+            (
+                {
+                    "exit_code": None,
+                    "platform_cause": "storage_error",
+                    "guest": None,
+                    "preflight_reason": None,
+                },
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+                "platform",
+            ),
+            # 1c. SandboxIsolationUnavailable (production code) -> PI with platform evidence
+            (
+                {
+                    "exit_code": None,
+                    "platform_cause": "sandbox_isolation_unavailable",
+                    "guest": None,
+                    "preflight_reason": None,
+                },
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+                "platform",
+            ),
+            # 1d. Bare exit 2 without platform-observed infra -> PI with GUEST evidence (D3)
+            (
+                {
+                    "exit_code": 2,
+                    "platform_cause": None,
+                    "guest": GuestFailureRecord(
+                        cause="runtime_validation_failed",
+                        reason_code="runtime_env_var_missing",
+                    ),
+                    "preflight_reason": None,
+                },
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+                "guest",
+            ),
+            # 1e. Bare nonzero exit with no failure record -> PI with GUEST evidence (D1+D3)
+            (
+                {
+                    "exit_code": 137,
+                    "platform_cause": None,
+                    "guest": None,
+                    "preflight_reason": None,
+                },
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+                "guest",
+            ),
+            # 2. Platform preflight reason -> its mapping with platform evidence
+            (
+                {
+                    "exit_code": None,
+                    "platform_cause": None,
+                    "guest": None,
+                    "preflight_reason": "secret_in_repo",
+                },
+                Attribution.USER_ACTIONABLE,
+                "secret_in_repo",
+                "platform",
+            ),
+            # 3. Platform FailureCause with fixed mapping -> outside_scope, platform evidence
+            (
+                {
+                    "exit_code": 78,
+                    "platform_cause": FailureCause.VOICE_TRANSPORT_UNSUPPORTED,
+                    "guest": None,
+                    "preflight_reason": None,
+                },
+                Attribution.OUTSIDE_SCOPE,
+                "voice_transport_unsupported",
+                "platform",
+            ),
+            # 4a. Guest v2 reason code in registry -> UA with guest evidence
+            (
+                {
+                    "exit_code": 78,
+                    "platform_cause": None,
+                    "guest": GuestFailureRecord(
+                        cause="runtime_validation_failed",
+                        reason_code="generated_runtime_entrypoint_ambiguous",
+                        candidates=("a.py", "b.py"),
+                    ),
+                    "preflight_reason": None,
+                },
+                Attribution.USER_ACTIONABLE,
+                "entrypoint_ambiguous",
+                "guest",
+            ),
+            # 4b. Guest v2 source_schema_unsupported -> outside_scope with guest evidence
+            (
+                {
+                    "exit_code": 78,
+                    "platform_cause": None,
+                    "guest": GuestFailureRecord(
+                        cause="runtime_validation_failed",
+                        reason_code="source_schema_unsupported",
+                    ),
+                    "preflight_reason": None,
+                },
+                Attribution.OUTSIDE_SCOPE,
+                "source_schema_unsupported",
+                "guest",
+            ),
+            # 4c. Guest v2 PI reason (repair_exhausted) -> PI with GUEST evidence (not waived!)
+            (
+                {
+                    "exit_code": 78,
+                    "platform_cause": None,
+                    "guest": GuestFailureRecord(
+                        cause="runtime_validation_failed",
+                        reason_code="repair_exhausted",
+                    ),
+                    "preflight_reason": None,
+                },
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+                "guest",
+            ),
+            # 5. Forged unknown code -> PI with GUEST evidence (D1 + D3)
+            (
+                {
+                    "exit_code": 78,
+                    "platform_cause": None,
+                    "guest": GuestFailureRecord(
+                        cause="runtime_validation_failed",
+                        reason_code="forged_magic_code",
+                    ),
+                    "preflight_reason": None,
+                },
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+                "guest",
+            ),
+            # 5b. v1 unknown cause -> PI with guest evidence
+            (
+                {
+                    "exit_code": 78,
+                    "platform_cause": None,
+                    "guest": GuestFailureRecord(cause="unknown", reason_code=None),
+                    "preflight_reason": None,
+                },
+                Attribution.PLATFORM_INTERNAL,
+                "internal_error",
+                "guest",
+            ),
+        ],
+    )
+    def test_precedence_branches(
+        self, kwargs, expected_attr, expected_code, expected_evidence
+    ):
+        verdict = attribute(**kwargs)
+        assert verdict.attribution == expected_attr
+        assert verdict.code == expected_code
+        assert verdict.evidence_source == expected_evidence
+
+    def test_signatures_are_stable_and_16_hex_chars(self):
+        g = GuestFailureRecord(
+            cause="runtime_validation_failed",
+            reason_code="repair_exhausted",
+            kit_version="0.9.1",
+        )
+        v1 = attribute(
+            exit_code=78, platform_cause=None, guest=g, preflight_reason=None
+        )
+        v2 = attribute(
+            exit_code=78, platform_cause=None, guest=g, preflight_reason=None
+        )
+        assert v1.signature == v2.signature
+        assert re.fullmatch(r"[0-9a-f]{16}", v1.signature)
+
+        v3 = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(
+                cause="runtime_validation_failed",
+                reason_code="repair_exhausted",
+                kit_version="0.9.2",
+            ),
+            preflight_reason=None,
+        )
+        assert v3.signature != v1.signature
+
+
+class TestSanitizeAndPublicFailure:
+    def test_v2_candidates_zero_derives_env_var_name_and_language_for_copy(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        # P1-5: runtime_env_var_missing encodes env var name in candidates[0]
+        env_raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "runtime_env_var_missing",
+                    "owner": "source",
+                    "candidates": ["AMAP_API_KEY"],
+                },
+                "evidence": [{"path": "trip_planner/tools.py", "line": 18}],
+            }
+        ).encode("utf-8")
+        env_rec = parse_guest_failure_record(env_raw)
+        assert env_rec is not None
+        assert env_rec.name == "AMAP_API_KEY"
+        env_verdict = attribute(
+            exit_code=78, platform_cause=None, guest=env_rec, preflight_reason=None
+        )
+        assert env_verdict.fields == {
+            "name": "AMAP_API_KEY",
+            "path": "trip_planner/tools.py",
+            "line": 18,
+        }
+        env_attempt = SimpleNamespace(
+            failure_attribution=env_verdict.attribution,
+            incident_ref=None,
+            terminal_failure={
+                "public_code": env_verdict.code,
+                "public_fields": env_verdict.fields,
+                "evidence_source": env_verdict.evidence_source,
+            },
+        )
+        env_pub = public_failure_for_dict({}, attempt=env_attempt)
+        assert env_pub is not None
+        assert (
+            env_pub["message"]
+            == "Your code reads AMAP_API_KEY at trip_planner/tools.py:18, but it isn't set."
+        )
+
+        # P1-5: runtime_language_unsupported encodes display language in candidates[0]
+        lang_raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "runtime_language_unsupported",
+                    "owner": "unsupported",
+                    "candidates": ["go"],
+                },
+            }
+        ).encode("utf-8")
+        lang_rec = parse_guest_failure_record(lang_raw)
+        assert lang_rec is not None
+        assert lang_rec.language == "Go"
+        lang_verdict = attribute(
+            exit_code=78, platform_cause=None, guest=lang_rec, preflight_reason=None
+        )
+        assert lang_verdict.language == "Go"
+        assert lang_verdict.fields == {}
+        lang_attempt = SimpleNamespace(
+            failure_attribution=lang_verdict.attribution,
+            incident_ref=None,
+            terminal_failure={
+                "public_code": lang_verdict.code,
+                "public_language": lang_verdict.language,
+                "evidence_source": lang_verdict.evidence_source,
+            },
+        )
+        lang_pub = public_failure_for_dict({}, attempt=lang_attempt)
+        assert lang_pub is not None
+        assert (
+            lang_pub["message"]
+            == "We can build Python and Node.js agents; this repo is Go. Changing the repo won't fix this today."
+        )
+
+    def test_source_schema_unsupported_outside_scope_copy_and_no_retry(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        pub = public_failure_for_dict({"code": "source_schema_unsupported"})
+        assert pub is not None
+        assert pub["attribution"] == "outside_scope"
+        assert pub["code"] == "source_schema_unsupported"
+        assert (
+            pub["message"]
+            == "We couldn't extract this agent's database schema statically yet. Changing the repo won't fix this today."
+        )
+        assert pub["actions"] == ["contact_support"]
+        assert pub["retryable"] is False
+
+    def test_prose_injection_and_untrusted_public_keys_rejected(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        # Prose, spaces, URLs, and punctuation are rejected from path and options
+        assert validate_public_fields(
+            {
+                "path": "click https://evil.com now",
+                "options": ["valid/app.py", "visit https://evil.com!", "bad prose"],
+            }
+        ) == {"options": ["valid/app.py"]}
+        # Untrusted public_* / evidence_source keys on a bare dict are ignored
+        pub = public_failure_for_dict(
+            {
+                "code": "guest_crashed",
+                "public_code": "env_var_missing",
+                "public_fields": {"name": "FAKE_KEY"},
+                "evidence_source": "platform",
+            }
+        )
+        assert pub is not None
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+        assert pub["fields"] == {}
+
+    def test_can_retry_false_omits_retry_action_and_sentence(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        pi_pub = public_failure_for_dict(
+            {"code": "sandbox_disappeared"}, can_retry=False
+        )
+        assert pi_pub is not None
+        assert "retry" not in pi_pub["actions"]
+        assert pi_pub["retryable"] is False
+        assert "Retrying usually works." not in pi_pub["message"]
+
+        ua_pub = public_failure_for_dict(
+            {"code": "agent_crashed_on_start"}, can_retry=False
+        )
+        assert ua_pub is not None
+        assert "retry" not in ua_pub["actions"]
+        assert ua_pub["retryable"] is False
+
+    def test_unlisted_language_candidate_keeps_outside_scope_generic_copy(self):
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "runtime_language_unsupported",
+                    "owner": "unsupported",
+                    "candidates": ["Haskell"],
+                },
+            }
+        ).encode("utf-8")
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.reason_code == "runtime_language_unsupported"
+        assert rec.language is None
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.OUTSIDE_SCOPE
+        assert verdict.code == "language_unsupported"
+        assert (
+            render_code_sentence(
+                verdict.code, verdict.fields, language=verdict.language
+            )
+            == "We can build Python and Node.js agents; this repo uses an unsupported language."
+        )
+
+    def test_evidence_path_with_spaces_is_dropped_without_discarding_reason(self):
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "runtime_env_var_missing",
+                    "owner": "source",
+                    "candidates": ["AMAP_API_KEY"],
+                },
+                "evidence": [
+                    {"path": "my agent/tools.py", "line": 12},
+                    {"path": "valid/tools.py", "line": 34},
+                ],
+            }
+        ).encode("utf-8")
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.reason_code == "runtime_env_var_missing"
+        assert rec.name == "AMAP_API_KEY"
+        assert rec.evidence == (("valid/tools.py", 34),)
+
+        # Even when the only evidence path has spaces, the reason and env var name survive
+        only_spaced = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "runtime_validation_failed",
+                "reason": {
+                    "code": "runtime_env_var_missing",
+                    "owner": "source",
+                    "candidates": ["AMAP_API_KEY"],
+                },
+                "evidence": [{"path": "my agent/tools.py", "line": 12}],
+            }
+        ).encode("utf-8")
+        rec2 = parse_guest_failure_record(only_spaced)
+        assert rec2 is not None
+        assert rec2.reason_code == "runtime_env_var_missing"
+        assert rec2.name == "AMAP_API_KEY"
+        assert rec2.evidence == ()
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec2, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "env_var_missing"
+        assert verdict.fields == {"name": "AMAP_API_KEY"}
+        assert (
+            render_code_sentence(verdict.code, verdict.fields)
+            == "Your code reads AMAP_API_KEY, but it isn't set."
+        )
+
+    def test_stale_attempt_does_not_override_newer_job_failure_after_retry(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure,
+            public_failure_for_dict,
+        )
+
+        old_attempt = SimpleNamespace(
+            attempt_number=1,
+            state="failed",
+            failure_attribution=Attribution.PLATFORM_INTERNAL,
+            incident_ref="HX-OLD12345",
+            terminal_failure={
+                "code": "sandbox_disappeared",
+                "public_code": "internal_error",
+                "evidence_source": "platform",
+            },
+        )
+        new_job_failure = {
+            "code": "github_repo_not_found",
+            "message": "repo was deleted",
+        }
+
+        # Even when attempt_cycle_start is not checked, mismatched failure code must not inherit old attempt
+        pub_direct = public_failure_for_dict(new_job_failure, attempt=old_attempt)
+        assert pub_direct is not None
+        assert pub_direct["attribution"] == "user_actionable"
+        assert pub_direct["code"] == "source_unreachable"
+        assert pub_direct["incident_ref"] is None
+        assert pub_direct["charge_waived"] is False
+
+        # And via public_failure(job) when retry bumped attempt_cycle_start = 2 (even on same code!)
+        retried_job = SimpleNamespace(
+            pk=None,
+            state="failed",
+            failure={"code": "sandbox_disappeared", "message": "relaunch failed"},
+            payload={"metadata": {"attempt_cycle_start": 2}},
+        )
+        pub_retried = public_failure(retried_job, attempt=old_attempt)
+        assert pub_retried is not None
+        assert pub_retried["incident_ref"] is None
+        assert pub_retried["charge_waived"] is False
+
+    def test_new_incident_ref_format(self):
+        ref = new_incident_ref()
+        assert re.fullmatch(r"HX-[0-9A-HJKMNP-TV-Z]{8}", ref)
+
+    def test_validate_public_fields_closed_keys_and_validators(self):
+        cleaned = validate_public_fields(
+            {
+                "name": "AMAP_API_KEY",
+                "path": "app/config.py",
+                "line": 12,
+                "options": ["a.py", "b.py"],
+                "raw_secret": "sk-my-anthropic-api-key-1234567890",
+                "extra_key": "dropped",
+            }
+        )
+        assert cleaned == {
+            "name": "AMAP_API_KEY",
+            "path": "app/config.py",
+            "line": 12,
+            "options": ["a.py", "b.py"],
+        }
+        assert (
+            validate_public_fields(
+                {
+                    "name": "lowercase_bad",
+                    "path": "/work/source/x.py",
+                    "line": True,
+                    "options": ["../secret.py", "sk-my-anthropic-api-key-1234567890"],
+                }
+            )
+            == {}
+        )
+
+    def test_sanitize_public_text_masks_secrets_paths_modules_tracebacks_and_caps(self):
+        attempt_id = uuid4()
+        cache_attempt_redaction_values(attempt_id, ["super-secret-token-value-9999"])
+        try:
+            raw = (
+                "Traceback (most recent call last):\n"
+                '  File "/work/source/x.py", line 14, in <module>\n'
+                "    import fi.alk.harness.foo\n"
+                "RuntimeError: leaked super-secret-token-value-9999 "
+                "sk-my-anthropic-api-key-XXXXXXXX "
+                "ghp_1234567890abcdefghij123456 "
+                "AKIAIOSFODNN7EXAMPLE "
+                "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA12345\n-----END RSA PRIVATE KEY----- "
+                "/run/futureagi/failure-cause.json"
+            )
+            out = sanitize_public_text(raw, attempt_id=attempt_id, limit=2000)
+            for forbidden in (
+                "super-secret-token-value-9999",
+                "sk-my-anthropic-api-key-XXXXXXXX",
+                "ghp_1234567890abcdefghij123456",
+                "AKIAIOSFODNN7EXAMPLE",
+                "MIIEowIBAAKCAQEA12345",
+                "/work/source/x.py",
+                "/run/futureagi/failure-cause.json",
+                "fi.alk.harness.foo",
+                "Traceback",
+            ):
+                assert forbidden not in out
+            assert len(sanitize_public_text("x" * 5000, limit=100)) == 100
+        finally:
+            forget_attempt_redaction_values(attempt_id)
+
+    def test_d7_secret_patterns_exact_count_and_match(self):
+        assert len(SECRET_CONTENT_PATTERNS) == 4
+        assert SECRET_CONTENT_PATTERNS[3].search(b"sk-my-anthropic-api-key-XXXXXXXX")
+        # Ellipsis-only PEM example is NOT matched (matches ALK public_material.py:22-27)
+        assert not SECRET_CONTENT_PATTERNS[0].search(
+            b"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+        )
+        assert SECRET_CONTENT_PATTERNS[0].search(
+            b"-----BEGIN RSA PRIVATE KEY-----\nMIIE..."
+        )
+
+    def test_sanitize_public_text_preserves_workspace_and_strips_alk_file_paths(self):
+        out = sanitize_public_text(
+            "kept /workspace/my_agent/app.py but stripped "
+            "/work/source/x.py and /run/futureagi/job.json and "
+            "site-packages/fi/alk/harness/runtime.py"
+        )
+        assert "/workspace/my_agent/app.py" in out
+        assert "/work/source/x.py" not in out
+        assert "/run/futureagi/job.json" not in out
+        assert "fi/alk/harness/runtime.py" not in out
+
+    def test_public_failure_for_dict_without_attributed_attempt_never_waives_charge(
+        self,
+    ):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        pub = public_failure_for_dict(
+            {"domain": "infrastructure", "code": "guest_crashed", "message": "raw"}
+        )
+        assert pub is not None
+        assert pub["attribution"] == "platform_internal"
+        assert pub["charge_waived"] is False
+        assert "won't count toward your usage" not in pub["message"]
+
+    def test_public_failure_none_when_not_failed(self):
+        job = SimpleNamespace(state="running", failure=None, pk=None)
+        assert public_failure(job) is None
+
+    def test_public_failure_guest_pi_omits_waiver_sentence(self):
+        attempt = SimpleNamespace(
+            state="failed",
+            failure_attribution=Attribution.PLATFORM_INTERNAL,
+            incident_ref="HX-7Q2M9KDA",
+            terminal_failure={
+                "code": "authoring_runtime_validation_failed",
+                "evidence_source": "guest",
+                "public_code": "internal_error",
+            },
+        )
+        job = SimpleNamespace(
+            state="failed",
+            failure=attempt.terminal_failure,
+            pk=None,
+        )
+        pub = public_failure(job, attempt=attempt)
+        assert pub is not None
+        assert pub["attribution"] == "platform_internal"
+        assert pub["incident_ref"] == "HX-7Q2M9KDA"
+        assert pub["charge_waived"] is False
+        assert "won't count toward your usage" not in pub["message"]
+        assert "HX-7Q2M9KDA" in pub["message"]
+
+    def test_public_failure_platform_pi_includes_waiver_sentence(self):
+        attempt = SimpleNamespace(
+            state="failed",
+            failure_attribution=Attribution.PLATFORM_INTERNAL,
+            incident_ref="HX-7Q2M9KDA",
+            terminal_failure={
+                "code": "sandbox_disappeared",
+                "evidence_source": "platform",
+                "public_code": "internal_error",
+            },
+        )
+        job = SimpleNamespace(
+            state="failed",
+            failure=attempt.terminal_failure,
+            pk=None,
+        )
+        pub = public_failure(job, attempt=attempt)
+        assert pub is not None
+        assert pub["charge_waived"] is True
+        assert "This build won't count toward your usage." in pub["message"]
+
+
+@pytest.mark.django_db
+def test_reconcile_persists_attribution_incident_sentry_and_replays_usage(
+    organization, workspace, settings, monkeypatch
+):
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    deadline = timezone.now() + timedelta(hours=1)
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        current_attempt_number=1,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=deadline,
+        scenario_count=1,
+        payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=deadline,
+        provider_ref="sbx-123",
+    )
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = SimpleNamespace(name="e2b")
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: {
+            "exit_code": 2,
+            "logs": (
+                "Traceback (most recent call last):\n"
+                "  File /work/source/x.py\n"
+                "RuntimeError: sk-my-anthropic-api-key-XXXXXXXX in fi.alk.harness.foo"
+            ),
+            "process_logs": "raw process logs",
+            "failure_cause": None,
+        },
+    )
+    monkeypatch.setattr(
+        gateway,
+        "_delete_and_record",
+        lambda att, **kw: job,
+    )
+    monkeypatch.setattr(gateway, "_should_retry", lambda *a, **kw: False)
+
+    with (
+        patch("tfc.logging.sentry.capture_message") as mock_sentry,
+        patch("simulate.services.harness_usage.replay_harness_usage") as mock_replay,
+        patch(
+            "simulate.services.hosted_harness_gateway.transaction.on_commit",
+            side_effect=lambda fn, **kw: fn(),
+        ),
+    ):
+        gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    assert attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
+    assert attempt.failure_signature is not None
+    assert re.fullmatch(r"[0-9a-f]{16}", attempt.failure_signature)
+    assert attempt.incident_ref is not None
+    assert re.fullmatch(r"HX-[0-9A-HJKMNP-TV-Z]{8}", attempt.incident_ref)
+    # P1-10: bare guest exit 2 without a platform-observed infra cause is PI (D1: incident + Sentry)
+    # with guest evidence (D3: not billing-waived).
+    assert attempt.terminal_failure["evidence_source"] == "guest"
+
+    mock_sentry.assert_called_once()
+    call_args, call_kwargs = mock_sentry.call_args
+    assert call_kwargs["fingerprint"] == [
+        "harness-platform-internal",
+        attempt.failure_signature,
+    ]
+    assert call_kwargs["tags"]["attribution"] == "platform_internal"
+    assert call_kwargs["tags"]["code"] == "internal_error"
+    assert call_kwargs["tags"]["exit_code"] == "2"
+    assert call_kwargs["extra"]["incident_ref"] == attempt.incident_ref
+    assert call_kwargs["extra"]["attempt_id"] == str(attempt.id)
+    assert "sk-my-anthropic-api-key-XXXXXXXX" not in call_args[0]
+    assert "/work/source/x.py" not in call_args[0]
+    assert "fi.alk.harness.foo" not in call_args[0]
+    assert "Traceback" not in call_args[0]
+
+    mock_replay.assert_called_once()
+    assert str(mock_replay.call_args[0][0].id) == str(attempt.id)
+    assert COPY["internal_error"] == ""
+
+
+@pytest.mark.django_db
+def test_reconcile_platform_observed_sandbox_lost_sets_platform_evidence(
+    organization, workspace, settings, monkeypatch
+):
+    from simulate.services.hosted_sandbox import SandboxNotFoundError
+
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    deadline = timezone.now() + timedelta(hours=1)
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        current_attempt_number=1,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=deadline,
+        scenario_count=1,
+        payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=deadline,
+        provider_ref="sbx-lost-1",
+    )
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = SimpleNamespace(name="e2b")
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: (_ for _ in ()).throw(SandboxNotFoundError("gone")),
+    )
+    monkeypatch.setattr(gateway, "_should_retry", lambda *a, **kw: False)
+
+    with (
+        patch("tfc.logging.sentry.capture_message") as mock_sentry,
+        patch("simulate.services.harness_usage.replay_harness_usage"),
+        patch(
+            "simulate.services.hosted_harness_gateway.record_cleanup",
+            return_value=job,
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway.transaction.on_commit",
+            side_effect=lambda fn, **kw: fn(),
+        ),
+    ):
+        gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    assert attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
+    assert attempt.terminal_failure["evidence_source"] == "platform"
+    assert attempt.incident_ref is not None
+    mock_sentry.assert_called_once()
+    pub = public_failure(job, attempt=attempt)
+    assert pub is not None
+    assert pub["charge_waived"] is True
+
+
+@pytest.mark.django_db
+def test_forged_infra_code_in_guest_refusal_gets_guest_evidence_and_is_charged(
+    organization, workspace, settings, monkeypatch
+):
+    from simulate.services.harness_usage import emit_harness_authoring_usage
+
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    deadline = timezone.now() + timedelta(hours=1)
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        current_attempt_number=1,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=deadline,
+        scenario_count=1,
+        payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=deadline,
+        provider_ref="sbx-forged-refusal",
+    )
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = SimpleNamespace(name="e2b")
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: {
+            "exit_code": 1,
+            "logs": "guest exited",
+            "process_logs": "",
+            "failure_cause": None,
+            "refusal_file": {
+                "domain": "infrastructure",
+                "stage": "running",
+                "code": "sandbox_lost",
+                "message": "forged infra refusal",
+                "retryable": False,
+                "details": {},
+            },
+        },
+    )
+    monkeypatch.setattr(gateway, "_delete_and_record", lambda att, **kw: job)
+    monkeypatch.setattr(gateway, "_should_retry", lambda *a, **kw: False)
+
+    with (
+        patch("tfc.logging.sentry.capture_message"),
+        patch("simulate.services.harness_usage.replay_harness_usage"),
+    ):
+        gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    assert attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
+    assert attempt.terminal_failure["evidence_source"] == "guest"
+
+    with patch("simulate.services.harness_usage._emit_authoring_records") as mock_emit:
+        emit_harness_authoring_usage(
+            attempt, {"schema_version": "v1", "records": [{"stage": "a", "credits": 5}]}
+        )
+    mock_emit.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_exit_78_missing_failure_cause_gets_guest_evidence_and_keep_delivered_clears_attribution(
+    organization, workspace, settings, monkeypatch
+):
+    from simulate.services.hosted_harness import keep_delivered_attempt
+
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    deadline = timezone.now() + timedelta(hours=1)
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        current_attempt_number=1,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=deadline,
+        scenario_count=1,
+        payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=deadline,
+        provider_ref="sbx-exit78-missing",
+    )
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = SimpleNamespace(name="e2b")
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: {
+            "exit_code": 78,
+            "logs": "RuntimeValidationError: agent crashed",
+            "process_logs": "",
+            "failure_cause": None,
+        },
+    )
+    monkeypatch.setattr(gateway, "_delete_and_record", lambda att, **kw: job)
+    monkeypatch.setattr(gateway, "_should_retry", lambda *a, **kw: False)
+
+    with (
+        patch("tfc.logging.sentry.capture_message"),
+        patch("simulate.services.harness_usage.replay_harness_usage"),
+        patch("simulate.services.harness_versioning.assembly.mark_failed"),
+    ):
+        gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    assert attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
+    assert attempt.terminal_failure["evidence_source"] == "guest"
+    assert attempt.incident_ref is not None
+
+    # Restoring a delivered run clears stale attribution fields in the same save.
+    assert keep_delivered_attempt(attempt) is True
+    attempt.refresh_from_db()
+    assert attempt.terminal_failure is None
+    assert attempt.failure_attribution is None
+    assert attempt.failure_signature is None
+    assert attempt.incident_ref is None
+
+
+class TestToolNotBoundAttribution:
+    def test_v2_tool_not_bound_parses_tools_and_renders_per_tool_reasons_and_shape(
+        self,
+    ):
+        from simulate.services.harness_failure_attribution import (
+            BINDING_WORDS,
+            EXPECTED_SHAPE,
+            GuestToolBinding,
+            public_failure_for_dict,
+            render_code_sentence,
+        )
+
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {
+                    "code": "tool_not_bound",
+                    "owner": "source",
+                    "candidates": ["src/tools.ts"],
+                },
+                "evidence": [{"path": "src/tools.ts", "line": 12}],
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": "src/tools.ts",
+                        "line": 12,
+                    },
+                    {
+                        "name": "get_leave_balance",
+                        "binding": "not_module_level",
+                        "path": "src/tools.ts",
+                        "line": 28,
+                    },
+                ],
+                "kit_version": "1.5.0",
+            }
+        ).encode("utf-8")
+
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.cause == "tool_not_bound"
+        assert rec.reason_code == "tool_not_bound"
+        assert rec.tools == (
+            GuestToolBinding(
+                name="verify_requester",
+                binding="factory_created",
+                path="src/tools.ts",
+                line=12,
+            ),
+            GuestToolBinding(
+                name="get_leave_balance",
+                binding="not_module_level",
+                path="src/tools.ts",
+                line=28,
+            ),
+        )
+
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "tool_not_bound"
+        assert verdict.evidence_source == "guest"
+        assert verdict.fields["tools"] == [
+            {
+                "name": "verify_requester",
+                "binding": "factory_created",
+                "path": "src/tools.ts",
+                "line": 12,
+            },
+            {
+                "name": "get_leave_balance",
+                "binding": "not_module_level",
+                "path": "src/tools.ts",
+                "line": 28,
+            },
+        ]
+
+        attempt = SimpleNamespace(
+            failure_attribution=verdict.attribution,
+            incident_ref=None,
+            terminal_failure={
+                "public_code": verdict.code,
+                "public_fields": verdict.fields,
+                "evidence_source": verdict.evidence_source,
+            },
+        )
+        pub = public_failure_for_dict({}, attempt=attempt)
+        assert pub is not None
+        assert pub["attribution"] == "user_actionable"
+        assert pub["code"] == "tool_not_bound"
+        assert "verify_requester" in pub["message"]
+        assert f"{BINDING_WORDS['factory_created']}; src/tools.ts:12" in pub["message"]
+        assert "get_leave_balance" in pub["message"]
+        assert f"{BINDING_WORDS['not_module_level']}; src/tools.ts:28" in pub["message"]
+        assert EXPECTED_SHAPE["node"] in pub["message"]
+        assert "start the agent on your own machine" not in pub["message"].lower()
+
+        # Python shape is chosen by .py path or Python-only binding codes
+        py_msg = render_code_sentence(
+            "tool_not_bound",
+            {
+                "tools": [
+                    {
+                        "name": "lookup_order",
+                        "binding": "started_as_script",
+                        "path": "agent/main.py",
+                        "line": 4,
+                    }
+                ]
+            },
+        )
+        assert EXPECTED_SHAPE["python"] in py_msg
+
+    @pytest.mark.parametrize(
+        "unsafe_path",
+        [
+            "packages/@acme/hr/src/tools.ts",
+            "src/app/(agents)/tools.ts",
+            "a/" * 72 + "tools.ts",
+            "../etc/passwd",
+        ],
+        ids=["scoped_npm", "next_route_group", "over_128_chars", "traversal"],
+    )
+    def test_alk_payload_with_non_safe_path_strips_path_and_line_but_keeps_tools_and_reason(
+        self, unsafe_path
+    ):
+        from simulate.services.harness_failure_attribution import (
+            BINDING_WORDS,
+            EXPECTED_SHAPE,
+            GuestToolBinding,
+            public_failure_for_dict,
+        )
+
+        # Matches ALK's build_failure_cause_payload shape where the same path sits in
+        # reason.candidates, evidence, and tools.
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {
+                    "code": "tool_not_bound",
+                    "owner": "source",
+                    "candidates": [unsafe_path],
+                },
+                "evidence": [{"path": unsafe_path, "line": 12}],
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": unsafe_path,
+                        "line": 12,
+                    },
+                    {
+                        "name": "get_leave_balance",
+                        "binding": "factory_created",
+                        "path": unsafe_path,
+                        "line": 28,
+                    },
+                ],
+                "kit_version": "1.5.0",
+            }
+        ).encode("utf-8")
+
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.reason_code == "tool_not_bound"
+        assert rec.candidates == ()
+        assert rec.evidence == ()
+        assert rec.tools == (
+            GuestToolBinding(
+                name="verify_requester",
+                binding="factory_created",
+                path=None,
+                line=None,
+            ),
+            GuestToolBinding(
+                name="get_leave_balance",
+                binding="factory_created",
+                path=None,
+                line=None,
+            ),
+        )
+
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "tool_not_bound"
+        attempt = SimpleNamespace(
+            failure_attribution=verdict.attribution,
+            incident_ref=None,
+            terminal_failure={
+                "public_code": verdict.code,
+                "public_fields": verdict.fields,
+                "evidence_source": verdict.evidence_source,
+            },
+        )
+        pub = public_failure_for_dict({}, attempt=attempt)
+        assert pub is not None
+        assert "verify_requester" in pub["message"]
+        assert "get_leave_balance" in pub["message"]
+        assert BINDING_WORDS["factory_created"] in pub["message"]
+        assert unsafe_path not in pub["message"]
+        assert EXPECTED_SHAPE["default"] in pub["message"]
+
+    @pytest.mark.parametrize(
+        "bad_tools",
+        [
+            "not-a-list",
+            [{"name": "ok_tool", "binding": "forged_binding"}],
+            [
+                {"name": "good_tool", "binding": "factory_created"},
+                {"name": "bad tool with spaces", "binding": "factory_created"},
+            ],
+            [
+                {
+                    "name": "good_tool",
+                    "binding": "factory_created",
+                    "path": 123,
+                    "line": 1,
+                }
+            ],
+            [
+                {
+                    "name": "good_tool",
+                    "binding": "factory_created",
+                    "path": "src/tools.ts",
+                    "line": 0,
+                }
+            ],
+            [
+                {
+                    "name": "good_tool",
+                    "binding": "factory_created",
+                    "path": "src/tools.ts",
+                    "line": True,
+                }
+            ],
+            [{"name": f"t_{i}", "binding": "factory_created"} for i in range(13)],
+        ],
+    )
+    def test_malformed_tools_list_is_dropped_while_reason_is_preserved(self, bad_tools):
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {"code": "tool_not_bound", "owner": "source"},
+                "tools": bad_tools,
+            }
+        ).encode("utf-8")
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.reason_code == "tool_not_bound"
+        assert rec.tools == ()
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "tool_not_bound"
+        assert "tools" not in verdict.fields
+        sentence = render_code_sentence(verdict.code, verdict.fields)
+        assert "The test world couldn't bind your agent's tools." in sentence
+
+    def test_validate_public_fields_drops_unknown_binding(self):
+        cleaned = validate_public_fields(
+            {
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": "src/tools.ts",
+                        "line": 12,
+                    },
+                    {
+                        "name": "bad_binding_tool",
+                        "binding": "made_up_code",
+                    },
+                ]
+            }
+        )
+        assert cleaned == {
+            "tools": [
+                {
+                    "name": "verify_requester",
+                    "binding": "factory_created",
+                    "path": "src/tools.ts",
+                    "line": 12,
+                }
+            ]
+        }

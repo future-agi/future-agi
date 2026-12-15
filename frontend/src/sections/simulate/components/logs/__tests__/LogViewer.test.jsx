@@ -223,15 +223,42 @@ describe("sandboxLogUtils", () => {
     const excerpt = errorExcerptOf(log, 1, 1);
     expect(excerpt?.step.id).toBe("run");
     expect(excerpt?.lines.map((l) => l.id)).toEqual([
-      "run-2",
       "run-3",
       "run-4",
+      "run-5",
     ]);
 
     expect(errorTurnsOf(log)).toEqual({
       1: "preset-line",
       2: "run-3",
     });
+
+    // A multi-line traceback anchors on the last consecutive error line so the
+    // exception line at the bottom stays inside the excerpt.
+    const tracebackLog = {
+      steps: [
+        {
+          id: "run",
+          label: "Run trials",
+          lines: [
+            { id: "tb-0", level: "info", text: "Starting" },
+            { id: "tb-1", level: "error", text: "Traceback (most recent call last):" },
+            { id: "tb-2", level: "error", text: "  File a.py, line 1" },
+            { id: "tb-3", level: "error", text: "  File b.py, line 2" },
+            { id: "tb-4", level: "error", text: "  File c.py, line 3" },
+            { id: "tb-5", level: "error", text: "  File d.py, line 4" },
+            { id: "tb-6", level: "error", text: "KeyError: 'boom'" },
+          ],
+        },
+      ],
+    };
+    const tbExcerpt = errorExcerptOf(tracebackLog, 3, 1);
+    expect(tbExcerpt?.lines.map((l) => l.id)).toEqual([
+      "tb-3",
+      "tb-4",
+      "tb-5",
+      "tb-6",
+    ]);
 
     expect(firstErrorOf({ steps: [] })).toBeNull();
     expect(errorExcerptOf({ steps: [] })).toBeNull();
@@ -1039,6 +1066,55 @@ describe("LogViewer", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("loads a step's lines from later pages when the reader opens it", () => {
+    const onLoadMore = vi.fn();
+    const base = makeSampleLog();
+    const world = (lines) => ({
+      id: "world",
+      label: "Build world",
+      status: "done",
+      startMs: 0,
+      ms: 1000,
+      lines,
+    });
+    const page = (cursor, lines) =>
+      makeSampleLog({
+        nextCursor: cursor,
+        steps: [...base.steps, world(lines)],
+      });
+    const { rerender } = render(
+      <LogViewer log={page("c2", [])} onLoadMore={onLoadMore} />,
+    );
+    expect(onLoadMore).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Build world/ }));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    rerender(
+      <LogViewer log={page("c2", [])} onLoadMore={onLoadMore} loadingMore />,
+    );
+    expect(screen.getAllByTestId("step-lines-loading")).toHaveLength(3);
+
+    // The next page still has none of its lines: keep paging.
+    rerender(<LogViewer log={page("c3", [])} onLoadMore={onLoadMore} />);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+
+    const line = {
+      id: "w-1",
+      t: 10,
+      level: "info",
+      source: "world",
+      text: "seeded db",
+    };
+    rerender(<LogViewer log={page(null, [line])} onLoadMore={onLoadMore} />);
+    expect(screen.getAllByText("seeded db").length).toBeGreaterThan(0);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+
+    rerender(<LogViewer log={page(null, [])} onLoadMore={onLoadMore} />);
+    expect(
+      screen.getByText("No lines were logged for this step."),
+    ).toBeInTheDocument();
+  });
+
   it("shows honest 4 MiB / 50k lines Download tooltip in compact mode", async () => {
     const log = makeSampleLog();
     render(<LogViewer log={log} compact hideFacts />);
@@ -1052,17 +1128,86 @@ describe("LogViewer", () => {
 });
 
 describe("LogExcerpt", () => {
-  it("shows failing step header, error lines, and View full log action", () => {
+  it("collapses real tracebacks behind Show error and exposes View full log", () => {
     const log = makeSampleLog();
     const onViewAll = vi.fn();
     render(<LogExcerpt log={log} onViewAll={onViewAll} />);
 
     const box = screen.getByTestId("log-excerpt");
     expect(within(box).getByText("Failed at Run trials")).toBeInTheDocument();
-    expect(within(box).getByText(/KeyError: 'amount'/)).toBeInTheDocument();
+    expect(within(box).queryByTestId("log-excerpt-detail")).toBeNull();
+    expect(within(box).queryByText(/KeyError: 'amount'/)).toBeNull();
+
+    fireEvent.click(within(box).getByRole("button", { name: "Show error" }));
+    expect(
+      within(box).getByTestId("log-excerpt-detail"),
+    ).toHaveTextContent(/KeyError: 'amount'/);
+    expect(
+      within(box).getByRole("button", { name: "Hide error" }),
+    ).toBeInTheDocument();
 
     fireEvent.click(within(box).getByRole("button", { name: "View full log" }));
     expect(onViewAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders terminal-only ep-failure and failure step logs as a quiet inline row without a box", () => {
+    const onViewAll = vi.fn();
+    const { rerender } = render(
+      <LogExcerpt
+        log={{
+          kind: "engine",
+          steps: [
+            {
+              id: "raw",
+              label: "Raw sandbox log",
+              status: "failed",
+              lines: [
+                {
+                  id: "ep-failure",
+                  level: "error",
+                  text: "the engine hit an error it could not recover from",
+                },
+              ],
+            },
+          ],
+        }}
+        onViewAll={onViewAll}
+      />,
+    );
+    expect(screen.queryByText(/Failed at/)).toBeNull();
+    expect(screen.queryByTestId("log-excerpt-detail")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show error" })).toBeNull();
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "The engine hit an error it could not recover from",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View full log" }));
+    expect(onViewAll).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LogExcerpt
+        log={{
+          kind: "engine",
+          steps: [
+            {
+              id: "failure",
+              label: "Failure",
+              status: "failed",
+              lines: [
+                {
+                  id: "failure-1",
+                  level: "error",
+                  text: "sandbox timed out",
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.queryByText("Failed at Failure")).toBeNull();
+    expect(screen.getByTestId("log-excerpt-terminal")).toHaveTextContent(
+      "Sandbox timed out",
+    );
   });
 
   it("shows trial error heading for trial logs and honors fallbackHeading", () => {
@@ -1079,6 +1224,7 @@ describe("LogExcerpt", () => {
     });
     const { rerender } = render(<LogExcerpt log={trialLog} />);
     expect(screen.getByText("Error in this trial")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show error" }));
     expect(screen.getByText("Tool timeout")).toBeInTheDocument();
 
     rerender(
@@ -1153,6 +1299,61 @@ describe("LogsDrawer", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close logs" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a back arrow and a close X in its header that both call onClose", () => {
+    const onClose = vi.fn();
+    render(
+      <LogsDrawer
+        open
+        onClose={onClose}
+        log={makeSampleLog()}
+        title="Code scan"
+        backLabel="Back to connect agent"
+      />,
+    );
+    const header = screen.getByTestId("logs-drawer-header");
+    const buttons = within(header).getAllByRole("button");
+    expect(buttons[0]).toHaveAccessibleName("Back to connect agent");
+    expect(buttons[buttons.length - 1]).toHaveAccessibleName("Close logs");
+
+    fireEvent.click(buttons[0]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(header).getByRole("button", { name: "Close logs" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("labels the back arrow Back when no backLabel is given", () => {
+    render(
+      <LogsDrawer
+        open
+        onClose={vi.fn()}
+        log={makeSampleLog()}
+        title="Build log"
+      />,
+    );
+    expect(
+      within(screen.getByTestId("logs-drawer-header")).getByRole("button", {
+        name: "Back",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("closes on Escape", () => {
+    const onClose = vi.fn();
+    render(
+      <LogsDrawer
+        open
+        onClose={onClose}
+        log={makeSampleLog()}
+        title="Build log"
+      />,
+    );
+    fireEvent.keyDown(screen.getByTestId("logs-drawer-header"), {
+      key: "Escape",
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose.mock.calls[0][1]).toBe("escapeKeyDown");
   });
 });
 

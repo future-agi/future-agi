@@ -1,19 +1,17 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Box,
-  Dialog,
   DialogActions,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "src/components/iconify";
 
 const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -37,9 +35,6 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
             >
               Reasons for Unable to Process File
             </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
 
           <Box
@@ -110,7 +105,7 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

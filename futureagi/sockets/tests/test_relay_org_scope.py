@@ -10,10 +10,14 @@ from asgiref.testing import ApplicationCommunicator
 from accounts.models import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from sockets.consumer import DataConsumer
+from sockets.no_workspace import NO_WORKSPACE_ACCESS_CLOSE_CODE
 from sockets.org_scope import resolve_socket_organization
 from sockets.simulation_consumer import SimulationUpdateConsumer
 from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -123,8 +127,9 @@ def _member_with_legacy_fk(*, membership_active):
     return org, User.objects.get(pk=user.pk)
 
 
-def _connect(consumer, user, query=""):
-    """Return ``(accepted, close_code)`` for the consumer's handshake."""
+def _handshake(consumer, user, query=""):
+    """The consumer's first output event for a connect and, when that is the
+    accept, the event it sends next within a second, if any."""
 
     async def run():
         scope = {
@@ -138,18 +143,31 @@ def _connect(consumer, user, query=""):
         communicator = ApplicationCommunicator(consumer.as_asgi(), scope)
         await communicator.send_input({"type": "websocket.connect"})
         try:
-            response = await communicator.receive_output(timeout=10)
+            events = [await communicator.receive_output(timeout=10)]
+            if events[0]["type"] == "websocket.accept" and not (
+                await communicator.receive_nothing(timeout=1)
+            ):
+                events.append(await communicator.receive_output(timeout=10))
         finally:
             await communicator.send_input(
                 {"type": "websocket.disconnect", "code": 1000}
             )
             await communicator.wait(timeout=10)
-        if response["type"] == "websocket.accept":
-            return True, None
-        assert response["type"] == "websocket.close", response
-        return False, response.get("code")
+        return events
 
     return async_to_sync(run)()
+
+
+def _connect(consumer, user, query=""):
+    """Return ``(accepted, close_code)`` for the consumer's handshake: whether
+    it accepted, and the code of the close it sent before or right after the
+    accept, or None while the socket stays open."""
+    events = _handshake(consumer, user, query)
+    accepted = events[0]["type"] == "websocket.accept"
+    if not accepted:
+        assert events[0]["type"] == "websocket.close", events
+    closes = [event for event in events if event["type"] == "websocket.close"]
+    return accepted, closes[0].get("code") if closes else None
 
 
 @pytest.mark.django_db(transaction=True)
@@ -178,16 +196,53 @@ def test_removed_member_socket_is_refused_before_joining_former_org(
 ):
     settings.CHANNEL_LAYERS = IN_MEMORY_CHANNEL_LAYERS
     _, user = _member_with_legacy_fk(membership_active=False)
-    assert _connect(consumer, user, query) == (False, 4002)
+    # SimulationUpdateConsumer accepts solely to deliver close code 4002 to the browser.
+    expected_accepted = consumer is SimulationUpdateConsumer
+    assert _connect(consumer, user, query) == (expected_accepted, 4002)
 
 
 @pytest.mark.django_db(transaction=True)
-def test_truly_legacy_account_still_connects_to_its_fk_organization(settings):
+def test_seated_truly_legacy_account_connects_to_its_fk_organization(settings):
     settings.CHANNEL_LAYERS = IN_MEMORY_CHANNEL_LAYERS
     org, user = _member_with_legacy_fk(membership_active=None)
     assert not OrganizationMembership.no_workspace_objects.filter(user=user).exists()
+    seated_in = Workspace.no_workspace_objects.create(
+        name=f"Synthetic socket seat {uuid4().hex}",
+        organization=org,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=seated_in,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
     assert async_to_sync(resolve_socket_organization)({}, user) == org.id
+    # Accepted, and still open a second later.
     assert _connect(DataConsumer, user) == (True, None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_seatless_truly_legacy_account_gets_the_no_workspace_access_close(settings):
+    settings.CHANNEL_LAYERS = IN_MEMORY_CHANNEL_LAYERS
+    org, user = _member_with_legacy_fk(membership_active=None)
+    assert not OrganizationMembership.no_workspace_objects.filter(user=user).exists()
+    assert not WorkspaceMembership.no_workspace_objects.filter(user=user).exists()
+    assert async_to_sync(resolve_socket_organization)({}, user) == org.id
+
+    events = _handshake(DataConsumer, user)
+
+    # Accepted only to be closed, so the client reads the code and reason.
+    assert [event["type"] for event in events] == [
+        "websocket.accept",
+        "websocket.close",
+    ]
+    assert events[1]["code"] == NO_WORKSPACE_ACCESS_CLOSE_CODE == 4002
+    assert events[1]["reason"] == NO_WORKSPACE_ACCESS_CODE
+    assert _connect(DataConsumer, user) == (True, 4002)
 
 
 @pytest.mark.django_db(transaction=True)

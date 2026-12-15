@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "aws-s3"
+version: "1.0.0"
+name: "AWS S3"
+description: "List S3 buckets, enumerate objects with ListObjectsV2, read object metadata, upload, and delete."
+vendor:
+  name: "AWS S3"
+  domains:
+    - "amazonaws.com"
+    - "aws.amazon.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-infrastructure"
+  - "storage"
+tags:
+  - "cloud-infrastructure"
+  - "engineering"
+  - "storage"
+docsUrl: "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

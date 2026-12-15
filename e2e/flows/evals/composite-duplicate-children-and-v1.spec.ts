@@ -1,11 +1,12 @@
 import type { Page } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { E2E } from '../../lib/env';
 
 // The children's judge runs inside the backend/worker container, so it must reach the gateway over
 // the compose network. Address, key and model as in flows/evals/composite-version-set-default.spec.ts.
 const GATEWAY_INTERNAL_URL = 'http://agentcc-gateway:8080/v1';
-const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
+const GATEWAY_INTERNAL_KEY = E2E.gatewayInternalKey;
 const JUDGE_MODEL = 'gpt-4o-mini';
 
 // Routes pinned from frontend/src/utils/axios.js and futureagi/model_hub/urls.py.
@@ -205,7 +206,7 @@ test('EVAL-E2E-026: duplicating a V2 composite clones its children, pins and wei
     await expect(description).toHaveValue(v2Desc, { timeout: UI_READY });
     const card1 = childCard(page, child1Name, [child2Name]);
     const card2 = childCard(page, child2Name, [child1Name]);
-    await expect(card1.getByText('llm · v2', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v2', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('2', { timeout: UI_READY });
     await expect(card2.getByLabel('Weight')).toHaveValue('3', { timeout: UI_READY });
   });
@@ -254,7 +255,7 @@ test('EVAL-E2E-026: duplicating a V2 composite clones its children, pins and wei
 
     const card1 = childCard(page, child1Name, [child2Name]);
     const card2 = childCard(page, child2Name, [child1Name]);
-    await expect(card1.getByText('llm · v2', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v2', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('2', { timeout: UI_READY });
     await expect(card2.getByLabel('Weight')).toHaveValue('3', { timeout: UI_READY });
 
@@ -293,7 +294,7 @@ test('EVAL-E2E-026: duplicating a V2 composite clones its children, pins and wei
 
     const card1 = childCard(page, child1Name, [child2Name]);
     const card2 = childCard(page, child2Name, [child1Name]);
-    await expect(card1.getByText('llm · v2', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v2', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('2', { timeout: UI_READY });
     await expect(card2.getByLabel('Weight')).toHaveValue('3', { timeout: UI_READY });
 

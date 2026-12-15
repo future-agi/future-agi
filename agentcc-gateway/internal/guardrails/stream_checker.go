@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -15,21 +17,29 @@ import (
 // post-stage guardrails on accumulated text at configurable intervals.
 type StreamGuardrailChecker struct {
 	engine        *Engine
-	keyPolicy     *policy.Policy
+	rulePolicy    *policy.Policy // the policy the rules run under (RulePolicy)
 	requestPolicy policy.RequestPolicy
 	request       *models.ChatCompletionRequest
 	metadata      map[string]string
+	callerKeys    []string
 	checkInterval int    // chars between checks (0 = only check at end)
 	failureAction string // "stop" or "disclaimer"
 	accumulated   strings.Builder
 	lastCheckLen  int
+	// arguments is what the checks read in the request's tool calls'
+	// arguments, shared by every check of the stream: the request is the
+	// same at each one.
+	arguments *argumentsCache
 }
 
-// NewStreamChecker creates a new streaming guardrail checker.
+// NewStreamChecker creates a new streaming guardrail checker. rulePolicy is
+// the policy the config file's rules run under for the request, the one the
+// guardrail plugin runs them under: RulePolicy, the organization's policy
+// with the key's overrides on top.
 func NewStreamChecker(
 	engine *Engine,
 	cfg config.StreamingGuardrailConfig,
-	keyPolicy *policy.Policy,
+	rulePolicy *policy.Policy,
 	requestPolicy policy.RequestPolicy,
 	request *models.ChatCompletionRequest,
 	metadata map[string]string,
@@ -44,13 +54,22 @@ func NewStreamChecker(
 	}
 	return &StreamGuardrailChecker{
 		engine:        engine,
-		keyPolicy:     keyPolicy,
+		rulePolicy:    rulePolicy,
 		requestPolicy: requestPolicy,
 		request:       request,
-		metadata:      metadata,
+		metadata:      credentials.WithoutCredentials(metadata), // as the plugin's checks get it
 		checkInterval: interval,
 		failureAction: action,
+		arguments:     newArgumentsCacheFor(request),
 	}
+}
+
+// WithCallerMetadataKeys records which metadata entries the caller sent as its
+// own dimensions (models.RequestContext.CustomMetadataKeys), for checks that
+// send metadata out of the gateway. It keeps its own copy of keys.
+func (sc *StreamGuardrailChecker) WithCallerMetadataKeys(keys []string) *StreamGuardrailChecker {
+	sc.callerKeys = slices.Clone(keys)
+	return sc
 }
 
 // StreamCheckResult indicates the outcome of processing a chunk.
@@ -75,6 +94,7 @@ func (r *StreamCheckResult) StoreBlock(rc *models.RequestContext) {
 		return
 	}
 	rc.Flags.GuardrailTriggered = true
+	rc.Flags.GuardrailRefused = true
 	rc.Flags.StreamGuardrailBlocked = true
 	name := "streaming"
 	before := len(rc.GuardrailResults)
@@ -135,6 +155,19 @@ func (sc *StreamGuardrailChecker) Finish(ctx context.Context) *StreamCheckResult
 	return sc.runCheck(ctx)
 }
 
+// Blocks reports whether the checker can stop the stream: its failure
+// action is "stop" (not "disclaimer"), and a rule it runs blocks under its
+// rule policy (the organization's with the key's on top, RulePolicy) and
+// the request's X-Guardrail-Policy. A stream handler holds a stream whose
+// checker blocks until the checker has passed the whole answer, so no text
+// of a blocked answer reaches the client.
+func (sc *StreamGuardrailChecker) Blocks() bool {
+	if sc == nil || sc.failureAction == "disclaimer" {
+		return false
+	}
+	return len(sc.engine.BlockingPost(sc.rulePolicy, sc.requestPolicy)) > 0
+}
+
 // AccumulatedText returns the full accumulated response text.
 func (sc *StreamGuardrailChecker) AccumulatedText() string {
 	return sc.accumulated.String()
@@ -165,8 +198,9 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 		},
 		Metadata: sc.metadata,
 	}
+	input.CallerMetadataKeys = sc.callerKeys
 
-	result := sc.engine.RunPost(ctx, input, sc.keyPolicy, sc.requestPolicy)
+	result := sc.engine.RunPost(withCache(ctx, sc.arguments), input, sc.rulePolicy, sc.requestPolicy)
 	if !result.Blocked {
 		return &StreamCheckResult{}
 	}
@@ -189,8 +223,7 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 	}
 
 	return &StreamCheckResult{
-		Blocked:  true,
-		Message:  msg,
-		pipeline: result,
+		Blocked: true,
+		Message: msg,
 	}
 }

@@ -1,0 +1,26 @@
+# Overlay on docker-compose.e2e.yml for the one Skills cohort that runs with
+# PostHog on (e2e/README.md, "PostHog feature flags"). bin/e2e adds it, and
+# starts posthog-flags, only when SKILLS_COHORT is that cohort on the
+# Distributed stack. Every other leg and cohort, and Standalone, keeps PostHog
+# off: its frontend gets no PostHog key, so posthog-js never starts.
+#
+# Paths resolve against the project directory (the repo root).
+services:
+  frontend:
+    environment:
+      # Literal values, never ${...}: a key exported in the caller's shell must
+      # not reach the page. docker-entrypoint.sh writes both to /config.js, and
+      # src/config-global.js reads them before the build's values. Not a
+      # PostHog key: e2e/lib/posthog-flags.ts POSTHOG_FLAGS_KEY.
+      VITE_POSTHOG_KEY: phc_e2e_flags_mock
+      # Same origin: the route below sends /ingest/ to posthog-flags.
+      VITE_POSTHOG_HOST: /ingest
+    volumes:
+      # The /ingest/ route, included by frontend/nginx.conf's server block
+      # through `include /tmp/futureagi-nginx/listen*.conf;`.
+      - ./e2e/stack/posthog-flags/nginx-ingest.conf:/tmp/futureagi-nginx/listen-e2e-posthog-ingest.conf:ro
+    # nginx resolves posthog-flags when it starts, so the container must exist
+    # by then. The list form, as in docker-compose.distributed.yml, adds to the
+    # frontend's existing dependency on backend.
+    depends_on:
+      - posthog-flags

@@ -63,19 +63,180 @@ def _raise_closed(code: str = "ingress_closed") -> None:
     )
 
 
-def _public_base_url(request) -> str:
-    value = str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/")
+_PUBLIC_BASE_URL_DOCS_PATH = "/docs/self-hosting/configuration/reference"
+_PUBLIC_BASE_URL_MISSING_MESSAGE = (
+    "Hosted Simulate environments require a public HTTPS callback URL configured "
+    "by your workspace administrator. Set a public HTTPS API URL in your "
+    "deployment configuration to enable hosted runs and environment design."
+)
+_PUBLIC_BASE_URL_INVALID_MESSAGE = (
+    "The configured Simulate callback URL must use HTTPS with a valid hostname. "
+    "Ask your workspace administrator to update the deployment configuration."
+)
+_SANDBOX_SDK_MISSING_MESSAGE = (
+    "Hosted Simulate environments require the optional sandbox runtime package "
+    "to be installed on this server. Ask your workspace administrator to install "
+    "the sandbox extra or rebuild with sandbox support."
+)
+_SANDBOX_NOT_CONFIGURED_MESSAGE = (
+    "Hosted Simulate environments require a configured sandbox provider "
+    "(Daytona or E2B) and runtime template. Ask your workspace administrator "
+    "to configure the sandbox provider in deployment settings."
+)
+_SIMULATOR_MODEL_UNCONFIGURED_MESSAGE = (
+    "Hosted Simulate environments require a configured simulator model provider. "
+    "Ask your workspace administrator to configure simulator model credentials "
+    "or an AI Gateway model."
+)
+
+
+def hosted_runner_preflight_blockers() -> list[dict[str, object]]:
+    """Return structured runner prerequisite blockers for hosted Simulate runs
+    and environment builds, using product copy with no raw env var names."""
+    import importlib.util
+
+    blockers: list[dict[str, object]] = []
+    try:
+        _public_base_url(None)
+    except HostedHarnessError as exc:
+        if exc.code in ("public_base_url_missing", "public_base_url_invalid"):
+            blockers.append(
+                {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+                }
+            )
+
+    provider = (
+        str(getattr(settings, "HOSTED_SANDBOX_PROVIDER", "daytona") or "daytona")
+        .strip()
+        .lower()
+    )
+    if provider == "e2b":
+        sdk_installed = importlib.util.find_spec("e2b") is not None
+        configured = bool(
+            str(getattr(settings, "E2B_API_KEY", "") or "").strip()
+            and str(getattr(settings, "ALK_E2B_TEMPLATE_REFERENCE", "") or "").strip()
+        )
+    elif provider == "daytona":
+        sdk_installed = importlib.util.find_spec("daytona") is not None
+        configured = bool(
+            str(getattr(settings, "DAYTONA_API_KEY", "") or "").strip()
+            and (
+                str(getattr(settings, "ALK_DAYTONA_SNAPSHOT", "") or "").strip()
+                or str(getattr(settings, "ALK_DAYTONA_DOCKERFILE", "") or "").strip()
+            )
+        )
+    else:
+        sdk_installed = True
+        configured = False
+
+    if not sdk_installed:
+        blockers.append(
+            {
+                "code": "sandbox_sdk_missing",
+                "message": _SANDBOX_SDK_MISSING_MESSAGE,
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            }
+        )
+    elif not configured:
+        blockers.append(
+            {
+                "code": "sandbox_provider_not_configured",
+                "message": _SANDBOX_NOT_CONFIGURED_MESSAGE,
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            }
+        )
+
+    if not _simulator_model_configured():
+        blockers.append(
+            {
+                "code": "simulator_model_not_configured",
+                "message": _SIMULATOR_MODEL_UNCONFIGURED_MESSAGE,
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            }
+        )
+
+    return blockers
+
+
+def _simulator_model_configured() -> bool:
+    """Return True when either the platform AI Gateway or direct simulator LLM
+    credentials are configured in settings or the process environment."""
+    import os
+
+    def _val(name: str) -> str:
+        return str(os.environ.get(name) or getattr(settings, name, "") or "").strip()
+
+    gateway_url = _val("ALK_HOSTED_AGENTCC_BASE_URL") or _val("AGENTCC_BASE_URL")
+    gateway_key = _val("AGENTCC_HARNESS_API_KEY")
+    if gateway_url and gateway_key:
+        return True
+
+    direct_keys = (
+        "SIMULATOR_LLM_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "VERTEX_PROJECT",
+        "GOOGLE_CLOUD_PROJECT",
+        "AZURE_OPENAI_API_KEY",
+    )
+    return any(_val(name) for name in direct_keys)
+
+
+def _trusted_self_hosted_https_fallback() -> str:
+    """On a self-hosted deployment (no CLOUD_DEPLOYMENT), fall back to the
+    operator's trusted server-side HTTPS API URL when no dedicated harness
+    callback URL is set. Never reads request headers."""
+    if str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "").strip():
+        return ""
+    for attr in ("FI_API_PUBLIC_URL", "BASE_URL"):
+        candidate = str(getattr(settings, attr, "") or "").strip().rstrip("/")
+        if candidate.startswith("https://") and _hostname(candidate):
+            return candidate
+    return ""
+
+
+def _public_base_url(
+    request: object = None,
+    *,
+    status_code: int = 400,
+    error_status: int | None = None,
+    raw: str | None = None,
+) -> str:
+    effective_status = error_status if error_status is not None else status_code
+    configured = (
+        str(
+            (getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") if raw is None else raw)
+            or ""
+        )
+        .strip()
+        .rstrip("/")
+    )
+    value = configured or _trusted_self_hosted_https_fallback()
     if not value:
         raise HostedHarnessError(
             "public_base_url_missing",
-            "HARNESS_PUBLIC_BASE_URL is required for hosted callback URLs",
-            status_code=500,
+            _PUBLIC_BASE_URL_MISSING_MESSAGE,
+            status_code=effective_status,
+            details={
+                "action": "Configure a public HTTPS callback URL for Simulate in your deployment settings.",
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            },
         )
     if not value.startswith("https://") or not _hostname(value):
         raise HostedHarnessError(
             "public_base_url_invalid",
-            "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
-            status_code=500,
+            _PUBLIC_BASE_URL_INVALID_MESSAGE,
+            status_code=effective_status,
+            details={
+                "action": "Update the Simulate callback URL to a valid https:// address.",
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            },
         )
     del request
     return value
@@ -89,7 +250,19 @@ def _hostname(url: str) -> str:
         return ""
 
 
-public_base_url = _public_base_url
+def public_base_url(
+    request: object = None,
+    *,
+    status_code: int = 500,
+    error_status: int | None = None,
+    raw: str | None = None,
+) -> str:
+    return _public_base_url(
+        request,
+        status_code=status_code,
+        error_status=error_status,
+        raw=raw,
+    )
 
 
 def create_ingress_proxy_url(

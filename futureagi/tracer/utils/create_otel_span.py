@@ -32,6 +32,7 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
 )
 from tracer.utils.helper import get_default_project_session_config
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_span
 from tracer.utils.pii_scrubber import (
     NESTED_KEY_MAX_DEPTH,
@@ -255,6 +256,25 @@ def _write_back(span: dict, view: dict) -> None:
         span["events"] = view["events"]
 
 
+def scrub_pii_in_span_views(views: list[dict], pii_settings: dict[str, bool]) -> None:
+    """Redact PII in place in the span views whose project enables PII redaction.
+
+    A view is a span in the shape the batch scrubber reads (see ``_flat_view``);
+    its ``project_name`` is its key in *pii_settings*. Applies the batch scrubber,
+    then scrubs the adapter attributes a span stored as sent keeps under the key
+    they were sent with (``_ADAPTER_CONTENT_KEY_PREFIXES``). Raises
+    ``PIIScrubError`` when a view of such a project cannot be scrubbed, and
+    ``ValueError`` when its resource attributes are not an object; the caller must
+    then store none of them.
+    """
+    if any(_unscannable(view, pii_settings) for view in views):
+        raise ValueError("resource.attributes must be an object")
+    scrub_pii_in_span_batch(views, pii_settings)
+    for view in views:
+        if pii_settings.get(view["project_name"], False):
+            _scrub_adapter_content(view)
+
+
 def _redaction_settings(
     span_dicts: list[dict], organization_id: UUID | str, workspace_id: UUID | str | None
 ) -> dict[str, bool]:
@@ -325,10 +345,9 @@ def scrub_pii_in_otel_spans(
             model = get_attribute(attributes, "model_name")
             if isinstance(model, str):
                 pricing_models[index] = model
-    scrub_pii_in_span_batch(views, pii_settings)
+    scrub_pii_in_span_views(views, pii_settings)
     for span, view in zip(span_dicts, views, strict=True):
         if pii_settings.get(view["project_name"], False):
-            _scrub_adapter_content(view)
             _scrub_event_values(view)
             _scrub_span_fields(span)
             _scrub_link_attributes(span)
@@ -1342,14 +1361,16 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                 end_user_data.get("user_id_type"),
             )
             val["end_user_id"] = eu_id
+            raw_hash = end_user_data.get("user_id_hash")
+            raw_meta = end_user_data.get("metadata", {})
             _ch_end_user = CuratedEndUser(
                 project_id=parsed_data["project"].id,
                 end_user_id=eu_id,
                 organization_id=organization_id,
                 user_id=str(end_user_data["user_id"]),
                 user_id_type=end_user_data.get("user_id_type"),
-                user_id_hash=end_user_data.get("user_id_hash"),
-                metadata=end_user_data.get("metadata", {}),
+                user_id_hash=sanitize_nonfinite_floats(raw_hash),
+                metadata=sanitize_nonfinite_floats(raw_meta),
             )
 
     if (
@@ -1387,6 +1408,7 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                     val["prompt_version"] = prompt_version
                     val["prompt_label_id"] = str(req_label.id)
 
+    val = sanitize_nonfinite_floats(val)
     try:
         observation_span = ObservationSpan.objects.create(**val)
     except IntegrityError as exc:

@@ -155,7 +155,14 @@ def _resolve_fid_input(value):
     resolved = []
     for item in value:
         if isinstance(item, str):
-            resolved.append(_resolve_image_input_as_data_uri(item))
+            res = _resolve_image_input_as_data_uri(item)
+            if isinstance(res, str) and res.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                raise ValueError(
+                    "Refused to forward unverified external image URL to model serving"
+                )
+            resolved.append(res)
         else:
             resolved.append(item)
     if was_json_string:
@@ -255,9 +262,20 @@ def _preprocess_clip(inputs):
 
         # Resolve URLs to data URIs server-side (with SSRF guard + UA) so
         # the serving service decodes base64 locally instead of doing its
-        # own outbound HTTP. On any fetch failure, the URL passes through
-        # untouched and serving gets a last-resort attempt.
-        image_list = [_resolve_image_input_as_data_uri(img) for img in image_list]
+        # own outbound HTTP. Never forward an unresolved http(s):// URL to
+        # model serving — if safe_fetch refused or failed to download it,
+        # abort preprocessing rather than letting serving fetch it unguarded.
+        resolved_images = []
+        for img in image_list:
+            resolved = _resolve_image_input_as_data_uri(img)
+            if isinstance(resolved, str) and resolved.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                raise ValueError(
+                    "Refused to forward unverified external image URL to model serving"
+                )
+            resolved_images.append(resolved)
+        image_list = resolved_images
 
         # Both image and text go through the unified CLIP model
         # (`image_text_embedding` = openai/clip-vit-base-patch32). No

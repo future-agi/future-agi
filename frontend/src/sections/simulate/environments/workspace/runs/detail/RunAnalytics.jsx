@@ -5,8 +5,10 @@ import {
   Box,
   Button,
   Collapse,
+  FormControlLabel,
   LinearProgress,
   Stack,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -474,6 +476,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                 <TableCell align="right">%</TableCell>
                 <TableCell align="right">Passed / evaluated</TableCell>
                 <TableCell align="right">Could not run</TableCell>
+                <TableCell align="right">Input missing</TableCell>
                 <TableCell align="right">Not applicable</TableCell>
               </TableRow>
             </TableHead>
@@ -523,6 +526,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
                     {row.passed} / {row.measured}
                   </TableCell>
                   <TableCell align="right">{row.errored}</TableCell>
+                  <TableCell align="right">{row.input_missing ?? 0}</TableCell>
                   <TableCell align="right">{row.missing}</TableCell>
                 </TableRow>
               ))}
@@ -764,19 +768,26 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             `${data.execution?.name || "Simulation run"} - Analytics`,
           )
         }
-      />
-      <Box
-        className="analytics-no-print"
-        sx={{ display: "flex", justifyContent: "flex-end", mt: -1.5, mb: 2 }}
       >
-        <Button
-          size="small"
-          variant="text"
-          onClick={() => setShowDetails((current) => !current)}
-        >
-          {showDetails ? "Hide detailed analytics" : "Show detailed analytics"}
-        </Button>
-      </Box>
+        <FormControlLabel
+          control={
+            <Switch
+              size="small"
+              checked={showDetails}
+              onChange={() => setShowDetails((current) => !current)}
+            />
+          }
+          label="Detailed analytics"
+          sx={{
+            ml: 0,
+            mr: 0,
+            ".MuiFormControlLabel-label": {
+              typography: "s2",
+              whiteSpace: "nowrap",
+            },
+          }}
+        />
+      </DashboardControls>
       <Stack ref={printable} spacing={2.5}>
         {health?.show_banner && (
           <Alert severity="warning">

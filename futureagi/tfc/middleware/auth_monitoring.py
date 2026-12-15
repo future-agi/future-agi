@@ -46,11 +46,6 @@ class AuthMonitoringMiddleware:
         _cache_outage_logged = False
 
     def get_client_ip(self, request):
-        if client_ip.trusted_proxies_configured():
-            return client_ip.get_client_ip(request)[0]
-        x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-        return (
-            x_forwarded_for.split(",")[0]
-            if x_forwarded_for
-            else request.META.get("REMOTE_ADDR")
-        )
+        # The connection's address, or the client's behind a proxy listed in
+        # AUTH_TRUSTED_PROXY_CIDRS.
+        return client_ip.get_client_ip(request)[0]

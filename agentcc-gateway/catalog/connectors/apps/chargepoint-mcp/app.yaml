@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "chargepoint-mcp"
+version: "1.0.0"
+name: "ChargePoint EV MCP"
+description: "Monitor commercial EV charging stations, active sessions, and load management via ChargePoint MCP."
+vendor:
+  name: "ChargePoint"
+  domains:
+    - "chargepoint.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ev-charging"
+  - "energy-iot"
+  - "fleet"
+tags:
+  - "chargepoint"
+  - "ocpp"
+  - "evse"
+  - "mcp"
+docsUrl: "https://www.chargepoint.com/businesses/services/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.chargepoint.com/businesses/services/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

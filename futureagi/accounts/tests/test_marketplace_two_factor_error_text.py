@@ -348,6 +348,9 @@ class TestPasskeyVerify:
         assert response.status_code == 400
         assert "Passkey verification failed." in body
         assert SYNTH_TOKEN not in body
+        from accounts.services.two_factor_challenge import hashed_user_id
+
         record = _assert_logged(records, "passkey_2fa_verification_failed")
-        assert record["user_id"] == str(user.id)
+        assert record["user_id_hash"] == hashed_user_id(user.id)
+        assert "user_id" not in record
         assert "error" not in record

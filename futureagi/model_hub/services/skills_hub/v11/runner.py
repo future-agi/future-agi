@@ -93,16 +93,26 @@ def tool_definitions() -> list[dict]:
     ]
 
 
-def variant_bundles(*, snapshot: dict, variant: str) -> dict[str, dict]:
-    target = (
-        snapshot["candidate"]
-        if variant == "candidate"
-        else snapshot["production"]
-        if variant == "production"
-        else None
+async def _grade_deterministic_off_loop(
+    *, case: dict, answer: str, receipts: list[dict], variant: str
+) -> list[dict]:
+    """Keep bounded schema workers and grading off the Temporal event loop."""
+    from asgiref.sync import sync_to_async
+
+    return await sync_to_async(grade_deterministic, thread_sensitive=False)(
+        case=case, answer=answer, receipts=receipts, variant=variant
     )
-    if variant not in {"candidate", "production", "without_target"} or (
-        variant == "production" and target is None
+
+
+def variant_bundles(*, snapshot: dict, variant: str) -> dict[str, dict]:
+    # The base arm is the proposal's frozen base draft, under the same target identity.
+    target = {
+        "candidate": snapshot["candidate"],
+        "production": snapshot.get("production"),
+        "base": snapshot.get("base"),
+    }.get(variant)
+    if variant not in {"candidate", "production", "without_target", "base"} or (
+        variant in {"production", "base"} and target is None
     ):
         raise SkillsHubError(
             "invalid_test_config", "Invalid snapshot variant.", status=400
@@ -651,7 +661,7 @@ async def execute_test_attempt(*, scope: SkillScope, attempt_id: UUID) -> dict:
             else "fail"
         )
     )
-    checks = grade_deterministic(
+    checks = await _grade_deterministic_off_loop(
         case=case,
         answer=answer or "",
         receipts=target_receipts,

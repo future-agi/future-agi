@@ -31,6 +31,13 @@ from tfc.middleware.posthog_middleware import (
 from tfc.middleware.workspace_context import workspace_context
 
 
+@pytest.fixture(autouse=True)
+def _enable_analytics_for_middleware_tests(monkeypatch):
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
+    monkeypatch.delenv("FUTURE_AGI_TELEMETRY_DISABLED", raising=False)
+
+
 def _authenticated_user():
     user = MagicMock()
     user.id = uuid.uuid4()
@@ -49,10 +56,10 @@ def test_api_request_distinct_id_is_the_user_id_not_the_email(monkeypatch):
     # Analytics on, whatever off switch the shell or CI exports.
     for name in (
         "DO_NOT_TRACK",
-        "FUTURE_AGI_ANALYTICS",
         "FUTURE_AGI_TELEMETRY_DISABLED",
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     user = _authenticated_user()
     request = RequestFactory().get("/model-hub/datasets/")
     request.user = user
@@ -70,6 +77,34 @@ def test_api_request_distinct_id_is_the_user_id_not_the_email(monkeypatch):
     assert call.kwargs["distinct_id"] != user.email
     assert call.kwargs["groups"] == {}
     assert call.kwargs["properties"]["path"] == "/model-hub/datasets/"
+
+
+def test_api_request_path_keeps_no_join_link_token(monkeypatch):
+    from analytics.posthog_util import PostHogTracker
+
+    monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+    for name in (
+        "DO_NOT_TRACK",
+        "FUTURE_AGI_TELEMETRY_DISABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
+    token = "c9k2t1-5f1e8a3b7d6c4e2f9a1b0c3d"
+    invite_id = "6f1c2a9e-4b7d-4e2f-9a1b-0c3d5e7f9a1b"
+    path = f"/accounts/organization/invite/join/{invite_id}/{token}/"
+    request = RequestFactory().post(path)
+    request.user = _authenticated_user()
+
+    with patch("analytics.posthog_util.Posthog") as client:
+        middleware = PostHogMiddleware(lambda r: HttpResponse("ok"))
+        middleware._tracker = PostHogTracker()
+        with workspace_context(None, organization=SimpleNamespace(id="other-org")):
+            middleware._capture_api_event(request, HttpResponse("ok"), 1.0)
+
+    call = client.return_value.capture.call_args
+    sent = call.kwargs["properties"]["path"]
+    assert sent == f"/accounts/organization/invite/join/{invite_id}/[token]/"
+    assert token not in str(call)
 
 
 class _ScopedAuthentication(APIKeyAuthentication):

@@ -19,6 +19,7 @@ import {
   useUiOnlyBuild,
 } from "./formBits";
 import FlaggedToggleRow from "./extras/FlaggedToggleRow";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 const TYPES = [
   {
@@ -206,6 +207,7 @@ export default function HostedForm({ item, onBusyChange }) {
       )}
       <Field
         label={platform.keyLabel}
+        inputProps={{ id: PREFLIGHT_FIELD.key }}
         required
         mono
         type="password"
@@ -217,6 +219,7 @@ export default function HostedForm({ item, onBusyChange }) {
       {key.trim() && (
         <Field
           label={platform.idLabel}
+          inputProps={{ id: PREFLIGHT_FIELD.agent }}
           required
           mono
           value={id}
@@ -258,6 +261,7 @@ export default function HostedForm({ item, onBusyChange }) {
       )}
       <Field
         label="GitHub repo (optional)"
+        inputProps={{ id: PREFLIGHT_FIELD.repo }}
         mono
         value={repoUrl}
         onChange={set("repoUrl")}

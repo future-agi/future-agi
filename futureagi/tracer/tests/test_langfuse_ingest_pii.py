@@ -400,6 +400,7 @@ def test_failed_trace_store_hides_the_value_and_keeps_the_others(
     project = _project(organization, workspace, redact=True)
     client = _client(api_client, organization, workspace)
     failing = _trace_events("trace-2", "obs-2")
+    successful = _trace_events("trace-1", "obs-1")
     store = langfuse_ingestion.upsert_langfuse_trace
 
     def store_or_fail(*, assembled_trace, **kwargs):
@@ -412,7 +413,7 @@ def test_failed_trace_store_hides_the_value_and_keeps_the_others(
 
     with capture_logs() as logs:
         # The failing trace comes first: the trace after it is still stored.
-        response = _post(client, failing + _trace_events("trace-1", "obs-1"))
+        response = _post(client, failing + successful)
 
     _assert_redacted(organization, project, response)
     assert not EvalLogger.no_workspace_objects.filter(eval_id="trace-2-score").exists()
@@ -420,12 +421,14 @@ def test_failed_trace_store_hides_the_value_and_keeps_the_others(
     content = response.content.decode()
     assert EMAIL not in content
     assert "escalated by" not in content
-    # Each event was accepted when grouped, as for any other trace.
     body = response.json()
-    assert body["errors"] == []
-    statuses = {e["id"]: e["status"] for e in body["successes"]}
-    for event in failing:
-        assert statuses[event["id"]] == 201
+    assert body["errors"] == [
+        {"id": event["id"], "status": 500, "message": "Failed to persist trace event."}
+        for event in failing
+    ]
+    assert body["successes"] == [
+        {"id": event["id"], "status": 201} for event in successful
+    ]
 
     failed = [e for e in logs if e["event"] == "langfuse_ingestion_trace_failed"]
     assert len(failed) == 1

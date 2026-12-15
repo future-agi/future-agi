@@ -29,6 +29,7 @@ from django.conf import settings
 from ee.agenthub.insights import billing as insights_billing
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.services.config import BillingConfig
+from ee.usage.tests.test_billing_config import OPTIONAL_GATEWAY_DIMENSIONS
 from tfc.capabilities.registry import (
     FEATURE_INSIGHTS,
     FEATURE_INSTANT_EVAL,
@@ -56,8 +57,15 @@ CREDIT_EVENTS = [BillingEventType.JEV_EVALUATOR.value, insights_billing.EVENT]
 
 # On Cloud a capability is the plan entitlement ``has_<id>``
 # (ee/usage/services/entitlements.py _CloudPlanResolver), read for every
-# feature that isn't OSS baseline (tfc/capabilities/service.py check).
-CLOUD_GATED = sorted(f.id for f in FEATURE_REGISTRY.values() if not f.oss_baseline)
+# feature that isn't OSS baseline (tfc/capabilities/service.py check). An
+# Omega product or part never reaches the plan: check() answers it from the
+# product's rollout admission or the part's readiness first, so it has no
+# entitlement, as MANAGED_SERVICE_FEATURES leaves it out too.
+CLOUD_GATED = sorted(
+    f.id
+    for f in FEATURE_REGISTRY.values()
+    if not f.oss_baseline and f.rollout_product is None and f.readiness_part is None
+)
 
 
 # The keys this change adds to billing.yaml.
@@ -100,6 +108,12 @@ def _skip_if_overlay_predates_new_keys(billing, key_is_new):
 @pytest.mark.parametrize("event_type", list(BillingEventType), ids=lambda e: e.value)
 def test_every_event_type_is_an_api_call_type(billing, event_type):
     _skip_if_overlay_predates_new_keys(billing, event_type.value in NEW_CALL_TYPES)
+    # The optional gateway call types may be absent, as in test_billing_config.py.
+    if (
+        event_type.value in OPTIONAL_GATEWAY_DIMENSIONS
+        and event_type.value not in billing.get_all_call_types()
+    ):
+        pytest.skip("billing.yaml leaves this optional gateway call type out")
     assert event_type.value in billing.get_all_call_types()
 
 
