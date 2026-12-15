@@ -117,6 +117,9 @@ def _finish_password_step(user, remember_me):
         }
     else:
         result = issue_tokens(user)
+    from accounts.views.signup import record_confirmed_signup_domain
+
+    record_confirmed_signup_domain(user)
     try:
         with transaction.atomic():
             user.update_config(remember_me=remember_me)

@@ -13,7 +13,11 @@ from channels.db import database_sync_to_async
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai._compat import acts_in_organization
-from ee.falcon_ai.context_manager import ContextManager, PromptBudgetExceededError
+from ee.falcon_ai.context_manager import (
+    ContextManager,
+    PromptBudgetExceededError,
+    frame_tool_result,
+)
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
     detect_mode,
@@ -21,7 +25,7 @@ from ee.falcon_ai.modes import (
     filter_tools_for_message,
     load_tools_for_mode,
 )
-from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE, PromptBuilder
 from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
@@ -1285,9 +1289,20 @@ class AgentLoop:
                     {
                         "role": "tool",
                         "tool_call_id": exec_info["tc"]["id"],
-                        "content": truncated_result,
+                        "content": frame_tool_result(truncated_result),
                     }
                 )
+                if (
+                    messages
+                    and messages[0].get("role") == "system"
+                    and REPLAYED_BLOCK_NOTICE not in messages[0].get("content", "")
+                ):
+                    base_sys = messages[0].get("content", "")
+                    messages[0]["content"] = (
+                        f"{base_sys}\n\n{REPLAYED_BLOCK_NOTICE}"
+                        if base_sys
+                        else REPLAYED_BLOCK_NOTICE
+                    )
 
                 # Check for completion card
                 if not is_error and exec_info["tool_name"].startswith("create_"):

@@ -943,6 +943,24 @@ def sweep_stuck_scoring() -> dict[str, int]:
         return dict.fromkeys(SWEEP_COUNT_KEYS, 0)
 
 
+@temporal_activity(
+    time_limit=120,
+    max_retries=0,
+    queue="tasks_s",
+)
+def sweep_orphaned_execution_reservations() -> dict[str, int]:
+    """Terminalize orphaned execution reservations with no active workflow or lease."""
+    from simulate.services.stranded_runs_sweep import (
+        sweep_orphaned_execution_reservations as _sweep_reservations,
+    )
+
+    try:
+        return _sweep_reservations(timezone.now())
+    except Exception:
+        logger.exception("simulate_orphaned_reservation_sweep_failed")
+        return {"checked": 0, "terminalized": 0, "errors": 1}
+
+
 # Most prompt-based chat calls one dispatcher pass claims, across all organisations.
 PROMPT_SIM_DISPATCH_BATCH_SIZE = 50
 _PROMPT_SIM_ORG_FIELD = "test_execution__run_test__organization_id"

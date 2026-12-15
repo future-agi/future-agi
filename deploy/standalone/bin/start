@@ -443,6 +443,21 @@ if [ -z "${AGENTCC_WEBHOOK_SECRET:-}" ]; then
   AGENTCC_WEBHOOK_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   export AGENTCC_WEBHOOK_SECRET
 fi
+# The gateway and API share these control-plane credentials inside the
+# standalone container. Without explicit values in .env, generate fresh random
+# per-start tokens rather than falling back to a published literal.
+if [ -z "${AGENTCC_ADMIN_TOKEN:-}" ]; then
+  AGENTCC_ADMIN_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export AGENTCC_ADMIN_TOKEN
+fi
+if [ -z "${AGENTCC_CONTROL_PLANE_TOKEN:-}" ]; then
+  AGENTCC_CONTROL_PLANE_TOKEN="$AGENTCC_ADMIN_TOKEN"
+  export AGENTCC_CONTROL_PLANE_TOKEN
+fi
+if [ -z "${AGENTCC_INTERNAL_API_KEY:-}" ]; then
+  AGENTCC_INTERNAL_API_KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export AGENTCC_INTERNAL_API_KEY
+fi
 
 # Every probe in this container (the bootstrap's wait for the API and the
 # healthcheck) asks for 127.0.0.1:8000. An ALLOWED_HOSTS that names only the

@@ -4,7 +4,7 @@ import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 
-// Use an evaluation, reached as a customer reaches it: sign in on the sign-in page, then Environment in the sidebar,
+// Use an evaluation, reached as a customer reaches it: sign in on the sign-in page, then Environments in the sidebar,
 // the seeded environment, its Runs tab and the run. On the finished run's Evaluate tab, pick one of the
 // organisation's saved evaluations, say what its one input reads, pick the failed trials, read the check, evaluate,
 // and find the result kept beside the run. The run holds three chat calls: a and b failed by the run's task
@@ -43,9 +43,9 @@ const TEMPLATES = '/model-hub/eval-templates/';
 // overview.name is the name the environments list shows (e2e/lib/harness_environment_seed.py sets it).
 const environmentDetail = (env: string) => `/simulate/api/harness-environments/${env}/`;
 // The way in, as SIM-E2E-096 pins it. frontend/src/layouts/dashboard/config-navigation.jsx: the sidebar's
-// "Environment" link; environments/components/EnvironmentFilters.jsx: the list's search box (the worker's org is
+// "Environments" link; environments/components/EnvironmentFilters.jsx: the list's search box (the worker's org is
 // shared with other specs, so the list is searched by the seeded name rather than paged).
-const NAV_ENVIRONMENT = 'Environment';
+const NAV_ENVIRONMENT = 'Environments';
 const ENV_SEARCH = 'Search by environment name, repository or exact ID';
 // workspace/workspace.constants.js: the Runs tab ("Runs" and a count badge); workspace/runs/summary/SummaryTable.jsx:
 // a run's row opens the run, its box is "Select <run label>", and the label's text is clicked.
@@ -165,7 +165,7 @@ test(
         'read the run\'s call and run rows (the "before" copy)',
         'read the environment\'s name through the API',
         'sign in on the sign-in page with the actor\'s email and password',
-        'open Environment in the sidebar, search the list for the environment\'s name and open it',
+        'open Environments in the sidebar, search the list for the environment\'s name and open it',
         'open its Runs tab and the one run there',
         'open the run\'s Evaluate tab and Use an evaluation',
         'pick Which trials = "Failed trials · 2"',

@@ -445,12 +445,31 @@ function formatEvalScore(item) {
   return String(score);
 }
 
-function EvalsPanel({ agent }) {
-  const rows = Array.isArray(agent.evals)
-    ? agent.evals
-    : Array.isArray(agent.evaluations)
-      ? agent.evaluations
-      : [];
+// The agent registry contract (omega-embed-1.agents-examples.json) does not
+// define evals, memory or waiting approvals yet. These readers return null
+// when the record does not carry the field, and the page then shows no tab
+// for it, so a missing field never reads as "nothing recorded". An array the
+// record does carry, even an empty one, is real data.
+function evalRowsOf(agent) {
+  if (Array.isArray(agent.evals)) return agent.evals;
+  if (Array.isArray(agent.evaluations)) return agent.evaluations;
+  return null;
+}
+
+function memoryRowsOf(agent) {
+  const raw = agent.memory;
+  if (Array.isArray(raw?.entries)) return raw.entries;
+  if (Array.isArray(raw)) return raw;
+  return null;
+}
+
+function approvalRowsOf(agent) {
+  if (Array.isArray(agent.waitingApprovals)) return agent.waitingApprovals;
+  if (Array.isArray(agent.approvals)) return agent.approvals;
+  return null;
+}
+
+function EvalsPanel({ rows }) {
   if (!rows.length) {
     return (
       <Typography typography="s1" color="text.secondary">
@@ -480,15 +499,9 @@ function EvalsPanel({ agent }) {
   );
 }
 
-EvalsPanel.propTypes = { agent: PropTypes.object.isRequired };
+EvalsPanel.propTypes = { rows: PropTypes.array.isRequired };
 
-function MemoryPanel({ agent }) {
-  const raw = agent.memory;
-  const rows = Array.isArray(raw?.entries)
-    ? raw.entries
-    : Array.isArray(raw)
-      ? raw
-      : [];
+function MemoryPanel({ rows }) {
   if (!rows.length) {
     return (
       <Typography typography="s1" color="text.secondary">
@@ -511,7 +524,9 @@ function MemoryPanel({ agent }) {
           </TableCell>
           <TableCell sx={cell}>{item.scope || item.kind || NONE}</TableCell>
           <TableCell sx={cell}>
-            {item.summary || item.value || (item.count != null ? `${item.count} items` : NONE)}
+            {item.summary ||
+              item.value ||
+              (item.count != null ? `${item.count} items` : NONE)}
           </TableCell>
           <TableCell sx={cell}>
             {relativeTime(item.updatedAt || item.createdAt) || NONE}
@@ -522,14 +537,9 @@ function MemoryPanel({ agent }) {
   );
 }
 
-MemoryPanel.propTypes = { agent: PropTypes.object.isRequired };
+MemoryPanel.propTypes = { rows: PropTypes.array.isRequired };
 
-function WaitingApprovalsPanel({ agent }) {
-  const rows = Array.isArray(agent.waitingApprovals)
-    ? agent.waitingApprovals
-    : Array.isArray(agent.approvals)
-      ? agent.approvals
-      : [];
+function WaitingApprovalsPanel({ rows }) {
   if (!rows.length) {
     return (
       <Typography typography="s1" color="text.secondary">
@@ -543,10 +553,7 @@ function WaitingApprovalsPanel({ agent }) {
       columns={["Action", "Run / Requester", "Status", "Requested"]}
     >
       {rows.map((item, idx) => (
-        <TableRow
-          key={item.id ?? idx}
-          data-testid="agent-approval-row"
-        >
+        <TableRow key={item.id ?? idx} data-testid="agent-approval-row">
           <TableCell sx={cell}>
             {item.action || item.tool || item.title || NONE}
           </TableCell>
@@ -563,7 +570,7 @@ function WaitingApprovalsPanel({ agent }) {
   );
 }
 
-WaitingApprovalsPanel.propTypes = { agent: PropTypes.object.isRequired };
+WaitingApprovalsPanel.propTypes = { rows: PropTypes.array.isRequired };
 
 export default function AgentRecordPage() {
   const { source, id } = useParams();
@@ -608,6 +615,15 @@ export default function AgentRecordPage() {
       </DeploymentsFrame>
     );
   }
+  const evalRows = evalRowsOf(agent);
+  const memoryRows = memoryRowsOf(agent);
+  const approvalRows = approvalRowsOf(agent);
+  const shownTab =
+    (activeTab === "evals" && evalRows) ||
+    (activeTab === "memory" && memoryRows) ||
+    (activeTab === "approvals" && approvalRows)
+      ? activeTab
+      : "overview";
   return (
     <DeploymentsFrame
       testId="omega-tab-agent-record"
@@ -641,7 +657,7 @@ export default function AgentRecordPage() {
       <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
         <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
           <Tabs
-            value={activeTab}
+            value={shownTab}
             onChange={(_, value) => setActiveTab(value)}
             variant="scrollable"
             scrollButtons={false}
@@ -653,32 +669,37 @@ export default function AgentRecordPage() {
               data-testid="agent-tab-overview"
               disableRipple
             />
-            <Tab
-              value="evals"
-              label="Evals"
-              data-testid="agent-tab-evals"
-              disableRipple
-            />
-            <Tab
-              value="memory"
-              label="Memory"
-              data-testid="agent-tab-memory"
-              disableRipple
-            />
-            <Tab
-              value="approvals"
-              label={
-                (agent.waitingApprovals?.length || agent.approvals?.length || 0) >
-                0
-                  ? `Waiting Approvals (${agent.waitingApprovals?.length || agent.approvals?.length})`
-                  : "Waiting Approvals"
-              }
-              data-testid="agent-tab-approvals"
-              disableRipple
-            />
+            {evalRows && (
+              <Tab
+                value="evals"
+                label="Evals"
+                data-testid="agent-tab-evals"
+                disableRipple
+              />
+            )}
+            {memoryRows && (
+              <Tab
+                value="memory"
+                label="Memory"
+                data-testid="agent-tab-memory"
+                disableRipple
+              />
+            )}
+            {approvalRows && (
+              <Tab
+                value="approvals"
+                label={
+                  approvalRows.length > 0
+                    ? `Waiting Approvals (${approvalRows.length})`
+                    : "Waiting Approvals"
+                }
+                data-testid="agent-tab-approvals"
+                disableRipple
+              />
+            )}
           </Tabs>
         </Box>
-        {activeTab === "overview" && (
+        {shownTab === "overview" && (
           <>
             <Section title="Environments">
               <EnvironmentsTable agent={agent} />
@@ -695,24 +716,24 @@ export default function AgentRecordPage() {
             </Section>
           </>
         )}
-        {activeTab === "evals" && (
+        {shownTab === "evals" && (
           <Box role="tabpanel" data-testid="agent-panel-evals">
             <Section title="Evals">
-              <EvalsPanel agent={agent} />
+              <EvalsPanel rows={evalRows} />
             </Section>
           </Box>
         )}
-        {activeTab === "memory" && (
+        {shownTab === "memory" && (
           <Box role="tabpanel" data-testid="agent-panel-memory">
             <Section title="Memory">
-              <MemoryPanel agent={agent} />
+              <MemoryPanel rows={memoryRows} />
             </Section>
           </Box>
         )}
-        {activeTab === "approvals" && (
+        {shownTab === "approvals" && (
           <Box role="tabpanel" data-testid="agent-panel-approvals">
             <Section title="Waiting Approvals">
-              <WaitingApprovalsPanel agent={agent} />
+              <WaitingApprovalsPanel rows={approvalRows} />
             </Section>
           </Box>
         )}

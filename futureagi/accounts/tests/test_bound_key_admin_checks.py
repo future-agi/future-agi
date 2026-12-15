@@ -822,9 +822,15 @@ def test_removal_counts_the_targets_workspaces_after_locking_it():
             user=member, workspace=other
         ).update(is_active=False)
 
+    from accounts.services.member_role_service import lock_member_role_rows
+
+    def _after_role_lock(*args, **kwargs):
+        removed_elsewhere()
+        return lock_member_role_rows(*args, **kwargs)
+
     with patch(
-        "accounts.views.rbac_views.lock_account_and_membership",
-        side_effect=_after(removed_elsewhere),
+        "accounts.views.rbac_views.lock_member_role_rows",
+        side_effect=_after_role_lock,
     ):
         response = _session_client(key.user).delete(
             f"/accounts/workspace/{key.workspace_id}/members/remove/",

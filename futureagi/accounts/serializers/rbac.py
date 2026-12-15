@@ -348,7 +348,9 @@ class WorkspaceMemberListRequestSerializer(serializers.Serializer):
     limit = serializers.IntegerField(min_value=1, max_value=100, default=20)
     search = serializers.CharField(required=False, allow_blank=True, default="")
     filter_status = serializers.ListField(
-        child=serializers.ChoiceField(choices=["Active", "Pending", "Expired"]),
+        child=serializers.ChoiceField(
+            choices=["Active", "Pending", "Expired", "Deactivated"]
+        ),
         required=False,
         default=list,
     )
