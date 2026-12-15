@@ -18,7 +18,8 @@ CREATE UNIQUE INDEX unique_default_workspace_per_org
 CREATE TABLE accounts_user (
     id uuid PRIMARY KEY,
     organization_id uuid,
-    is_active boolean NOT NULL
+    is_active boolean NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE accounts_organization_membership (

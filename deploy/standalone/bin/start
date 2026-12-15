@@ -106,6 +106,14 @@ require_readable_mount() {
 # and listen on no TCP port (Landlock); on older kernels it reaches Temporal
 # (127.0.0.1:7233, no auth), ClickHouse and every service on the compose
 # network. Concurrent runs share the one uid.
+#
+# The server runs only requests that carry the API's bearer token
+# (CODE_EXECUTOR_API_TOKEN), which it reads from the file this script writes
+# in this mode. Eval code runs as the same uid, so here the token keeps out
+# only other users of the container, not eval code. The program starts as
+# root through `env -i`, so the parent environment is cleared BEFORE setpriv
+# drops to the `sandbox` uid; /proc/<pid>/environ never exposes container
+# secrets to that uid on start or restart.
 write_root_supervisor_conf() {
   local src="$1" dst="$2"
   install -d -m 0755 "$(dirname "$dst")"
@@ -122,9 +130,8 @@ write_root_supervisor_conf() {
   cat >> "$dst" <<'EOF'
 
 [program:sandbox]
-command=/usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 CODE_EXECUTOR_EGRESS_PORTS="%(ENV_CODE_EXECUTOR_EGRESS_PORTS)s" gunicorn --bind 127.0.0.1:8060 --workers 1 --threads 4 --timeout 75 server:app
+command=/usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 CODE_EXECUTOR_EGRESS_PORTS="%(ENV_CODE_EXECUTOR_EGRESS_PORTS)s" CODE_EXECUTOR_API_TOKEN_FILE=/run/futureagi/code-executor-token /usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- gunicorn --bind 127.0.0.1:8060 --workers 1 --threads 4 --timeout 75 server:app
 directory=/app/backend/code-executor
-user=sandbox
 priority=30
 autorestart=true
 killasgroup=true
@@ -326,6 +333,39 @@ EOF
   chmod 0644 "$dst"
 }
 
+# Persist a generated Fernet key on /data when INTEGRATION_ENCRYPTION_KEY is
+# unset, so saved provider credentials stay decryptable across container
+# restarts. Explicit INTEGRATION_ENCRYPTION_KEY in .env always wins.
+resolve_standalone_integration_encryption_key() {
+  local key_file="${1:-/data/.integration-encryption-key}"
+  if [ -n "${INTEGRATION_ENCRYPTION_KEY:-}" ]; then
+    export INTEGRATION_ENCRYPTION_KEY
+    return 0
+  fi
+  INTEGRATION_ENCRYPTION_KEY=$(python3 - "$key_file" <<'EOF'
+import base64
+import os
+import sys
+
+path = sys.argv[1]
+try:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+except FileExistsError:
+    pass
+else:
+    key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+    try:
+        os.write(fd, (key + "\n").encode("ascii"))
+    finally:
+        os.close(fd)
+with open(path, "r", encoding="ascii") as fh:
+    print(fh.read().strip(), end="")
+EOF
+  )
+  chmod 0600 "$key_file" 2>/dev/null || true
+  export INTEGRATION_ENCRYPTION_KEY
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -404,6 +444,7 @@ install -d -m 0755 /var/lib/nginx
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
 resolve_standalone_memory_limits
+resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Empty: code-executor/server.py's default, 80,443.
 export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"
@@ -572,6 +613,47 @@ export STANDALONE_VERTEX_CREDENTIALS
 if [ -z "${AGENTCC_WEBHOOK_SECRET:-}" ]; then
   AGENTCC_WEBHOOK_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   export AGENTCC_WEBHOOK_SECRET
+fi
+# The gateway and API share these control-plane credentials inside the
+# standalone container. Without explicit values in .env, generate fresh random
+# per-start tokens rather than falling back to a published literal.
+if [ -z "${AGENTCC_ADMIN_TOKEN:-}" ]; then
+  AGENTCC_ADMIN_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export AGENTCC_ADMIN_TOKEN
+fi
+if [ -z "${AGENTCC_CONTROL_PLANE_TOKEN:-}" ]; then
+  AGENTCC_CONTROL_PLANE_TOKEN="$AGENTCC_ADMIN_TOKEN"
+  export AGENTCC_CONTROL_PLANE_TOKEN
+fi
+if [ -z "${AGENTCC_INTERNAL_API_KEY:-}" ]; then
+  AGENTCC_INTERNAL_API_KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export AGENTCC_INTERNAL_API_KEY
+fi
+
+# Code evals: the executor runs nothing without this bearer token, and the
+# API sends it. The built-in sandbox runs in this container, so without one in
+# .env, a random one for this start does. The nsjail sandbox
+# (COMPOSE_PROFILES=sandbox) is a container of its own and reads only .env.
+if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then
+  CODE_EXECUTOR_API_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export CODE_EXECUTOR_API_TOKEN
+  case ",${COMPOSE_PROFILES:-}," in
+    *,sandbox,*)
+      echo "[start] WARNING: the nsjail sandbox needs CODE_EXECUTOR_API_TOKEN in .env (./bin/install writes one); until it has one it refuses every code eval" >&2
+      ;;
+  esac
+fi
+# The built-in sandbox (legacy root mode only, write_root_supervisor_conf)
+# starts with a scrubbed environment, so it reads the token from a file only
+# its user and root can read. printf is a builtin: the value is on no command
+# line. Without the root mode there is no in-container sandbox to read it,
+# and uid 10001 could not hand the file to the sandbox uid.
+if [ "$RUN_AS_ROOT" = "true" ]; then
+  (
+    umask 077
+    printf '%s' "$CODE_EXECUTOR_API_TOKEN" > /run/futureagi/code-executor-token
+  )
+  chown sandbox:sandbox /run/futureagi/code-executor-token
 fi
 
 # Every probe in this container (the bootstrap's wait for the API and the

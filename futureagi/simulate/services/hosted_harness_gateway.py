@@ -2612,6 +2612,20 @@ _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+_KEY_READ_SKIP_DIRS = frozenset(
+    {
+        "examples",
+        "example",
+        "docs",
+        "doc",
+        "cookbook",
+        "cookbooks",
+        "samples",
+        "sample",
+        "notebooks",
+        "tutorials",
+    }
+)
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
 _STATEMENT_ENDS = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
 _LAYOUT_TOKENS = frozenset({tokenize.NL, tokenize.COMMENT, tokenize.ENCODING})
@@ -3237,8 +3251,33 @@ def _python_extra_api_key_reads_in(text: str) -> tuple[set[str], set[str]]:
     return hard, optional
 
 
+def _is_sample_folder(name: str) -> bool:
+    name = name.lower()
+    return name in _KEY_READ_SKIP_DIRS or "example" in name
+
+
+def _is_agent_key_source(path: str, subfolder: str | None, entry: str = "") -> bool:
+    folder = (subfolder or "").strip("/")
+    if folder and entry and not entry.startswith(f"{folder}/"):
+        entry = f"{folder}/{entry}"
+    home = entry.rsplit("/", 1)[0] if "/" in entry else folder
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    if home and not path.startswith(f"{home}/"):
+        if not parent or home.startswith(f"{parent}/"):
+            return not (
+                path.endswith((".py", *_SCRIPT_SUFFIXES))
+                and _is_sample_folder(parent.rsplit("/", 1)[-1])
+            )
+        if folder and not path.startswith(f"{folder}/"):
+            return False
+        below = path[len(folder) + 1 :] if folder else path
+    else:
+        below = path[len(home) + 1 :] if home else path
+    return not any(_is_sample_folder(part) for part in below.split("/")[:-1])
+
+
 def detect_source_api_key_reads(
-    archive: bytes, *, subfolder: str | None = None
+    archive: bytes, *, subfolder: str | None = None, entry: str | None = None
 ) -> tuple[list[str], list[str], list[str]]:
     """The API keys the code reads: required ones, optional ones read only via
     Python nullable lookups or JS fallback reads, and required ones read only via
@@ -3249,10 +3288,14 @@ def detect_source_api_key_reads(
     implied: set[str] = set()
     implied_optional: set[str] = set()
     vertex_mode = False
+    entry_path = _relative_source_path(entry or "")
     try:
-        for name, text in _source_texts(
-            archive, subfolder, skip_name=_is_test_file_name
+        for path, text in _source_texts(
+            archive, subfolder, relative=True, skip_name=_is_test_file_name
         ):
+            if not _is_agent_key_source(path, subfolder, entry_path):
+                continue
+            name = path.rsplit("/", 1)[-1].lower()
             code = _code_only(name, text)
             if _VERTEX_FLAG_RE.search(code):
                 vertex_mode = True
@@ -13821,6 +13864,45 @@ def _read_ledger(
     return ledger
 
 
+def _merge_source_ledgers(
+    completed: list[dict[str, Any]], current: Any
+) -> dict[str, Any] | None:
+    """Sum earlier restarted-process ledgers with the active ledger for one source."""
+    ledgers: list[dict[str, Any]] = [
+        snap for item in completed if (snap := _ledger_snapshot(item)) is not None
+    ]
+    current_snap = _ledger_snapshot(current)
+    if current_snap is not None:
+        ledgers.append(current_snap)
+    if not ledgers:
+        return None
+    if len(ledgers) == 1:
+        return ledgers[0]
+    total_usd = 0.0
+    unpriced_turns = 0
+    stages: list[dict[str, Any]] = []
+    seen_names: set[str | None] = set()
+    for idx, ledger in enumerate(ledgers):
+        total_usd += float(ledger.get("total_usd") or 0.0)
+        unpriced_turns += int(ledger.get("unpriced_turns") or 0)
+        for stage in ledger.get("stages") or []:
+            stage_name = stage.get("stage")
+            if stage_name in seen_names:
+                unique_name = f"{stage_name}#r{idx}"
+                while unique_name in seen_names:
+                    unique_name = f"{unique_name}_"
+                seen_names.add(unique_name)
+                stages.append({**stage, "stage": unique_name})
+            else:
+                seen_names.add(stage_name)
+                stages.append(stage)
+    return {
+        "total_usd": round(total_usd, 6),
+        "unpriced_turns": unpriced_turns,
+        "stages": stages,
+    }
+
+
 def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
     """One attempt's spend from the build CLI's ledger and the builder chat's.
 
@@ -13912,11 +13994,36 @@ def _record_harness_spend(
         mine = mine if isinstance(mine, dict) else {}
         held = mine.get("sources")
         sources = dict(held) if isinstance(held, dict) else {}
+        raw_completed = mine.get("completed_sources")
+        completed_sources: dict[str, list[dict[str, Any]]] = {}
+        if isinstance(raw_completed, dict):
+            for src_name, items in raw_completed.items():
+                if isinstance(items, list):
+                    valid_items = [
+                        snap
+                        for item in items
+                        if (snap := _ledger_snapshot(item)) is not None
+                    ]
+                    if valid_items:
+                        completed_sources[src_name] = valid_items
         for name, snapshot in fresh.items():
             kept = _ledger_snapshot(sources.get(name))
-            if kept is None or snapshot["total_usd"] >= kept["total_usd"]:
+            if kept is None:
                 sources[name] = snapshot
-        spend = _combined_spend(sources.get("cli"), sources.get("builder"))
+            elif snapshot["total_usd"] < kept["total_usd"]:
+                # A lower total indicates the in-sandbox process restarted with
+                # a fresh ledger; archive the earlier process total so it stays billed.
+                completed_sources.setdefault(name, []).append(kept)
+                sources[name] = snapshot
+            else:
+                sources[name] = snapshot
+        cli_merged = _merge_source_ledgers(
+            completed_sources.get("cli") or [], sources.get("cli")
+        )
+        builder_merged = _merge_source_ledgers(
+            completed_sources.get("builder") or [], sources.get("builder")
+        )
+        spend = _combined_spend(cli_merged, builder_merged)
         if spend is None:
             return False
         total = float(spend.get("total_usd") or 0.0)
@@ -13927,12 +14034,15 @@ def _record_harness_spend(
                     return False
             except (TypeError, ValueError):
                 pass
-        attempts[key] = {
+        attempt_entry: dict[str, Any] = {
             "total_usd": round(total, 6),
             "unpriced_turns": int(spend.get("unpriced_turns") or 0),
             "stages": spend.get("stages") or [],
             "sources": sources,
         }
+        if completed_sources:
+            attempt_entry["completed_sources"] = completed_sources
+        attempts[key] = attempt_entry
         updated_spend = {
             "total_usd": round(
                 sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),

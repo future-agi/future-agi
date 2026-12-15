@@ -59,10 +59,7 @@ func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool) []byte {
 	}
 	spans, ok := answerErrorSpans(body, isErrorKey)
 	if !ok {
-		if hasError {
-			return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
-		}
-		return streaming.RedactEvent(streaming.Event{Raw: body}).Raw
+		return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
 	}
 	var out []byte
 	copied := 0

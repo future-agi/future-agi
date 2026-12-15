@@ -49,12 +49,14 @@ from simulate.views.rl_ui import (
     RlUiCompareView,
     RlUiHeldOutDetailView,
     RlUiHeldOutView,
+    RlUiLocksView,
     RlUiPassRulesView,
     RlUiRunDetailView,
     RlUiRunLogsView,
     RlUiRunsView,
     RlUiScenariosView,
     RlUiSupportView,
+    RlUiWorkspaceRunsView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -410,6 +412,16 @@ urlpatterns = [
         "api/rl-access/ready/<uuid:suite_release_id>/",
         ReadyRlAccessView.as_view(),
         name="rl-access-ready",
+    ),
+    path(
+        "api/rl-ui/workspace/runs/",
+        RlUiWorkspaceRunsView.as_view(),
+        name="rl-ui-workspace-runs",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/locks/",
+        RlUiLocksView.as_view(),
+        name="rl-ui-locks",
     ),
     path(
         "api/rl-ui/ready/<uuid:suite_release_id>/runs/",

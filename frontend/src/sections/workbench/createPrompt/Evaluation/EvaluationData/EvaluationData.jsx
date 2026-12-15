@@ -156,7 +156,8 @@ const EvaluationData = () => {
       }
       return result;
     },
-    enabled: true,
+    // A new prompt (/create/new) has no backend template to evaluate yet.
+    enabled: Boolean(id) && id !== "new",
   });
 
   const { mutate: runEval } = useRunEvalMutation(

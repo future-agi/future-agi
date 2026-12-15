@@ -92,8 +92,18 @@ class RootSupervisorConfig(unittest.TestCase):
             parser.read(dst, encoding="utf-8")
             self.assertEqual(parser["supervisord"]["user"], "root")
             sandbox = parser["program:sandbox"]
-            self.assertEqual(sandbox["user"], "sandbox")
+            # Started as root: `env -i` clears the environment, then setpriv
+            # drops to the sandbox uid.
+            self.assertNotIn("user", sandbox)
             self.assertTrue(sandbox["command"].startswith("/usr/bin/env -i "))
+            self.assertIn(
+                "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- ",
+                sandbox["command"],
+            )
+            self.assertIn(
+                "CODE_EXECUTOR_API_TOKEN_FILE=/run/futureagi/code-executor-token",
+                sandbox["command"],
+            )
             self.assertIn("--workers 1 ", sandbox["command"])
             self.assertIn(
                 'CODE_EXECUTOR_EGRESS_PORTS="%(ENV_CODE_EXECUTOR_EGRESS_PORTS)s"', sandbox["command"]

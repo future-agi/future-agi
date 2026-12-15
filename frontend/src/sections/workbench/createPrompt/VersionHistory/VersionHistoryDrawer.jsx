@@ -40,6 +40,8 @@ const usePromptVersions = (id, activeTab) => {
       return nextPage;
     },
     initialPageParam: 1,
+    // A new prompt (/create/new) has no backend template, so no history yet.
+    enabled: Boolean(id) && id !== "new",
   });
 
   const versions = useMemo(

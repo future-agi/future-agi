@@ -22,6 +22,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.models.run_test import CreateCallExecution
 from simulate.pydantic_schemas.chat import ChatSendMessageViewResponse, SendChatRequest
 from simulate.serializers.chat_simulation import (
@@ -126,21 +127,28 @@ def _is_moved_retry_claim(call_execution) -> bool:
     return pending and None not in (call_execution.started_at, call_execution.ended_at)
 
 
-def exclude_platform_owned_calls(queryset):
+def exclude_platform_owned_calls(queryset, *, exclude_prompt: bool = True):
     """Narrow ``queryset`` to calls not owned or placed by the platform.
 
     Platform-owned calls include calls queued through ``CreateCallExecution``,
-    prompt-sourced executions, older hosted-harness executions carrying
-    ``environment_job_id`` or ``harness_executions`` metadata, and calls or
-    executions carrying a platform ``result_sink`` marker.
+    executions linked to a ``HostedHarnessJob``, prompt-sourced executions,
+    older hosted-harness executions carrying ``environment_job_id`` or
+    ``harness_executions`` metadata, and calls or executions carrying a
+    platform ``result_sink`` marker.
     """
     placed_by_platform = Exists(
         CreateCallExecution._base_manager.filter(call_execution_id=OuterRef("pk"))
     )
-    queryset = queryset.filter(~placed_by_platform)
-    queryset = queryset.exclude(
-        test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT
+    owned_by_harness = Exists(
+        HostedHarnessJob._base_manager.filter(
+            test_execution_id=OuterRef("test_execution_id")
+        )
     )
+    queryset = queryset.filter(~placed_by_platform, ~owned_by_harness)
+    if exclude_prompt:
+        queryset = queryset.exclude(
+            test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT
+        )
     queryset = queryset.exclude(
         test_execution__execution_metadata__has_key="environment_job_id"
     )
@@ -164,6 +172,10 @@ def _is_platform_owned_execution(test_execution: TestExecution) -> bool:
     if test_execution.run_test.source_type == RunTest.SourceTypes.PROMPT:
         return True
     if metadata.get("environment_job_id") or metadata.get("harness_executions"):
+        return True
+    if HostedHarnessJob._base_manager.filter(
+        test_execution_id=test_execution.id
+    ).exists():
         return True
     return CreateCallExecution._base_manager.filter(
         call_execution__test_execution_id=test_execution.id
@@ -685,10 +697,14 @@ class ChatSendMessageView(APIView):
                 return self.gm.not_found("Organization not found for the user.")
 
             is_internal_runner = getattr(request.user, "is_internal_service", False)
+            asks_initiate = (request.validated_data or {}).get("initiate_chat") is True
             calls_qs = (
                 CallExecution.objects.all()
                 if is_internal_runner
-                else exclude_platform_owned_calls(CallExecution.objects.all())
+                else exclude_platform_owned_calls(
+                    CallExecution.objects.all(),
+                    exclude_prompt=not asks_initiate,
+                )
             )
             call_execution = get_object_or_404(
                 calls_qs,

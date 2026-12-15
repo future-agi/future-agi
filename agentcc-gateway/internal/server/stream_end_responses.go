@@ -155,17 +155,14 @@ func responsesUntypedErrorFrame(ev streaming.Event) bool {
 // byte, the framing included, stays as the upstream sent it, and an event
 // with no credential comes back unchanged.
 func redactResponsesStreamEvent(ev streaming.Event, failure bool) streaming.Event {
-	if failure || responsesUntypedErrorFrame(ev) {
+	if failure || responsesUntypedErrorFrame(ev) || !responsesAPIEvent(ev) {
 		return streaming.RedactErrorEvent(ev)
 	}
 	if !mayHoldURLCredential(ev.Raw) {
-		if containsASCIIFold(ev.Raw, "error") && responsesAPIEvent(ev) {
+		if containsASCIIFold(ev.Raw, "error") {
 			return redactResponsesEventErrors(ev)
 		}
 		return ev
-	}
-	if !responsesAPIEvent(ev) {
-		return streaming.RedactEvent(ev)
 	}
 	return redactResponsesEventErrors(redactAnthropicNonSSELines(ev))
 }
@@ -319,25 +316,13 @@ func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
 // not a response (an upstream's {"object":"error"} or {"detail"} answered with
 // 200) is redacted whole.
 func redactResponsesBody(body []byte) []byte {
-	hasURL := mayHoldURLCredential(body)
-	if !hasURL && !containsASCIIFold(body, "error") {
-		return body
-	}
 	var head struct {
 		Object string `json:"object"`
 	}
-	if json.Unmarshal(body, &head) == nil {
-		if head.Object == "response" {
-			return redactAnswerErrors(body)
-		}
-		if head.Object == "error" {
-			return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
-		}
+	if json.Unmarshal(body, &head) == nil && head.Object == "response" {
+		return redactAnswerErrors(body)
 	}
-	if !hasURL {
-		return body
-	}
-	return streaming.RedactEvent(streaming.Event{Raw: body}).Raw
+	return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
 }
 
 // responsesStreamMetadata is what x-agentcc-include-metadata adds to a

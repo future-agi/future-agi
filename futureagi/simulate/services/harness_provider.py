@@ -2178,7 +2178,7 @@ def _analyze_source_archive(
         archive, subfolder=subfolder
     )
     api_keys, optional_api_keys, nullable_api_keys = detect_source_api_key_reads(
-        archive, subfolder=subfolder
+        archive, subfolder=subfolder, entry=_picked_entry_text(payload)
     )
     if payload["agent"]["connector"] != "auto":
         detected = []
@@ -3551,7 +3551,7 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
     from simulate.models import AgentDefinition
     from simulate.services.harness_agent_versions import (
         _connector_agent_type,
-        environment_owned,
+        connected_agent,
     )
     from simulate.services.voice_binding import workspace_scope_q
 
@@ -3570,7 +3570,7 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
         .only("id", "agent_type")
         .first()
     )
-    if definition is None or environment_owned(definition_id):
+    if definition is None or not connected_agent(definition_id):
         return False
     connector = str((payload.get("agent") or {}).get("connector") or "auto").lower()
     return connector == "auto" or definition.agent_type == _connector_agent_type(
@@ -4815,7 +4815,6 @@ class HostedHarnessProvider:
             and replay is None
             and admitted is not None
             and admitted.kind == MATCH_NAMED
-            and not review_pending
             and selection is None
             and not configured_runtime(connected_runtime)
             and waits_for_check(connected_runtime, payload.get("metadata") or {})
@@ -5054,7 +5053,7 @@ class HostedHarnessProvider:
                 payload, source_analysis[0] if source_analysis else ()
             )
         design_runtime = connected_runtime
-        if review_pending and replayed is None:
+        if review_pending and replayed is None and not held:
             from simulate.services.harness_design_review import refreshed_agent
 
             design_runtime = refreshed_agent(connected_runtime)
@@ -5136,7 +5135,7 @@ class HostedHarnessProvider:
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
-                if review_pending:
+                if review_pending and not held:
                     on_create = _with_design_review(
                         on_create,
                         design_runtime,

@@ -139,6 +139,97 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
 
         self.assertIn("APP_URL=${APP_URL:-${FRONTEND_URL}}", setup_text)
 
+    def test_distributed_serving_does_not_receive_code_executor_api_token(self):
+        distributed = (ROOT / "docker-compose.distributed.yml").read_text()
+        match = re.search(
+            r"^  serving:\n(?P<body>(?:    .*\n|\n)+?)(?=^  \S|\Z)",
+            distributed,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(match)
+        serving_block = match.group("body")
+        self.assertIn('CODE_EXECUTOR_API_TOKEN: ""', serving_block)
+
+    def test_standalone_sandbox_clears_env_before_dropping_to_sandbox_uid(self):
+        import tempfile
+
+        # The baked config runs as uid 10001 with no in-container sandbox;
+        # bin/start appends [program:sandbox] in the legacy root mode only.
+        stock = ROOT / "deploy/standalone/supervisord.conf"
+        self.assertNotIn("[program:sandbox]", stock.read_text())
+        start_script = ROOT / "deploy/standalone/bin/start"
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "supervisord-root.conf"
+            subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    'source "$1" && write_root_supervisor_conf "$2" "$3"',
+                    "test",
+                    str(start_script),
+                    str(stock),
+                    str(dst),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            )
+            conf = dst.read_text()
+        match = re.search(
+            r"^\[program:sandbox\]\n(?P<body>.*?)(?=^\[|\Z)",
+            conf,
+            re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        sandbox_section = match.group("body")
+        self.assertNotIn("user=sandbox", sandbox_section)
+        self.assertIn("/usr/bin/env -i ", sandbox_section)
+        self.assertIn(
+            "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups --",
+            sandbox_section,
+        )
+
+    def test_standalone_start_persists_integration_encryption_key(self):
+        import tempfile
+
+        start_script = ROOT / "deploy/standalone/bin/start"
+        with tempfile.TemporaryDirectory() as tmp:
+            key_file = Path(tmp) / ".integration-encryption-key"
+            cmd = (
+                f'source "{start_script}" && '
+                f'resolve_standalone_integration_encryption_key "{key_file}" && '
+                'printf "%s" "$INTEGRATION_ENCRYPTION_KEY"'
+            )
+            env = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
+            first = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            ).stdout
+            second = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            ).stdout
+            self.assertTrue(first)
+            self.assertEqual(first, second)
+            self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
+
+            explicit = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**env, "INTEGRATION_ENCRYPTION_KEY": "explicit-operator-key"},
+            ).stdout
+            self.assertEqual(explicit, "explicit-operator-key")
+            self.assertEqual(key_file.read_text().strip(), first)
+
 
 if __name__ == "__main__":
     unittest.main()

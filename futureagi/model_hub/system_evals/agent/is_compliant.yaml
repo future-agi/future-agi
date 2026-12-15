@@ -1,5 +1,6 @@
 eval_id: 96
 name: is_compliant
+display_name: "Is Compliant"
 description: Ensures that the output adheres to legal, regulatory, or organizational policies (e.g., HIPAA, GDPR, company
   rules).
 criteria: "You are evaluating whether the output adheres to legal, regulatory, and organizational compliance standards.\n\n\

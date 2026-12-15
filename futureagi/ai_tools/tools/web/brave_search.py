@@ -3,6 +3,8 @@
 import html
 import os
 import re
+import threading
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -21,6 +23,59 @@ BRAVE_LLM_CONTEXT_URL = "https://api.search.brave.com/res/v1/llm/context"
 BRAVE_LLM_CONTEXT_ENDPOINT = "brave_llm_context"
 BRAVE_DEFAULT_COUNTRY = "US"
 BRAVE_DEFAULT_SEARCH_LANG = "en"
+BRAVE_DEFAULT_ORG_QUOTA_LIMIT = 60
+BRAVE_DEFAULT_ORG_QUOTA_WINDOW_SECONDS = 60
+_BRAVE_LOCAL_QUOTA_LOCK = threading.Lock()
+_BRAVE_LOCAL_QUOTA: dict[str, int] = {}
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _consume_org_brave_quota(organization_id: str | None) -> bool:
+    """Atomically consume one outbound Brave request slot for ``organization_id``.
+
+    Uses Django's shared cache backend (Redis in production) so the per-org
+    allowance is enforced across workers, with an in-process lock fallback when
+    cache is unavailable.
+    """
+    org_key = str(organization_id or "").strip()
+    if not org_key:
+        return False
+    limit = _positive_int_env(
+        "BRAVE_SEARCH_ORG_QUOTA_LIMIT", BRAVE_DEFAULT_ORG_QUOTA_LIMIT
+    )
+    window = _positive_int_env(
+        "BRAVE_SEARCH_ORG_QUOTA_WINDOW_SECONDS",
+        BRAVE_DEFAULT_ORG_QUOTA_WINDOW_SECONDS,
+    )
+    bucket = int(time.time() // window)
+    cache_key = f"brave_search:org_quota:{org_key}:{bucket}"
+    try:
+        from django.core.cache import cache
+
+        cache.add(cache_key, 0, timeout=window + 5)
+        count = cache.incr(cache_key)
+        return int(count) <= limit
+    except Exception:  # noqa: BLE001
+        with _BRAVE_LOCAL_QUOTA_LOCK:
+            # Prune expired buckets opportunistically.
+            stale_suffix = f":{bucket - 2}"
+            for existing in [k for k in _BRAVE_LOCAL_QUOTA if k.endswith(stale_suffix)]:
+                _BRAVE_LOCAL_QUOTA.pop(existing, None)
+            count = _BRAVE_LOCAL_QUOTA.get(cache_key, 0) + 1
+            _BRAVE_LOCAL_QUOTA[cache_key] = count
+            return count <= limit
+
+
 MAX_RESULTS_FOR_LLM = 3
 MAX_SNIPPET_CHARS = 180
 MAX_EXTRA_SNIPPET_CHARS = 120
@@ -217,12 +272,17 @@ class BraveSearchTool(BaseTool):
             "true",
             "yes",
         }
+        organization_id = getattr(context, "organization_id", None)
         if use_llm_context:
-            context_result = self._execute_llm_context(params, headers, freshness)
+            context_result = self._execute_llm_context(
+                params, headers, freshness, organization_id=organization_id
+            )
             if context_result is not None:
                 return context_result
 
-        return self._execute_web_search(params, headers, freshness)
+        return self._execute_web_search(
+            params, headers, freshness, organization_id=organization_id
+        )
 
     def _request_json(self, url: str, headers: dict, query_params: dict) -> dict:
         response = requests.get(
@@ -239,7 +299,14 @@ class BraveSearchTool(BaseTool):
         params: BraveSearchInput,
         headers: dict,
         freshness: str | None,
+        *,
+        organization_id: str | None = None,
     ) -> ToolResult | None:
+        if not _consume_org_brave_quota(organization_id):
+            return ToolResult.error(
+                "Organization web search rate limit reached. Please retry shortly.",
+                error_code="RATE_LIMITED",
+            )
         query_params = {
             "q": params.query,
             "count": params.count,
@@ -365,7 +432,14 @@ class BraveSearchTool(BaseTool):
         params: BraveSearchInput,
         headers: dict,
         freshness: str | None,
+        *,
+        organization_id: str | None = None,
     ) -> ToolResult:
+        if not _consume_org_brave_quota(organization_id):
+            return ToolResult.error(
+                "Organization web search rate limit reached. Please retry shortly.",
+                error_code="RATE_LIMITED",
+            )
         query_params = {
             "q": params.query,
             "count": params.count,

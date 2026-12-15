@@ -530,14 +530,16 @@ class BlandService(VoiceServiceBlueprint):
 
         result = RecordingUrls()
 
+        raw_provider_call_id = (
+            bland_data.get("call_id") or call.service_provider_call_id
+        )
+        provider_call_id = str(raw_provider_call_id) if raw_provider_call_id else None
+
         # Bland's recording lands a few seconds after completion, so a short call
         # is fetched before the URL exists. Re-poll (bounded) when a recording is
         # expected, and refresh the stored raw payload so it doesn't keep an
         # empty URL (the rehost below still serves the durable S3 copy).
         if not recording_url and self._recording_expected(bland_data):
-            provider_call_id = (
-                bland_data.get("call_id") or call.service_provider_call_id
-            )
             if provider_call_id:
                 recording_url = await self._await_recording_url(provider_call_id)
                 if recording_url:
@@ -569,6 +571,7 @@ class BlandService(VoiceServiceBlueprint):
                 "recording",
                 provider=self.PROVIDER_KEY,
                 project_id=project_id,
+                provider_call_id=provider_call_id,
             )
         except Exception:
             logger.warning(
