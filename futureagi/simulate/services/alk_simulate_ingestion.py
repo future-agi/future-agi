@@ -153,12 +153,24 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
 
 _RESERVED_CALL_METADATA_PREFIXES = ("harness_",)
 
+# The harness reports the checks it ran on the result it sends: these keys are
+# the result caller's, read and normalized by _apply_harness_evaluation_outputs,
+# even though they share the backend-owned prefix.
+_RESULT_CALLER_HARNESS_KEYS = frozenset({"harness_evaluations"})
+
 
 def is_reserved_call_metadata_key(key: str) -> bool:
     """Return True if ``key`` is backend-owned and must not be set by callers."""
     return key in _RESERVED_CALL_METADATA_KEYS or any(
         key.startswith(prefix) for prefix in _RESERVED_CALL_METADATA_PREFIXES
     )
+
+
+def _is_reserved_result_metadata_key(key: str) -> bool:
+    """Like is_reserved_call_metadata_key, for the metadata of an SDK call result."""
+    if key in _RESULT_CALLER_HARNESS_KEYS:
+        return False
+    return is_reserved_call_metadata_key(key)
 
 
 _STATUS_MAP = {
@@ -2251,7 +2263,7 @@ def _apply_payload(
         incoming = {
             k: v
             for k, v in payload["call_metadata"].items()
-            if not is_reserved_call_metadata_key(k)
+            if not _is_reserved_result_metadata_key(k)
         }
         merged = call_execution.call_metadata or {}
         merged.update(incoming)
