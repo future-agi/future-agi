@@ -108,9 +108,7 @@ def test_only_an_organization_admin_can_accept_the_terms(account, organization, 
     if who == "member":
         person = _person(organization, OrganizationRoles.MEMBER, Level.MEMBER)
     elif who == "viewer":
-        person = _person(
-            organization, OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER
-        )
+        person = _person(organization, OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER)
     else:
         other = Organization.objects.create(name="Another organization")
         person = _person(other, OrganizationRoles.OWNER, Level.OWNER)
