@@ -4343,11 +4343,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             model = first_configuration.get("model", "gpt-4")
             temperature = first_configuration.get("temperature", 0.7)
 
+            formatted_name = json.dumps(name)
+            formatted_version = json.dumps(
+                latest_version.template_version if latest_version else "v1"
+            )
+
             # Define available language options and their corresponding code templates
             code_templates = {
                 "python": PROMPT_PYTHON_CODE.format(
                     api_url=api_url,
-                    name=name,
+                    name=formatted_name,
+                    version=formatted_version,
                     prompt_config=prompt_config,
                     variable_names=variable_names,
                     evaluation_configs=evaluation_configs,
@@ -4355,7 +4361,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 ),
                 "typescript": PROMPT_TYPESCRIPT_CODE.format(
                     api_url=api_url,
-                    name=name,
+                    name=formatted_name,
+                    version=formatted_version,
                     prompt_config=prompt_config,
                     variable_names=variable_names,
                     evaluation_configs=evaluation_configs,
@@ -4363,7 +4370,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 ),
                 "curl": PROMPT_CURL_CODE.format(
                     api_url=api_url,
-                    name=name,
+                    name=formatted_name,
+                    version=formatted_version,
                     prompt_config=prompt_config,
                     variable_names=variable_names,
                     evaluation_configs=evaluation_configs,
@@ -4372,7 +4380,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "langchain": PROMPT_LANGCHAIN_CODE.format(
                     model=model,
                     temperature=temperature,
-                    name=name,
+                    name=formatted_name,
+                    version=formatted_version,
                     prompt_config=prompt_config,
                     variable_names=variable_names,
                     evaluation_configs=evaluation_configs,
@@ -4380,7 +4389,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 ),
                 "nodejs": PROMPT_NODEJS_CODE.format(
                     api_url=api_url,
-                    name=name,
+                    name=formatted_name,
+                    version=formatted_version,
                     prompt_config=prompt_config,
                     variable_names=variable_names,
                     evaluation_configs=evaluation_configs,
@@ -4388,7 +4398,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 ),
                 "go": PROMPT_GO_CODE.format(
                     api_url=api_url,
-                    name=name,
+                    name=formatted_name,
+                    version=formatted_version,
                     prompt_config=prompt_config,
                     variable_names=variable_names,
                     evaluation_configs=evaluation_configs,

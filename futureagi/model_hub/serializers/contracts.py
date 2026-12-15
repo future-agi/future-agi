@@ -1101,7 +1101,7 @@ class LegacyKnowledgeBaseFilesResponseSerializer(serializers.Serializer):
     result = LegacyKnowledgeBaseFilesResultSerializer()
 
 
-OPTIMIZE_DATASET_VERSION_PATTERN = r"^[A-Za-z0-9._-]{1,64}$"
+OPTIMIZE_DATASET_VERSION_PATTERN = r"^[A-Za-z0-9._-]{1,255}$"
 # The model Optimize drawer sends the environment as its number, 1 to 4, which
 # is stored as its text, as before; API callers send the name.
 OPTIMIZE_DATASET_ENVIRONMENT_CHOICES = [

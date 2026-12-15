@@ -433,7 +433,10 @@ class TestExperimentEditPinHandling:
 
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             response = auth_client.put(
                 f"/model-hub/experiments/v2/{experiment.id}/",
@@ -470,9 +473,14 @@ class TestExperimentEditPinHandling:
         experiment, metric, old_pin = experiment_with_pinned_metric
 
         # HTTP path (UUIDField parses template_id to UUID) with other fields changed.
+        # Under V2's experiment_eval_pins contract, an update replaces the eval entry,
+        # so preserving an explicit pin sends pinned_version_id (or config.version_pin).
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-test",
+            ),
         ):
             response = auth_client.put(
                 f"/model-hub/experiments/v2/{experiment.id}/",
@@ -484,6 +492,7 @@ class TestExperimentEditPinHandling:
                             "template_id": str(source_template.id),
                             "config": {"mapping": {"output": "Output Column"}},
                             "model": "gpt-4.1",
+                            "pinned_version_id": str(old_pin.id),
                         }
                     ]
                 },
@@ -496,7 +505,7 @@ class TestExperimentEditPinHandling:
         assert metric.name == "Renamed Same Template"
         assert metric.pinned_version_id == old_pin.id
 
-        # Direct caller passing string template_id against UUID column also keeps pin.
+        # Direct caller passing string template_id and config.version_pin also keeps pin.
         with patch("model_hub.views.experiment_runner.ExperimentRunner"):
             rerun_ids = _diff_and_update_evals(
                 experiment=experiment,
@@ -505,7 +514,10 @@ class TestExperimentEditPinHandling:
                         "id": str(metric.id),
                         "name": "Renamed Via Direct String Id",
                         "template_id": str(source_template.id),
-                        "config": {"mapping": {"output": "Output Column"}},
+                        "config": {
+                            "mapping": {"output": "Output Column"},
+                            "version_pin": f"v{old_pin.version_number}",
+                        },
                         "model": "gpt-4o",
                     }
                 ],

@@ -31,9 +31,8 @@ def snapshot_jury(template, snapshot, restore=False):
         result.setdefault("jury", deepcopy(jury_cfg))
     for key in ("aggregation_enabled", "aggregation_function", "composite_child_axis"):
         result.setdefault(key, getattr(template, key))
-    result.setdefault(
-        "children",
-        [
+    if "children" not in result:
+        result["children"] = [
             {
                 "child_id": str(link.child_id),
                 "order": link.order,
@@ -46,8 +45,7 @@ def snapshot_jury(template, snapshot, restore=False):
             for link in CompositeEvalChild.objects.filter(
                 parent=template, deleted=False
             ).order_by("order")
-        ],
-    )
+        ]
     return result
 
 

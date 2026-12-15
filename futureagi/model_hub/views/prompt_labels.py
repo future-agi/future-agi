@@ -176,7 +176,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 deleted=False,
             )
         except (PromptLabel.DoesNotExist, PromptVersion.DoesNotExist):
-            return self.gm.not_found("Invalid label or version")
+            return self.gm.bad_request("Invalid label or version")
 
         # Lock the parent template row before detaching (level 1 -> 2 -> 3).
         PromptTemplate.no_workspace_objects.select_for_update(of=("self",)).filter(

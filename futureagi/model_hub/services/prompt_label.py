@@ -128,6 +128,16 @@ def _lock_heads(template: PromptTemplate, *, label_ids=(), all_of_template=False
     """Level 3 of the lock order: lock heads ``FOR UPDATE`` in ``label_id`` order and return them by label id. With
     ``all_of_template``, every head of the prompt (a set-replace or a version deletion needs the whole map). The
     caller already holds the version rows it writes to."""
+    if all_of_template:
+        existing_ids = set(
+            _through()
+            .objects.filter(
+                promptversion__original_template=template,
+                promptversion__deleted=False,
+            )
+            .values_list("promptlabel_id", flat=True)
+        )
+        label_ids = set(label_ids) | existing_ids
     _ensure_heads(template, label_ids)
     qs = PromptLabelHead.objects.select_for_update().filter(template=template)
     if not all_of_template:

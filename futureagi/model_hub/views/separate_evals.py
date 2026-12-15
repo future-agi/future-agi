@@ -5211,9 +5211,11 @@ class _SnapshotField:
 _VERSION_SNAPSHOT_FIELDS: tuple = (
     _SnapshotField("output_type_normalized"),
     _SnapshotField("pass_threshold"),
-    _SnapshotField("choice_scores"),
+    _SnapshotField("choice_scores", transform=copy.deepcopy),
     _SnapshotField("error_localizer_enabled"),
     _SnapshotField("eval_tags", transform=list),
+    _SnapshotField("choices", transform=copy.deepcopy),
+    _SnapshotField("multi_choice"),
 )
 
 

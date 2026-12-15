@@ -959,11 +959,6 @@ class EditCustomModel(APIView):
                     # The key validated now must be the key saved and run.
                     return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
                 for credentials in to_check:
-                    credential_error = custom_model_credential_error(
-                        model.provider, credentials
-                    )
-                    if credential_error:
-                        return self._gm.bad_request(credential_error)
                     if disallowed_credential_fields(credentials):
                         return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
                 if submitted_config_not_valid(
@@ -986,6 +981,15 @@ class EditCustomModel(APIView):
                             if model.provider in ["vertex_ai", "custom"]
                             else validation_config
                         )
+                checked_credentials = [validation_params]
+                if key and config_json:
+                    checked_credentials.append(config_json)
+                for credentials in checked_credentials:
+                    credential_error = custom_model_credential_error(
+                        model.provider, credentials
+                    )
+                    if credential_error:
+                        return self._gm.bad_request(credential_error)
                 try:
                     res = validate_model_working(
                         model_name=model_name,

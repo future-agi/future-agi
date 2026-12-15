@@ -1,14 +1,14 @@
-import uuid
-
 import pytest
-from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.choices import DatasetSourceChoices, ModelTypes, SourceChoices
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.experiments import ExperimentsTable
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
 
@@ -39,6 +39,22 @@ def experiment_detail_context():
         organization=organization,
         is_default=False,
         created_by=user,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.ADMIN,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=active_workspace,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=Level.WORKSPACE_ADMIN,
+        is_active=True,
     )
     set_workspace_context(workspace=active_workspace, organization=organization)
 
@@ -86,20 +102,27 @@ def experiment_detail_context():
         experiment_type="llm",
     )
 
-    client = APIClient()
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    client.credentials(HTTP_X_WORKSPACE_ID=str(active_workspace.id))
+    client.set_workspace(active_workspace)
+    client.credentials(
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(active_workspace.id),
+    )
 
-    return {
-        "client": client,
-        "organization": organization,
-        "active_workspace": active_workspace,
-        "other_workspace": other_workspace,
-        "active_dataset": active_dataset,
-        "other_dataset": other_dataset,
-        "active_experiment": active_experiment,
-        "other_experiment": other_experiment,
-    }
+    try:
+        yield {
+            "client": client,
+            "organization": organization,
+            "active_workspace": active_workspace,
+            "other_workspace": other_workspace,
+            "active_dataset": active_dataset,
+            "other_dataset": other_dataset,
+            "active_experiment": active_experiment,
+            "other_experiment": other_experiment,
+        }
+    finally:
+        client.stop_workspace_injection()
 
 
 @pytest.mark.django_db

@@ -15,7 +15,6 @@ from model_hub.services.ground_truth_service import (
     ServiceError,
 )
 
-
 # ─────────────────────────────────────────────────────────────────────
 # Stand-in for the Django models so we don't need a DB fixture.
 # ─────────────────────────────────────────────────────────────────────
@@ -186,6 +185,7 @@ def test_embed_dataset_marks_failed_when_writer_raises():
             "agentic_eval.core.embeddings.embedding_manager.EmbeddingManager.parallel_process_metadata",
             side_effect=RuntimeError("ch unreachable"),
         ),
+        patch("model_hub.services.ground_truth_service.EvalGroundTruth.objects.filter"),
     ):
         result = GroundTruthService.embed_dataset(gt=gt)
 
@@ -268,6 +268,7 @@ def test_embed_dataset_marks_failed_when_zero_rows_written():
         patch(
             "agentic_eval.core.embeddings.embedding_manager.EmbeddingManager.parallel_process_metadata"
         ),
+        patch("model_hub.services.ground_truth_service.EvalGroundTruth.objects.filter"),
     ):
         # parallel_process_metadata is a noop here: no callback fires, so
         # no source row was persisted. embed_dataset must surface FAILED
@@ -300,6 +301,7 @@ def test_embed_dataset_forwards_progress_callback_to_manager():
             "agentic_eval.core.embeddings.embedding_manager.EmbeddingManager.parallel_process_metadata",
             side_effect=fake_process,
         ),
+        patch("model_hub.services.ground_truth_service.EvalGroundTruth.objects.filter"),
     ):
         GroundTruthService.embed_dataset(gt=gt)
 
@@ -323,12 +325,20 @@ def test_embed_dataset_progress_callback_persists_row_count_via_update():
     def fake_process(*_args, **kwargs):
         captured["progress_callback"] = kwargs.get("progress_callback")
 
+    class _NoopQueryset:
+        def update(self, **_values):
+            return 0
+
     class _Queryset:
+        def exclude(self, **_kwargs):
+            return _NoopQueryset()
+
         def update(self, **values):
             update_calls.append(values)
 
     def fake_filter(**filter_kwargs):
-        update_calls.append(("filter", filter_kwargs))
+        if "id" in filter_kwargs:
+            update_calls.append(("filter", filter_kwargs))
         return _Queryset()
 
     with (

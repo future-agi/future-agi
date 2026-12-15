@@ -79,6 +79,29 @@ PLATFORM_MODELS = MappingProxyType(
 )
 
 
+_PLATFORM_MODEL_ATTRS = MappingProxyType(
+    {
+        PlatformFeature.CHAT_SIMULATOR_FIRST_MESSAGE: (
+            "VERTEX_GEMINI_3_7_FLASH",
+            0.7,
+        ),
+        PlatformFeature.VOICE_BACKGROUND_CHOICE: (
+            "VERTEX_GEMINI_3_5_FLASH_LITE",
+            0.2,
+        ),
+        PlatformFeature.SMART_FILTER: ("VERTEX_GEMINI_3_5_FLASH_LITE", 0.0),
+        PlatformFeature.CRITERIA_HELPER: ("CLAUDE_4_5_SONNET_BEDROCK_ARN", 0.2),
+        PlatformFeature.AI_EVAL_WRITER: ("HAIKU_4_5_BEDROCK_ARN", 0.3),
+    }
+)
+
+
+def platform_model_entry(feature: PlatformFeature):
+    """Return current ``(ModelConfig, temperature)`` honoring ModelConfigs monkeypatches."""
+    attr, temperature = _PLATFORM_MODEL_ATTRS[feature]
+    return getattr(ModelConfigs, attr), temperature
+
+
 def call_platform_model(feature: PlatformFeature, messages: Messages) -> str:
     """The text the platform's own model for ``feature`` answers to
     ``messages``. ``feature`` must be a ``PlatformFeature`` member, or
@@ -86,7 +109,7 @@ def call_platform_model(feature: PlatformFeature, messages: Messages) -> str:
     temperature are ``PLATFORM_MODELS``'s. Raises what the call raises."""
     if not isinstance(feature, PlatformFeature):
         raise ModelConfigurationRefused()
-    config, temperature = PLATFORM_MODELS[feature]
+    config, temperature = platform_model_entry(feature)
     llm = LLM(
         provider=config.provider,
         model_name=config.model_name,

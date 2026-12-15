@@ -2166,10 +2166,9 @@ class AIFilterView(PlatformFeatureLimited, APIView):
                 _agent_kwargs = {"deadline": grounding_deadline}
                 _agent_params = _inspect.signature(_run_smart_agent).parameters
                 if "organization" in _agent_params:
-                    _agent_kwargs["organization"] = (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    )
+                    _agent_kwargs["organization"] = getattr(
+                        request, "organization", None
+                    ) or getattr(request.user, "organization", None)
                 if "workspace" in _agent_params:
                     _agent_kwargs["workspace"] = getattr(request, "workspace", None)
                 filters = _run_smart_agent(
@@ -2224,7 +2223,7 @@ class AIFilterView(PlatformFeatureLimited, APIView):
             llm = platform_llm(
                 PlatformFeature.SMART_FILTER,
                 organization=getattr(request, "organization", None)
-                or request.user.organization,
+                or getattr(request.user, "organization", None),
                 workspace=getattr(request, "workspace", None),
                 max_tokens=500,
             )

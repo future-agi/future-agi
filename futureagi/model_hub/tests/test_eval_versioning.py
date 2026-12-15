@@ -395,10 +395,10 @@ class TestOutputTypeNormalizedChoices:
             )
             try:
                 t.full_clean()
-            except ValidationError:
+            except ValidationError as exc:
                 raise AssertionError(
                     f"'{value}' should be a valid OutputTypeNormalized choice"
-                )
+                ) from exc
 
     def test_rejects_invalid_value(self, organization, workspace):
         from django.core.exceptions import ValidationError
@@ -1059,11 +1059,9 @@ class TestDetailViewVersionNumber:
         template_id = create.data["result"]["id"]
         response = auth_client.get(_detail_url(template_id))
         assert response.status_code == 200, response.data
-        # Draft has zero version rows but FE renders "V{n}" — view coerces
-        # version_count to max(actual, 1) and current_version to "V1" so the
-        # placeholder is consistent across draft + post-publish states.
-        assert response.data["result"]["current_version"] == "V1"
-        assert response.data["result"]["version_count"] == 1
+        # Draft has zero version rows; detail view reports Draft and actual count 0.
+        assert response.data["result"]["current_version"] == "Draft"
+        assert response.data["result"]["version_count"] == 0
         # Confirm the underlying state really has zero version rows.
         assert (
             EvalTemplateVersion.objects.filter(eval_template_id=template_id).count()
@@ -1619,8 +1617,8 @@ class TestMaybePinNewVersion:
     """
 
     def _make_uem(self, organization, workspace, user, template, config=None):
-        from model_hub.models.evals_metric import UserEvalMetric
         from model_hub.models.develop_dataset import Dataset
+        from model_hub.models.evals_metric import UserEvalMetric
 
         ds = Dataset.no_workspace_objects.create(
             name="test-ds",
@@ -1686,7 +1684,6 @@ class TestMaybePinNewVersion:
     ):
         """Passing a different pinned_version_id must pin that version directly
         without creating a new one."""
-        from model_hub.services.eval_version_pinning import maybe_pin_new_version
         from model_hub.models.evals_metric import EvalTemplateVersion
 
         uem = self._make_uem(organization, workspace, user, user_template)
@@ -1731,8 +1728,8 @@ class TestMaybePinNewVersion:
     ):
         """When FE echoes the current pinned_version_id unchanged, a config edit
         must still go through maybe_pin_new_version and create a new version."""
-        from model_hub.services.eval_version_pinning import maybe_pin_new_version
         from model_hub.models.evals_metric import EvalTemplateVersion
+        from model_hub.services.eval_version_pinning import maybe_pin_new_version
 
         uem = self._make_uem(organization, workspace, user, user_template)
 
@@ -1770,8 +1767,8 @@ class TestMaybePinNewVersion:
         self, organization, workspace, user, user_template
     ):
         """Clearing rule_prompt to '' must not fall back to the template prompt."""
+
         from evaluations.engine.instance import prepare_eval_config
-        import types
 
         # Template has a real prompt
         user_template.config["eval_type_id"] = "AgentEvaluator"
@@ -1878,8 +1875,8 @@ class TestMaybePinNewVersion:
     ):
         """Switching to an older version with the same config should keep
         that version pinned (dedup fires). No new version created."""
-        from model_hub.services.eval_version_pinning import maybe_pin_new_version
         from model_hub.models.evals_metric import EvalTemplateVersion
+        from model_hub.services.eval_version_pinning import maybe_pin_new_version
 
         uem = self._make_uem(organization, workspace, user, user_template)
 

@@ -23,6 +23,7 @@ class TestPersonalApiKeyDatasetAndExperimentCleanup:
     def setup_method(self):
         self.factory = APIRequestFactory()
 
+    @pytest.mark.django_db
     def test_owner_personal_api_key_can_delete_own_dataset_and_experiment(self):
         org = SimpleNamespace(id=uuid.uuid4())
         user = SimpleNamespace(
@@ -52,6 +53,9 @@ class TestPersonalApiKeyDatasetAndExperimentCleanup:
         fake_exp_qs.__iter__.return_value = iter([fake_exp])
         fake_exp_qs.update.return_value = 1
 
+        fake_edt_qs = MagicMock()
+        fake_edt_qs.order_by.return_value = []
+
         with (
             patch(
                 "model_hub.views.experiments._scoped_experiment_queryset",
@@ -67,7 +71,7 @@ class TestPersonalApiKeyDatasetAndExperimentCleanup:
             ),
             patch(
                 "model_hub.views.experiments.ExperimentDatasetTable.objects.filter",
-                return_value=[],
+                return_value=fake_edt_qs,
             ),
         ):
             exp_resp = ExperimentDeleteV2View.as_view()(exp_req)
@@ -85,17 +89,25 @@ class TestPersonalApiKeyDatasetAndExperimentCleanup:
 
         fake_ds = SimpleNamespace(id=ds_id)
         fake_ds_qs = MagicMock()
-        fake_ds_qs.__iter__.return_value = iter([fake_ds])
-        fake_ds_qs.update.return_value = 1
+        fake_ds_qs.filter.return_value = fake_ds_qs
+        fake_ds_qs.order_by.return_value = [fake_ds]
+        fake_exp_count_qs = MagicMock()
+        fake_exp_count_qs.count.return_value = 0
+        fake_ds_update_qs = MagicMock()
+        fake_ds_update_qs.update.return_value = 1
 
         with (
             patch(
-                "model_hub.views.develop_dataset.Dataset.objects.filter",
+                "model_hub.views.develop_dataset.Dataset.objects.select_for_update",
                 return_value=fake_ds_qs,
             ),
             patch(
-                "model_hub.signals._cascade_soft_delete_dataset_experiments",
-                return_value=None,
+                "model_hub.views.develop_dataset.without_quick_tests",
+                return_value=fake_exp_count_qs,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Dataset.all_objects.filter",
+                return_value=fake_ds_update_qs,
             ),
         ):
             ds_resp = DeleteDatasetView.as_view()(ds_req)

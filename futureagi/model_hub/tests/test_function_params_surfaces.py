@@ -1,6 +1,9 @@
 import pytest
 from rest_framework import status
 
+from accounts.models import Organization, User
+from accounts.models.workspace import Workspace
+from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import (
     DatasetSourceChoices,
     DataTypeChoices,
@@ -9,7 +12,6 @@ from model_hub.models.choices import (
     SourceChoices,
     StatusType,
 )
-from model_hub.models.ai_model import AIModel
 from model_hub.models.develop_dataset import Column, Dataset, KnowledgeBaseFile
 from model_hub.models.eval_groups import EvalGroup
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
@@ -17,8 +19,6 @@ from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.run_prompt import PromptEvalConfig, PromptTemplate
 from simulate.models.eval_config import SimulateEvalConfig
 from simulate.models.run_test import RunTest
-from accounts.models import Organization, User
-from accounts.models.workspace import Workspace
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 
@@ -167,8 +167,9 @@ def test_prompt_eval_config_update_and_get_uses_config_params(
 
 @pytest.mark.django_db
 def test_apply_eval_group_dataset_propagates_shared_params(
-    auth_client, user, workspace, rag_function_template, dataset_for_eval
+    auth_client, user, workspace, rag_function_template, dataset_for_eval, monkeypatch
 ):
+    monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     dataset, hypothesis_col, reference_col = dataset_for_eval
     eval_group = EvalGroup.objects.create(
         name="dataset_param_group",
@@ -205,7 +206,7 @@ def test_apply_eval_group_dataset_propagates_shared_params(
 
 @pytest.mark.django_db
 def test_apply_eval_group_rejects_a_non_path_mapping_with_400(
-    auth_client, user, workspace, rag_function_template, dataset_for_eval
+    auth_client, user, workspace, rag_function_template, dataset_for_eval, monkeypatch
 ):
     """A non-path mapping value is a client error, not a server error.
 
@@ -213,6 +214,7 @@ def test_apply_eval_group_rejects_a_non_path_mapping_with_400(
     the stringified exception, so raising a DRF ValidationError from the gate
     answered 500 and leaked ErrorDetail(...) to the caller.
     """
+    monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     dataset, _hypothesis_col, reference_col = dataset_for_eval
     eval_group = EvalGroup.objects.create(
         name="dataset_bad_mapping_group",
@@ -281,8 +283,9 @@ def test_apply_eval_group_prompt_propagates_shared_params(
 
 @pytest.mark.django_db
 def test_apply_eval_group_simulate_propagates_shared_params(
-    auth_client, user, workspace, rag_function_template, simulate_run_test
+    auth_client, user, workspace, rag_function_template, simulate_run_test, monkeypatch
 ):
+    monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     eval_group = EvalGroup.objects.create(
         name="simulate_param_group",
         organization=user.organization,
@@ -327,8 +330,14 @@ def test_apply_eval_group_simulate_propagates_shared_params(
 
 @pytest.mark.django_db
 def test_apply_eval_group_eval_task_propagates_shared_params(
-    auth_client, user, workspace, rag_function_template, observe_project_for_eval
+    auth_client,
+    user,
+    workspace,
+    rag_function_template,
+    observe_project_for_eval,
+    monkeypatch,
 ):
+    monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     eval_group = EvalGroup.objects.create(
         name="eval_task_param_group",
         organization=user.organization,
@@ -435,7 +444,9 @@ def test_apply_eval_group_experiment_propagates_shared_params(
     rag_function_template,
     dataset_for_eval,
     experiment_for_eval,
+    monkeypatch,
 ):
+    monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     dataset, hypothesis_col, reference_col = dataset_for_eval
     eval_group = EvalGroup.objects.create(
         name="experiment_param_group",

@@ -253,11 +253,10 @@ def _execute_child(
         link_chose_model = bool(
             _link_run_config(link).get("model") or _link_config(link).get("model")
         )
-        # The composite's flag, or the child's own setting on its link. Each
-        # localization is keyed to this child's usage step, like any other.
-        effective_error_localizer = bool(
-            error_localizer or _link_run_config(link).get("error_localizer_enabled")
-        )
+        # Composites do not support per-child error localization overrides:
+        # a child link's run_config must not create and bill an error-localizer
+        # task the caller did not enable on the composite.
+        effective_error_localizer = bool(error_localizer)
         effective_resolved_version = (  # noqa: F841
             _live_pinned_version(link)
             if resolved_version is _UNSET
@@ -494,9 +493,8 @@ def execute_composite_children_sync(
       version → child template → `model`. A composite has no model of its
       own, so `model` is a fallback for model-less children (system evals),
       not an override.
-    - Enable the error localizer for a child when the composite-level
-      `error_localizer` is on, or when the child's own
-      `run_config.error_localizer_enabled` on its link is on.
+    - Enable the error localizer for a child only when the composite-level
+      `error_localizer` is on.
     - Aggregate only when `parent.aggregation_enabled`; otherwise return
       raw child results with a null aggregate. The per-child summary is
       built either way.

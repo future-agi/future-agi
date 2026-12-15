@@ -187,7 +187,10 @@ def test_javascript_eval_without_node_shows_the_sandbox_hint(
 
     response = call(auth_client, _js_code_eval(user, workspace))
 
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.headers.get("Retry-After") == "30"
+    assert response.data["error"]["code"] == "SANDBOX_NOT_READY"
+    assert "no Node.js" in response.data["error"]["cause"]
     assert NO_NODE_MESSAGE in str(response.data)
     assert "Please retry" not in str(response.data)
 

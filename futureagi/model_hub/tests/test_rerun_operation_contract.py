@@ -48,13 +48,25 @@ def test_rerun_operation_request_accepts_api_call_edit_body_without_scope():
     assert resp.data["validated"]["operation_type"] == "api_call"
 
 
-def test_rerun_operation_request_rejects_unknown_scope_on_dev():
-    resp = _DummyRerunView().post(
+def test_rerun_operation_request_rejects_unknown_scope():
+    valid_resp = _DummyRerunView().post(
         _drf_post(
             {
                 "operation_type": "api_call",
                 "config": {"url": "https://example.com", "method": "GET"},
                 "scope": "all",
+            }
+        )
+    )
+    assert valid_resp.status_code == status.HTTP_200_OK
+    assert valid_resp.data["validated"]["scope"] == "all"
+
+    resp = _DummyRerunView().post(
+        _drf_post(
+            {
+                "operation_type": "api_call",
+                "config": {"url": "https://example.com", "method": "GET"},
+                "scope": "unknown_scope",
             }
         )
     )

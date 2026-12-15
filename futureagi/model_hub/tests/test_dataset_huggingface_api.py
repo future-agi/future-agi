@@ -63,6 +63,8 @@ class TestHuggingFaceLookupResponseContracts:
                 "downloads": 42,
                 "likes": 7,
                 "author": "futureagi",
+                "curated": False,
+                "license": None,
             }
         ]
 
@@ -413,8 +415,9 @@ class TestHuggingFaceListFeatureCompat:
         "Feature type 'List' not found". GREEN once model_hub.utils.utils
         aliases `List` to LargeList at import.
         """
-        import model_hub.utils.utils  # noqa: F401  (import installs the List alias)
         from datasets import Features
+
+        import model_hub.utils.utils  # noqa: F401  (import installs the List alias)
 
         features = Features.from_dict(self.SQUAD_ANSWERS_SCHEMA)
 
@@ -426,8 +429,9 @@ class TestHuggingFaceListFeatureCompat:
 
     def test_top_level_list_feature_parses(self):
         """A plain List-of-scalars column (the other Hub shape) also parses."""
-        import model_hub.utils.utils  # noqa: F401
         from datasets import Features
+
+        import model_hub.utils.utils  # noqa: F401
 
         features = Features.from_dict(
             {

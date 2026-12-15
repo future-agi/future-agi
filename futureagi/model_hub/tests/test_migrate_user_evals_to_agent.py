@@ -18,19 +18,19 @@ def _make_llm_eval(organization, workspace, name, **overrides):
         "check_internet": False,
     }
     config.update(overrides.pop("config", {}))
-    kwargs = dict(
-        name=name,
-        organization=organization,
-        workspace=workspace,
-        owner=OwnerChoices.USER.value,
-        eval_type="llm",
-        config=config,
-        criteria="Check {{response}}.",
-        model="turing_large",
-        visible_ui=True,
-        output_type_normalized="pass_fail",
-        pass_threshold=0.5,
-    )
+    kwargs = {
+        "name": name,
+        "organization": organization,
+        "workspace": workspace,
+        "owner": OwnerChoices.USER.value,
+        "eval_type": "llm",
+        "config": config,
+        "criteria": "Check {{response}}.",
+        "model": "turing_large",
+        "visible_ui": True,
+        "output_type_normalized": "pass_fail",
+        "pass_threshold": 0.5,
+    }
     kwargs.update(overrides)
     return EvalTemplate.no_workspace_objects.create(**kwargs)
 
@@ -221,5 +221,12 @@ class TestMigrateUserEvalsToAgent:
         call_command("migrate_user_evals_to_agent", stdout=StringIO())
 
         version.refresh_from_db()
-        assert version.config_snapshot["eval_type_id"] == "AgentEvaluator"
-        assert version.config_snapshot["agent_mode"] == "quick"
+        assert version.is_default is False
+        assert version.config_snapshot["eval_type_id"] == "CustomPromptEvaluator"
+
+        latest_default = EvalTemplateVersion.objects.get_default(template)
+        assert latest_default is not None
+        assert latest_default.id != version.id
+        assert latest_default.version_number == 2
+        assert latest_default.config_snapshot["eval_type_id"] == "AgentEvaluator"
+        assert latest_default.config_snapshot["agent_mode"] == "quick"

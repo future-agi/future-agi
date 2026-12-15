@@ -497,12 +497,24 @@ def test_assign_labels_locks_parent_template_before_version(
     locking = [
         query["sql"]
         for query in captured.captured_queries
-        if "FOR UPDATE" in query["sql"]
+        if ("FOR UPDATE" in query["sql"] or "FOR NO KEY UPDATE" in query["sql"])
     ]
-    assert len(locking) == 2, locking
-    assert 'FROM "model_hub_prompttemplate"' in locking[0]
-    assert 'FOR UPDATE OF "model_hub_prompttemplate"' in locking[0]
-    assert 'FROM "model_hub_promptversion"' in locking[1]
+    template_locks = [
+        i for i, q in enumerate(locking) if 'FROM "model_hub_prompttemplate"' in q
+    ]
+    version_locks = [
+        i for i, q in enumerate(locking) if 'FROM "model_hub_promptversion"' in q
+    ]
+    head_locks = [
+        i for i, q in enumerate(locking) if 'FROM "model_hub_promptlabelhead"' in q
+    ]
+    assert template_locks and version_locks and head_locks, locking
+    assert max(template_locks) < min(version_locks), locking
+    assert max(version_locks) < min(head_locks), locking
+    assert (
+        'FOR UPDATE OF "model_hub_prompttemplate"' in locking[0]
+        or 'FOR NO KEY UPDATE OF "model_hub_prompttemplate"' in locking[0]
+    )
     assert _label_version_ids(label) == {second.id}
 
 

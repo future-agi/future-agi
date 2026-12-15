@@ -2207,11 +2207,14 @@ def platform_llm(
     transport, now carrying the identity."""
     try:
         from agentic_eval.core.llm.platform_model import (
-            PLATFORM_MODELS,
             PlatformFeature,
+            platform_model_entry,
         )
     except ImportError:
-        from model_hub._compat.platform_model import PLATFORM_MODELS, PlatformFeature
+        from model_hub._compat.platform_model import (
+            PlatformFeature,
+            platform_model_entry,
+        )
     from model_hub.utils.model_endpoints import ModelConfigurationRefused
 
     # The features that build their model here, and the operation each is
@@ -2224,7 +2227,7 @@ def platform_llm(
     if not isinstance(feature, PlatformFeature) or feature not in operations:
         raise ModelConfigurationRefused()
     operation = operations[feature]
-    config, temperature = PLATFORM_MODELS[feature]
+    config, temperature = platform_model_entry(feature)
     provider, model_name = config.provider, config.model_name
     llm_kwargs = {
         "temperature": temperature,

@@ -511,7 +511,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
 
             kb_id = (filters or {}).get("kb_id")
             if kb_id and not knowledge_base_in_scope(request, kb_id):
-                return self._gm.not_found("Knowledge base not found")
+                return self._gm.bad_request("Knowledge base not found")
 
             refused = []
             response = apply_eval_group(

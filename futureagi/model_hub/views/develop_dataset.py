@@ -10623,7 +10623,9 @@ class EditAndRunUserEvalView(APIView):
                     selected_dataset_eval_version,
                 )
 
-                has_selection = "pinned_version_id" in request_data
+                has_selection = (
+                    "pinned_version_id" in request_data and not save_as_template
+                )
                 selected_version = None
                 if has_selection:
                     accessible_template = (
