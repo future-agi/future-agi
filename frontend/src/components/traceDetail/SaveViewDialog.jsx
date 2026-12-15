@@ -192,7 +192,7 @@ const SaveViewPopover = ({
             size="small"
             variant="text"
             onClick={() => setShowTemplate((v) => !v)}
-            sx={{ px: 0, fontSize: 12, textTransform: "none" }}
+            sx={{ px: 0 }}
           >
             {showTemplate ? "Hide custom renderer" : "Custom display template"}
           </Button>
