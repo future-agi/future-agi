@@ -39,6 +39,7 @@ from simulate.services.harness_agent_versions import (
 from simulate.services.harness_provider import _builds_connected_agent
 from simulate.services.harness_versioning import nudges
 from simulate.services.hosted_harness_gateway import (
+    PlatformSecretResolver,
     _record_harness_spend,
 )
 from simulate.temporal.types.activities import AcquireAndSignalPhoneNumbersBatchOutput
@@ -305,16 +306,18 @@ def test_nudges_github_files_public_without_connection_does_not_return_github_er
 
 
 # ---------------------------------------------------------------------------
-# 4. Non-environment agents stay on connected-agent path
+# 4. Legacy-only and side-row-less agents must not be treated as connected
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
-def test_non_environment_agents_stay_on_connected_agent_path(organization, workspace):
+def test_legacy_only_and_siderowless_agents_not_treated_as_connected(
+    organization, workspace
+):
     org = organization
     ws = workspace
 
-    # Variant A: legacy-only runtime (not environment-owned) stays on connected path
+    # Variant A: legacy-only runtime (no CONNECT or environment owner)
     legacy_def = AgentDefinition.objects.create(
         organization=org,
         workspace=ws,
@@ -344,9 +347,9 @@ def test_non_environment_agents_stay_on_connected_agent_path(organization, works
         "agent": {"connector": "auto", "config": {}},
         "metadata": {"agent_definition_id": str(legacy_def.id)},
     }
-    assert _builds_connected_agent(org, ws, payload_a) is True
+    assert _builds_connected_agent(org, ws, payload_a) is False
 
-    # Variant B: no side row at all stays on connected path and binds existing version
+    # Variant B: no side row at all
     bare_def = AgentDefinition.objects.create(
         organization=org,
         workspace=ws,
@@ -354,7 +357,7 @@ def test_non_environment_agents_stay_on_connected_agent_path(organization, works
         agent_type="text",
         inbound=True,
     )
-    bare_ver = AgentVersion.objects.create(
+    AgentVersion.objects.create(
         organization=org,
         agent_definition=bare_def,
         version_number=1,
@@ -365,7 +368,7 @@ def test_non_environment_agents_stay_on_connected_agent_path(organization, works
         "agent": {"connector": "auto", "config": {}},
         "metadata": {"agent_definition_id": str(bare_def.id)},
     }
-    assert _builds_connected_agent(org, ws, payload_b) is True
+    assert _builds_connected_agent(org, ws, payload_b) is False
 
     job_b = HostedHarnessJob.no_workspace_objects.create(
         organization=org,
@@ -382,7 +385,7 @@ def test_non_environment_agents_stay_on_connected_agent_path(organization, works
         payload=payload_b,
         state=HostedHarnessJob.State.QUEUED,
     )
-    bound_ver = ensure_environment_agent(
+    ensure_environment_agent(
         job_b,
         submitted=SubmittedCredentials(
             secret_set=CredentialSet(env={"OPENAI_API_KEY": "sk-test-secret"}),
@@ -393,44 +396,9 @@ def test_non_environment_agents_stay_on_connected_agent_path(organization, works
         ),
     )
     job_b.refresh_from_db()
-    assert bound_ver.id == bare_ver.id
-    assert job_b.payload["metadata"]["agent_definition_owner"] == "connected"
-    assert job_b.payload["metadata"]["agent_definition_id"] == str(bare_def.id)
-    assert job_b.payload["agent"]["secret_refs"] == {}
-    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_definition=bare_def
-    ).exists()
-
-    # Variant C: environment-owned agent returns False
-    env_def = AgentDefinition.objects.create(
-        organization=org,
-        workspace=ws,
-        agent_name="env-agent",
-        agent_type="text",
-        inbound=True,
-    )
-    env_ver = AgentVersion.objects.create(
-        organization=org,
-        agent_definition=env_def,
-        version_number=1,
-        commit_message="init",
-    )
-    HarnessAgentVersionRuntime.no_workspace_objects.create(
-        organization=org,
-        agent_definition=env_def,
-        agent_version=env_ver,
-        source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
-        source={"repository": "org/env", "commit_sha": "b" * 40},
-        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
-        credential_names=["OPENAI_API_KEY"],
-        agent_payload={"definition_owner": "environment"},
-    )
-    payload_c = {
-        "source": {"kind": "github", "repository": "org/env", "ref": "main"},
-        "agent": {"connector": "auto", "config": {}},
-        "metadata": {"agent_definition_id": str(env_def.id)},
-    }
-    assert _builds_connected_agent(org, ws, payload_c) is False
+    assert "OPENAI_API_KEY" in (job_b.payload.get("agent", {}).get("secret_refs") or {})
+    resolved = PlatformSecretResolver().resolve(job_b)
+    assert resolved.get("OPENAI_API_KEY") == "sk-test-secret"
 
 
 # ---------------------------------------------------------------------------
