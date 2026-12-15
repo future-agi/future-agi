@@ -6490,7 +6490,10 @@ export interface FalconMemoryCreateApi {
    * @maxLength 200
    */
   key: string;
-  /** @minLength 1 */
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
   value: string;
 }
 
@@ -12997,9 +13000,13 @@ export type EvalTemplateDetailResponseResultApiChoiceScores = {
   [key: string]: unknown;
 };
 
-export type EvalTemplateDetailResponseResultApiChoices = {
-  [key: string]: unknown;
-};
+/**
+ * Template choices as a list, an object, or null.
+ */
+export type EvalTemplateDetailResponseResultApiChoices =
+  | unknown[]
+  | { [key: string]: unknown }
+  | null;
 
 export type EvalTemplateDetailResponseResultApiConfig = {
   [key: string]: unknown;
@@ -13021,6 +13028,7 @@ export interface EvalTemplateDetailResponseResultApi {
   output_type: string;
   pass_threshold: number;
   choice_scores?: EvalTemplateDetailResponseResultApiChoiceScores;
+  /** Template choices as a list, an object, or null. */
   choices?: EvalTemplateDetailResponseResultApiChoices;
   multi_choice: boolean;
   code?: string;
@@ -66163,6 +66171,9 @@ export const BulkRedeliverRequestApiEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export interface BulkRedeliverRequestApi {
@@ -66368,7 +66379,7 @@ export type SubscriptionInputApiFilters = { [key: string]: string };
 
 export interface SubscriptionInputApi {
   /**
-   * A catalog type or prompt.* / deployment.run.*
+   * A catalog type or prompt.* / deployment.run.* / epoch.*
    * @minLength 1
    * @maxLength 100
    */
@@ -78148,6 +78159,9 @@ export const WebhooksDeliveriesListEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WebhooksEndpointsListParams = {
@@ -78167,6 +78181,10 @@ export const WebhooksEndpointsListEventType = {
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
   "deploymentrun*": "deployment.run.*",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
+  "epoch*": "epoch.*",
 } as const;
 
 export type WebhooksEndpointsListStatus =
@@ -78259,6 +78277,9 @@ export const WebhooksEndpointsDeliveriesListEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WebhooksEventsListParams = {
@@ -78290,6 +78311,9 @@ export const WebhooksEventsListType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WorkspaceConfigPlansListParams = {

@@ -197,10 +197,17 @@ def bounded_prompt_metrics_read(deadline):
 
 
 def _get_prompt_template_for_metrics(prompt_template_id, organization_id):
+    from django.http import Http404
+
+    from model_hub.utils.workspace_scope import _resolve_scope, workspace_filter
+
+    _caller, ctx_org, ctx_workspace, allowed = _resolve_scope()
+    if not allowed or ctx_org is None or str(ctx_org.id) != str(organization_id):
+        raise Http404("Prompt template not found")
     queryset = PromptTemplate.no_workspace_objects.filter(
-        request_workspace_filter(),
+        workspace_filter(ctx_workspace),
         id=prompt_template_id,
-        organization=organization_id,
+        organization=ctx_org,
         deleted=False,
     ).select_related("workspace")
     return get_object_or_404(queryset)
