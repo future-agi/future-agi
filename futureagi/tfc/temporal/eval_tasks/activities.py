@@ -597,13 +597,19 @@ def _set_task_status_sync(
         qs = EvalTask.objects.filter(id=task_id)
         if expected_status is not None:
             qs = qs.filter(status=expected_status)
+        elif status == EvalTaskStatus.FAILED:
+            # A committed pause or completion must not be overwritten by a late
+            # terminal error from an in-flight workflow activity.
+            qs = qs.exclude(
+                status__in=(EvalTaskStatus.PAUSED, EvalTaskStatus.COMPLETED)
+            )
         changed = qs.update(**fields)
 
         starting = (
             status == EvalTaskStatus.RUNNING
             and expected_status == EvalTaskStatus.PENDING
         )
-        if starting:
+        if starting or status == EvalTaskStatus.FAILED:
             # The filtered UPDATE above cannot revive a soft-deleted task.
             task = EvalTask.all_objects.using("default").get(id=task_id)
         else:

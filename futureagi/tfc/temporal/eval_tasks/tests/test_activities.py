@@ -633,6 +633,39 @@ class TestSetStatusActivitySync:
         assert refreshed.status == EvalTaskStatus.FAILED
         assert refreshed.end_time is not None
 
+    def test_fail_preserves_committed_pause(self, eval_task):
+        eval_task.status = EvalTaskStatus.PAUSED
+        eval_task.save(update_fields=["status"])
+        from tfc.temporal.eval_tasks.activities import _set_task_status_sync
+
+        out = _set_task_status_sync(str(eval_task.id), EvalTaskStatus.FAILED)
+        assert out["changed"] is False
+        assert out["status"] == EvalTaskStatus.PAUSED
+        assert out["failed_continuous"] is False
+        refreshed = EvalTask.objects.get(id=eval_task.id)
+        assert refreshed.status == EvalTaskStatus.PAUSED
+        assert refreshed.end_time is None
+
+    def test_fail_preserves_committed_completed(self, eval_task):
+        eval_task.status = EvalTaskStatus.COMPLETED
+        eval_task.save(update_fields=["status"])
+        from tfc.temporal.eval_tasks.activities import _set_task_status_sync
+
+        out = _set_task_status_sync(str(eval_task.id), EvalTaskStatus.FAILED)
+        assert out["changed"] is False
+        assert out["status"] == EvalTaskStatus.COMPLETED
+        refreshed = EvalTask.objects.get(id=eval_task.id)
+        assert refreshed.status == EvalTaskStatus.COMPLETED
+
+    def test_fail_preserves_soft_deleted_without_error(self, eval_task):
+        eval_task.deleted = True
+        eval_task.save(update_fields=["deleted"])
+        from tfc.temporal.eval_tasks.activities import _set_task_status_sync
+
+        out = _set_task_status_sync(str(eval_task.id), EvalTaskStatus.FAILED)
+        assert out["changed"] is False
+        assert out["status"] == EvalTaskStatus.DELETED
+
 
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
