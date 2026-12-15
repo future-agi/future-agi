@@ -377,7 +377,11 @@ def _materialize_dashboard_query_scope(
         scope_request = SimpleNamespace(
             organization=organization,
             workspace=workspace,
-            user=SimpleNamespace(organization=organization, workspace=workspace),
+            user=SimpleNamespace(
+                organization=organization,
+                workspace=workspace,
+                is_authenticated=True,
+            ),
         )
         try:
             requested_dataset_ids = [
