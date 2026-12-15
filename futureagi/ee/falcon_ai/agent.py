@@ -1172,7 +1172,7 @@ class AgentLoop:
                             type(result), result, result.__traceback__
                         ),
                     )
-                    result_text = f"Tool execution error: {str(result)}"
+                    result_text = self._sanitize_tool_exception(result).content
                     is_error = True
                 else:
                     result_text, is_error = result
@@ -1737,13 +1737,15 @@ class AgentLoop:
     async def _execute_tool(self, tool, params):
         """Execute a built-in tool, running pure network tools off the DB executor."""
         if not getattr(tool, "uses_database", True):
-            dispatch_context, denial = await self._prepare_non_db_tool_context(tool)
+            dispatch_context, denial = await AgentLoop.__dict__[
+                "_prepare_non_db_tool_context"
+            ](self, tool)
             if denial is not None:
                 return denial
             return await asyncio.to_thread(
-                self._run_non_db_tool, tool, params, dispatch_context
+                AgentLoop._run_non_db_tool, self, tool, params, dispatch_context
             )
-        return await self._execute_db_tool(tool, params)
+        return await AgentLoop.__dict__["_execute_db_tool"](self, tool, params)
 
     @database_sync_to_async
     def _prepare_non_db_tool_context(self, tool):
@@ -1878,6 +1880,10 @@ class AgentLoop:
                 exc_info=True,
             )
             return AgentLoop._sanitize_tool_exception(e)
+
+    # Preserve the synchronous `.func` accessor for callers that invoke the
+    # underlying database-tool body directly inside a synchronous transaction.
+    _execute_tool.func = _execute_db_tool.func  # type: ignore[attr-defined]
 
     @staticmethod
     def _sanitize_tool_exception(exc: Exception) -> ToolResult:

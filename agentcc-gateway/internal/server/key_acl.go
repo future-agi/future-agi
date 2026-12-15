@@ -36,12 +36,10 @@ func recordKeyACL(rc *models.RequestContext, key authpkg.KeyPeek) {
 // called, a key whose allowed_providers does not name rc.Provider is
 // refused with 403. A restricted key is refused when no provider was
 // recorded at all: every resolution records one today, and a path that
-// stops doing so must not let the key through. Internal service keys are
-// exempt, as on chat (resolveRoute).
+// stops doing so must not let the key through. Operator internal keys with
+// an explicit provider list are held to the same rule; internal keys with
+// no provider list remain unrestricted.
 func (h *Handlers) keyProviderACL(rc *models.RequestContext) *models.APIError {
-	if rc.Metadata["key_type"] == "internal" {
-		return nil
-	}
 	allowed, ok := rc.Metadata[metaKeyAllowedProviders]
 	switch {
 	case !ok:

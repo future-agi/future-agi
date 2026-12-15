@@ -86,6 +86,7 @@ from model_hub.serializers.contracts import (
     EvalPlaygroundFeedbackResponseSerializer,
     EvalTemplateBulkDeleteRequestSerializer,
     EvalTemplateBulkDeleteResponseSerializer,
+    EvalTemplateChoicesInspector,
     EvalTemplateCreateResponseSerializer,
     EvalTemplateCreateV2RequestSerializer,
     EvalTemplateDetailResponseSerializer,
@@ -3094,6 +3095,7 @@ class EvalTemplateListView(APIView):
                     EvalListItem(
                         id=tid,
                         name=template.name,
+                        display_name=(template.config or {}).get("display_name"),
                         model=template.model,
                         jev_mapping=(template.config or {}).get("jev_mapping"),
                         template_type=template.template_type or "single",
@@ -3797,10 +3799,11 @@ class EvalTemplateDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
+        field_inspectors=[EvalTemplateChoicesInspector],
         responses={
             200: EvalTemplateDetailResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
-        }
+        },
     )
     def get(self, request, template_id, *args, **kwargs):
         from model_hub.types import EvalDetailResponse
@@ -5796,8 +5799,12 @@ def _persist_composite_evaluation(
             )
 
         return str(parent_row.id)
-    except Exception:
-        logger.exception("Failed to persist composite Evaluation records")
+    except Exception as exc:  # noqa: BLE001 - best-effort persistence boundary; sanitized log
+        logger.error(
+            "composite_evaluation_persist_failed",
+            error_type=type(exc).__name__,
+            exception_traceback=sanitized_exception_traceback(exc),
+        )
         return None
 
 
@@ -5942,10 +5949,11 @@ class CompositeEvalExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed 400, sanitized log
+            logger.error(
                 "composite_eval_execute_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request("Composite evaluation could not be executed")
 
@@ -6127,10 +6135,11 @@ class CompositeEvalAdhocExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed 400, sanitized log
+            logger.error(
                 "composite_eval_adhoc_execute_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Composite evaluation test could not be executed"

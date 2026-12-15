@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 )
 
 // SelectRequest describes the criteria for choosing an account from the pool.
@@ -92,7 +94,10 @@ type Manager struct {
 	maxAccountsPerWorkspace   int
 	maxAccountsGlobal         int
 	maxUnverifiedPerWorkspace int
+	maxUnverifiedPerUser      int
 	maxUnverifiedGlobal       int
+	instanceID                string
+	refreshInterval           time.Duration
 
 	mu                           sync.RWMutex
 	wsSelections                 map[string]int64
@@ -167,7 +172,9 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		maxAccountsPerWorkspace:      DefaultMaxAccountsPerWorkspace,
 		maxAccountsGlobal:            DefaultMaxAccountsGlobal,
 		maxUnverifiedPerWorkspace:    DefaultMaxUnverifiedAccountsPerWorkspace,
+		maxUnverifiedPerUser:         DefaultMaxUnverifiedAccountsPerUser,
 		maxUnverifiedGlobal:          DefaultMaxUnverifiedAccountsGlobal,
+		instanceID:                   newAccountID(),
 		wsSelections:                 make(map[string]int64),
 		wsFailovers:                  make(map[string]int64),
 		defaultStrategy:              defaultStrategy,
@@ -195,8 +202,8 @@ func (m *Manager) SetAccountLimits(perWorkspace, global int) {
 	}
 }
 
-// SetUnverifiedAccountLimits configures the per-workspace and global caps for
-// unverified connected accounts so unverified tokens cannot exhaust the global pool.
+// SetUnverifiedAccountLimits configures the per-workspace and optional global
+// caps for unverified connected accounts.
 func (m *Manager) SetUnverifiedAccountLimits(perWorkspace, global int) {
 	m.createMu.Lock()
 	defer m.createMu.Unlock()
@@ -208,22 +215,68 @@ func (m *Manager) SetUnverifiedAccountLimits(perWorkspace, global int) {
 	}
 }
 
-func (m *Manager) storeCount(workspaceID string) int {
+// SetUnverifiedAccountPerUserLimit configures the per-user cap on unverified
+// connected accounts within a workspace.
+func (m *Manager) SetUnverifiedAccountPerUserLimit(perUser int) {
+	m.createMu.Lock()
+	defer m.createMu.Unlock()
+	if perUser > 0 {
+		m.maxUnverifiedPerUser = perUser
+	}
+}
+
+// HasWorkspaceAccounts reports whether workspaceID has at least one connected
+// account. Orgs with zero accounts short-circuit pool selection and model listing
+// without reading any other tenant's data.
+func (m *Manager) HasWorkspaceAccounts(workspaceID string) bool {
+	if m == nil || m.store == nil || strings.TrimSpace(workspaceID) == "" {
+		return false
+	}
+	if checker, ok := m.store.(WorkspaceAccountChecker); ok {
+		has, err := checker.HasWorkspaceAccounts(workspaceID)
+		if err != nil {
+			return false
+		}
+		return has
+	}
+	if sc, ok := m.store.(StrictCounterStore); ok {
+		n, err := sc.CountErr(workspaceID)
+		if err != nil {
+			return false
+		}
+		return n > 0
+	}
 	type counter interface {
 		Count(workspaceID string) int
 	}
 	if c, ok := m.store.(counter); ok {
-		return c.Count(workspaceID)
+		return c.Count(workspaceID) > 0
 	}
-	return len(m.store.List(workspaceID))
+	return len(m.store.List(workspaceID)) > 0
 }
 
-func (m *Manager) storeCountUnverified(workspaceID string) int {
+func (m *Manager) storeCountStrict(workspaceID string) (int, error) {
+	if sc, ok := m.store.(StrictCounterStore); ok {
+		return sc.CountErr(workspaceID)
+	}
+	type counter interface {
+		Count(workspaceID string) int
+	}
+	if c, ok := m.store.(counter); ok {
+		return c.Count(workspaceID), nil
+	}
+	return len(m.store.List(workspaceID)), nil
+}
+
+func (m *Manager) storeCountUnverifiedStrict(workspaceID string) (int, error) {
+	if sc, ok := m.store.(StrictCounterStore); ok {
+		return sc.CountUnverifiedErr(workspaceID)
+	}
 	type unverifiedCounter interface {
 		CountUnverified(workspaceID string) int
 	}
 	if c, ok := m.store.(unverifiedCounter); ok {
-		return c.CountUnverified(workspaceID)
+		return c.CountUnverified(workspaceID), nil
 	}
 	n := 0
 	for _, a := range m.store.List(workspaceID) {
@@ -231,36 +284,99 @@ func (m *Manager) storeCountUnverified(workspaceID string) int {
 			n++
 		}
 	}
-	return n
+	return n, nil
+}
+
+func (m *Manager) storeCountUnverifiedByUserStrict(workspaceID, ownerUserID string) (int, error) {
+	if workspaceID == "" || ownerUserID == "" {
+		return 0, nil
+	}
+	if sc, ok := m.store.(StrictCounterStore); ok {
+		return sc.CountUnverifiedByUserErr(workspaceID, ownerUserID)
+	}
+	n := 0
+	for _, a := range m.store.List(workspaceID) {
+		if a != nil && !a.ModelsVerified && a.OwnerUserID == ownerUserID {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (m *Manager) putAccountWithLimits(acct *Account) error {
 	m.createMu.Lock()
+	limits := AccountLimits{
+		MaxPerWorkspace:           m.maxAccountsPerWorkspace,
+		MaxGlobal:                 m.maxAccountsGlobal,
+		MaxUnverifiedPerWorkspace: m.maxUnverifiedPerWorkspace,
+		MaxUnverifiedPerUser:      m.maxUnverifiedPerUser,
+		MaxUnverifiedGlobal:       m.maxUnverifiedGlobal,
+	}
+	if atomicStore, ok := m.store.(AtomicLimitStore); ok {
+		m.createMu.Unlock()
+		return atomicStore.PutWithLimits(acct, limits)
+	}
 	defer m.createMu.Unlock()
-	if m.maxAccountsPerWorkspace > 0 && m.storeCount(acct.WorkspaceID) >= m.maxAccountsPerWorkspace {
-		return fmt.Errorf("%w: workspace connected account limit reached (%d)", ErrQuotaExceeded, m.maxAccountsPerWorkspace)
+	if limits.MaxPerWorkspace > 0 {
+		n, err := m.storeCountStrict(acct.WorkspaceID)
+		if err != nil {
+			return fmt.Errorf("checking workspace account limit: %w", err)
+		}
+		if n >= limits.MaxPerWorkspace {
+			return fmt.Errorf("%w: workspace connected account limit reached (%d)", ErrQuotaExceeded, limits.MaxPerWorkspace)
+		}
 	}
 	if !acct.ModelsVerified {
-		if m.maxUnverifiedPerWorkspace > 0 && m.storeCountUnverified(acct.WorkspaceID) >= m.maxUnverifiedPerWorkspace {
-			return fmt.Errorf("%w: workspace unverified connected account limit reached (%d)", ErrQuotaExceeded, m.maxUnverifiedPerWorkspace)
+		if limits.MaxUnverifiedPerWorkspace > 0 {
+			n, err := m.storeCountUnverifiedStrict(acct.WorkspaceID)
+			if err != nil {
+				return fmt.Errorf("checking workspace unverified account limit: %w", err)
+			}
+			if n >= limits.MaxUnverifiedPerWorkspace {
+				return fmt.Errorf("%w: workspace unverified connected account limit reached (%d)", ErrQuotaExceeded, limits.MaxUnverifiedPerWorkspace)
+			}
 		}
-		if m.maxUnverifiedGlobal > 0 && m.storeCountUnverified("") >= m.maxUnverifiedGlobal {
-			return fmt.Errorf("%w: global unverified connected account limit reached (%d)", ErrQuotaExceeded, m.maxUnverifiedGlobal)
+		if limits.MaxUnverifiedPerUser > 0 && acct.OwnerUserID != "" {
+			n, err := m.storeCountUnverifiedByUserStrict(acct.WorkspaceID, acct.OwnerUserID)
+			if err != nil {
+				return fmt.Errorf("checking user unverified account limit: %w", err)
+			}
+			if n >= limits.MaxUnverifiedPerUser {
+				return fmt.Errorf("%w: user unverified connected account limit reached (%d)", ErrQuotaExceeded, limits.MaxUnverifiedPerUser)
+			}
+		}
+		if limits.MaxUnverifiedGlobal > 0 {
+			n, err := m.storeCountUnverifiedStrict("")
+			if err != nil {
+				return fmt.Errorf("checking global unverified account limit: %w", err)
+			}
+			if n >= limits.MaxUnverifiedGlobal {
+				return fmt.Errorf("%w: global unverified connected account limit reached (%d)", ErrQuotaExceeded, limits.MaxUnverifiedGlobal)
+			}
 		}
 	}
-	if m.maxAccountsGlobal > 0 && m.storeCount("") >= m.maxAccountsGlobal {
-		return fmt.Errorf("%w: global connected account limit reached (%d)", ErrQuotaExceeded, m.maxAccountsGlobal)
+	if limits.MaxGlobal > 0 {
+		n, err := m.storeCountStrict("")
+		if err != nil {
+			return fmt.Errorf("checking global account limit: %w", err)
+		}
+		if n >= limits.MaxGlobal {
+			return fmt.Errorf("%w: global connected account limit reached (%d)", ErrQuotaExceeded, limits.MaxGlobal)
+		}
 	}
 	return m.store.Put(acct)
 }
 
-// Stop shuts down background tickers started by the Manager.
+// Stop shuts down background tickers and store subscriptions started by the Manager.
 func (m *Manager) Stop() {
 	if m == nil || m.stopCh == nil {
 		return
 	}
 	m.stopOnce.Do(func() {
 		close(m.stopCh)
+		if closer, ok := m.store.(interface{ Close() error }); ok {
+			_ = closer.Close()
+		}
 	})
 }
 
@@ -372,6 +488,9 @@ func (m *Manager) UpdatePolicy(caller Caller, req UpdatePolicyRequest) (PoolPoli
 func (m *Manager) HasMatchingAccount(caller Caller, model string) bool {
 	wantModel := strings.TrimSpace(model)
 	if !caller.Valid() || wantModel == "" {
+		return false
+	}
+	if !m.HasWorkspaceAccounts(caller.WorkspaceID) {
 		return false
 	}
 	for _, a := range m.store.List(caller.WorkspaceID) {
@@ -574,7 +693,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	var modelsList []string
 	explicitModels := len(req.Models) > 0
 	if explicitModels {
-		modelsList, err = validateModels(req.Models)
+		modelsList, err = validateModelsForProvider(provider, oauthProv, req.Models)
 		if err != nil {
 			return nil, err
 		}
@@ -762,7 +881,7 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				acct.Label = v
 			}
 		}
-		if req.Scope != nil {
+		if req.Scope != nil && strings.TrimSpace(string(*req.Scope)) != "" {
 			sc, err := NormalizeScope(*req.Scope)
 			if err != nil {
 				return fmt.Errorf("%w: invalid scope", ErrInvalidInput)
@@ -779,7 +898,7 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 			acct.Paused = *req.Paused
 		}
 		if req.Models != nil {
-			validated, err := validateModels(req.Models)
+			validated, err := validateModelsForProvider(acct.Provider, acct.OAuthProvider, req.Models)
 			if err != nil {
 				return err
 			}
@@ -905,6 +1024,9 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
 	}
+	if !m.HasWorkspaceAccounts(caller.WorkspaceID) {
+		return nil, ErrNoEligibleAccount
+	}
 	candidates := m.eligibleCandidates(caller, req)
 	if len(candidates) == 0 {
 		return nil, ErrNoEligibleAccount
@@ -956,6 +1078,7 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 				cur.Ciphertext = ct
 				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 				cur.TokenExpiresAt = updated.ExpiresAt
+				cur.ReauthRequired = false
 				cur.UpdatedAt = m.now()
 				return nil
 			}); updErr != nil {
@@ -1275,7 +1398,7 @@ func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) 
 		return nil, fmt.Errorf("%w: monthly_usd_cap must be >= 0", ErrInvalidInput)
 	}
 	if len(req.Models) > 0 {
-		validated, err := validateModels(req.Models)
+		validated, err := validateModelsForProvider("", req.Provider, req.Models)
 		if err != nil {
 			return nil, err
 		}
@@ -1415,6 +1538,9 @@ func (m *Manager) ExecuteWithFailover(
 func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
+	}
+	if !m.HasWorkspaceAccounts(caller.WorkspaceID) {
+		return nil, nil
 	}
 	raw := m.store.List(caller.WorkspaceID)
 	type agg struct {
@@ -1623,6 +1749,7 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 				cur.Ciphertext = ct
 				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 				cur.TokenExpiresAt = updated.ExpiresAt
+				cur.ReauthRequired = false
 				cur.UpdatedAt = m.now()
 				return nil
 			})
@@ -1687,6 +1814,7 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 		ts := now
 		cur.LastModelsSyncAt = &ts
 		cur.LastModelsSyncError = ""
+		cur.ReauthRequired = false
 		cur.UpdatedAt = now
 		return nil
 	})
@@ -1843,6 +1971,9 @@ func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Dur
 	if interval <= 0 {
 		interval = 30 * time.Minute
 	}
+	m.mu.Lock()
+	m.refreshInterval = interval
+	m.mu.Unlock()
 	stopCh := m.stopCh
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -1866,14 +1997,56 @@ func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Dur
 	}()
 }
 
-// refreshAllLiveAccounts queries live /models endpoints for active connected
-// OAuth accounts and stamps wsLastModelsRefreshAt only for workspaces with a
-// genuine live upstream sync.
+// refreshAllLiveAccounts elects a single leader replica when backed by a shared
+// store and refreshes active connected OAuth accounts strictly per workspace.
 func (m *Manager) refreshAllLiveAccounts(ctx context.Context) {
 	if m == nil || m.store == nil || m.vault == nil {
 		return
 	}
+	if rc, ok := m.store.(RefreshCoordinator); ok {
+		m.mu.RLock()
+		interval := m.refreshInterval
+		m.mu.RUnlock()
+		ttl := interval / 2
+		if ttl < 5*time.Second {
+			ttl = 5 * time.Second
+		}
+		if ttl > 5*time.Minute {
+			ttl = 5 * time.Minute
+		}
+		leader, err := rc.TryAcquireRefreshLeader(ctx, m.instanceID, ttl)
+		if err != nil || !leader {
+			return
+		}
+		wss, err := rc.ListWorkspaces(ctx)
+		if err != nil {
+			return
+		}
+		for _, ws := range wss {
+			if ctx.Err() != nil {
+				return
+			}
+			m.refreshWorkspaceAccounts(ctx, ws, m.store.List(ws))
+		}
+		return
+	}
 	accounts := m.store.List("")
+	byWS := make(map[string][]*Account)
+	for _, a := range accounts {
+		if a == nil || a.WorkspaceID == "" {
+			continue
+		}
+		byWS[a.WorkspaceID] = append(byWS[a.WorkspaceID], a)
+	}
+	for ws, wsAccounts := range byWS {
+		if ctx.Err() != nil {
+			return
+		}
+		m.refreshWorkspaceAccounts(ctx, ws, wsAccounts)
+	}
+}
+
+func (m *Manager) refreshWorkspaceAccounts(ctx context.Context, workspaceID string, accounts []*Account) {
 	targets := make([]*Account, 0, len(accounts))
 	for _, a := range accounts {
 		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
@@ -1903,20 +2076,22 @@ func (m *Manager) refreshAllLiveAccounts(ctx context.Context) {
 	wg.Wait()
 
 	now := m.now()
-	syncedWorkspaces := make(map[string]bool)
-	attemptedWorkspaces := make(map[string]bool)
-	failedWorkspaceErr := make(map[string]string)
+	liveSynced := false
+	attempted := false
+	var errMsg string
 	for _, o := range outcomes {
 		if o.account == nil {
 			continue
 		}
-		ws := o.account.WorkspaceID
-		attemptedWorkspaces[ws] = true
+		attempted = true
 		if o.liveSynced {
-			syncedWorkspaces[ws] = true
-		} else if o.failed && failedWorkspaceErr[ws] == "" {
-			failedWorkspaceErr[ws] = o.errMsg
+			liveSynced = true
+		} else if o.failed && errMsg == "" {
+			errMsg = o.errMsg
 		}
+	}
+	if !attempted {
+		return
 	}
 
 	m.mu.Lock()
@@ -1929,17 +2104,12 @@ func (m *Manager) refreshAllLiveAccounts(ctx context.Context) {
 	if m.wsLastModelsRefreshError == nil {
 		m.wsLastModelsRefreshError = make(map[string]string)
 	}
-	for ws := range attemptedWorkspaces {
-		m.wsLastModelsRefreshAttemptAt[ws] = now
-	}
-	for ws := range syncedWorkspaces {
-		m.wsLastModelsRefreshAt[ws] = now
-		m.wsLastModelsRefreshError[ws] = ""
-	}
-	for ws, errMsg := range failedWorkspaceErr {
-		if !syncedWorkspaces[ws] {
-			m.wsLastModelsRefreshError[ws] = errMsg
-		}
+	m.wsLastModelsRefreshAttemptAt[workspaceID] = now
+	if liveSynced {
+		m.wsLastModelsRefreshAt[workspaceID] = now
+		m.wsLastModelsRefreshError[workspaceID] = ""
+	} else if errMsg != "" {
+		m.wsLastModelsRefreshError[workspaceID] = errMsg
 	}
 	m.mu.Unlock()
 }
@@ -2401,9 +2571,10 @@ const (
 	maxOAuthClientConfigsPerWorkspace = 32
 
 	DefaultMaxAccountsPerWorkspace           = 100
-	DefaultMaxAccountsGlobal                 = 10000
+	DefaultMaxAccountsGlobal                 = 0
 	DefaultMaxUnverifiedAccountsPerWorkspace = 25
-	DefaultMaxUnverifiedAccountsGlobal       = 2000
+	DefaultMaxUnverifiedAccountsPerUser      = 10
+	DefaultMaxUnverifiedAccountsGlobal       = 0
 )
 
 func validateOAuthScopes(scopes []string) error {
@@ -2458,6 +2629,162 @@ func isValidModelID(id string) bool {
 		}
 	}
 	return true
+}
+
+var (
+	providerCatalogOnce sync.Once
+	providerCatalogIdx  map[string]map[string]struct{}
+)
+
+func canonicalCatalogProvider(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "openai", "openai-codex", "openai-oidc", "codex", "chatgpt":
+		return "openai"
+	case "google", "google-oauth", "gemini", "vertex", "vertex_ai", "vertex_ai-language-models", "vertex_ai-chat-models", "palm":
+		return "google"
+	case "anthropic", "anthropic-oauth", "claude", "claude-oauth":
+		return "anthropic"
+	case "xai", "xai-oauth", "grok":
+		return "xai"
+	case "kimi", "kimi-oauth", "moonshot":
+		return "kimi"
+	case "meta", "meta-oauth", "llama", "meta_llama":
+		return "meta"
+	case "deepseek":
+		return "deepseek"
+	case "mistral", "mistralai":
+		return "mistral"
+	case "groq":
+		return "groq"
+	case "qwen", "qwen-oauth", "dashscope", "alibaba":
+		return "qwen"
+	case "openrouter", "openrouter-oauth":
+		return "openrouter"
+	case "github-models", "github", "github_copilot":
+		return "github-models"
+	case "azure", "azure-entra", "azure_ai", "azure_text":
+		return "azure"
+	case "bedrock", "bedrock_converse", "aws":
+		return "bedrock"
+	case "custom", "custom-oidc":
+		return "custom"
+	case "devin", "devin-oauth", "cognition":
+		return "devin"
+	default:
+		return s
+	}
+}
+
+func buildProviderModelCatalog() map[string]map[string]struct{} {
+	providerCatalogOnce.Do(func() {
+		idx := make(map[string]map[string]struct{})
+		add := func(prov, modelID string) {
+			p := canonicalCatalogProvider(prov)
+			m := strings.ToLower(strings.TrimSpace(modelID))
+			if p == "" || m == "" {
+				return
+			}
+			if idx[p] == nil {
+				idx[p] = make(map[string]struct{})
+			}
+			idx[p][m] = struct{}{}
+			if prefix, suffix, ok := strings.Cut(m, "/"); ok && suffix != "" {
+				if canonicalCatalogProvider(prefix) == p {
+					idx[p][suffix] = struct{}{}
+				}
+			}
+		}
+		for _, entry := range OfficialProviderCatalog() {
+			for _, m := range entry.Models {
+				add(entry.ID, m)
+			}
+			for _, m := range DefaultModelsForProvider(entry.ID) {
+				add(entry.ID, m)
+			}
+		}
+		for _, m := range codexFallbackModels() {
+			add("openai", m)
+		}
+		for _, m := range DefaultModelsForProvider("anthropic") {
+			add("anthropic", m)
+		}
+		for id, info := range modeldb.BundledModels {
+			if info == nil {
+				continue
+			}
+			prov := info.Provider
+			if prov == "" {
+				if prefix, _, ok := strings.Cut(id, "/"); ok {
+					prov = prefix
+				}
+			}
+			add(prov, id)
+			if info.ID != "" {
+				add(prov, info.ID)
+			}
+			// Aggregators can serve bundled frontier/catalog models with provider prefixes.
+			canon := canonicalCatalogProvider(prov)
+			if canon == "openai" {
+				add("azure", id)
+				if info.ID != "" {
+					add("azure", info.ID)
+				}
+			}
+			if canon != "" && canon != "custom" {
+				add("openrouter", id)
+				if info.ID != "" && !strings.Contains(info.ID, "/") {
+					add("openrouter", canon+"/"+info.ID)
+				}
+			}
+		}
+		providerCatalogIdx = idx
+	})
+	return providerCatalogIdx
+}
+
+func modelInProviderCatalog(provider, oauthProvider, modelID string) bool {
+	canon := canonicalCatalogProvider(provider)
+	if canon == "" {
+		canon = canonicalCatalogProvider(oauthProvider)
+	}
+	// Custom OIDC endpoints have user-defined model identifiers.
+	if canon == "" || canon == "custom" {
+		return true
+	}
+	cat := buildProviderModelCatalog()[canon]
+	if len(cat) == 0 {
+		return false
+	}
+	m := strings.ToLower(strings.TrimSpace(modelID))
+	if _, ok := cat[m]; ok {
+		return true
+	}
+	if prefix, suffix, ok := strings.Cut(m, "/"); ok && suffix != "" {
+		if canonicalCatalogProvider(prefix) == canon {
+			if _, ok := cat[suffix]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func validateModelsForProvider(provider, oauthProvider string, models []string) ([]string, error) {
+	validated, err := validateModels(models)
+	if err != nil {
+		return nil, err
+	}
+	canon := canonicalCatalogProvider(provider)
+	if canon == "" {
+		canon = canonicalCatalogProvider(oauthProvider)
+	}
+	for _, m := range validated {
+		if !modelInProviderCatalog(provider, oauthProvider, m) {
+			return nil, fmt.Errorf("%w: model %q is not in the %s provider catalog", ErrInvalidInput, m, canon)
+		}
+	}
+	return validated, nil
 }
 
 func validateModels(models []string) ([]string, error) {

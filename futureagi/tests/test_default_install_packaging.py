@@ -233,7 +233,12 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
     gateway = _programs()["gateway"]
     assert gateway["user"] == "appuser"
-    assert _programs()["sandbox"]["user"] == "sandbox"
+    sandbox = _programs()["sandbox"]
+    assert "user" not in sandbox
+    assert (
+        "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- "
+        in sandbox["command"]
+    )
     assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
         'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
@@ -381,7 +386,11 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
         assert f"EvalTask{attribute}=Keyword" in programs["temporal"]["command"]
     sandbox = programs["sandbox"]
-    assert sandbox["user"] == "sandbox"
+    assert "user" not in sandbox
+    assert (
+        "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- "
+        in sandbox["command"]
+    )
     assert sandbox["command"].startswith("/usr/bin/env -i ")
     # No user site-packages an eval could plant code in for the server.
     assert "PYTHONNOUSERSITE=1" in sandbox["command"]

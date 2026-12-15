@@ -55,6 +55,17 @@ describe("canonical foundation behavior", () => {
     expect(screen.getByText("0")).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
   });
+  it("keeps a wrapped metric strip's long values to one line", () => {
+    wrap(
+      <MetricStrip
+        wrap
+        items={[{ label: "Scenarios", value: "v3 · Add a long name" }]}
+      />,
+    );
+    expect(screen.getByText("v3 · Add a long name").className).toContain(
+      "MuiTypography-noWrap",
+    );
+  });
   it("supports keyboard panel activation but not disabled panels", () => {
     const action = vi.fn();
     const { rerender } = wrap(<Section title="Open result" onClick={action} />);

@@ -52,7 +52,7 @@ def _make_kb_queryset(file_rows, kb_status=StatusType.FAILED.value):
     )
 
     class _KBQS:
-        def filter(self, **kwargs):
+        def filter(self, *args, **kwargs):
             return self
 
         def first(self):

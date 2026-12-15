@@ -26,7 +26,7 @@ func TestConstructorsQualifyWithoutIO(t *testing.T) {
 		}
 	}()
 	p := fixturePolicy()
-	single, err := NewSingle(redis.Options{Addr: "synthetic.invalid:1", Dialer: noIODialer(&dials)}, p)
+	single, err := NewSingle(redis.Options{Addr: "synthetic.invalid:1", Dialer: noIODialer(&dials)}, p, fixtureIDKey())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestConstructorsQualifyWithoutIO(t *testing.T) {
 	if err := single.Close(); err != nil {
 		t.Fatal(err)
 	}
-	cluster, err := NewCluster(redis.ClusterOptions{Addrs: []string{"synthetic.invalid:1"}, Dialer: noIODialer(&dials)}, p)
+	cluster, err := NewCluster(redis.ClusterOptions{Addrs: []string{"synthetic.invalid:1"}, Dialer: noIODialer(&dials)}, p, fixtureIDKey())
 	if err != nil {
 		t.Fatalf("qualified cluster rejected: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestBorrowedClusterNormalizationAndQualification(t *testing.T) {
 			if tc.allowed && (client.Options().MaxRetries != -1 || client.Options().MaxRedirects != 0) {
 				t.Fatal("pinned ClusterOptions normalization changed")
 			}
-			store, err := New(client, fixturePolicy())
+			store, err := New(client, fixturePolicy(), fixtureIDKey())
 			if tc.allowed {
 				if err != nil || store == nil {
 					t.Fatalf("qualified borrowed cluster: %v", err)
