@@ -33,6 +33,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/routing/affinity"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -352,8 +353,14 @@ func orgBuildErrorFromContext(ctx context.Context) error {
 }
 
 func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+	var orgDeniedByKey bool
 	if orgID != "" {
-		p, providerID, upstream, host, err := h.orgRouteFor(orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil)
+		allowedCSV := ""
+		if rc != nil && rc.Metadata != nil {
+			allowedCSV = rc.Metadata[metaKeyAllowedProviders]
+		}
+		p, providerID, upstream, host, deniedAny, err := h.orgRouteForFiltered(orgID, orgCfg, model, nil, allowedCSV, rc.Flags.AdmissionDryRun != nil)
+		orgDeniedByKey = deniedAny
 		if p != nil {
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = model
@@ -371,13 +378,23 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			}
 			return h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, model)
 		}
+		if orgDeniedByKey && h.orgProvidersOnly(ctx, rc) {
+			return nil, "", errKeyNoAllowedProvider()
+		}
 	}
 	if p, upstream, ok, err := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model); err != nil {
 		return nil, "", err
 	} else if ok {
 		return p, upstream, nil
 	}
-	return h.resolveProviderFor(ctx, rc, orgCfg, model)
+	p, upstream, err := h.resolveProviderFor(ctx, rc, orgCfg, model)
+	if err != nil && orgDeniedByKey {
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
+			return nil, "", errKeyNoAllowedProvider()
+		}
+	}
+	return p, upstream, err
 }
 
 // SetCaptureStreamContent enables reassembly of streamed completions. Off by
@@ -725,45 +742,67 @@ func (h *Handlers) orgRouteFor(orgID string, orgCfg *tenant.OrgConfig, model str
 }
 
 func (h *Handlers) orgRouteForExcluding(orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, dryRun ...bool) (providers.Provider, string, string, string, error) {
+	p, providerID, upstream, host, _, err := h.orgRouteForFiltered(orgID, orgCfg, model, excluded, "", dryRun...)
+	return p, providerID, upstream, host, err
+}
+
+func providerAllowedByCSV(allowedCSV, providerID string) bool {
+	return allowedCSV == "" || eligibility.CSVContains(allowedCSV, providerID)
+}
+
+func (h *Handlers) orgRouteForFiltered(orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, allowedCSV string, dryRun ...bool) (providers.Provider, string, string, string, bool, error) {
 	if orgCfg == nil || h.orgProviderCache == nil {
-		return nil, "", model, "", nil
+		return nil, "", model, "", false, nil
 	}
+	deniedAny := false
 	if providerID, upstream, ok := orgMappedRoute(orgCfg, model); ok && !excluded[providerID] {
-		pcfg := orgCfg.Providers[providerID]
-		p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
-		if err != nil {
-			if len(dryRun) == 0 || !dryRun[0] {
-				slog.Warn("failed to create org provider for mapped model",
-					"org_id", orgID, "provider", providerID, "model", model, "error", err)
+		if !providerAllowedByCSV(allowedCSV, providerID) {
+			deniedAny = true
+		} else {
+			pcfg := orgCfg.Providers[providerID]
+			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
+			if err != nil {
+				if len(dryRun) == 0 || !dryRun[0] {
+					slog.Warn("failed to create org provider for mapped model",
+						"org_id", orgID, "provider", providerID, "model", model, "error", err)
+				}
+				return nil, providerID, model, "", deniedAny, err
 			}
-			return nil, providerID, model, "", err
+			if host, ok := orgProviderListing(pcfg, providerID, model); ok {
+				return p, providerID, orgModelFor(p, model, host), host, deniedAny, nil
+			}
+			return p, providerID, upstream, "", deniedAny, nil
 		}
-		if host, ok := orgProviderListing(pcfg, providerID, model); ok {
-			return p, providerID, orgModelFor(p, model, host), host, nil
-		}
-		return p, providerID, upstream, "", nil
 	}
 	if providerID, pcfg := orgPrefixProvider(orgCfg, model); pcfg != nil && !excluded[providerID] {
-		p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
-		if err != nil {
-			if len(dryRun) == 0 || !dryRun[0] {
-				slog.Warn("failed to create org provider for model",
-					"org_id", orgID, "provider", providerID, "model", model, "error", err)
+		if !providerAllowedByCSV(allowedCSV, providerID) {
+			deniedAny = true
+		} else {
+			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
+			if err != nil {
+				if len(dryRun) == 0 || !dryRun[0] {
+					slog.Warn("failed to create org provider for model",
+						"org_id", orgID, "provider", providerID, "model", model, "error", err)
+				}
+				return nil, providerID, model, "", deniedAny, err
 			}
-			return nil, providerID, model, "", err
+			host, _ := orgProviderListing(pcfg, providerID, model)
+			return p, providerID, orgModelFor(p, model, host), host, deniedAny, nil
 		}
-		host, _ := orgProviderListing(pcfg, providerID, model)
-		return p, providerID, orgModelFor(p, model, host), host, nil
 	}
 	var failedID string
 	var firstErr error
 	for after, started := "", false; ; started = true {
 		providerID, pcfg := nextOrgProviderListing(orgCfg, model, after, started)
 		if pcfg == nil {
-			return nil, failedID, model, "", firstErr
+			return nil, failedID, model, "", deniedAny, firstErr
 		}
 		after = providerID
 		if excluded[providerID] {
+			continue
+		}
+		if !providerAllowedByCSV(allowedCSV, providerID) {
+			deniedAny = true
 			continue
 		}
 		p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
@@ -778,7 +817,7 @@ func (h *Handlers) orgRouteForExcluding(orgID string, orgCfg *tenant.OrgConfig, 
 			continue
 		}
 		host, _ := orgProviderListing(pcfg, providerID, model)
-		return p, providerID, orgModelFor(p, model, host), host, nil
+		return p, providerID, orgModelFor(p, model, host), host, deniedAny, nil
 	}
 }
 
