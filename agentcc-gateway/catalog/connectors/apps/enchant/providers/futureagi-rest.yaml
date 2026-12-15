@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "enchant"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/enchant/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Enchant API key"
+      help: "API credential from your Enchant developer settings."
+      helpUrl: "https://dev.enchant.com/api/v1"
+  verify:
+    tool: "list_enchant_tickets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://dev.enchant.com/api/v1"
+    format: "openapi-3"
+    sha256: "537f854553f27ec60cacb0ffed889bdb025aaa136d78b94ad0d8b9f8a317a933"
+    licence: "Vendor API specification at enchant.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://dev.enchant.com/api/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

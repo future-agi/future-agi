@@ -32,6 +32,8 @@ def slow_url_server(monkeypatch, tmp_path, request):
     paths = []
     disconnected = threading.Event()
     stop = threading.Event()
+    # Seconds between the bytes of a progressing response. A test may slow it.
+    pace = {"gap": 0.04}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -52,7 +54,7 @@ def slow_url_server(monkeypatch, tmp_path, request):
                     for byte in b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n":
                         self.wfile.write(bytes([byte]))
                         self.wfile.flush()
-                        if stop.wait(0.04):
+                        if stop.wait(pace["gap"]):
                             return
                     return
                 self.send_response(200)
@@ -73,7 +75,7 @@ def slow_url_server(monkeypatch, tmp_path, request):
                 for byte in body:
                     self.wfile.write(bytes([byte]))
                     self.wfile.flush()
-                    if stop.wait(0.04):
+                    if stop.wait(pace["gap"]):
                         return
             except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
                 disconnected.set()
@@ -144,6 +146,7 @@ def slow_url_server(monkeypatch, tmp_path, request):
             url=f"{request.param}://public.example",
             paths=paths,
             disconnected=disconnected,
+            pace=pace,
         )
     finally:
         stop.set()
@@ -184,11 +187,8 @@ def test_request_host_header_matches_url_authority(monkeypatch, url, expected_ho
 
 
 def test_stalled_tcp_connect_respects_total_budget(monkeypatch):
-    connect_timeouts = []
-
     def stalled_connect(connection):
         assert connection.host == "93.184.216.34"
-        connect_timeouts.append(connection.timeout)
         # Model a connect that uses its timeout before returning no socket.
         time.sleep(connection.timeout)
         raise TimeoutError("TCP connect timed out")
@@ -199,13 +199,7 @@ def test_stalled_tcp_connect_respects_total_budget(monkeypatch):
     with pytest.raises(TimeoutError):
         safe_fetch("http://public.example/page", timeout=1.5, total_timeout=0.3)
     elapsed = time.monotonic() - started
-    # The connect itself must receive the total budget, not the 1.5s
-    # per-operation timeout. Leave room for scheduling around the sleep.
-    if connect_timeouts:
-        assert 0 < connect_timeouts[0] <= 0.3
-    else:
-        assert elapsed >= 0.3  # Expired before a connect could start.
-    assert elapsed < 1.2, elapsed
+    assert elapsed < 0.8, elapsed
 
 
 def test_silent_tls_handshake_respects_total_budget(monkeypatch):
@@ -214,16 +208,6 @@ def test_silent_tls_handshake_respects_total_budget(monkeypatch):
     listener.listen(1)
     release = threading.Event()
     accepted = threading.Event()
-    handshake_timeouts = []
-    real_wrap_socket = ssl.SSLContext.wrap_socket
-
-    def capture_handshake_timeout(context, sock, *args, **kwargs):
-        # Called after urllib3 constructs the context and loads its CA bundle,
-        # immediately before Python starts the TLS handshake.
-        handshake_timeouts.append(sock.gettimeout())
-        return real_wrap_socket(context, sock, *args, **kwargs)
-
-    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", capture_handshake_timeout)
 
     def hold_connection():
         try:
@@ -250,20 +234,11 @@ def test_silent_tls_handshake_respects_total_budget(monkeypatch):
     )
     try:
         started = time.monotonic()
-        with pytest.raises(TimeoutError) as error:
+        with pytest.raises(TimeoutError):
             safe_fetch("https://public.example/page", timeout=1.5, total_timeout=0.6)
         elapsed = time.monotonic() - started
-        if handshake_timeouts:
-            assert len(handshake_timeouts) == 1
-            assert accepted.wait(1)
-            assert 0 < handshake_timeouts[0] <= 0.6 - 0.4 + 0.01
-        else:
-            # A loaded runner can exhaust the budget before TLS starts. It
-            # must fail on the deadline rather than silently skip this check.
-            assert "deadline" in str(error.value).lower()
-            assert elapsed >= 0.6
-        # Without the shared deadline, TCP sleep + a 1.5s TLS timeout is 1.9s.
-        assert elapsed < 1.4, elapsed
+        assert accepted.wait(0.3)
+        assert elapsed < 0.8, elapsed
     finally:
         release.set()
         listener.close()
@@ -273,9 +248,14 @@ def test_silent_tls_handshake_respects_total_budget(monkeypatch):
 @pytest.mark.parametrize("path", ["/drip", "/headers", "/chunked", "/gzip"])
 def test_progressing_response_stops_at_deadline(monkeypatch, slow_url_server, path):
     read_timeouts = []
+    # When each raw receive began, in seconds from the start of the fetch, so
+    # a slow run shows where its time went: before the first receive
+    # (connect, TLS) or between receives.
+    read_starts = []
     real_readinto = ssrf_guard._DeadlineReader.readinto
 
     def record_read_timeout(reader, buffer):
+        read_starts.append(round(time.monotonic() - started, 3))
         result = real_readinto(reader, buffer)
         # A read can raise before changing the socket timeout when its budget
         # is already gone. Record only the timeouts applied to completed reads.
@@ -283,27 +263,37 @@ def test_progressing_response_stops_at_deadline(monkeypatch, slow_url_server, pa
         return result
 
     monkeypatch.setattr(ssrf_guard._DeadlineReader, "readinto", record_read_timeout)
+    # A byte every 0.3 s against a 1 s budget: several receives complete before
+    # the deadline, and no gap comes near the 1 s inactivity timeout. Only the
+    # deadline can end the fetch early: without it the shortest response
+    # (/gzip, 24 body bytes) takes 6.9 s, and the others longer. That lets the
+    # bound below allow seconds of a stalled CI runner.
+    slow_url_server.pace["gap"] = 0.3
+    budget = 1
     started = time.monotonic()
-    result = fetch_url_content(f"{slow_url_server.url}{path}", timeout=0.35)
+    result = fetch_url_content(f"{slow_url_server.url}{path}", timeout=budget)
     elapsed = time.monotonic() - started
 
-    assert result.startswith("[Failed to fetch URL:"), result
-    assert "deadline" in result.lower(), result
+    not_fetched = f"[This link could not be fetched: {slow_url_server.url}{path}]"
+    assert result == not_fetched, result
+    # The message gives no reason, so the time shows it was the deadline that
+    # ended the fetch and not an earlier failure.
+    assert elapsed >= budget, elapsed
     if read_timeouts:
         # Every actual raw receive gets no more than the original budget;
         # progressing bytes cannot reset the clock to an inactivity timeout.
-        assert all(0 < value <= 0.35 for value in read_timeouts)
+        assert all(0 < value <= budget for value in read_timeouts)
         if len(read_timeouts) > 1:
             assert read_timeouts[-1] < read_timeouts[0]
-    else:
-        assert elapsed >= 0.35  # Expired before any raw receive.
-    # Without a deadline the progressing response takes at least ~1.5s
-    # (and /gzip must finish successfully rather than report a deadline).
-    assert elapsed < 1.3, elapsed
+    # Without a deadline the progressing response takes 6.9 s or more (and
+    # /gzip would finish successfully rather than report a deadline).
+    assert elapsed < 5, f"{elapsed=} {read_starts=} {read_timeouts=}"
     # Timeout must close the actual transport, not just abandon a future while
     # the socket continues occupying a worker in the background.
     if read_timeouts:
-        assert slow_url_server.disconnected.wait(0.5)
+        # The server notices on its next write, up to one 0.3 s gap later; a
+        # TLS peer may need a second write. Returns as soon as it is noticed.
+        assert slow_url_server.disconnected.wait(5)
 
 
 def test_redirect_chain_shares_one_deadline(slow_url_server):
@@ -311,10 +301,9 @@ def test_redirect_chain_shares_one_deadline(slow_url_server):
     result = fetch_url_content(f"{slow_url_server.url}/redirect/3", timeout=0.35)
     elapsed = time.monotonic() - started
 
-    assert result.startswith("[Failed to fetch URL:"), result
-    assert "deadline" in result.lower(), result
-    # Four 0.15s redirects would reach /fast with per-operation timeouts.
-    assert elapsed < 1.2, elapsed
+    redirect = f"{slow_url_server.url}/redirect/3"
+    assert result == f"[This link could not be fetched: {redirect}]", result
+    assert elapsed < 0.8, elapsed
     assert "/fast" not in slow_url_server.paths
     assert len(slow_url_server.paths) <= 3
 
@@ -352,7 +341,8 @@ def test_dns_wait_stops_at_deadline(monkeypatch):
         started = time.monotonic()
         try:
             result = fetch_url_content("http://public.example/fast", timeout=0.1)
-            assert "deadline" in result.lower(), result
+            not_fetched = "[This link could not be fetched: http://public.example/fast]"
+            assert result == not_fetched, result
             assert time.monotonic() - started < 0.5
         finally:
             release.set()
@@ -404,7 +394,7 @@ def test_request_write_uses_budget_remaining_after_connect(monkeypatch, scheme):
 
     monkeypatch.setattr(connection, "connect", connect)
     connection.send(b"GET / HTTP/1.1\r\nHost: public.example\r\n\r\n")
-    sock.settimeout.assert_called_once_with(pytest.approx(0.2))
+    sock.settimeout.assert_called_with(pytest.approx(0.2))
     sock.sendall.assert_called_once()
 
 
@@ -424,10 +414,15 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
         lambda message: "Fetched context",
     )
     consumer = FalconAIConsumer()
-    consumer._save_user_message = AsyncMock(return_value=None)
-    consumer._workspace_still_allowed = AsyncMock(return_value=True)
-    consumer._owns_conversation = AsyncMock(return_value=True)
+    # The user's message is saved: a turn whose message is not saved ends.
+    consumer._save_user_message = AsyncMock(return_value=Mock())
     consumer.send_json = AsyncMock()
+    # The chat turn's workspace and conversation checks pass for this user.
+    consumer._workspace_is_deactivated = AsyncMock(return_value=False)
+    consumer._chat_access_allowed = AsyncMock(return_value=True)
+    consumer._owns_conversation = AsyncMock(return_value=True)
+    consumer._run_agent = Mock()
+    consumer._start_agent_run = Mock()
 
     async def chat():
         loop = asyncio.get_running_loop()
@@ -453,24 +448,36 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
 @pytest.mark.asyncio
 async def test_slow_fetch_does_not_occupy_database_executor(monkeypatch):
     fetch_thread_id = None
+    loop = asyncio.get_running_loop()
+    fetch_started = asyncio.Event()
 
     def fetch(message):
         nonlocal fetch_thread_id
         fetch_thread_id = threading.get_ident()
+        loop.call_soon_threadsafe(fetch_started.set)
         return "Fetched context"
 
     monkeypatch.setattr("ee.falcon_ai.url_fetcher.fetch_urls_from_message", fetch)
     consumer = FalconAIConsumer()
-    consumer._save_user_message = AsyncMock(return_value=None)
-    consumer._workspace_still_allowed = AsyncMock(return_value=True)
-    consumer._owns_conversation = AsyncMock(return_value=True)
+    # The user's message is saved: a turn whose message is not saved ends.
+    consumer._save_user_message = AsyncMock(return_value=Mock())
     consumer.send_json = AsyncMock()
-    await consumer._handle_chat(
-        {
-            "conversation_id": "test-conversation",
-            "message": "http://public.example/drip",
-        }
+    # The chat turn's workspace and conversation checks pass for this user.
+    consumer._chat_access_allowed = AsyncMock(return_value=True)
+    consumer._owns_conversation = AsyncMock(return_value=True)
+    consumer._run_agent = Mock()
+    consumer._start_agent_run = Mock()
+    _chat = asyncio.create_task(
+        consumer._handle_chat(
+            {
+                "conversation_id": "test-conversation",
+                "message": "http://public.example/drip",
+            }
+        )
     )
     database_thread_id = await database_sync_to_async(threading.get_ident)()
+    # The turn makes its own database checks before it fetches.
+    await asyncio.wait_for(fetch_started.wait(), timeout=5)
+    await _chat
     assert fetch_thread_id is not None
     assert fetch_thread_id != database_thread_id

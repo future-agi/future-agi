@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://bynder.docs.apiary.io/",
+    "sha256": "de6eabc189c75115c6d34b933d627a47aa9198050a77cf65110b06a37e96c82a"
+  },
+  "tools": [
+    {
+      "name": "list_dam_media",
+      "title": "List Bynder dam media",
+      "description": "Retrieve a paginated list of dam media from Bynder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dam media per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dam_media_item",
+      "title": "Get Bynder dam media item",
+      "description": "Fetch full details for one Bynder dam media item by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Bynder dam media item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dam_media",
+      "title": "Search Bynder dam media",
+      "description": "Search and filter Bynder dam media by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/media/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for dam media"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dam_media_item",
+      "title": "Update Bynder dam media item",
+      "description": "Update fields on an existing Bynder dam media item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Bynder dam media item identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bynder asset title"
+          },
+          "brand_id": {
+            "type": "string",
+            "description": "Associated brand UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dam_media_item",
+      "title": "Delete Bynder dam media item",
+      "description": "Permanently delete a dam media item from Bynder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Bynder dam media item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_brand_collections",
+      "title": "List Bynder brand collections",
+      "description": "Retrieve a paginated list of brand collections from Bynder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum brand collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brand_collection",
+      "title": "Get Bynder brand collection",
+      "description": "Fetch full details for one Bynder brand collection by collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Bynder brand collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_brand_collection",
+      "title": "Create Bynder brand collection",
+      "description": "Create a new brand collection record in Bynder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Asset collection name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Collection creative purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_brand_collection",
+      "title": "Update Bynder brand collection",
+      "description": "Update fields on an existing Bynder brand collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Bynder brand collection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Asset collection name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Collection creative purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_brand_collection",
+      "title": "Delete Bynder brand collection",
+      "description": "Permanently delete a brand collection from Bynder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Bynder brand collection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metaproperties",
+      "title": "List Bynder metaproperties",
+      "description": "Retrieve a paginated list of metaproperties from Bynder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/metaproperties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metaproperties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metaproperty",
+      "title": "Get Bynder metaproperty",
+      "description": "Fetch full details for one Bynder metaproperty by metaproperty_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/metaproperties/{metaproperty_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metaproperty_id": {
+            "type": "string",
+            "description": "Bynder metaproperty identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "metaproperty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metaproperty",
+      "title": "Create Bynder metaproperty",
+      "description": "Create a new metaproperty record in Bynder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/metaproperties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Taxonomy attribute name"
+          },
+          "label": {
+            "type": "string",
+            "description": "Display label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "name",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_metaproperty",
+      "title": "Update Bynder metaproperty",
+      "description": "Update fields on an existing Bynder metaproperty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/metaproperties/{metaproperty_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metaproperty_id": {
+            "type": "string",
+            "description": "Bynder metaproperty identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Taxonomy attribute name"
+          },
+          "label": {
+            "type": "string",
+            "description": "Display label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "metaproperty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_asset_derivatives",
+      "title": "List Bynder asset derivatives",
+      "description": "Retrieve a paginated list of asset derivatives from Bynder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/media/{media_id}/derivatives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Bynder media UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum asset derivatives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_asset_derivative",
+      "title": "Get Bynder asset derivative",
+      "description": "Fetch full details for one Bynder asset derivative by derivative_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/media/{media_id}/derivatives/{derivative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Bynder media UUID"
+          },
+          "derivative_id": {
+            "type": "string",
+            "description": "Bynder asset derivative identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "media_id",
+          "derivative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_asset_derivative",
+      "title": "Create Bynder asset derivative",
+      "description": "Create a new asset derivative record in Bynder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/media/{media_id}/derivatives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Bynder media UUID"
+          },
+          "preset_name": {
+            "type": "string",
+            "description": "Configured transform preset"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "media_id",
+          "preset_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "share_bynder_collection",
+      "title": "Share Bynder collection",
+      "description": "Generate an expiring external share link for a Bynder asset collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/collections/{collection_id}/share"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Collection UUID"
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Recipient email addresses",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "collection_id",
+          "recipients"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dam_usage_records",
+      "title": "List Bynder asset usage",
+      "description": "Retrieve external websites and campaigns actively embedding an asset.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/media/usage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Bynder asset UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal.bynder.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "domino-data-lab"
+version: "1.0.0"
+name: "Domino Data Lab"
+description: "Enterprise data science platform for reproducible ML experiments and model governance."
+vendor:
+  name: "Domino Data Lab"
+  domains:
+    - "domino.ai"
+    - "dominodatalab.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-science"
+  - "mlops"
+  - "notebooks"
+tags:
+  - "domino"
+  - "mlops"
+  - "experiments"
+  - "models"
+docsUrl: "https://docs.dominodatalab.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dominodatalab.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

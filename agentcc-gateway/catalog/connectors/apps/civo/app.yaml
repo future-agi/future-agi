@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "civo"
+version: "1.0.0"
+name: "Civo Cloud"
+description: "Launch fast K3s Kubernetes clusters, GPU compute instances, private networks, and volumes on Civo."
+vendor:
+  name: "Civo"
+  domains:
+    - "civo.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "cloud-compute"
+  - "developer-cloud"
+tags:
+  - "civo"
+  - "k3s"
+  - "kubernetes"
+  - "instances"
+docsUrl: "https://www.civo.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.civo.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

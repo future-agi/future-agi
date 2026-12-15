@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { benchmarkReleaseFromApi } from "src/api/harness/publicBenchmarks.adapters";
 import { useHarnessReleases } from "src/api/harness/releases";
 import { normalizeContainerImage } from "src/api/simulate-environments/containerImageWorlds";
 
@@ -82,6 +83,7 @@ export function readyEnvironmentFrom(release) {
     suite,
     scenarioCount: suite.scenario_count,
     lock: suite.lock || null,
+    benchmarkRelease: benchmarkReleaseFromApi(release.benchmark_release),
     containerImage: normalizeContainerImage(release.container_image),
     popularity: 0,
     release,

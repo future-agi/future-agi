@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "oracle-health-fhir"
+version: "1.0.0"
+name: "Oracle Health FHIR"
+description: "Integrate Millennium hospital charts, allergy lists, diagnostics, and scheduling via Oracle Health."
+vendor:
+  name: "Oracle Health"
+  domains:
+    - "oracle.com"
+    - "cerner.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "ehr"
+  - "fhir"
+tags:
+  - "cerner"
+  - "millennium"
+  - "clinical"
+  - "hl7"
+docsUrl: "https://docs.oracle.com/en/industries/health/millennium-platform-apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.oracle.com/en/industries/health/millennium-platform-apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

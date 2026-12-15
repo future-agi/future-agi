@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "unleash-flags"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/unleash-flags/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Unleash API key"
+      help: "API credential from your Unleash developer settings."
+      helpUrl: "https://docs.getunleash.io/reference/api/unleash"
+  verify:
+    tool: "list_unl_features"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.getunleash.io/reference/api/unleash"
+    format: "openapi-3"
+    sha256: "866645628934e5e39f904f6dc2a06199338fa3861589dd01d7107b1a785760e7"
+    licence: "Vendor API specification at getunleash.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.getunleash.io/reference/api/unleash"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
