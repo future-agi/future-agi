@@ -990,11 +990,22 @@ def _check_secret_places(check: dict) -> list[dict]:
     return places
 
 
-def contains_plaintext_guardrail_secret(guardrails: object) -> bool:
-    """Whether a guardrails section holds a credential in plain text."""
+def contains_plaintext_guardrail_secret(
+    guardrails: object, *, section: bool = True
+) -> bool:
+    """Whether a guardrails section holds a credential in plain text.
+
+    ``guardrails`` is the whole section unless ``section`` is False, in which
+    case it is one check (as update-guardrail receives it) and only that
+    check's top level and config are read.
+    """
+    if section:
+        checks = [check for _, check in _guardrail_check_entries(guardrails)]
+    else:
+        checks = [guardrails] if isinstance(guardrails, dict) else []
     return any(
         is_plaintext_guardrail_secret(key, value)
-        for _, check in _guardrail_check_entries(guardrails)
+        for check in checks
         for place in _check_secret_places(check)
         for key, value in place.items()
     )

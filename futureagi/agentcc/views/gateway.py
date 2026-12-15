@@ -134,6 +134,7 @@ from agentcc.services.gateway_client import (
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
+    contains_plaintext_guardrail_secret,
     mask_org_config_secrets,
     refuse_control_characters,
     restore_mcp_secrets,
@@ -179,6 +180,15 @@ BATCH_NOT_CONFIRMED = (
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
+
+# What update-guardrail and update-config answer when a guardrail check holds
+# a partner credential in plain text. Those routes store the config as sent;
+# org-configs and guardrail-policies encrypt the credential instead. The
+# encrypted placeholder a read returns is accepted.
+GUARDRAIL_PLAINTEXT_SECRET_REFUSED = (
+    "Guardrail credentials cannot be saved in plain text through this route. "
+    "Save them through org-configs or guardrail-policies, which encrypt them."
+)
 
 # What update-provider answers when the request keeps part of the saved
 # credentials (no key sent, or only part of the AWS keys) and they cannot be
@@ -970,6 +980,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = guardrail_secret_reference_error(value)
                         if reason:
                             raise SettingsRefused(reason)
+                        # Checked as sent: a credential this route would store
+                        # in plain text is refused. Values read back masked
+                        # (the encrypted placeholder) are not.
+                        if contains_plaintext_guardrail_secret(value):
+                            raise SettingsRefused(GUARDRAIL_PLAINTEXT_SECRET_REFUSED)
                     # The merged section holds everything the request sends,
                     # and is checked whole, as a stored value: an entry it
                     # leaves turned off is not checked, so nothing stored in
@@ -1719,6 +1734,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             )
             if reason:
                 return self._gm.bad_request(reason)
+            # This route stores the config as sent, so a partner credential
+            # in it would be saved and versioned in plain text. The config is
+            # one check's, so none of its keys is read as a check name.
+            if contains_plaintext_guardrail_secret(guardrail_config, section=False):
+                return self._gm.bad_request(GUARDRAIL_PLAINTEXT_SECRET_REFUSED)
 
             @_validate_guardrail_edit
             def updater(cfg: AgentccOrgConfig) -> None:
