@@ -22,11 +22,26 @@ export const sharingPolicyKey = (workspaceId) => [
 ];
 export const auditKey = (params) => ["audit", params];
 
+/** Whether this build has the audit log route; without it nothing is read. */
+const accessUrl = (datasetId) =>
+  datasetId
+    ? endpoints.develop?.w4?.access?.(datasetId) ??
+      endpoints.develop?.datasetAccess?.(datasetId)
+    : null;
+const auditUrl = () => endpoints.develop?.w4?.audit ?? auditUrl();
+const sharingPolicyUrl = (workspaceId) =>
+  workspaceId
+    ? endpoints.develop?.w4?.sharingPolicy?.(workspaceId) ??
+      endpoints.develop?.workspaceSharingPolicy?.(workspaceId)
+    : null;
+
+export const isAuditLogConfigured = () => Boolean(auditUrl());
+
 /**
  * GET /model-hub/datasets/{id}/access/
  */
 export const useDatasetAccessQuery = (datasetId, options = {}) => {
-  const url = datasetId ? endpoints.develop?.w4?.access?.(datasetId) : null;
+  const url = accessUrl(datasetId);
   return useQuery({
     queryKey: datasetAccessKey(datasetId),
     queryFn: () => axios.get(url),
@@ -43,9 +58,7 @@ export const useUpdateDatasetAccess = (datasetId) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body) => {
-      const url = datasetId
-        ? endpoints.develop?.w4?.access?.(datasetId)
-        : null;
+      const url = accessUrl(datasetId);
       if (!url)
         return Promise.reject(
           new Error("Dataset access endpoint is not configured."),
@@ -65,9 +78,7 @@ export const useRequestDatasetAccess = (datasetId) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (perm) => {
-      const url = datasetId
-        ? endpoints.develop?.w4?.access?.(datasetId)
-        : null;
+      const url = accessUrl(datasetId);
       if (!url)
         return Promise.reject(
           new Error("Dataset access endpoint is not configured."),
@@ -84,7 +95,7 @@ export const useRequestDatasetAccess = (datasetId) => {
 
 /** GET audit log with scope/action/actor/period filters. */
 export const useAuditQuery = (params, options = {}) => {
-  const url = endpoints.develop?.w4?.audit;
+  const url = auditUrl();
   return useQuery({
     queryKey: auditKey(params),
     queryFn: () => axios.get(url, { params }),
@@ -97,9 +108,7 @@ export const useAuditQuery = (params, options = {}) => {
 
 /** GET workspace sharing policy. */
 export const useSharingPolicyQuery = (workspaceId, options = {}) => {
-  const url = workspaceId
-    ? endpoints.develop?.w4?.sharingPolicy?.(workspaceId)
-    : null;
+  const url = sharingPolicyUrl(workspaceId);
   return useQuery({
     queryKey: sharingPolicyKey(workspaceId),
     queryFn: () => axios.get(url),
@@ -115,9 +124,7 @@ export const useUpdateSharingPolicy = (workspaceId) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body) => {
-      const url = workspaceId
-        ? endpoints.develop?.w4?.sharingPolicy?.(workspaceId)
-        : null;
+      const url = sharingPolicyUrl(workspaceId);
       if (!url)
         return Promise.reject(
           new Error("Workspace sharing policy endpoint is not configured."),
@@ -136,7 +143,7 @@ export const useUpdateSharingPolicy = (workspaceId) => {
 
 /** The audit read page by page (the server's `next_cursor`). */
 export const useAuditInfinite = (params, options = {}) => {
-  const url = endpoints.develop?.w4?.audit;
+  const url = auditUrl();
   return useInfiniteQuery({
     queryKey: [...auditKey(params), "pages"],
     queryFn: ({ pageParam }) =>
@@ -153,7 +160,7 @@ export const useAuditInfinite = (params, options = {}) => {
 
 /** Export every matching entry, or reject without saving a partial file. */
 export async function fetchAllAudit(params, { maxPages = Infinity } = {}) {
-  const url = endpoints.develop?.w4?.audit;
+  const url = auditUrl();
   if (!url) throw new Error("Audit log endpoint is not configured.");
   const out = [];
   const cursors = new Set();

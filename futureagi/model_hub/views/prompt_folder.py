@@ -40,22 +40,18 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         )
 
     def get_queryset(self):
+        organization = request_organization(self.request)
+        if organization is None:
+            return PromptFolder.no_workspace_objects.none()
+        custom_scope = models.Q(organization=organization) & request_workspace_filter(
+            self.request
+        )
         sample_scope = models.Q(
             is_sample=True,
             organization__isnull=True,
             workspace__isnull=True,
         )
-        organization = request_organization(self.request)
-        if organization is None:
-            # No organization: only the shared sample folders. Filtering on
-            # organization=None would also match every other folder that has
-            # no organization.
-            scope = sample_scope
-        else:
-            scope = (
-                models.Q(organization=organization)
-                & request_workspace_filter(self.request)
-            ) | sample_scope
+        scope = custom_scope | sample_scope
         return PromptFolder.no_workspace_objects.filter(
             scope,
             deleted=False,

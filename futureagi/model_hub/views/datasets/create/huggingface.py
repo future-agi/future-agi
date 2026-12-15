@@ -51,7 +51,10 @@ from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
 )
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_add_refusal,
+)
 from model_hub.views.utils.hugginface import (
     get_huggingface_dataset_info,
 )
@@ -292,12 +295,11 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                             config={"total_rows": rows_in_dataset},
                             workspace=request.workspace,
                         )
-                        if (
-                            call_log_row is None
-                            or call_log_row.status
-                            == APICallStatusChoices.RESOURCE_LIMIT.value
-                        ):
-                            return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                        row_refusal = dataset_row_add_refusal(
+                            call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                        )
+                        if row_refusal is not None:
+                            return row_refusal
                         call_log_row.status = APICallStatusChoices.SUCCESS.value
                         call_log_row.save()
 

@@ -35,7 +35,10 @@ from model_hub.tasks.develop_dataset import (
     generate_new_rows,
 )
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_add_refusal,
+)
 from model_hub.views.utils.synthetic_data import determine_data_type_syn_data
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
@@ -66,12 +69,13 @@ def _request_workspace_filter(request, field_name="workspace"):
         try:
             from tfc.utils.workspace_scope import empty_workspace_filter
         except ImportError:
+            from model_hub._compat.ext_symbols import workspace_scope_is_empty
             from model_hub._compat.workspace_scope import empty_workspace_filter
         from tfc.utils.base_viewset import no_workspace_q
 
         # An authenticated empty scope matches nothing; otherwise every
         # workspace for an organization Admin or Owner, else none.
-        return empty_workspace_filter() or no_workspace_q(request)
+        return empty_workspace_filter() if workspace_scope_is_empty() else no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -109,6 +113,47 @@ def _knowledge_base_refusal(gm, request, validated_data):
     except KnowledgeBaseUnavailable:
         return gm.bad_request(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
     return None
+
+
+def _synthetic_credentials_refusal(gm, request, organization):
+    """Return a structured 400 response when no synthetic LLM provider is configured.
+
+    Runs before usage deductions, dataset creation, or task enqueue so callers
+    receive an immediate actionable 4xx instead of an empty dataset that fails
+    asynchronously with SyntheticDataCredentialsError.
+    """
+    try:
+        from ee.agenthub.synthetic_data_agent.provider_resolver import (
+            SyntheticDataCredentialsError,
+            resolve_synthetic_llm_config,
+        )
+        from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
+            DEFAULT_SDA_MODEL_CONFIG,
+        )
+    except ImportError:
+        return None
+
+    workspace = getattr(request, "workspace", None)
+    try:
+        resolve_synthetic_llm_config(
+            model_name=DEFAULT_SDA_MODEL_CONFIG.model_name,
+            provider=DEFAULT_SDA_MODEL_CONFIG.provider,
+            temperature=DEFAULT_SDA_MODEL_CONFIG.temperature,
+            max_tokens=DEFAULT_SDA_MODEL_CONFIG.max_tokens,
+            organization_id=str(organization.id) if organization else None,
+            workspace_id=str(workspace.id) if workspace else None,
+        )
+    except SyntheticDataCredentialsError as exc:
+        from rest_framework import status as drf_status
+
+        return gm.custom_error_response(
+            drf_status.HTTP_400_BAD_REQUEST,
+            str(exc),
+            code="SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
+        )
+    return None
+
+
 
 
 class CreateSyntheticDataset(APIView):
@@ -194,11 +239,11 @@ class CreateSyntheticDataset(APIView):
                     config={"total_rows": validated_data["num_rows"]},
                     workspace=request.workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # dataset = Dataset.objects.create(name=dataset_name)
@@ -419,6 +464,11 @@ class UpdateSyntheticDatasetConfigView(APIView):
 
             if validated_data.get("generation_mode") == "append_synthetic":
                 return self._append_rows(request, dataset_id, validated_data)
+            cred_refusal = _synthetic_credentials_refusal(
+                self._gm, request, _request_organization(request)
+            )
+            if cred_refusal is not None:
+                return cred_refusal
             task_manager = SyntheticTaskManager()
 
             if validated_data.get("regenerate"):
@@ -625,11 +675,11 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     config={"total_rows": rows_to_add_count},
                     workspace=request.workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 

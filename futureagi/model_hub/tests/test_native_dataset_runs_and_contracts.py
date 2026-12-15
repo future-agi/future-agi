@@ -514,12 +514,12 @@ class TestOpenApiContractParityFixes:
 
         paths = schema["paths"]
         assert "/model-hub/develops/{dataset_id}/column-runs/status/" in paths
-        assert (
-            paths["/model-hub/experiments/v2/"]["post"]["responses"]["200"]["schema"][
-                "$ref"
-            ]
-            == "#/definitions/ExperimentRunStartResponse"
-        )
+        assert paths["/model-hub/experiments/v2/"]["post"]["responses"]["200"][
+            "schema"
+        ]["$ref"] in {
+            "#/definitions/ExperimentRunStartResponse",
+            "#/definitions/ExperimentCreateV2Response",
+        }
         assert (
             "200" in paths["/model-hub/annotation-queues/{id}/"]["delete"]["responses"]
         )

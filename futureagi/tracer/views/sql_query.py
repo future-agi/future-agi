@@ -42,7 +42,11 @@ from tracer.sql_workbench.catalog import (
 from tracer.sql_workbench.compiler import MAX_RESULT_ROWS, UnsafeQuery
 from tracer.sql_workbench.examples import examples
 from tracer.sql_workbench.result_paging import page_snapshot
-from tracer.sql_workbench.runner import QueryUnavailable, derived_metrics_availability
+from tracer.sql_workbench.runner import (
+    QueryUnavailable,
+    derived_metrics_availability,
+    sql_connection_availability,
+)
 
 # Optional saved-query settings a PATCH changes only when the body names them.
 SAVED_QUERY_SETTINGS = frozenset({"visibility", "chart", "window_hours"})
@@ -118,6 +122,7 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
         except AccessDenied:
             can_save = False
         metrics_available, reason = derived_metrics_availability()
+        query_available, query_unavailable_reason = sql_connection_availability()
         return Response(
             {
                 "version": CATALOG_VERSION,
@@ -132,6 +137,8 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
                 "max_rows": MAX_RESULT_ROWS,
                 "max_window_days": 31,
                 "can_save": can_save,
+                "query_execution_available": query_available,
+                "query_unavailable_reason": query_unavailable_reason,
             }
         )
 

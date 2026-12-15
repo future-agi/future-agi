@@ -18,8 +18,8 @@ async def persist_experiment_run_state_activity(data: dict) -> None:
 
 def _bind(data):
     from django.db import close_old_connections
-
     from model_hub.models.experiment_run_control import ExperimentRunControl
+
     from model_hub.models.experiments import (
         ExperimentAgentConfig,
         ExperimentPromptConfig,

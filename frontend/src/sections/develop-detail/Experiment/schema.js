@@ -299,7 +299,7 @@ export const getNewExperimentValidationSchema = (
         .default([]),
       experimentType: z
         .enum(["llm", "tts", "stt", "image"], {
-          errorMap: () => ({ message: "Model Type is required" }),
+          error: "Model Type is required",
         })
         .default("llm"),
       outputFormat: z

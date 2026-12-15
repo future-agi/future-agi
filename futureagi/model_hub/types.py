@@ -62,6 +62,7 @@ class EvalListItem(BaseModel):
 
     id: str
     name: str
+    display_name: str | None = None
     template_type: Literal["single", "composite"]
     eval_type: Literal["llm", "code", "agent", "dag", "remote"]
     output_type: Literal["pass_fail", "percentage", "deterministic"]

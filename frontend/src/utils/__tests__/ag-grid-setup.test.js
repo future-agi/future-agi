@@ -1,14 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveAgGridLicenseKey } from "src/config-global";
 
+const setLicenseKeyMock = vi.fn();
 const registerModulesMock = vi.fn();
 const provideGlobalGridOptionsMock = vi.fn();
-const setLicenseKeyMock = vi.fn();
-
-vi.mock("ag-grid-community", () => ({
-  AllCommunityModule: { moduleName: "AllCommunityModule" },
-  ModuleRegistry: { registerModules: registerModulesMock },
-  provideGlobalGridOptions: provideGlobalGridOptionsMock,
-}));
 
 vi.mock("ag-grid-enterprise", () => ({
   CellSelectionModule: { moduleName: "CellSelectionModule" },
@@ -22,20 +17,58 @@ vi.mock("ag-grid-enterprise", () => ({
   StatusBarModule: { moduleName: "StatusBarModule" },
 }));
 
+vi.mock("ag-grid-community", () => ({
+  AllCommunityModule: { moduleName: "AllCommunityModule" },
+  ModuleRegistry: { registerModules: registerModulesMock },
+  provideGlobalGridOptions: provideGlobalGridOptionsMock,
+}));
+
 vi.mock("src/components/ag-grid/AgGridLoadingOverlay", () => ({
   default: () => null,
 }));
 
-describe("ag-grid-setup", () => {
+describe("AG Grid license resolution", () => {
   beforeEach(() => {
     vi.resetModules();
     setLicenseKeyMock.mockReset();
     registerModulesMock.mockReset();
     provideGlobalGridOptionsMock.mockReset();
+    delete window.__FUTURE_AGI_CONFIG__;
   });
 
-  it("registers ServerSideRowModelModule even without a licence key so self-hosted Data grids render", async () => {
-    vi.doMock("src/config-global", () => ({ AG_GRID_LICENSE_KEY: "" }));
+  it("prefers runtime config over build-time env and trims whitespace", () => {
+    expect(
+      resolveAgGridLicenseKey(
+        { VITE_AG_GRID_LICENSE_KEY: "  runtime-key-123  " },
+        { VITE_AG_GRID_LICENSE_KEY: "build-key-456" },
+      ),
+    ).toBe("runtime-key-123");
+
+    expect(
+      resolveAgGridLicenseKey(
+        {},
+        { VITE_AG_GRID_LICENSE_KEY: "  build-key-456  " },
+      ),
+    ).toBe("build-key-456");
+
+    expect(resolveAgGridLicenseKey({}, {})).toBe("");
+  });
+
+  it("calls LicenseManager.setLicenseKey when runtime key is configured", async () => {
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_AG_GRID_LICENSE_KEY: "test-ag-grid-key",
+    };
+
+    await import("../ag-grid-setup");
+
+    expect(setLicenseKeyMock).toHaveBeenCalledTimes(1);
+    expect(setLicenseKeyMock).toHaveBeenCalledWith("test-ag-grid-key");
+  });
+
+  it("does not call LicenseManager.setLicenseKey when key is empty", async () => {
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_AG_GRID_LICENSE_KEY: "",
+    };
 
     await import("../ag-grid-setup");
 
@@ -48,17 +81,17 @@ describe("ag-grid-setup", () => {
     expect(registered).toContain("ServerSideRowModelApiModule");
   });
 
-  it("sets the licence key when configured", async () => {
-    vi.doMock("src/config-global", () => ({
-      AG_GRID_LICENSE_KEY: "test-ag-grid-license-key",
-    }));
-
+  it("overrides AG Grid loadingError locale text so failed stub rows never display ERR", async () => {
     await import("../ag-grid-setup");
 
-    expect(setLicenseKeyMock).toHaveBeenCalledWith("test-ag-grid-license-key");
-    const registered = registerModulesMock.mock.calls[0][0].map(
-      (m) => m.moduleName,
+    expect(provideGlobalGridOptionsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        localeText: expect.objectContaining({
+          pageSizeSelectorLabel: "Rows per page:",
+          loadingError: "Unable to load rows",
+        }),
+      }),
+      "deep",
     );
-    expect(registered).toContain("ServerSideRowModelModule");
   });
 });

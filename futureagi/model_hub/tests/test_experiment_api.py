@@ -274,7 +274,10 @@ class TestExperimentsTableView:
             "prompt_config": {"model": "gpt-4", "temperature": 0.7},
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+        ):
             response = auth_client.post(
                 "/model-hub/experiments/",
                 payload,
@@ -469,7 +472,10 @@ class TestExperimentRerunView:
             "experiment_ids": [str(experiment.id)],
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+        ):
             pre_resp = auth_client.post(
                 "/model-hub/experiments/re-run/",
                 payload,
@@ -514,7 +520,10 @@ class TestExperimentRerunView:
             "experiment_ids": [str(uuid.uuid4())],
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+        ):
             response = auth_client.post(
                 "/model-hub/experiments/re-run/",
                 payload,
@@ -2163,7 +2172,10 @@ class TestRunAdditionalEvaluationsView:
             "eval_template_ids": [str(eval_metric.id)],
         }
 
-        with patch("tfc.temporal.experiments.start_experiment_workflow"):
+        with (
+            patch("tfc.temporal.experiments.start_experiment_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow", return_value="wf-test"),
+        ):
             response = auth_client.post(
                 f"/model-hub/experiments/{experiment.id}/run-evaluations/",
                 payload,

@@ -336,6 +336,8 @@ CREATE TABLE IF NOT EXISTS tracer_eval_logger (
     config_hash Nullable(String),
     skipped_reason Nullable(String),
     attempts Int32 DEFAULT 0,
+    next_attempt_at Nullable(DateTime64(6)),
+    upstream_wait Nullable(String),
 
     -- Explanation / metadata
     eval_explanation Nullable(String),
@@ -1418,6 +1420,7 @@ CREATE TABLE IF NOT EXISTS simulate_call_execution (
     customer_call_id Nullable(String),
     provider_call_data String DEFAULT '{}',
     service_provider_call_id Nullable(String),
+    surface_measurement_status Nullable(String),
 
     -- Soft-delete
     deleted_at Nullable(DateTime64(3)),

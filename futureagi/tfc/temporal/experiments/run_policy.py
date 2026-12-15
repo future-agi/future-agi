@@ -46,10 +46,11 @@ def persisted_prompt_status(row_id, column_id, dataset_id, experiment_id):
     workspace scope. A source with no workspace is in its organization's
     default workspace, where older snapshots of it were saved.
     """
+    from model_hub.utils.snapshot_scope import same_workspace_scope
+
     from model_hub.models.choices import CellStatus
     from model_hub.models.develop_dataset import Cell
     from model_hub.models.experiments import ExperimentsTable
-    from model_hub.utils.snapshot_scope import same_workspace_scope
 
     experiment = ExperimentsTable.objects.get(id=experiment_id, deleted=False)
     # Snapshot runs keep rows in the snapshot; legacy runs in the dataset itself.

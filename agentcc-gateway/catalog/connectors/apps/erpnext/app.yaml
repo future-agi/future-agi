@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "erpnext"
+version: "1.0.0"
+name: "ERPNext"
+description: "Open-source cloud ERP built on Frappe for accounting, procurement, inventory, and manufacturing."
+vendor:
+  name: "Frappe"
+  domains:
+    - "erpnext.com"
+    - "frappeframework.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "open-source"
+tags:
+  - "erpnext"
+  - "frappe"
+  - "manufacturing"
+  - "buying"
+docsUrl: "https://frappeframework.com/docs/user/en/api/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://frappeframework.com/docs/user/en/api/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

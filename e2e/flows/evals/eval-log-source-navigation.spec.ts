@@ -247,6 +247,10 @@ test('EVAL-E2E-014: an eval log opens the exact trace span it evaluated from the
       await expect(openLog(logs.child)).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(openLog(logs.child)).toHaveCount(0, { timeout: UI_READY });
+      // EvalUsageTab mounts the 420px side panel inside <Slide unmountOnExit> and
+      // animates the table's margin-right over 0.2s; wait for the slide to finish
+      // unmounting before clicking the next row so the layout does not shift mid-click.
+      await expect(page.getByRole('button', { name: 'Close log', exact: true })).toHaveCount(0, { timeout: UI_READY });
     });
 
     await test.step('a project deleted after the log opened: View trace re-checks and shows unavailable', async () => {

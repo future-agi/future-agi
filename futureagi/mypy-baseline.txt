@@ -483,7 +483,6 @@ ai_tools/tools/tracing/render_widget.py:0: error: Argument 1 of "execute" is inc
 ai_tools/tools/tracing/submit_trace_finding.py:0: error: Argument 1 of "execute" is incompatible with supertype "ai_tools.base.BaseTool"; supertype defines the argument type as "BaseModel"  [override]
 ai_tools/tools/tracing/submit_trace_scores.py:0: error: Argument 1 of "execute" is incompatible with supertype "ai_tools.base.BaseTool"; supertype defines the argument type as "BaseModel"  [override]
 ai_tools/tools/users/add_workspace_member.py:0: error: Argument 1 of "execute" is incompatible with supertype "ai_tools.base.BaseTool"; supertype defines the argument type as "BaseModel"  [override]
-ai_tools/tools/users/create_api_key.py:0: error: Argument 1 of "execute" is incompatible with supertype "ai_tools.base.BaseTool"; supertype defines the argument type as "BaseModel"  [override]
 ai_tools/tools/users/create_workspace.py:0: error: Argument 1 of "execute" is incompatible with supertype "ai_tools.base.BaseTool"; supertype defines the argument type as "BaseModel"  [override]
 ai_tools/tools/users/deactivate_user.py:0: error: Argument 1 of "execute" is incompatible with supertype "ai_tools.base.BaseTool"; supertype defines the argument type as "BaseModel"  [override]
 ai_tools/tools/users/get_organization.py:0: error: Argument 1 of "execute" is incompatible with supertype "ai_tools.base.BaseTool"; supertype defines the argument type as "BaseModel"  [override]

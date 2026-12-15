@@ -9,10 +9,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// memStore is a SharedStore held in memory. Two Processors given the same
-// memStore behave like two replicas given the same Redis: it follows the
+// repMemStore is a ReplicatedStore held in memory. Two Processors given the same
+// repMemStore behave like two replicas given the same Redis: it follows the
 // RedisStore's rules (lease with fence, first result wins, started marks).
-type memStore struct {
+type repMemStore struct {
 	mu      sync.Mutex
 	batches map[string]*memBatch
 }
@@ -31,7 +31,7 @@ type memBatch struct {
 	accepted    bool // confirmed to the submitter (Confirm); until then never claimed
 }
 
-func newMemStore() *memStore { return &memStore{batches: map[string]*memBatch{}} }
+func newRepMemStore() *repMemStore { return &repMemStore{batches: map[string]*memBatch{}} }
 
 func (b *memBatch) leaseLive() bool { return b.leaseOwner != "" && time.Now().Before(b.leaseExpiry) }
 
@@ -39,7 +39,7 @@ func (b *memBatch) holds(l Lease) bool {
 	return b.leaseLive() && b.leaseOwner == l.Owner && b.leaseFence == l.Fence
 }
 
-func (s *memStore) Create(_ context.Context, m Meta, requests []*models.ChatCompletionRequest, _ time.Duration) error {
+func (s *repMemStore) Create(_ context.Context, m Meta, requests []*models.ChatCompletionRequest, _ time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// As createScript: an existing id is refused unless its batch ended without
@@ -53,7 +53,7 @@ func (s *memStore) Create(_ context.Context, m Meta, requests []*models.ChatComp
 	return nil
 }
 
-func (s *memStore) Register(_ context.Context, id string, _ time.Duration) error {
+func (s *repMemStore) Register(_ context.Context, id string, _ time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if b, err := s.get(id); err == nil {
@@ -62,7 +62,7 @@ func (s *memStore) Register(_ context.Context, id string, _ time.Duration) error
 	return nil
 }
 
-func (s *memStore) Confirm(_ context.Context, id string) error {
+func (s *repMemStore) Confirm(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
@@ -73,7 +73,7 @@ func (s *memStore) Confirm(_ context.Context, id string) error {
 	return nil
 }
 
-func (s *memStore) Discard(_ context.Context, id string, at time.Time, _ time.Duration) error {
+func (s *repMemStore) Discard(_ context.Context, id string, at time.Time, _ time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
@@ -91,7 +91,7 @@ func (s *memStore) Discard(_ context.Context, id string, at time.Time, _ time.Du
 	return nil
 }
 
-func (s *memStore) get(id string) (*memBatch, error) {
+func (s *repMemStore) get(id string) (*memBatch, error) {
 	b, ok := s.batches[id]
 	if !ok {
 		return nil, ErrNotFound
@@ -99,7 +99,7 @@ func (s *memStore) get(id string) (*memBatch, error) {
 	return b, nil
 }
 
-func (s *memStore) Meta(_ context.Context, id string) (*Meta, error) {
+func (s *repMemStore) Meta(_ context.Context, id string) (*Meta, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
@@ -111,7 +111,7 @@ func (s *memStore) Meta(_ context.Context, id string) (*Meta, error) {
 	return &m, nil
 }
 
-func (s *memStore) Results(_ context.Context, id string) (map[int]*Result, error) {
+func (s *repMemStore) Results(_ context.Context, id string) (map[int]*Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
@@ -126,7 +126,7 @@ func (s *memStore) Results(_ context.Context, id string) (map[int]*Result, error
 	return out, nil
 }
 
-func (s *memStore) Started(_ context.Context, id string) (map[int]bool, error) {
+func (s *repMemStore) Started(_ context.Context, id string) (map[int]bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
@@ -140,7 +140,7 @@ func (s *memStore) Started(_ context.Context, id string) (map[int]bool, error) {
 	return out, nil
 }
 
-func (s *memStore) Requests(_ context.Context, id string) ([]*models.ChatCompletionRequest, error) {
+func (s *repMemStore) Requests(_ context.Context, id string) ([]*models.ChatCompletionRequest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
@@ -153,7 +153,7 @@ func (s *memStore) Requests(_ context.Context, id string) ([]*models.ChatComplet
 	return b.requests, nil
 }
 
-func (s *memStore) Claim(_ context.Context, id, owner string, ttl time.Duration) (Lease, error) {
+func (s *repMemStore) Claim(_ context.Context, id, owner string, ttl time.Duration) (Lease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
@@ -168,7 +168,7 @@ func (s *memStore) Claim(_ context.Context, id, owner string, ttl time.Duration)
 	return Lease{ID: id, Owner: owner, Fence: b.fence}, nil
 }
 
-func (s *memStore) Renew(_ context.Context, l Lease, ttl, _ time.Duration) error {
+func (s *repMemStore) Renew(_ context.Context, l Lease, ttl, _ time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(l.ID)
@@ -179,7 +179,7 @@ func (s *memStore) Renew(_ context.Context, l Lease, ttl, _ time.Duration) error
 	return nil
 }
 
-func (s *memStore) Release(_ context.Context, l Lease) error {
+func (s *repMemStore) Release(_ context.Context, l Lease) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if b, err := s.get(l.ID); err == nil && b.holds(l) {
@@ -188,7 +188,7 @@ func (s *memStore) Release(_ context.Context, l Lease) error {
 	return nil
 }
 
-func (s *memStore) Unleased(_ context.Context) ([]string, error) {
+func (s *repMemStore) Unleased(_ context.Context) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var ids []string
@@ -201,7 +201,7 @@ func (s *memStore) Unleased(_ context.Context) ([]string, error) {
 	return ids, nil
 }
 
-func (s *memStore) MarkStarted(_ context.Context, l Lease, idx int, _ time.Duration) (bool, error) {
+func (s *repMemStore) MarkStarted(_ context.Context, l Lease, idx int, _ time.Duration) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(l.ID)
@@ -218,7 +218,7 @@ func (s *memStore) MarkStarted(_ context.Context, l Lease, idx int, _ time.Durat
 	return true, nil
 }
 
-func (s *memStore) SetResult(_ context.Context, l Lease, idx int, r *Result, _ time.Duration) error {
+func (s *repMemStore) SetResult(_ context.Context, l Lease, idx int, r *Result, _ time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(l.ID)
@@ -232,7 +232,7 @@ func (s *memStore) SetResult(_ context.Context, l Lease, idx int, r *Result, _ t
 	return nil
 }
 
-func (s *memStore) Cancel(_ context.Context, id string) (*Meta, error) {
+func (s *repMemStore) Cancel(_ context.Context, id string) (*Meta, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
@@ -250,7 +250,7 @@ func (s *memStore) Cancel(_ context.Context, id string) (*Meta, error) {
 	return &m, nil
 }
 
-func (s *memStore) Finish(_ context.Context, l Lease, at time.Time, _ time.Duration) error {
+func (s *repMemStore) Finish(_ context.Context, l Lease, at time.Time, _ time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(l.ID)

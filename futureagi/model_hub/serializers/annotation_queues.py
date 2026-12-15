@@ -769,6 +769,16 @@ class QueueItemSerializer(serializers.ModelSerializer):
             )
         return super().validate(attrs)
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # ``get_source_preview`` has already decided ``instance`` on the shared
+        # gate; apply the same URL rule to item review notes and metadata.
+        gate = self.context.get("preview_recording_gate")
+        if gate is not None:
+            data["review_notes"] = gate.served_text(instance, data.get("review_notes"))
+            data["metadata"] = gate.served_text(instance, data.get("metadata"))
+        return data
+
     def create(self, validated_data):
         source_id = validated_data.pop("source_id", None)
         source_type = validated_data.get("source_type")
@@ -1084,10 +1094,36 @@ class QueueExportQuerySerializer(StrictInputSerializer):
     status = serializers.CharField(required=False, allow_blank=True)
 
 
+def _validate_queue_source_lookup_id(source_type, source_id):
+    """Validate source_id format before ORM lookup (UUID except observation_span)."""
+    text = str(source_id).strip() if source_id is not None else ""
+    if not text:
+        raise serializers.ValidationError({"source_id": "source_id is required."})
+    if source_type == "observation_span":
+        if len(text) > 255:
+            raise serializers.ValidationError(
+                {"source_id": "source_id must be at most 255 characters."}
+            )
+        return text
+    try:
+        uuid.UUID(text)
+    except (ValueError, AttributeError, TypeError):
+        raise serializers.ValidationError(
+            {"source_id": "source_id must be a valid UUID."}
+        ) from None
+    return text
+
+
 class QueueSourceLookupSerializer(StrictInputSerializer):
     source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
     source_id = serializers.CharField(allow_blank=False)
     span_notes_source_id = serializers.CharField(required=False, allow_blank=False)
+
+    def validate(self, attrs):
+        attrs["source_id"] = _validate_queue_source_lookup_id(
+            attrs["source_type"], attrs["source_id"]
+        )
+        return attrs
 
 
 class QueueSourceListQueryParamField(serializers.CharField):
@@ -1148,8 +1184,12 @@ class QueueForSourceQuerySerializer(StrictInputSerializer):
             raise serializers.ValidationError(
                 "source_type and source_id (or sources) are required."
             )
+        normalized_source_id = _validate_queue_source_lookup_id(
+            attrs["source_type"], attrs["source_id"]
+        )
+        attrs["source_id"] = normalized_source_id
         attrs["sources"] = [
-            {"source_type": attrs["source_type"], "source_id": attrs["source_id"]}
+            {"source_type": attrs["source_type"], "source_id": normalized_source_id}
         ]
         return attrs
 
@@ -1197,6 +1237,7 @@ class QueueItemListQuerySerializer(StrictInputSerializer):
         choices=["created_at", "-created_at"],
         required=False,
     )
+    page_size = serializers.IntegerField(required=False, min_value=1)
 
     def to_internal_value(self, data):
         if not hasattr(data, "keys") or "page_size" not in data:
@@ -1527,10 +1568,22 @@ class QueueArchiveResponseSerializer(serializers.Serializer):
     result = QueueArchiveResultSerializer()
 
 
+class QueueRemoveMemberResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueRemoveMemberResultSerializer()
+
+
+class QueueAddItemsErrorSerializer(serializers.Serializer):
+    error = serializers.CharField()
+    source_type = serializers.CharField(required=False)
+    source_id = serializers.CharField(required=False)
+    code = serializers.CharField(required=False)
+
+
 class QueueAddItemsResultSerializer(serializers.Serializer):
     added = serializers.IntegerField()
     duplicates = serializers.IntegerField()
-    errors = serializers.ListField(child=serializers.CharField())
+    errors = QueueAddItemsErrorSerializer(many=True)  # type: ignore[assignment]
     queue_status = serializers.CharField()
     total_matching = serializers.IntegerField(required=False)
     total_matching_is_lower_bound = serializers.BooleanField(required=False)
@@ -2137,6 +2190,52 @@ class AnnotateDetailSerializer(serializers.Serializer):
         request = self.context.get("request")
         if ch_cache is None:
             ch_cache = CollectorSourceCache.for_items([item], request=request)
+        # Content and preview are served by one gate, so a preview of an item
+        # served without recordings holds no URL either.
+        recording_gate = self.context.get("recording_gate") or SourceRecordingGate()
+        source_content = resolve_source_content(
+            item,
+            ch_cache=ch_cache,
+            recording_gate=recording_gate,
+            request=request,
+        )
+        source_preview = recording_gate.preview(
+            item, resolve_source_preview(item, ch_cache=ch_cache, request=request)
+        )
+
+        served_scores = recording_gate.served_scores(item, annotations)
+        review_comments = QueueItemReviewCommentSerializer(
+            instance.get("review_comments", []),
+            many=True,
+            context=self.context,
+        ).data
+        for entry in review_comments:
+            if isinstance(entry, dict) and "comment" in entry:
+                entry["comment"] = recording_gate.served_text(item, entry["comment"])
+
+        review_threads = QueueItemReviewThreadSerializer(
+            instance.get("review_threads", []),
+            many=True,
+            context=self.context,
+        ).data
+        for thread in review_threads:
+            if not isinstance(thread, dict):
+                continue
+            for entry in thread.get("comments") or ():
+                if isinstance(entry, dict) and "comment" in entry:
+                    entry["comment"] = recording_gate.served_text(
+                        item, entry["comment"]
+                    )
+
+        span_notes = [
+            {
+                **entry,
+                "notes": recording_gate.served_text(item, entry.get("notes")),
+            }
+            if isinstance(entry, dict)
+            else recording_gate.served_text(item, entry)
+            for entry in instance.get("span_notes", [])
+        ]
 
         result = {
             "item": {
@@ -2174,13 +2273,9 @@ class AnnotateDetailSerializer(serializers.Serializer):
                         "user"
                     )
                 ],
-                "source_content": resolve_source_content(
-                    item, ch_cache=ch_cache, request=request
-                ),
-                "source_preview": resolve_source_preview(
-                    item, ch_cache=ch_cache, request=request
-                ),
-                "review_notes": item.review_notes,
+                "source_content": source_content,
+                "source_preview": source_preview,
+                "review_notes": recording_gate.served_text(item, item.review_notes),
                 "reviewed_by_name": (
                     item.reviewed_by.name if item.reviewed_by else None
                 ),
@@ -2193,19 +2288,13 @@ class AnnotateDetailSerializer(serializers.Serializer):
                 "instructions": queue.instructions,
             },
             "labels": QueueLabelDetailSerializer(labels, many=True).data,
-            "annotations": ScoreSerializer(annotations, many=True).data,
-            "review_comments": QueueItemReviewCommentSerializer(
-                instance.get("review_comments", []),
-                many=True,
-                context=self.context,
-            ).data,
-            "review_threads": QueueItemReviewThreadSerializer(
-                instance.get("review_threads", []),
-                many=True,
-                context=self.context,
-            ).data,
-            "existing_notes": instance.get("existing_notes", ""),
-            "span_notes": instance.get("span_notes", []),
+            "annotations": ScoreSerializer(served_scores, many=True).data,
+            "review_comments": review_comments,
+            "review_threads": review_threads,
+            "existing_notes": recording_gate.served_text(
+                item, instance.get("existing_notes", "")
+            ),
+            "span_notes": span_notes,
             "span_notes_source_id": instance.get("span_notes_source_id"),
             "progress": progress,
             "next_item_id": instance.get("next_item_id"),

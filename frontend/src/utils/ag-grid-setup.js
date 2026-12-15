@@ -22,10 +22,6 @@ import {
 import AgGridLoadingOverlay from "src/components/ag-grid/AgGridLoadingOverlay";
 import { AG_GRID_LICENSE_KEY } from "src/config-global";
 
-// Every build registers the modules its grids use, with or without a licence
-// key: the server-side grids (traces, spans, sessions, users, annotations,
-// Error Feed, alerts, knowledge bases, datasets) need ServerSideRowModelModule
-// to render at all on self-hosted installs without a licence key.
 ModuleRegistry.registerModules([
   AllCommunityModule,
   ServerSideRowModelModule,
@@ -38,14 +34,19 @@ ModuleRegistry.registerModules([
   CellSelectionModule,
 ]);
 
-// AG Grid's built-in pager says "Rows per page:", same as DataTablePagination.
-// Loading is the product's table skeleton, not AG Grid's "Loading..." popup;
-// a grid that sets its own loadingOverlayComponent keeps it. Server-side rows
-// still being fetched keep AG Grid's own loading cell: grids such as Users and
-// Tracing put status text in it through getLocaleText.
+// AG Grid's built-in pager says "Rows per page:", same as DataTablePagination,
+// and failed server-side row stubs default to "ERR" unless loadingError is
+// overridden. Loading is the product's table skeleton, not AG Grid's
+// "Loading..." popup; a grid that sets its own loadingOverlayComponent keeps
+// it. Server-side rows still being fetched keep AG Grid's own loading cell:
+// grids such as Users and Tracing can still override status text through
+// getLocaleText.
 provideGlobalGridOptions(
   {
-    localeText: { pageSizeSelectorLabel: "Rows per page:" },
+    localeText: {
+      pageSizeSelectorLabel: "Rows per page:",
+      loadingError: "Unable to load rows",
+    },
     loadingOverlayComponent: AgGridLoadingOverlay,
   },
   "deep",

@@ -1,4 +1,4 @@
-"""Recover ambiguous experiment starts by durable submission identity."""  # noqa: FORMAT
+"""Recover ambiguous experiment starts by durable submission identity."""
 
 import asyncio
 

@@ -32,6 +32,10 @@ def test_guard_is_installed_before_session_auth_and_other_db_middleware():
     assert DEPLOYED_MIDDLEWARE[:position] == [
         "django.middleware.security.SecurityMiddleware",
         "whitenoise.middleware.WhiteNoiseMiddleware",
+        # Outside CORS so it can drop credentials from untrusted preflights. It
+        # reads the database only after a view answered 2xx, never before the
+        # guard has let the request through.
+        "accounts.middleware.refresh_cookie.RefreshTokenCookieMiddleware",
         "corsheaders.middleware.CorsMiddleware",
         "tfc.middleware.cors_origin.OriginCheckMiddleware",
     ]

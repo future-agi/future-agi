@@ -201,17 +201,26 @@ def bounded_prompt_metrics_read(deadline):
             yield
 
 
-def _get_prompt_template_for_metrics(prompt_template_id, organization_id):
+def _get_prompt_template_for_metrics(
+    prompt_template_id, organization_id, *, http_request=None
+):
+    from django.http import Http404
+
+    from model_hub.utils.workspace_scope import _resolve_scope, workspace_filter
+
+    _caller, ctx_org, ctx_workspace, allowed = _resolve_scope(http_request)
+    if not allowed or ctx_org is None or str(ctx_org.id) != str(organization_id):
+        raise Http404("Prompt template not found")
     queryset = PromptTemplate.no_workspace_objects.filter(
-        request_workspace_filter(),
+        workspace_filter(ctx_workspace),
         id=prompt_template_id,
-        organization=organization_id,
+        organization=ctx_org,
         deleted=False,
     ).select_related("workspace")
     return get_object_or_404(queryset)
 
 
-def _get_eval_configs_for_prompt(prompt_template):
+def _get_eval_configs_for_prompt(prompt_template, *, http_request=None):
     """Get eval configs associated with a prompt template's spans."""
     visible_config_ids = (
         completed_prompt_eval_logs(
@@ -232,7 +241,7 @@ def _get_eval_configs_for_prompt(prompt_template):
     )
     return _bounded_prompt_metric_configs(
         CustomEvalConfig.objects.filter(
-            request_workspace_filter(field_name="project__workspace"),
+            request_workspace_filter(http_request, field_name="project__workspace"),
             project__organization_id=prompt_template.organization_id,
             project__deleted=False,
             eval_template__deleted=False,
@@ -245,7 +254,10 @@ def _get_eval_configs_for_prompt(prompt_template):
 
 
 def fetch_prompt_metrics(
-    request: FetchPromptMetricsRequest, *, deadline: ReadDeadline | None = None
+    request: FetchPromptMetricsRequest,
+    *,
+    deadline: ReadDeadline | None = None,
+    http_request=None,
 ):
     """
     Fetch prompt metrics using validated Pydantic request model.
@@ -271,12 +283,20 @@ def fetch_prompt_metrics(
         prompt_template = _get_prompt_template_for_metrics(
             prompt_template_id,
             organization_id,
+            http_request=http_request,
         )
 
-        eval_configs = _get_eval_configs_for_prompt(prompt_template)
+        eval_configs = _get_eval_configs_for_prompt(
+            prompt_template, http_request=http_request
+        )
 
         results, total_count = fetch_prompt_metrics_query_sql_cte(
-            prompt_template, eval_configs, filters, page_number, page_size
+            prompt_template,
+            eval_configs,
+            filters,
+            page_number,
+            page_size,
+            http_request=http_request,
         )
         deadline.remaining_ms(floor_ms=1)
         column_config = get_default_prompt_metrics_config()
@@ -382,7 +402,10 @@ def _format_prompt_span_row(result, eval_configs):
 
 
 def fetch_prompt_metrics_span_view(
-    request: FetchPromptSpanMetricsRequest, *, deadline: ReadDeadline | None = None
+    request: FetchPromptSpanMetricsRequest,
+    *,
+    deadline: ReadDeadline | None = None,
+    http_request=None,
 ):
     """
     Fetch prompt metrics using validated Pydantic request model.
@@ -407,9 +430,12 @@ def fetch_prompt_metrics_span_view(
     prompt_template = _get_prompt_template_for_metrics(
         prompt_template_id,
         organization_id,
+        http_request=http_request,
     )
 
-    eval_configs = _get_eval_configs_for_prompt(prompt_template)
+    eval_configs = _get_eval_configs_for_prompt(
+        prompt_template, http_request=http_request
+    )
 
     try:
         results, total_count = fetch_prompt_metrics_span_query(
@@ -419,6 +445,7 @@ def fetch_prompt_metrics_span_view(
             search_term,
             page_number=page_number,
             page_size=page_size,
+            http_request=http_request,
         )
     except PromptMetricsQueryLimitExceeded as exc:
         raise PromptMetricsReadLimitExceeded(str(exc)) from exc

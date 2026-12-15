@@ -109,7 +109,7 @@ def test_bootstrap_datasets_v2_and_score_fields(organization, workspace, retaine
 
         # Idempotent second run issues no changes and records receipt for cdc_006.
         assert bootstrap() == core.BootstrapResult((), False)
-        filename = "cdc_004_datasets_experiments_v2_fields.sql"
+        filename = "cdc_006_datasets_experiments_v2_fields.sql"
         assert filename in upgrade.MIGRATIONS
         assert ch.query(
             "SELECT count() FROM schema_versions WHERE filename=%(fn)s",

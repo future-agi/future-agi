@@ -79,7 +79,10 @@ from model_hub.views.utils.dataset_import_refusals import (
     too_large_refusal,
     unsupported_file_refusal,
 )
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_add_refusal,
+)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.temporal import temporal_activity
@@ -1192,11 +1195,11 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                     config={"total_rows": rows_in_dataset},
                     workspace=workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 

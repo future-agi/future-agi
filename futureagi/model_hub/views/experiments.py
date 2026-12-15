@@ -67,6 +67,7 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentAddEvalResponseSerializer,
     ExperimentCarryOverPreviewResponseSerializer,
     ExperimentComparisonDetailsResponseSerializer,
+    ExperimentCreateV2ResponseSerializer,
     ExperimentDatasetComparisonResponseSerializer,
     ExperimentDerivedVariablesResponseSerializer,
     ExperimentEvaluationStatsResponseSerializer,
@@ -501,6 +502,21 @@ def _usable_external_template(organization, workspace, template_id):
         id=template_id,
         eval_type=EXTERNAL_EVAL_TYPE,
     ).exists()
+
+
+def _scoped_eval_template(organization, template_id, *, request=None):
+    """Return the eval template if it is built-in or readable by the caller."""
+    if request is not None:
+        return EvalTemplate.no_workspace_objects.filter(
+            _readable_eval_template_filter(request, organization, field_prefix=""),
+            id=template_id,
+        ).first()
+    return EvalTemplate.no_workspace_objects.filter(
+        Q(organization=organization)
+        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
+        id=template_id,
+        deleted=False,
+    ).first()
 
 
 def _require_knowledge_base(kb_id, organization, workspace):
@@ -1217,6 +1233,7 @@ class DatasetExperimentsView(APIView):
             if base_reason_value is not None and "reason" not in base_value_infos:
                 base_value_infos["reason"] = base_reason_value
 
+            trace_id = value_infos.get("trace_id") or metadata.get("trace_id")
             # Prepare cell data
             cell_data = {
                 "cell_value": (
@@ -1235,6 +1252,7 @@ class DatasetExperimentsView(APIView):
                     "cost": metadata.get("cost", {}),
                     "cell_metadata": metadata,
                     "reason": reason_value,
+                    **({"trace_id": trace_id} if trace_id else {}),
                 },
             }
 
@@ -1259,6 +1277,8 @@ class DatasetExperimentsView(APIView):
                 cell_data["value_infos"] = {
                     "reason": value_infos.get("reason") or reason_value
                 }
+            if trace_id:
+                cell_data.setdefault("value_infos", {})["trace_id"] = trace_id
 
             # Preserve credit-limit / upgrade metadata so the frontend can
             # render the upgrade CTA instead of a bare error message.
@@ -1280,6 +1300,7 @@ class DatasetExperimentsView(APIView):
             if reason_value is not None and "reason" not in value_infos:
                 value_infos["reason"] = reason_value
 
+            trace_id = value_infos.get("trace_id") or metadata.get("trace_id")
             cell_data = {
                 "cell_value": cell.value or "",
                 "status": (
@@ -1293,8 +1314,12 @@ class DatasetExperimentsView(APIView):
                     "cost": metadata.get("cost", {}),
                     "cell_metadata": metadata,
                     "reason": reason_value,
+                    **({"trace_id": trace_id} if trace_id else {}),
                 },
-                "value_infos": {"reason": value_infos.get("reason") or reason_value},
+                "value_infos": {
+                    "reason": value_infos.get("reason") or reason_value,
+                    **({"trace_id": trace_id} if trace_id else {}),
+                },
             }
             # A cell reset to run again keeps value_infos until its new score
             # is written; it is no longer a score from before the edit.
@@ -4061,6 +4086,8 @@ class AddExperimentEvalView(APIView):
             ):
                 return self._gm.bad_request(EXTERNAL_TEMPLATE_REFUSAL)
             workspace = request_workspace(request)
+            if _scoped_eval_template(organization, template_id, request=request) is None:
+                return self._gm.not_found("Eval template not found")
             # Resolve the requested version against the accessible template before
             # any template/metric write, just as experiment creation does.
             if (
@@ -4119,6 +4146,24 @@ class AddExperimentEvalView(APIView):
                 deleted=False,
             ).exists():
                 return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
+
+            # V2 experiments use snapshot_dataset for eval execution. Refuse
+            # mapped column ids outside it before anything (including a
+            # save-as-template copy) is written, so a rejected request leaves
+            # no template behind to block a retry with the same name.
+            eval_dataset = experiment.snapshot_dataset or experiment.dataset
+            raw_config = validated_data.get("config") or {}
+            raw_mapping = (
+                raw_config.get("mapping") if isinstance(raw_config, dict) else None
+            )
+            try:
+                _validate_experiment_eval_mapping_columns(
+                    raw_mapping,
+                    eval_dataset,
+                    is_snapshot=bool(experiment.snapshot_dataset_id),
+                )
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
 
             if save_as_template:
                 template = accessible_templates.get(
@@ -4753,7 +4798,7 @@ class ExperimentsTableV2View(APIView):
     @validated_request(
         request_serializer=ExperimentCreateV2Serializer,
         responses={
-            200: ExperimentRunStartResponseSerializer,
+            200: ExperimentCreateV2ResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -4981,6 +5026,17 @@ class ExperimentsTableV2View(APIView):
                 dataset=dataset,
                 user=request.user,
             )
+
+            # Check every eval entry (knowledge base, template, mapping) before
+            # the experiment, its snapshot or its configs are written.
+            try:
+                _check_eval_entries_before_write(
+                    data.get("user_eval_metrics", []),
+                    organization,
+                    request=request,
+                )
+            except _EvalTemplateOutOfScope:
+                return self._gm.not_found("Eval template not found")
 
             # Validate template/KB organization and workspace scope FIRST,
             # then resolve every pin, before creating any experiment or snapshot.
@@ -5381,6 +5437,17 @@ class ExperimentsTableV2View(APIView):
                     admission_id=submission["admission_id"],
                 )
             _http_idle(experiment)
+            if "user_eval_metrics" in data:
+                stored_metrics = {
+                    str(metric.id): metric
+                    for metric in experiment.user_eval_template_ids.all()
+                }
+                _check_eval_entries_before_write(
+                    data["user_eval_metrics"],
+                    organization,
+                    stored_metrics,
+                    request=request,
+                )
             if "row_ids" in data:
                 raise ValueError("Use Append to add rows to an HTTP experiment.")
             # As on create, in its words and shape (details.limits): HTTP
@@ -5510,6 +5577,20 @@ class ExperimentsTableV2View(APIView):
             )
 
         try:
+            # Check every eval entry (knowledge base, template, mapping) before
+            # the column, config and eval writes below. A refusal raises
+            # ValueError, answered with 400, and leaves the experiment as it was.
+            if "user_eval_metrics" in data:
+                stored_metrics = {
+                    str(metric.id): metric
+                    for metric in experiment.user_eval_template_ids.all()
+                }
+                _check_eval_entries_before_write(
+                    data["user_eval_metrics"],
+                    organization,
+                    stored_metrics,
+                    request=request,
+                )
             if (
                 (not data.get("append_only") and http_source_ids(experiment))
                 or "row_ids" in data
@@ -5926,6 +6007,80 @@ def _translate_single_mapping_value(value, column_mapping):
     return value  # No mapping found — keep original
 
 
+def _validate_experiment_eval_mapping_columns(
+    mapping, eval_dataset, *, is_snapshot: bool = False
+):
+    """Reject column UUIDs in ``mapping`` that do not belong to ``eval_dataset``."""
+    if not isinstance(mapping, dict) or eval_dataset is None:
+        return
+
+    from uuid import UUID as _UUID
+
+    from model_hub.views.eval_runner import (
+        _extract_column_id_and_path,
+        _is_knowledge_base_uuid,
+        _is_special_mapping_value,
+    )
+
+    candidate_uuids: list[str] = []
+    raw_by_norm: dict[str, str] = {}
+    for raw_val in mapping.values():
+        items = raw_val if isinstance(raw_val, list) else [raw_val]
+        for item in items:
+            if not item or not isinstance(item, str):
+                continue
+            stripped = item.strip()
+            if not stripped or _is_special_mapping_value(stripped):
+                continue
+            if "{{" in stripped and "}}" in stripped:
+                continue
+            base_ref, _ = _extract_column_id_and_path(stripped)
+            if not base_ref or not isinstance(base_ref, str):
+                continue
+            try:
+                norm_uuid = str(_UUID(base_ref))
+            except (ValueError, AttributeError):
+                continue
+            if _is_knowledge_base_uuid(norm_uuid, eval_dataset):
+                continue
+            if norm_uuid not in raw_by_norm:
+                candidate_uuids.append(norm_uuid)
+                raw_by_norm[norm_uuid] = base_ref
+
+    if not candidate_uuids:
+        return
+
+    valid_ids = {
+        str(col_id)
+        for col_id in Column.objects.filter(
+            dataset=eval_dataset,
+            id__in=candidate_uuids,
+            deleted=False,
+        ).values_list("id", flat=True)
+    }
+    invalid_ids = [raw_by_norm[uid] for uid in candidate_uuids if uid not in valid_ids]
+    if invalid_ids:
+        scope = "snapshot dataset" if is_snapshot else "dataset"
+        joined = ", ".join(f"'{cid}'" for cid in invalid_ids)
+        label = "ID" if len(invalid_ids) == 1 else "IDs"
+        verb = "does" if len(invalid_ids) == 1 else "do"
+        raise ValueError(
+            f"Invalid column {label} {joined} in evaluation mapping: "
+            f"{verb} not belong to the experiment's {scope}."
+        )
+
+
+def _kb_id_in_organization(kb_id, organization):
+    """True when ``kb_id`` is empty or names a live knowledge base in the org."""
+    if not kb_id:
+        return True
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        id=kb_id, organization=organization, deleted=False
+    ).exists()
+
+
 def _validation_text(error):
     """Plain words from a validation error: each field and its message, no repr."""
     from django.core.exceptions import ValidationError as DjangoValidationError
@@ -5966,6 +6121,58 @@ def _stored_eval_params_unchanged(stored: Any, entry: dict[str, Any]) -> bool:
     stored_params = (stored.config or {}).get("params") or {}
     incoming_params = (entry.get("config") or {}).get("params") or {}
     return stored_params == incoming_params
+
+
+def _check_eval_entries_before_write(
+    eval_entries: list[dict[str, Any]],
+    organization: Any,
+    stored_by_id: dict[str, Any] | None = None,
+    *,
+    request: Any = None,
+) -> dict[str, EvalTemplate]:
+    """Check every eval entry before any experiment or eval metric write.
+
+    Every knowledge base must be in the organization, every template must be
+    built-in or owned by the organization, and every required mapping key must
+    be mapped. An existing metric in ``stored_by_id`` (keyed by metric id) that
+    keeps its stored kb_id, or its template and stored params, is left as is
+    for that check, so older rows keep working.
+
+    Returns the templates keyed by template id. Raises ValueError on the first
+    refusal; a template refusal raises _EvalTemplateOutOfScope.
+    """
+    stored_by_id = stored_by_id or {}
+    for entry in eval_entries:
+        stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
+        kb_id = entry.get("kb_id")
+        if stored is not None and str(stored.kb_id or "") == str(kb_id or ""):
+            continue
+        if not _kb_id_in_organization(kb_id, organization):
+            raise ValueError("Knowledge base not found")
+
+    templates: dict[str, EvalTemplate] = {}
+    for entry in eval_entries:
+        template_key = str(entry["template_id"])
+        if template_key in templates:
+            continue
+        template = _scoped_eval_template(
+            organization, entry["template_id"], request=request
+        )
+        if template is None:
+            raise _EvalTemplateOutOfScope("Eval template not found")
+        templates[template_key] = template
+
+    # Mapping translation to snapshot column ids keeps keys and empty values,
+    # so checking the incoming mapping gives the same answer as the helpers.
+    for entry in eval_entries:
+        template = templates[str(entry["template_id"])]
+        if entry.get("pinned_version") is None and entry.get("version") is None:
+            _validate_eval_metric_mapping(template, entry.get("config"))
+            stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
+            if _stored_eval_params_unchanged(stored, entry):
+                continue
+            normalize_eval_runtime_config(template.config, entry.get("config"))
+    return templates
 
 
 def _check_config_entries_before_write(

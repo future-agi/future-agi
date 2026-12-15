@@ -6,7 +6,7 @@ and the real ``ai_tools.registry`` (stubbing only the LLM stream):
   - Calling ``render_widget`` outside Imagine mode (``general``, ``tracing``,
     ``datasets``) is refused with a tool error, never executes the tool, and
     never emits a ``widget_render`` event.
-  - Calling another mode-restricted tool (``create_api_key`` in ``datasets``
+  - Calling another mode-restricted tool (``create_workspace`` in ``datasets``
     mode, ``web_search`` in ``datasets`` mode without an enabling skill) is
     refused with a tool error, never executes the tool, and writes nothing to
     the database.
@@ -24,7 +24,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from asgiref.sync import sync_to_async
 
-from accounts.models.user import OrgApiKey
+from accounts.models.workspace import Workspace
 from ai_tools.base import ToolResult
 from ai_tools.registry import registry
 from ee.falcon_ai.agent import AgentLoop
@@ -148,33 +148,35 @@ class TestModeToolAllowlist:
         assert widget_event["data"]["widgets"][0]["title"] == "Runs"
 
     @pytest.mark.asyncio
-    async def test_mode_restricted_create_api_key_in_datasets_mode_is_refused(
+    async def test_mode_restricted_create_workspace_in_datasets_mode_is_refused(
         self, falcon_context, conversation
     ):
-        key_tool = registry.get("create_api_key")
-        assert key_tool is not None
+        workspace_tool = registry.get("create_workspace")
+        assert workspace_tool is not None
 
         agent = AgentLoop(falcon_context, conversation)
         agent.llm_client.stream_completion = _model_that_always_calls(
-            "create_api_key", {"name": "rogue-key", "key_type": "user"}
+            "create_workspace", {"name": "rogue-workspace"}
         )
         send_callback = AsyncMock()
 
-        with patch.object(key_tool, "run", wraps=key_tool.run) as spy_key_run:
+        with patch.object(
+            workspace_tool, "run", wraps=workspace_tool.run
+        ) as spy_workspace_run:
             result = await agent.run(
                 "Hello there", [], send_callback, context_page="datasets"
             )
 
         assert agent.mode == "datasets"
-        assert "create_api_key" not in {t.name for t in agent._all_tools}
-        spy_key_run.assert_not_called()
+        assert "create_workspace" not in {t.name for t in agent._all_tools}
+        spy_workspace_run.assert_not_called()
         [call] = result["tool_calls"]
-        assert (call["tool_name"], call["status"]) == ("create_api_key", "error")
+        assert (call["tool_name"], call["status"]) == ("create_workspace", "error")
         assert "not available in 'datasets' mode" in call["result_full"]
         assert result["completion_card"] is None
 
         created = await sync_to_async(
-            OrgApiKey.no_workspace_objects.filter(name="rogue-key").count
+            Workspace.no_workspace_objects.filter(name="rogue-workspace").count
         )()
         assert created == 0
 

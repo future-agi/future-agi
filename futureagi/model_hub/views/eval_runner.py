@@ -143,6 +143,28 @@ from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.model_names import base_model_name
 
 logger = structlog.get_logger(__name__)
+_UNSET = object()
+
+
+def _resolve_column_completion_status(column, dataset):
+    """Return ``(column_status, total, passed, error)`` from non-deleted cells."""
+    from django.db.models import Count, Q
+
+    counts = Cell.objects.filter(
+        column=column, dataset=dataset, deleted=False
+    ).aggregate(
+        total=Count("id"),
+        passed=Count("id", filter=Q(status=CellStatus.PASS.value)),
+        error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+    )
+    total = counts["total"] or 0
+    passed = counts["passed"] or 0
+    error = counts["error"] or 0
+    if total > 0 and error == total:
+        return StatusType.FAILED.value, total, passed, error
+    if total > 0 and error > 0:
+        return StatusType.PARTIAL_COMPLETED.value, total, passed, error
+    return StatusType.COMPLETED.value, total, passed, error
 
 
 def _failed_row_reason(error):
@@ -1341,11 +1363,18 @@ class EvaluationRunner:
             start_time = datetime.now()
 
             # Process examples into few-shot format
-            dataset_few_shots = embedding_manager.process_examples(
+            from agentic_eval.core.embeddings.feedback_image_guard import (
+                process_feedback_examples_safely,
+            )
+
+            dataset_few_shots = process_feedback_examples_safely(
+                embedding_manager,
                 examples,
                 inputs=required_field,
                 feedback_col_name="feedback_comment",
                 corrected_label_col_name="feedback_value",
+                organization_id=organization_id,
+                dataset_id=getattr(dataset, "id", None),
             )
             end_time = datetime.now()
             elapsed_time = (end_time - start_time).total_seconds()
@@ -1981,7 +2010,7 @@ class EvaluationRunner:
                             **({"event_id": step_id} if step_id else {}),
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=credits,
+                            amount=1,
                             properties={
                                 "source": self.source,
                                 "source_id": str(
@@ -1992,6 +2021,9 @@ class EvaluationRunner:
                                         else ""
                                     )
                                 ),
+                                "unit": "check" if _is_code_eval else "run",
+                                "count_is_runs": True,
+                                "legacy_credits": str(credits),
                                 "raw_cost_usd": str(actual_cost),
                                 **token_usage_properties(_token_usage),
                             },
@@ -2275,11 +2307,15 @@ class EvaluationRunner:
             # below. Downgrade only those to warning so genuine errors keep
             # creating Sentry issues.
             refusal = input_too_large_refusal(e)
+            row_id = getattr(row, "id", None)
+            metric_id = getattr(self.user_eval_metric, "id", None)
             if refusal is not None:
                 # Refused before any model call: the input's size, not a bug.
                 logger.warning(
                     "Error in evaluation of row: input too large to grade",
                     error_code=INPUT_TOO_LARGE_NOT_SENT,
+                    row_id=row_id,
+                    metric_id=metric_id,
                 )
             elif isinstance(e, UsageLimitDeclined):
                 # Declined by the usage limiter before any model call.
@@ -2298,7 +2334,10 @@ class EvaluationRunner:
                 "EVALUATION_NOT_FOR_ERROR_CELL"
             ):
                 logger.warning(
-                    "Error in evaluation of row", error_type=type(e).__name__
+                    "Error in evaluation of row",
+                    error_type=type(e).__name__,
+                    row_id=row_id,
+                    metric_id=metric_id,
                 )
             else:
                 # The judge's text can quote a provider's reply: log the class
@@ -2308,7 +2347,7 @@ class EvaluationRunner:
                     error_type=type(e).__name__,
                     row_id=str(getattr(row, "id", "")),
                     metric_id=str(getattr(self.user_eval_metric, "id", "")),
-                    exception_traceback=sanitized_exception_traceback(e),  # noqa: F405
+                    exception_traceback=sanitized_exception_traceback(e),
                 )
 
             # Use the centralized error handling function
@@ -2332,12 +2371,14 @@ class EvaluationRunner:
                     self.dataset, reason_column_name
                 )
                 if reason_column is not None:
-                    # A refusal says why; rerunning the same input cannot help.
-                    reason_text = (
-                        str(refusal)
-                        if refusal is not None
-                        else "No reasoning available. Please rerun the evaluation."
-                    )
+                    if refusal is not None:
+                        reason_text = str(refusal)
+                    elif error_message:
+                        reason_text = error_message
+                    else:
+                        reason_text = (
+                            "No reasoning available. Please rerun the evaluation."
+                        )
                     self._create_reason_cell(
                         self.dataset,
                         reason_column,
@@ -3847,13 +3888,19 @@ class EvaluationRunner:
             )
             config["summary"] = effective_config.get("summary", {"type": "concise"})
             # Pass caller org/workspace context for tool resolution — never a
-            # stored template's tenant.
-            config["organization_id"] = (
-                str(self.organization_id) if self.organization_id else None
+            # stored template's or stored config's tenant when caller scope is set.
+            raw_org_id = getattr(self, "organization_id", _UNSET)
+            raw_ws_id = getattr(self, "workspace_id", _UNSET)
+            caller_org_id = (
+                config.get("organization_id") if raw_org_id is _UNSET else raw_org_id
             )
-            config["workspace_id"] = (
-                str(self.workspace_id) if self.workspace_id else None
+            caller_ws_id = (
+                config.get("workspace_id")
+                if raw_org_id is _UNSET and raw_ws_id is _UNSET
+                else (None if raw_ws_id is _UNSET else raw_ws_id)
             )
+            config["organization_id"] = str(caller_org_id) if caller_org_id else None
+            config["workspace_id"] = str(caller_ws_id) if caller_ws_id else None
 
         elif eval_type_id == "CustomPromptEvaluator":
             config["provider"] = effective_config.get("provider")
@@ -3885,11 +3932,26 @@ class EvaluationRunner:
             else:
                 # External models: use litellm with org API key, sent to the
                 # provider the saved credentials belong to.
+                raw_org_id = getattr(self, "organization_id", _UNSET)
+                raw_ws_id = getattr(self, "workspace_id", _UNSET)
+                caller_org_id = (
+                    config.get("organization_id")
+                    if raw_org_id is _UNSET
+                    else raw_org_id
+                )
+                caller_ws_id = (
+                    config.get("workspace_id")
+                    if raw_org_id is _UNSET and raw_ws_id is _UNSET
+                    else (None if raw_ws_id is _UNSET else raw_ws_id)
+                )
                 config["api_key"] = self._get_api_key(
                     config["model"],
-                    organization_id=self.organization_id,
-                    workspace_id=self.workspace_id,
+                    organization_id=caller_org_id,
+                    workspace_id=caller_ws_id,
                 )
+                resolved_model = getattr(self, "_resolved_model", None)
+                if resolved_model:
+                    config["model"] = resolved_model
                 credential_provider = getattr(self, "_credential_provider", None)
                 if credential_provider:
                     _log_provider_override(config.get("provider"), credential_provider)
@@ -3916,6 +3978,9 @@ class EvaluationRunner:
                 organization_id=config.get("organization_id"),
                 workspace_id=config.get("workspace_id"),
             )
+            resolved_model = getattr(self, "_resolved_model", None)
+            if resolved_model:
+                config["model"] = resolved_model
             credential_provider = getattr(self, "_credential_provider", None)
             if credential_provider:
                 _log_provider_override(config.get("provider"), credential_provider)
@@ -3927,22 +3992,20 @@ class EvaluationRunner:
         return config
 
     def _get_api_key(self, model, organization_id, workspace_id=None):
-        """Get API key for the model"""
-        model_manager = LiteLLMModelManager(model, exclude_providers="custom")
-        api_key = model_manager.get_api_key(
-            organization_id=organization_id, workspace_id=workspace_id
-        )
+        """Get API key for the model (with OpenRouter BYOK fallback when direct key is absent)."""
+        from evaluations.engine.instance import _get_credentials_and_model
 
-        if not api_key:
-            raise EvalConfigError(
-                f"No API key found for organization {self.user_eval_metric.organization.id}"
+        try:
+            api_key, credential_provider, resolved_model = _get_credentials_and_model(
+                model, organization_id=organization_id, workspace_id=workspace_id
             )
+        except ValueError as exc:
+            if "No API key found for organization" in str(exc):
+                raise EvalConfigError(str(exc)) from None
+            raise
 
-        if not model_manager.credential_provider:
-            # Saved credentials with no provider can't be sent to a known provider.
-            raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
-        # The provider these credentials were saved for, used for the call.
-        self._credential_provider = model_manager.credential_provider
+        self._credential_provider = credential_provider
+        self._resolved_model = resolved_model
         return api_key
 
     def _prepare_futureagi_config(self, config, model=ModelChoices.TURING_LARGE.value):
@@ -4325,6 +4388,7 @@ class EvaluationRunner:
                         error_msg = str(e)[:500]
                         error_value = {
                             "error": error_msg,
+                            "reason": error_msg,
                             "debug_info": (
                                 f"Evaluation failed for row {row.id}. "
                                 "Check: 1) Input column mappings are correct and have values, "
@@ -4392,11 +4456,12 @@ class EvaluationRunner:
                             )
                             if reason_column is not None:
                                 refusal = input_too_large_refusal(e)
-                                reason_text = (
-                                    str(refusal)
-                                    if refusal is not None
-                                    else "No reasoning available. Please rerun the evaluation."
-                                )
+                                if refusal is not None:
+                                    reason_text = str(refusal)
+                                elif error_msg:
+                                    reason_text = error_msg
+                                else:
+                                    reason_text = "No reasoning available. Please rerun the evaluation."
                                 self._create_reason_cell(
                                     dataset,
                                     reason_column,
@@ -4435,10 +4500,13 @@ class EvaluationRunner:
             )
             track_mixpanel_event(MixpanelEvents.EVAL_RUN_COMPLETED.value, properties)
 
+            col_status, total_cells, passed_cells, error_cells = (
+                _resolve_column_completion_status(column, dataset)
+            )
             with http_evaluation_write(
                 (getattr(self, "source_configs", None) or {}).get("http_context")
             ):
-                column.status = StatusType.COMPLETED.value
+                column.status = col_status
                 column.save(update_fields=["status"])
             # True when the usage limiter declined every row of the run.
             declined = len(self._usage_declined_row_ids)
@@ -4659,7 +4727,12 @@ class EvaluationRunner:
                     and counts["error"] == total_cells
                     and self._all_eval_cells_declined(dataset)
                 )
-                column.status = StatusType.COMPLETED.value
+                if total_cells > 0 and counts["error"] == total_cells:
+                    column.status = StatusType.FAILED.value
+                elif total_cells > 0 and counts["error"] > 0:
+                    column.status = StatusType.PARTIAL_COMPLETED.value
+                else:
+                    column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
                 # FIX: Trigger experiment status cascade when eval column completes.
@@ -5817,16 +5890,30 @@ class CustomEvalTemplateCreateView(CreateAPIView):
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
             logger.debug(f"Prepared eval config: {validated_data}")
+            stored_config = (
+                validated_data.get("configuration")
+                if validated_data.get("configuration", None)
+                else validated_data.get("config")
+            )
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_config_knowledge_bases,
+            )
+
+            try:
+                validate_eval_config_knowledge_bases(
+                    stored_config,
+                    organization=organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
             eval_template = EvalTemplate.objects.create(
                 name=validated_data.get("name"),
                 organization=organization,
                 owner=OwnerChoices.USER.value,
                 eval_tags=validated_data.get("eval_tags"),
-                config=(
-                    validated_data.get("configuration")
-                    if validated_data.get("configuration", None)
-                    else validated_data.get("config")
-                ),
+                config=stored_config,
                 choices=validated_data.get("choices"),
                 description=validated_data.get("description"),
                 criteria=validated_data.get("criteria"),
@@ -5897,6 +5984,20 @@ class EvalTemplateCreateView(CreateAPIView):
                 return self._gm.bad_request(
                     "Only user-owned eval templates can be created through this endpoint."
                 )
+
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_config_knowledge_bases,
+            )
+
+            try:
+                validate_eval_config_knowledge_bases(
+                    validated_data.get("config"),
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
 
             eval_template = EvalTemplate.objects.create(
                 name=validated_data.get("name"),

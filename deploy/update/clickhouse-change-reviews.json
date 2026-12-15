@@ -51,8 +51,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
-      "before_sha256": "6912a084f13f338950dd5c197ccb31bcab764cd4a8593faef77a3099b5e2f8af",
-      "after_sha256": "2419ac1788bf09d2d330b36ebdc3bafbe2459032a67129f850fd9bd0d1222672",
+      "before_sha256": "2419ac1788bf09d2d330b36ebdc3bafbe2459032a67129f850fd9bd0d1222672",
+      "after_sha256": "8df73a59a7cf70e80c6d4479beffb44b8a6991d7b60bc6679de38a6169c1f654",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -86,8 +86,8 @@
           "clickhouse:storage_policies"
         ],
         "mitigation": "Inspect the exact destination with writers stopped. CREATE IF NOT EXISTS adds absent objects only to a compatible, empty selected layout; a complete retained layout is inspection-only except for replacement of stale, password-backed dictionaries. No POPULATE, existing-table rewrite, or automatic DDL rollback. Inspect partial state before rerunning; for a failed automatic transition use the sealed cold backup, not blanket drops.",
-        "review": "https://github.com/future-agi/future-agi/pull/3588#discussion_r4642126126",
-        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4906546297",
+        "reviewer": "arjunfagi",
         "large_volume_rehearsal": true
       }
     },
@@ -696,8 +696,8 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "fbf8c6a36f72adba275ad3c7f11a9bda2095ee424730dc3567a8b4badedd76b3",
-      "after_sha256": "473950a5fe018504ccdac4b96fb9623c783b64e3dec1f37628aadc3aeee43246",
+      "before_sha256": "473950a5fe018504ccdac4b96fb9623c783b64e3dec1f37628aadc3aeee43246",
+      "after_sha256": "9c37e204e75cd6643993878bb8cfc84ca4e71149910f21627a5bf524df7c670f",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -725,7 +725,7 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "Adds only the Metrics schema step; existing statements are unchanged. While METRICS_ENABLED is on it runs the packaged receipt-based runner on files 009, 011 and 028-038 (CREATE/ADD COLUMN IF NOT EXISTS and view replacement; 011's materialized view is protected by its receipt). No backfill, mutation or TTL change, never --force, skipped on hosted production. A failure or drift is logged at ERROR and startup continues with only Metrics unavailable. Rollback: older code ignores the new tables; no data is dropped.",
+        "mitigation": "No ClickHouse schema or step change. Only adds _handoff_logs_to_appuser() before touching READY (chmod 0644) so standalone api/worker running as appuser can append to tfc/logs/*.log after root bootstrap. Rollback: revert file.",
         "review": "https://github.com/future-agi/future-agi/pull/4309#discussion_r4657946974",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
@@ -807,8 +807,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
-      "after_sha256": "9e0957d23fe99b4861b636bea4a7f69b6b973a5d0fcb169e4d8a94b39ed04b41",
+      "before_sha256": "3feb4448b87f6191fd9c1cf255c6e5f709e5bbafa78db20aad5c0448fda8bbe6",
+      "after_sha256": "3feb4448b87f6191fd9c1cf255c6e5f709e5bbafa78db20aad5c0448fda8bbe6",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -903,8 +903,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
-      "after_sha256": "90bf9d1f2322e198d6121fdf30a39cba7f88b64afa9c446c482343f3dfa84644",
+      "before_sha256": "a2578aa4c6079969b537e5176921b951c231a389de4e220cc77a3a80ae69d326",
+      "after_sha256": "58a1d7cb08c0f1f666b81bdd90b2831ba9b6c40a5c3b14cb4c63eeecc84ee2b2",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -973,7 +973,98 @@
       }
     },
     {
-      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_004_datasets_experiments_v2_fields.sql",
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_004_call_execution_fields.sql",
+      "before_sha256": null,
+      "after_sha256": "e33e87a79ffbdc0e9f614a9a61a931dadda882f579f55fb53ea4e99a6ad758ab",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:simulate_call_execution"
+        ],
+        "mitigation": "Additive nullable column ALTER TABLE simulate_call_execution ADD COLUMN IF NOT EXISTS surface_measurement_status Nullable(String) on retained OSS PeerDB installs to match Django simulate.0171. Metadata-only (no part rewrite); rollback: DROP COLUMN IF EXISTS surface_measurement_status.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_005_eval_logger_retry_fields.sql",
+      "before_sha256": null,
+      "after_sha256": "a0f5a85fba02e97cde09687b7b4b1a14b1f495c917d64e92b84463a1252a59ea",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:tracer_eval_logger"
+        ],
+        "mitigation": "Additive nullable columns ALTER TABLE tracer_eval_logger ADD COLUMN IF NOT EXISTS next_attempt_at Nullable(DateTime64(6)) and upstream_wait Nullable(String) on retained OSS PeerDB installs to match Django tracer.0155. Metadata-only (no part rewrite); rollback: DROP COLUMN IF EXISTS.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_043_cdc_call_execution_and_eval_logger_fields.sql",
+      "before_sha256": null,
+      "after_sha256": "70cd4e7b343a60d54af22efe5b7a8bbf4fd38e46880a22f6f2514579e02ada6b",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:simulate_call_execution",
+          "clickhouse:tracer_eval_logger"
+        ],
+        "mitigation": "Operator-run replicated equivalent of cdc_004 and cdc_005 adding Nullable columns surface_measurement_status, next_attempt_at, and upstream_wait ON CLUSTER. Metadata-only (no part rewrite); rollback: DROP COLUMN IF EXISTS.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/028_environment_release.sql",
+      "before_sha256": null,
+      "after_sha256": "f097061a47551691fedb4f42a9ac5519fd87d779c17f2720a5bcd8049e949427",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:spans"
+        ],
+        "mitigation": "Metadata-only additive DDL on clickhouse:spans (ADD COLUMN IF NOT EXISTS environment LowCardinality(String) DEFAULT 'default' and release LowCardinality(String) DEFAULT ''). No data rewrite or mutation; rows written before 028 read the defaults and backfill is opt-in (manage.py ch25_backfill --environment-release, dry-run unless --execute). Rollout applies schema 028 before app and collector pods insert the new columns; rollback deploys previous pods without dropping columns.",
+        "review": "https://github.com/future-agi/future-agi/pull/9726#discussion_r4900193179",
+        "reviewer": "NVJKKartik",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/039_environment_release_default_expr_and_indexes.sql",
+      "before_sha256": null,
+      "after_sha256": "7de5efe01e2132e16d175cc28798ba2ab7883ccfecbda8425d7a3050f363b9d1",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:spans"
+        ],
+        "mitigation": "Metadata-only DDL on clickhouse:spans. ADD COLUMN IF NOT EXISTS is a no-op after 028; MODIFY COLUMN changes only the DEFAULT expressions of environment and release (no part rewrite, no mutation), reading resource values with getSubcolumn so INSERTs that omit resource_attrs still succeed; ADD INDEX IF NOT EXISTS adds set(64) and bloom_filter(0.01) skip indexes that cover parts written afterwards, and operators may MATERIALIZE INDEX off-peak for older parts. Rolling-deploy writers that still pass both columns keep working. Parts merged under 028 keep the constants; readers fall back to the OTEL attributes for them, so no backfill is needed. Rollback deploys the previous pods; the defaults and indexes can stay in place or be reverted with MODIFY COLUMN ... DEFAULT and DROP INDEX.",
+        "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4905366791",
+        "reviewer": "arjunfagi",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_006_datasets_experiments_v2_fields.sql",
       "before_sha256": null,
       "after_sha256": "845a8e284ce5f66b42106cd1807c9c507e1a20c5baae3b071aaada6c92e5bd9f",
       "declaration": {
@@ -992,9 +1083,9 @@
       }
     },
     {
-      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_043_cdc_datasets_experiments_v2_fields.sql",
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_044_cdc_datasets_experiments_v2_fields.sql",
       "before_sha256": null,
-      "after_sha256": "877f3612f05285220bab75ef332aef02edf97df56961d5340ab46bc0874aece8",
+      "after_sha256": "a8dd1e9d1b14aca56d556c86bfef5e0dc27c28f13079fd85709631180d9e9fe6",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [

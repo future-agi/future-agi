@@ -32,6 +32,13 @@ const StyledIconButton = styled(IconButton)({
   right: "12px",
 });
 
+const StyleDialog = styled(ClosableDialog)({
+  "& .MuiDialog-paper": {
+    padding: "16px",
+    maxWidth: "560px",
+  },
+});
+
 const CustomDialog = ({
   title,
   preTitleIcon,
@@ -73,17 +80,11 @@ const CustomDialog = ({
   );
 
   return (
-    <ClosableDialog
+    <StyleDialog
       open={open}
       onClose={loading ? undefined : handleClose}
       fullWidth
       aria-labelledby="custom-dialog-title"
-      PaperProps={{
-        sx: {
-          padding: "16px",
-          maxWidth: "560px",
-        },
-      }}
     >
       <StyledBox>
         {/* Decoration beside the title: not a control, hidden from assistive technology. */}
@@ -141,7 +142,7 @@ const CustomDialog = ({
           </LoadingButton>
         </Box>
       </DialogActions>
-    </ClosableDialog>
+    </StyleDialog>
   );
 };
 

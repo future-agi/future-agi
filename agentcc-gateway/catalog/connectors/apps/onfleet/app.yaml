@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "onfleet"
+version: "1.0.0"
+name: "Onfleet"
+description: "Orchestrate local last-mile courier dispatch, proof-of-delivery capture, and live ETAs in Onfleet."
+vendor:
+  name: "Onfleet"
+  domains:
+    - "onfleet.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "last-mile"
+  - "delivery"
+  - "dispatch"
+tags:
+  - "onfleet"
+  - "couriers"
+  - "pod"
+  - "route-optimization"
+docsUrl: "https://docs.onfleet.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.onfleet.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

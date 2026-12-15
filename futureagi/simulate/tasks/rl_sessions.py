@@ -4,7 +4,12 @@ from django.db import close_old_connections
 
 from tfc.temporal.drop_in import temporal_activity
 
-__all__ = ["boot_rl_session", "discover_rl_tools", "sweep_rl_sessions"]
+__all__ = [
+    "boot_rl_session",
+    "discover_rl_tools",
+    "fetch_rl_episode_log",
+    "sweep_rl_sessions",
+]
 
 
 # No retry: a failed boot records its failure on the session, and the trainer opens another.
@@ -62,5 +67,17 @@ def sweep_rl_sessions() -> dict[str, int]:
             "runs_stopped_unlocked": stopped["rl_unlocked"],
             "policy_keys_deleted": forget_ended_policy_keys(),
         }
+    finally:
+        close_old_connections()
+
+
+@temporal_activity(time_limit=60, max_retries=0, queue="default")
+def fetch_rl_episode_log(session_id: str) -> bool:
+    """Fetch the episode log and failure sentences from the session's sandbox."""
+    from simulate.services.rl_sessions import fetch_episode_log
+
+    close_old_connections()
+    try:
+        return fetch_episode_log(session_id)
     finally:
         close_old_connections()

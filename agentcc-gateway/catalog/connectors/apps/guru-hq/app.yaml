@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "guru-hq"
+version: "1.0.0"
+name: "Guru"
+description: "Verified company knowledge cards, collections, and automated trust cadences."
+vendor:
+  name: "Guru Technologies"
+  domains:
+    - "getguru.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "knowledge-base"
+  - "wiki"
+  - "enterprise-search"
+tags:
+  - "guru"
+  - "cards"
+  - "collections"
+  - "verification"
+docsUrl: "https://developer.getguru.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.getguru.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -163,7 +163,7 @@ func newAsyncCallerMetadataHarness(t *testing.T) *asyncCallerMetadataHarness {
 	keys := auth.NewKeyStore(cfg.Auth)
 	tenantStore := tenant.NewStore()
 	guardrailReg := map[string]guardrails.Guardrail{
-		"webhook-meta": webhook.New("webhook-meta", map[string]interface{}{"url": webhookSrv.URL}),
+		"webhook-meta": webhook.NewConfigFileRule("webhook-meta", map[string]interface{}{"url": webhookSrv.URL}),
 	}
 	guardrailEngine := guardrails.NewEngine(cfg.Guardrails, guardrailReg)
 	guardrailPlugin := guardrails.NewPlugin(guardrailEngine, guardrailReg, nil, nil, tenantStore)

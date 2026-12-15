@@ -284,20 +284,23 @@ const ManageExperimentEvalsDrawer = ({
   return (
     <>
       <SideDrawer
+        size="sm"
         open={open}
-        size="md"
         onClose={onClose}
         PaperProps={{
-          sx: {
+          sx: (t) => ({
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-          },
+            boxShadow: t.customShadows?.drawer,
+            borderRadius: "0px !important",
+          }),
         }}
         ModalProps={{
           BackdropProps: {
             style: {
               backgroundColor: "transparent",
+              borderRadius: "0px !important",
             },
           },
         }}

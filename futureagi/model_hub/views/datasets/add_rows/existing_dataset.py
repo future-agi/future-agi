@@ -19,6 +19,7 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportedResponseSerializer,
 )
+from model_hub.views.utils.dataset_limit import dataset_row_add_refusal
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
@@ -59,12 +60,13 @@ def _request_workspace_filter(request, field_name="workspace"):
         try:
             from tfc.utils.workspace_scope import empty_workspace_filter
         except ImportError:
+            from model_hub._compat.ext_symbols import workspace_scope_is_empty
             from model_hub._compat.workspace_scope import empty_workspace_filter
         from tfc.utils.base_viewset import no_workspace_q
 
         # An authenticated empty scope matches nothing; otherwise every
         # workspace for an organization Admin or Owner, else none.
-        return empty_workspace_filter() or no_workspace_q(request)
+        return empty_workspace_filter() if workspace_scope_is_empty() else no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -243,11 +245,11 @@ class AddRowsFromExistingView(APIView):
                     config={"total_rows": new_rows_count + existing_rows_count},
                     workspace=request.workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # --- Row Limit Check End ---
