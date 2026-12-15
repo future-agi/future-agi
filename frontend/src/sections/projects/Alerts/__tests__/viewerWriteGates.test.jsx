@@ -73,12 +73,17 @@ describe("Viewer write-action gates", () => {
     expect(screen.getByRole("button", { name: "Mute" })).toBeEnabled();
   });
 
-  it("disables Create label in AnnotationLabelEmpty when canWrite is false", () => {
+  it("disables Create label with a viewer tooltip in AnnotationLabelEmpty when canWrite is false", () => {
     renderWithRole(
       <AnnotationLabelEmpty onCreateClick={vi.fn()} canWrite={false} />,
       "Viewer",
     );
-    expect(screen.getByRole("button", { name: "Create label" })).toBeDisabled();
+    const btn = screen.getByRole("button", { name: "Create label" });
+    expect(btn).toBeDisabled();
+    expect(btn.parentElement).toHaveAttribute(
+      "aria-label",
+      "Viewers can't create annotation labels. Ask a workspace admin for Member access.",
+    );
   });
 
   it("disables TagEditor in list mode when readOnly is true", () => {
