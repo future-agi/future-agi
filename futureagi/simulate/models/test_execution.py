@@ -579,6 +579,12 @@ class CallExecution(BaseModel):
         "ai_interruption_rate",
         "avg_stop_time_after_interruption_ms",
         "conversation_metrics_data",
+        "error_message",
+        "customer_latency_metrics",
+        "customer_log_url",
+        "logs_ingested_at",
+        "logs_summary",
+        "customer_logs_summary",
         "surface_measurement_status",
     ]
 
@@ -640,6 +646,14 @@ class CallExecution(BaseModel):
         self.ai_interruption_rate = None
         self.avg_stop_time_after_interruption_ms = None
         self.conversation_metrics_data = None
+        # The earlier attempt's error, latency figures and call log: the new
+        # attempt reports its own, and its log is fetched afresh.
+        self.error_message = None
+        self.customer_latency_metrics = None
+        self.customer_log_url = None
+        self.logs_ingested_at = None
+        self.logs_summary = None
+        self.customer_logs_summary = None
         self.surface_measurement_status = None
 
         if not isinstance(self.call_metadata, dict):

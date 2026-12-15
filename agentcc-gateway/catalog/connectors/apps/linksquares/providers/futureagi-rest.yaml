@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "linksquares"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/linksquares/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "LinkSquares API key"
+      help: "API credential from your LinkSquares developer settings."
+      helpUrl: "https://developers.linksquares.com/"
+  verify:
+    tool: "list_lsq_agreements"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.linksquares.com/"
+    format: "openapi-3"
+    sha256: "6c6911e71462c40c639fa95d1c0ee90cc4d17ce21bc9a0a6bfa2f2e26ff7f092"
+    licence: "Vendor API specification at linksquares.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.linksquares.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

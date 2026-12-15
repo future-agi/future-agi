@@ -4,13 +4,10 @@ Exercise real PostgreSQL/ClickHouse reads, run_entry's result fence and localiza
 writes. Only the external evaluator, billing and clustering dispatch are stubbed.
 """
 
-import io
 import uuid
 from datetime import timedelta
-from urllib.parse import urlparse
 
 import pytest
-import requests
 from django.db import OperationalError, connection
 from django.utils import timezone
 from psycopg import pq
@@ -27,6 +24,7 @@ from model_hub.models.error_localizer_model import (
 )
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_span
 from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.utils.ssrf_guard import SsrfResponse
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.observation_span import (
@@ -52,8 +50,7 @@ WORKSPACE_MISMATCH = "error_localizer_workspace_mismatch"
 TRIGGER_RETRYING = "error_localizer_span_trigger_retrying"
 TRIGGER_FAILED = "error_localizer_span_trigger_failed"
 DB_UNAVAILABLE = "error_localizer_span_trigger_db_unavailable"
-MEDIA_HOST = "media.example.test"
-RECORDING_URL = f"https://{MEDIA_HOST}/recordings/call-0001.wav"
+RECORDING_URL = "https://media.example.test/recordings/call-0001.wav"
 # Enough of a RIFF/WAVE header for ``filetype`` to sniff audio.
 WAV_HEADER = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + bytes(24)
 
@@ -627,7 +624,7 @@ def test_persistent_read_failure_is_reported_as_database_unavailable(
 
 @pytest.mark.parametrize("pg_span", [True, False], ids=["pg-and-ch", "ch-only"])
 @pytest.mark.parametrize("existing", [False, True], ids=["create", "refresh"])
-def test_authenticated_sibling_config_patch_preserves_localization(
+def test_authenticated_edits_keep_sibling_config_localization(
     scenario_factory,
     auth_client,
     workspace,
@@ -641,14 +638,16 @@ def test_authenticated_sibling_config_patch_preserves_localization(
         old = _old_localization(
             entry, span, config, workspace, ErrorLocalizerStatus.COMPLETED
         )
-    owner.evals.clear()
-    response = auth_client.patch(
-        f"/tracer/eval-task/{owner.id}/",
-        {"evals": [str(config.id)]},
-        format="json",
+    path = f"/tracer/eval-task/{owner.id}/"
+    # Evaluators sent in an edit must belong to the task's own project.
+    refused = auth_client.patch(path, {"evals": [str(config.id)]}, format="json")
+    assert refused.status_code == 400, refused.content
+    # An edit that leaves the evaluators alone keeps the retained link.
+    renamed = auth_client.patch(
+        path, {"name": "Renamed span evaluation"}, format="json"
     )
-    assert response.status_code == 200, response.content
-    assert owner.evals.filter(pk=config.pk).exists()
+    assert renamed.status_code == 200, renamed.content
+    assert list(owner.evals.values_list("pk", flat=True)) == [config.pk]
     clear_workspace_context()
     _run_and_require_accepted(entry, stub_run_eval)
     localization = ErrorLocalizerTask.no_workspace_objects.get(source_id=entry.id)
@@ -660,18 +659,15 @@ def test_authenticated_sibling_config_patch_preserves_localization(
 
 
 class _MediaHost:
-    """A synthetic media host behind ``requests.get``.
-
-    Input-type detection sniffs every URL-shaped mapping value with a streamed
-    GET. Each fetch records whether the trigger's database connection was
-    inside a transaction at that moment, then runs ``during_fetch`` if set.
-    """
+    """Record transaction state when input-type detection fetches the recording."""
 
     def __init__(self):
         self.fetches = []
         self.during_fetch = None
 
-    def get(self, url, *args, **kwargs):
+    def fetch(self, url, *, method, **kwargs):
+        assert url == RECORDING_URL
+        assert method == "GET"
         pg = connection.connection
         status = None if pg is None else pg.info.transaction_status
         self.fetches.append(
@@ -683,26 +679,13 @@ class _MediaHost:
         )
         if self.during_fetch:
             self.during_fetch()
-        response = requests.Response()
-        response.status_code = 200
-        response.headers["Content-Type"] = "audio/wav"
-        response.raw = io.BytesIO(WAV_HEADER)
-        response.url = url
-        return response
+        return SsrfResponse(200, {"Content-Type": "audio/wav"}, WAV_HEADER, url)
 
 
 @pytest.fixture
 def media_host(monkeypatch):
     host = _MediaHost()
-    real_get = requests.get
-
-    def get(url, *args, **kwargs):
-        if urlparse(str(url)).hostname == MEDIA_HOST:
-            return host.get(url, *args, **kwargs)
-        # Plain text values also pass through requests.get and fail fast.
-        return real_get(url, *args, **kwargs)
-
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr("agentic_eval.core.utils.functions.safe_fetch", host.fetch)
     return host
 
 

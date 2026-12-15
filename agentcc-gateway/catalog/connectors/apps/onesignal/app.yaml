@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "onesignal"
+version: "1.0.0"
+name: "OneSignal"
+description: "Multi-channel customer notification API for mobile push, web push, Live Activities, and SMS."
+vendor:
+  name: "OneSignal"
+  domains:
+    - "onesignal.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "push-notifications"
+  - "messaging"
+  - "in-app-notifications"
+tags:
+  - "push"
+  - "mobile-push"
+  - "live-activities"
+  - "segments"
+docsUrl: "https://documentation.onesignal.com/reference/rest-api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.onesignal.com/reference/rest-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

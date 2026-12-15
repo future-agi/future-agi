@@ -1,0 +1,622 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.butterflymx.com/",
+    "sha256": "3b7d5fadd73d44a7ed95aaf036d982e071fb81403bf02f3198c90b1d1783d057"
+  },
+  "tools": [
+    {
+      "name": "list_bmx_buildings",
+      "title": "List ButterflyMX bmx buildings",
+      "description": "Retrieve a paginated list of bmx buildings from ButterflyMX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/buildings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bmx buildings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bmx_building",
+      "title": "Get ButterflyMX bmx building",
+      "description": "Fetch full details for one ButterflyMX bmx building by building_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/buildings/{building_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "building_id": {
+            "type": "string",
+            "description": "ButterflyMX bmx building identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "building_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bmx_buildings",
+      "title": "Search ButterflyMX bmx buildings",
+      "description": "Search and filter ButterflyMX bmx buildings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/buildings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bmx buildings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bmx_tenants",
+      "title": "List ButterflyMX bmx tenants",
+      "description": "Retrieve a paginated list of bmx tenants from ButterflyMX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/tenants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bmx tenants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bmx_tenant",
+      "title": "Get ButterflyMX bmx tenant",
+      "description": "Fetch full details for one ButterflyMX bmx tenant by tenant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/tenants/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "ButterflyMX bmx tenant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bmx_tenants",
+      "title": "Search ButterflyMX bmx tenants",
+      "description": "Search and filter ButterflyMX bmx tenants by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/tenants/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bmx tenants"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bmx_tenant",
+      "title": "Create ButterflyMX bmx tenant",
+      "description": "Create a new bmx tenant record in ButterflyMX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/tenants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Resident or office tenant email"
+          },
+          "unit_id": {
+            "type": "string",
+            "description": "Building unit ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "email",
+          "unit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bmx_tenant",
+      "title": "Update ButterflyMX bmx tenant",
+      "description": "Update fields on an existing ButterflyMX bmx tenant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/tenants/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "ButterflyMX bmx tenant identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Resident or office tenant email"
+          },
+          "unit_id": {
+            "type": "string",
+            "description": "Building unit ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bmx_tenant",
+      "title": "Delete ButterflyMX bmx tenant",
+      "description": "Permanently delete a bmx tenant from ButterflyMX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/tenants/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "ButterflyMX bmx tenant identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bmx_visitor_passes",
+      "title": "List ButterflyMX bmx visitor passes",
+      "description": "Retrieve a paginated list of bmx visitor passes from ButterflyMX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/visitor_passes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bmx visitor passes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bmx_visitor_pass",
+      "title": "Get ButterflyMX bmx visitor pass",
+      "description": "Fetch full details for one ButterflyMX bmx visitor pass by pass_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/visitor_passes/{pass_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pass_id": {
+            "type": "string",
+            "description": "ButterflyMX bmx visitor pass identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "pass_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bmx_visitor_pass",
+      "title": "Create ButterflyMX bmx visitor pass",
+      "description": "Create a new bmx visitor pass record in ButterflyMX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/visitor_passes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Issuing tenant ID"
+          },
+          "starts_at": {
+            "type": "string",
+            "description": "ISO pass start time"
+          },
+          "ends_at": {
+            "type": "string",
+            "description": "ISO pass expiry time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "tenant_id",
+          "starts_at",
+          "ends_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bmx_visitor_pass",
+      "title": "Delete ButterflyMX bmx visitor pass",
+      "description": "Permanently delete a bmx visitor pass from ButterflyMX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/visitor_passes/{pass_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pass_id": {
+            "type": "string",
+            "description": "ButterflyMX bmx visitor pass identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "pass_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bmx_panels",
+      "title": "List ButterflyMX bmx panels",
+      "description": "Retrieve a paginated list of bmx panels from ButterflyMX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/panels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bmx panels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bmx_panel",
+      "title": "Get ButterflyMX bmx panel",
+      "description": "Fetch full details for one ButterflyMX bmx panel by panel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/panels/{panel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "panel_id": {
+            "type": "string",
+            "description": "ButterflyMX bmx panel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "panel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bmx_panels",
+      "title": "Search ButterflyMX bmx panels",
+      "description": "Search and filter ButterflyMX bmx panels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/panels/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bmx panels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "open_bmx_intercom",
+      "title": "Remote open ButterflyMX panel door",
+      "description": "Trigger a cloud-authorized door release on a ButterflyMX video intercom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/panels/{panel_id}/open_door"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "panel_id": {
+            "type": "string",
+            "description": "Intercom panel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "panel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bmx_door_logs",
+      "title": "Fetch ButterflyMX entry photo logs",
+      "description": "Retrieve timestamped intercom entry events and snapshot metadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/buildings/{building_id}/door_release_events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "building_id": {
+            "type": "string",
+            "description": "Building ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.butterflymx.com",
+        "required": [
+          "building_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
