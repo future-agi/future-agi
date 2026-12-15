@@ -67,7 +67,6 @@ from model_hub.utils.model_endpoints import (
     submitted_config_not_valid,
     whitelist_model_config,
 )
-from model_hub.utils.model_key import ADD_API_KEY_MESSAGE, model_key_missing
 from model_hub.utils.utils import validate_model_working
 from model_hub.utils.workspace_scope import (
     request_workspace,
@@ -132,6 +131,11 @@ def _vertex_sdk_missing(provider, model_name) -> bool:
         and vertex_model_requires_sdk(model_name, "vertex_ai")
         and not vertex_ai_sdk_available()
     )
+
+
+def _restore_plain_key_config_for_save(ai_model):
+    if ai_model.key_config:
+        ai_model.key_config = ai_model.actual_json
 
 
 def _checked_config(provider, config_json):
@@ -375,13 +379,6 @@ class CustomAIModelCreateView(APIView):
             # so "Vertex_AI" cannot skip the Vertex AI branch.
             model_provider = str(model_provider).strip().lower()
 
-            # A key or configuration that holds a non-literal value, sets one
-            # of the reserved identity fields, or may not be a
-            # model's Google credential, is refused before the model is
-            # checked with it.
-            if submitted_config_not_valid([config_json, key], provider=model_provider):
-                return self._gm.bad_request(INVALID_MODEL_CONFIGURATION)
-
             if (
                 str(model_provider).strip().lower() == "bedrock"
                 or str(model_provider).strip().lower() == "sagemaker"
@@ -413,15 +410,6 @@ class CustomAIModelCreateView(APIView):
                 )
                 if not (has_aws_fields or key or bedrock_key):
                     return self._gm.bad_request(get_error_message("MISSING_AWS_KEY"))
-                aws_region = config_json.get("aws_region_name")
-                if aws_region is not None and (
-                    not isinstance(aws_region, str)
-                    or not re.fullmatch(
-                        r"[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+",
-                        aws_region.strip(),
-                    )
-                ):
-                    return self._gm.bad_request("Invalid AWS region name.")
                 if bedrock_key:
                     # Validated and saved as the same key and region.
                     api_key_params = {
@@ -494,11 +482,6 @@ class CustomAIModelCreateView(APIView):
                 if config_json.get("api_base"):
                     api_key_params.update({"api_base": config_json["api_base"]})
 
-            # A model without its own key is refused before it is checked: the
-            # check's call would otherwise run on another key.
-            if model_key_missing(model_provider, api_key_params):
-                return self._gm.bad_request(ADD_API_KEY_MESSAGE)
-
             if str(
                 model_provider
             ).strip().lower() != "custom" and model_name_provider_mismatch(
@@ -506,13 +489,9 @@ class CustomAIModelCreateView(APIView):
             ):
                 return self._gm.bad_request(MODEL_PROVIDER_MISMATCH)
 
-            # The URLs saved below are checked whichever path validated.
-            try:
-                config_json = _checked_config(model_provider, config_json)
-            except (CustomModelConfigError, SsrfBlocked) as e:
-                return self._gm.bad_request(str(e))
             config_copy = config_json.copy()
-            # Check both what is validated now and what later runs read back.
+            # Check both what is validated now and what later runs read back
+            # before stripping any fields or running endpoint checks.
             for credentials in (api_key_params, config_copy):
                 credential_error = custom_model_credential_error(
                     model_provider, credentials
@@ -521,6 +500,29 @@ class CustomAIModelCreateView(APIView):
                     return self._gm.bad_request(credential_error)
                 if disallowed_credential_fields(credentials):
                     return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
+
+            if model_provider in ("bedrock", "sagemaker") and isinstance(
+                config_json, dict
+            ):
+                aws_region = config_json.get("aws_region_name")
+                if aws_region is not None and (
+                    not isinstance(aws_region, str)
+                    or not re.fullmatch(
+                        r"[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+",
+                        aws_region.strip(),
+                    )
+                ):
+                    return self._gm.bad_request("Invalid AWS region name.")
+
+            if submitted_config_not_valid([config_json, key], provider=model_provider):
+                return self._gm.bad_request(INVALID_MODEL_CONFIGURATION)
+
+            # The URLs saved below are checked whichever path validated.
+            try:
+                config_json = _checked_config(model_provider, config_json)
+            except (CustomModelConfigError, SsrfBlocked) as e:
+                return self._gm.bad_request(str(e))
+            config_copy = config_json.copy()
 
             res = validate_model_working(
                 model_name=model_name, api_key=api_key_params, provider=model_provider
@@ -643,6 +645,7 @@ class CustomAIModelDetailsView(APIView):
                 if rename_error:
                     return self._gm.bad_request(rename_error)
                 ai_model.user_model_id = new_model_name
+            _restore_plain_key_config_for_save(ai_model)
             for field in ("match_pattern", "match_priority"):
                 if field in data:
                     setattr(ai_model, field, data[field])
@@ -701,6 +704,7 @@ class UpdateMetricCustomAIModelView(APIView):
                 .get()
             )
             ai_model.default_metric = new_metrics
+            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -739,6 +743,7 @@ class UpdateBaselineDatasetCustomAIModelView(APIView):
                 return _org_model_read_only_response()
             ai_model.baseline_model_environment = environment
             ai_model.baseline_model_version = version
+            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -869,7 +874,7 @@ class EditCustomModel(APIView):
             )
             if api_keys:
                 keys = api_keys.masked_actual_key
-                data.update({"key" if api_keys.key else "config_json": keys})
+                data.update({"key" if api_keys.actual_key else "config_json": keys})
             return self._gm.success_response(data)
 
         except CustomAIModel.DoesNotExist:
@@ -899,14 +904,6 @@ class EditCustomModel(APIView):
             output_token_cost = data.get("output_token_cost", None)
             config_json = data.get("config_json", {})
             key = data.get("key", None)
-
-            # A key or configuration that holds a non-literal value, sets one
-            # of the reserved identity fields, or may not be a
-            # model's Google credential, is refused before the model is
-            # checked with it. This form names no provider: a configuration
-            # is taken as a Vertex one by its shape.
-            if submitted_config_not_valid([config_json, key], provider=None):
-                return self._gm.bad_request(INVALID_MODEL_CONFIGURATION)
 
             model = _custom_ai_model_read_queryset(request).get(id=model_id)
             if _is_read_only_org_model(model.workspace_id, request):
@@ -938,19 +935,6 @@ class EditCustomModel(APIView):
             if (key or config_json) and _vertex_sdk_missing(model.provider, model_name):
                 return self._gm.bad_request(VERTEX_SDK_MISSING_MESSAGE)
             if key or config_json:
-                # A model without its own key is refused before it is checked
-                # or saved: its calls would otherwise run on another key.
-                submitted = {"api_key": key} if key else config_json
-                if model_key_missing(model.provider, submitted):
-                    return self._gm.bad_request(ADD_API_KEY_MESSAGE)
-            if config_json:
-                # Checked before, and whatever, validation runs: with a key the
-                # validation never looks at config_json, which is still saved.
-                try:
-                    config_json = _checked_config(model.provider, config_json)
-                except (CustomModelConfigError, SsrfBlocked) as e:
-                    return self._gm.bad_request(str(e))
-            if key or config_json:
                 if key:
                     validation_params = {"api_key": key}
                 else:
@@ -964,6 +948,44 @@ class EditCustomModel(APIView):
                         if model.provider in ["vertex_ai", "custom"]
                         else validation_config
                     )
+                # Check both what is validated now and what is saved below:
+                # with key and config_json both sent, config_json is saved.
+                to_check = [validation_params]
+                if key and config_json:
+                    to_check.append(config_json)
+                is_bedrock = str(model.provider or "").strip().lower() == "bedrock"
+                saved_config = config_json if isinstance(config_json, dict) else {}
+                if is_bedrock and len(bedrock_api_keys(saved_config, key)) > 1:
+                    # The key validated now must be the key saved and run.
+                    return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
+                for credentials in to_check:
+                    credential_error = custom_model_credential_error(
+                        model.provider, credentials
+                    )
+                    if credential_error:
+                        return self._gm.bad_request(credential_error)
+                    if disallowed_credential_fields(credentials):
+                        return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
+                if submitted_config_not_valid(
+                    [config_json, key], provider=model.provider
+                ):
+                    return self._gm.bad_request(INVALID_MODEL_CONFIGURATION)
+                if config_json:
+                    try:
+                        config_json = _checked_config(model.provider, config_json)
+                    except (CustomModelConfigError, SsrfBlocked) as e:
+                        return self._gm.bad_request(str(e))
+                    if not key:
+                        validation_config = (
+                            config_json.copy()
+                            if isinstance(config_json, dict)
+                            else config_json
+                        )
+                        validation_params = (
+                            {"config_json": validation_config}
+                            if model.provider in ["vertex_ai", "custom"]
+                            else validation_config
+                        )
                 try:
                     res = validate_model_working(
                         model_name=model_name,
@@ -997,6 +1019,8 @@ class EditCustomModel(APIView):
                 model.key_config = config_json
             elif key:
                 model.key_config = {"key": key}
+            else:
+                _restore_plain_key_config_for_save(model)
             for field in ("match_pattern", "match_priority"):
                 if field in data:
                     setattr(model, field, data[field])

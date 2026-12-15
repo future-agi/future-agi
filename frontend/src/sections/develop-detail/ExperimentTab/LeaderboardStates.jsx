@@ -216,8 +216,7 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
       : hasNoRows
         ? "Add at least one row before running an experiment. Add or import rows on the Data tab, then return here to run."
         : null;
-  const runDisabled =
-    Boolean(runBlockedReason) || !canEdit || !access.can.run;
+  const runDisabled = Boolean(runBlockedReason) || !canEdit || !access.can.run;
   const showAddRows = hasNoRows && canEdit && access.can.run;
   const goToData = () => {
     if (onGoToData) onGoToData();
@@ -329,13 +328,25 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
               </Button>
             ) : null}
             <Button
-              variant={showAddRows ? "outlined" : "contained"}
+              variant="contained"
               color="primary"
               size="small"
               disabled={runDisabled}
               aria-describedby={runBlockedReason ? requirementId : undefined}
               onClick={() => openSource({ cardId: primaryCardId })}
               data-testid="empty-run-in-product"
+              sx={
+                showAddRows
+                  ? {
+                      bgcolor: "transparent",
+                      color: "primary.main",
+                      border: 1,
+                      borderColor: "primary.main",
+                      boxShadow: "none",
+                      "&:hover": { bgcolor: "action.hover", boxShadow: "none" },
+                    }
+                  : undefined
+              }
             >
               Run experiment
             </Button>

@@ -7798,6 +7798,14 @@ export interface AIFilterResponseApi {
   result: AIFilterResultApi;
 }
 
+export type AnnotationQueueApiMode =
+  (typeof AnnotationQueueApiMode)[keyof typeof AnnotationQueueApiMode];
+
+export const AnnotationQueueApiMode = {
+  standard: "standard",
+  pairwise: "pairwise",
+} as const;
+
 export type AnnotationQueueApiStatus =
   (typeof AnnotationQueueApiStatus)[keyof typeof AnnotationQueueApiStatus];
 
@@ -7820,6 +7828,8 @@ export const AnnotationQueueApiAssignmentStrategy = {
 export type AnnotationQueueApiAnnotatorRoles = {
   [key: string]: { [key: string]: unknown };
 };
+
+export type AnnotationQueueApiMetadata = { [key: string]: unknown };
 
 export interface QueueLabelNestedApi {
   readonly id?: string;
@@ -7857,6 +7867,7 @@ export interface AnnotationQueueApi {
   name: string;
   description?: string;
   instructions?: string;
+  mode?: AnnotationQueueApiMode;
   readonly status?: AnnotationQueueApiStatus;
   assignment_strategy?: AnnotationQueueApiAssignmentStrategy;
   /**
@@ -7893,6 +7904,7 @@ export interface AnnotationQueueApi {
   /** @minLength 1 */
   readonly viewer_role?: string;
   readonly viewer_roles?: readonly string[];
+  readonly metadata?: AnnotationQueueApiMetadata;
   readonly deleted?: boolean;
   readonly created_at?: string;
 }
@@ -8296,6 +8308,20 @@ export const AutomationRuleApiTriggerFrequency = {
   monthly: "monthly",
 } as const;
 
+export type AutomationRuleApiDestination =
+  (typeof AutomationRuleApiDestination)[keyof typeof AutomationRuleApiDestination];
+
+export const AutomationRuleApiDestination = {
+  queue: "queue",
+  dataset: "dataset",
+  webhook: "webhook",
+  add_tags: "add_tags",
+} as const;
+
+export type AutomationRuleApiColumnSpanMapping = { [key: string]: unknown };
+
+export type AutomationRuleApiActionConfig = { [key: string]: unknown };
+
 export type AutomationRuleConditionsApiOperator =
   (typeof AutomationRuleConditionsApiOperator)[keyof typeof AutomationRuleConditionsApiOperator];
 
@@ -8387,6 +8413,22 @@ export interface AutomationRuleApi {
   readonly created_by_name?: string;
   readonly last_triggered_at?: string;
   readonly trigger_count?: number;
+  readonly routed_count?: number;
+  destination?: AutomationRuleApiDestination;
+  dataset?: string;
+  readonly project?: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  sampling_rate?: number;
+  column_span_mapping?: AutomationRuleApiColumnSpanMapping;
+  /** @maxLength 2048 */
+  webhook_url?: string;
+  /** @maxLength 256 */
+  webhook_secret?: string;
+  readonly has_webhook_secret?: boolean;
+  action_config?: AutomationRuleApiActionConfig;
   readonly created_at?: string;
 }
 
@@ -8412,6 +8454,168 @@ export interface AutomationRuleEvaluateAcceptedResponseApi {
   message: string;
 }
 
+export type ResultReviewInviteApiStatus =
+  (typeof ResultReviewInviteApiStatus)[keyof typeof ResultReviewInviteApiStatus];
+
+export const ResultReviewInviteApiStatus = {
+  active: "active",
+  done: "done",
+  expired: "expired",
+  revoked: "revoked",
+} as const;
+
+export interface ResultReviewProgressApi {
+  done: number;
+  total: number;
+}
+
+export interface ResultReviewInviteApi {
+  id: string;
+  /** @minLength 1 */
+  email: string;
+  status: ResultReviewInviteApiStatus;
+  progress: ResultReviewProgressApi;
+  expires_at: string;
+  last_seen_at: string;
+  /** @minLength 1 */
+  url_path: string;
+}
+
+export interface ReviewInviteDefaultsApi {
+  expires_in_days: number;
+  seed: number;
+  percent: number;
+}
+
+export interface ReviewInvitePolicyApi {
+  /** @minLength 1 */
+  org_name: string;
+  expiry_days: number[];
+  defaults: ReviewInviteDefaultsApi;
+  requires_approval: boolean;
+}
+
+export interface ReviewInviteSamplingFilterApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  count: number;
+}
+
+export interface ReviewInviteSamplingApi {
+  filters: ReviewInviteSamplingFilterApi[];
+}
+
+export interface ReviewInvitesPageApi {
+  invites: ResultReviewInviteApi[];
+  total: number;
+  offset: number;
+  limit: number;
+  pending_approval: boolean;
+  policy: ReviewInvitePolicyApi;
+  sampling: ReviewInviteSamplingApi;
+  can_invite: boolean;
+  can_approve: boolean;
+}
+
+export interface ReviewInvitesPageResponseApi {
+  status: boolean;
+  result: ReviewInvitesPageApi;
+}
+
+export type InviteSampleApiMode =
+  (typeof InviteSampleApiMode)[keyof typeof InviteSampleApiMode];
+
+export const InviteSampleApiMode = {
+  all: "all",
+  count: "count",
+  percent: "percent",
+} as const;
+
+export type InviteFilterApiKey =
+  (typeof InviteFilterApiKey)[keyof typeof InviteFilterApiKey];
+
+export const InviteFilterApiKey = {
+  all: "all",
+} as const;
+
+export interface InviteFilterApi {
+  key?: InviteFilterApiKey;
+  /** @minLength 1 */
+  metric?: string;
+}
+
+export type InviteSampleApiSplit =
+  (typeof InviteSampleApiSplit)[keyof typeof InviteSampleApiSplit];
+
+export const InviteSampleApiSplit = {
+  same: "same",
+  split: "split",
+} as const;
+
+export interface InviteSampleApi {
+  mode?: InviteSampleApiMode;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  value?: number;
+  seed?: number;
+  filter?: InviteFilterApi;
+  split?: InviteSampleApiSplit;
+}
+
+export interface ResultReviewInviteCreateApi {
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  emails: string[];
+  sample: InviteSampleApi;
+  /**
+   * @minimum 1
+   * @maximum 30
+   */
+  expires_in_days: number;
+}
+
+export interface ReviewInvitesCreatedApi {
+  invites: ResultReviewInviteApi[];
+  pending_approval: boolean;
+}
+
+export interface ReviewInvitesCreatedResponseApi {
+  status: boolean;
+  result: ReviewInvitesCreatedApi;
+}
+
+export interface InviteApproveApi {
+  approve: boolean;
+}
+
+export interface ReviewInviteDetailApi {
+  invite: ResultReviewInviteApi;
+}
+
+export interface ReviewInviteDetailResponseApi {
+  status: boolean;
+  result: ReviewInviteDetailApi;
+}
+
+export interface EmptyReviewApi {
+  [key: string]: unknown;
+}
+
+export interface ReviewInviteRevokedApi {
+  revoked: boolean;
+}
+
+export interface ReviewInviteRevokedResponseApi {
+  status: boolean;
+  result: ReviewInviteRevokedApi;
+}
+
 export type QueueItemApiSourceType =
   (typeof QueueItemApiSourceType)[keyof typeof QueueItemApiSourceType];
 
@@ -8422,7 +8626,12 @@ export const QueueItemApiSourceType = {
   prototype_run: "prototype_run",
   call_execution: "call_execution",
   trace_session: "trace_session",
+  pairwise: "pairwise",
 } as const;
+
+export type QueueItemApiSourceA = { [key: string]: unknown };
+
+export type QueueItemApiSourceB = { [key: string]: unknown };
 
 export type QueueItemApiStatus =
   (typeof QueueItemApiStatus)[keyof typeof QueueItemApiStatus];
@@ -8455,6 +8664,8 @@ export interface QueueItemApi {
   source_type: QueueItemApiSourceType;
   /** @minLength 1 */
   source_id?: string;
+  readonly source_a?: QueueItemApiSourceA;
+  readonly source_b?: QueueItemApiSourceB;
   status?: QueueItemApiStatus;
   readonly workflow_status?: string;
   readonly workflow_status_label?: string;
@@ -8572,6 +8783,11 @@ export type SelectionApiFilterItem = {
 };
 
 export interface SelectionApi {
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  max_items?: number;
   mode: SelectionApiMode;
   source_type: SelectionApiSourceType;
   project_id: string;
@@ -8670,6 +8886,58 @@ export interface ApiTooLargeErrorApi {
   details?: ApiTooLargeErrorApiDetails;
 }
 
+export type PairwiseSourceApiSourceType =
+  (typeof PairwiseSourceApiSourceType)[keyof typeof PairwiseSourceApiSourceType];
+
+export const PairwiseSourceApiSourceType = {
+  dataset_row: "dataset_row",
+  trace: "trace",
+  observation_span: "observation_span",
+  prototype_run: "prototype_run",
+  call_execution: "call_execution",
+  trace_session: "trace_session",
+} as const;
+
+export interface PairwiseSourceApi {
+  source_type: PairwiseSourceApiSourceType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_id: string;
+  project_id?: string;
+}
+
+export interface QueuePairApi {
+  source_a: PairwiseSourceApi;
+  source_b: PairwiseSourceApi;
+}
+
+export interface AddPairsApi {
+  pairs: QueuePairApi[];
+}
+
+export type QueueJsonResultApiItemsItem = { [key: string]: string };
+
+export type QueueJsonResultApiPairsItem = { [key: string]: string };
+
+export type QueueJsonResultApiResultsItem = { [key: string]: string };
+
+export interface QueueJsonResultApi {
+  status?: string;
+  count?: number;
+  created?: number;
+  updated?: number;
+  items?: QueueJsonResultApiItemsItem[];
+  pairs?: QueueJsonResultApiPairsItem[];
+  results?: QueueJsonResultApiResultsItem[];
+}
+
+export interface QueueJsonResponseApi {
+  status?: boolean;
+  result: QueueJsonResultApi;
+}
+
 export type AssignItemsApiAction =
   (typeof AssignItemsApiAction)[keyof typeof AssignItemsApiAction];
 
@@ -8764,6 +9032,14 @@ export interface QueueNextItemResponseApi {
   result: QueueNextItemResultApi;
 }
 
+export type QueueAnnotateDetailResultApiPairwiseAnnotation = {
+  [key: string]: unknown;
+};
+
+export type QueueAnnotateDetailResultApiPairwiseAnnotationsItem = {
+  [key: string]: unknown;
+};
+
 export type QueueAnnotateDetailResultApiItem = { [key: string]: unknown };
 
 export type QueueAnnotateDetailResultApiQueue = { [key: string]: unknown };
@@ -8789,6 +9065,8 @@ export type QueueAnnotateDetailResultApiSpanNotesItem = {
 export type QueueAnnotateDetailResultApiProgress = { [key: string]: unknown };
 
 export interface QueueAnnotateDetailResultApi {
+  pairwise_annotation?: QueueAnnotateDetailResultApiPairwiseAnnotation;
+  pairwise_annotations?: QueueAnnotateDetailResultApiPairwiseAnnotationsItem[];
   item: QueueAnnotateDetailResultApiItem;
   queue: QueueAnnotateDetailResultApiQueue;
   labels: QueueAnnotateDetailResultApiLabelsItem[];
@@ -8831,6 +9109,7 @@ export const ScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type ScoreApiLabelSettings = { [key: string]: unknown };
@@ -8973,6 +9252,21 @@ export interface DiscussionReactionRequestApi {
 }
 
 export interface DiscussionThreadStatusRequestApi {
+  comment?: string;
+}
+
+export type SubmitPairwiseApiChoice =
+  (typeof SubmitPairwiseApiChoice)[keyof typeof SubmitPairwiseApiChoice];
+
+export const SubmitPairwiseApiChoice = {
+  A: "A",
+  B: "B",
+  tie: "tie",
+} as const;
+
+export interface SubmitPairwiseApi {
+  choice: SubmitPairwiseApiChoice;
+  /** @maxLength 10000 */
   comment?: string;
 }
 
@@ -9538,6 +9832,114 @@ export interface ModelListResponseApi {
   results: ModelListEntryApi[];
 }
 
+export interface DatasetAuditCoverageApi {
+  complete: boolean;
+  unrecorded_actions: string[];
+  /** @minLength 1 */
+  notice: string;
+}
+
+export interface DatasetAuditEntryActorApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  kind: string;
+}
+
+export type DatasetAuditScopeApiKind =
+  (typeof DatasetAuditScopeApiKind)[keyof typeof DatasetAuditScopeApiKind];
+
+export const DatasetAuditScopeApiKind = {
+  dataset: "dataset",
+  experiment: "experiment",
+  workspace: "workspace",
+  organization: "organization",
+} as const;
+
+export interface DatasetAuditScopeApi {
+  kind: DatasetAuditScopeApiKind;
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export interface DatasetAuditTargetApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  id: string;
+  label: string;
+}
+
+export interface DatasetAuditDiffApi {
+  /** @minLength 1 */
+  field: string;
+  before: string;
+  after: string;
+}
+
+export type DatasetAuditEntryApiSource =
+  (typeof DatasetAuditEntryApiSource)[keyof typeof DatasetAuditEntryApiSource];
+
+export const DatasetAuditEntryApiSource = {
+  record: "record",
+  log: "log",
+} as const;
+
+export type DatasetAuditEntryApiChanges = { [key: string]: unknown };
+
+export interface DatasetAuditEntryApi {
+  /** @minLength 1 */
+  id: string;
+  at: string;
+  /** @minLength 1 */
+  action: string;
+  /** @minLength 1 */
+  action_label: string;
+  actor: DatasetAuditEntryActorApi;
+  scope: DatasetAuditScopeApi;
+  target: DatasetAuditTargetApi;
+  summary: string;
+  changes: DatasetAuditEntryApiChanges;
+  diff: DatasetAuditDiffApi[];
+  note: string;
+  source: DatasetAuditEntryApiSource;
+}
+
+export interface DatasetAuditGroupApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  actions: string[];
+  /** @minimum 0 */
+  count: number;
+}
+
+export interface DatasetAuditActorApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export interface DatasetAuditResponseApi {
+  coverage: DatasetAuditCoverageApi;
+  entries: DatasetAuditEntryApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+  /** @minimum 0 */
+  total: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size: number;
+  scope: DatasetAuditScopeApi;
+  groups: DatasetAuditGroupApi[];
+  actors: DatasetAuditActorApi[];
+}
+
 export type CellErrorLocalizerResultApiErrorAnalysis = {
   [key: string]: unknown;
 };
@@ -9647,10 +10049,20 @@ export interface OperationConfigResponseApi {
 
 export type RerunOperationRequestApiConfig = { [key: string]: unknown };
 
+export type RerunOperationRequestApiScope =
+  (typeof RerunOperationRequestApiScope)[keyof typeof RerunOperationRequestApiScope];
+
+export const RerunOperationRequestApiScope = {
+  all: "all",
+  changed: "changed",
+  failed: "failed",
+} as const;
+
 export interface RerunOperationRequestApi {
   /** @minLength 1 */
   operation_type: string;
   config?: RerunOperationRequestApiConfig;
+  scope?: RerunOperationRequestApiScope;
 }
 
 export interface RerunOperationResultApi {
@@ -9786,6 +10198,16 @@ export interface CustomAIModelApi {
    * @maxLength 255
    */
   user_model_id: string;
+  /**
+   * @maxLength 200
+   * @pattern ^[^\s?\[\]]*$
+   */
+  match_pattern?: string;
+  /**
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
   deleted?: boolean;
   /**
    * @minLength 1
@@ -9800,6 +10222,18 @@ export interface CustomAIModelApi {
 }
 
 export interface CustomAIModelUpdateRequestApi {
+  /**
+   * Optional model-name glob; only * is a wildcard (e.g. acme-*).
+   * @maxLength 200
+   * @pattern ^[^\s?\[\]]*$
+   */
+  match_pattern?: string;
+  /**
+   * Higher priority patterns win; exact names always win.
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
   model_name?: string;
   input_token_cost?: number;
   output_token_cost?: number;
@@ -9810,12 +10244,27 @@ export type CustomAIModelCreateRequestApiConfigJson = {
 };
 
 export interface CustomAIModelCreateRequestApi {
+  /**
+   * Optional model-name glob; only * is a wildcard (e.g. acme-*).
+   * @maxLength 200
+   * @pattern ^[^\s?\[\]]*$
+   */
+  match_pattern?: string;
+  /**
+   * Higher priority patterns win; exact names always win.
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
   /** @minLength 1 */
   model_provider: string;
   /** @minLength 1 */
   model_name: string;
   input_token_cost?: number;
   output_token_cost?: number;
+  cache_read_token_cost?: number;
+  cache_write_token_cost?: number;
+  reasoning_token_cost?: number;
   config_json?: CustomAIModelCreateRequestApiConfigJson;
   key?: string;
 }
@@ -9847,6 +10296,18 @@ export type CustomAIModelEditResultApiKey = { [key: string]: unknown };
 export type CustomAIModelEditResultApiConfigJson = { [key: string]: unknown };
 
 export interface CustomAIModelEditResultApi {
+  /**
+   * Optional model-name glob; only * is a wildcard (e.g. acme-*).
+   * @maxLength 200
+   * @pattern ^[^\s?\[\]]*$
+   */
+  match_pattern?: string;
+  /**
+   * Higher priority patterns win; exact names always win.
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
   /** @minLength 1 */
   model_name: string;
   input_token_cost?: number;
@@ -9865,6 +10326,18 @@ export interface CustomAIModelEditResponseApi {
 export type CustomAIModelEditRequestApiConfigJson = { [key: string]: unknown };
 
 export interface CustomAIModelEditRequestApi {
+  /**
+   * Optional model-name glob; only * is a wildcard (e.g. acme-*).
+   * @maxLength 200
+   * @pattern ^[^\s?\[\]]*$
+   */
+  match_pattern?: string;
+  /**
+   * Higher priority patterns win; exact names always win.
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
   id: string;
   model_name?: string;
   input_token_cost?: number;
@@ -9887,6 +10360,105 @@ export interface ModelHubStatusMessageResponseApi {
 
 export interface CustomAIModelDefaultMetricRequestApi {
   metric_id: string;
+}
+
+export interface CustomAIModelPriceApi {
+  id: string;
+  effective_from: string;
+  input_token_cost: number;
+  output_token_cost: number;
+  cache_read_token_cost: number;
+  cache_write_token_cost: number;
+  reasoning_token_cost: number;
+  created_at: string;
+}
+
+export interface CustomAIModelPriceListResponseApi {
+  status: boolean;
+  result: CustomAIModelPriceApi[];
+}
+
+export interface CustomAIModelPriceRequestApi {
+  effective_from: string;
+  input_token_cost: number;
+  output_token_cost: number;
+  cache_read_token_cost?: number;
+  cache_write_token_cost?: number;
+  reasoning_token_cost?: number;
+  /** A price dated more than a few minutes in the past is refused unless this is true. A backdated price never changes stored span costs; it only prices spans that arrive late with a start time inside the backdated window. */
+  late_spans_only?: boolean;
+}
+
+export interface CustomAIModelPriceResponseApi {
+  status: boolean;
+  result: CustomAIModelPriceApi;
+}
+
+export interface FolderItemApi {
+  id: string;
+  /** @minLength 1 */
+  path: string;
+  count: number;
+  total: number;
+}
+
+export interface FolderListResultApi {
+  folders: FolderItemApi[];
+  all_count: number;
+  no_folder_count: number;
+  starred_count: number;
+}
+
+export interface FolderListResponseApi {
+  status: boolean;
+  result: FolderListResultApi;
+}
+
+export interface FolderPathApi {
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  path: string;
+}
+
+export interface FolderResponseApi {
+  status: boolean;
+  result: FolderItemApi;
+}
+
+export interface FolderMoveDatasetsApi {
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  dataset_ids: string[];
+  folder_id: string;
+}
+
+export interface FolderMoveResultApi {
+  dataset_ids: string[];
+  folder_id: string;
+}
+
+export interface FolderMoveResponseApi {
+  status: boolean;
+  result: FolderMoveResultApi;
+}
+
+export interface DatasetStarRequestApi {
+  [key: string]: unknown;
+}
+
+export interface DevelopDatasetMessageResponseApi {
+  status: boolean;
+  /** @minLength 1 */
+  result: string;
+}
+
+export interface DatasetOptimizationListMetadataApi {
+  /** Runs matching the filters, before pagination. */
+  total_rows: number;
 }
 
 export type DatasetOptimizationListApiOptimizerAlgorithm =
@@ -9925,7 +10497,7 @@ export interface DatasetOptimizationListApi {
   /** @minLength 1 */
   optimization_name: string;
   started_at: string;
-  readonly trial_count?: string;
+  readonly trial_count?: number;
   optimizer_algorithm?: DatasetOptimizationListApiOptimizerAlgorithm;
   readonly optimizer_model_id?: string;
   readonly model_deprecated?: boolean;
@@ -9936,6 +10508,20 @@ export interface DatasetOptimizationListApi {
   optimizer_config?: DatasetOptimizationListApiOptimizerConfig;
   best_score?: number;
   baseline_score?: number;
+}
+
+export interface DatasetOptimizationColumnConfigItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  is_visible: boolean;
+}
+
+export interface DatasetOptimizationListResultApi {
+  metadata: DatasetOptimizationListMetadataApi;
+  readonly table?: readonly DatasetOptimizationListApi[];
+  column_config: DatasetOptimizationColumnConfigItemApi[];
 }
 
 export type DatasetOptimizationCreateApiOptimizerAlgorithm =
@@ -10017,14 +10603,6 @@ export interface DatasetOptimizationTrialTableRowApi {
   is_best: boolean;
   score_percentage_change?: number;
   eval_scores: DatasetOptimizationTrialTableRowApiEvalScores;
-}
-
-export interface DatasetOptimizationColumnConfigItemApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  is_visible: boolean;
 }
 
 export interface DatasetOptimizationEvalTemplateItemApi {
@@ -10148,9 +10726,22 @@ export interface AnnotationSummaryHeaderApi {
   overall_agreement?: number;
 }
 
+export interface AnnotationSummaryReviewApi {
+  /** @minimum 0 */
+  total_rows: number;
+  /** @minimum 0 */
+  reviewed_rows: number;
+  /** @minimum 0 */
+  annotators: number;
+}
+
 export type AnnotationSummaryResultApiLabelsItem = { [key: string]: unknown };
 
 export type AnnotationSummaryResultApiAnnotatorsItem = {
+  [key: string]: unknown;
+};
+
+export type AnnotationSummaryResultApiJudgeAgreement = {
   [key: string]: unknown;
 };
 
@@ -10158,6 +10749,8 @@ export interface AnnotationSummaryResultApi {
   labels?: AnnotationSummaryResultApiLabelsItem[];
   annotators?: AnnotationSummaryResultApiAnnotatorsItem[];
   header?: AnnotationSummaryHeaderApi;
+  review?: AnnotationSummaryReviewApi;
+  judge_agreement?: AnnotationSummaryResultApiJudgeAgreement;
 }
 
 export interface AnnotationSummaryResponseApi {
@@ -10375,6 +10968,8 @@ export type HuggingFaceDatasetListRequestApiFilterParams = {
 export interface HuggingFaceDatasetListRequestApi {
   search_query?: string;
   filter_params?: HuggingFaceDatasetListRequestApiFilterParams;
+  /** Rank benchmark-tagged datasets first within each results page. */
+  curated_first?: boolean;
 }
 
 export interface HuggingFaceDatasetListItemApi {
@@ -10386,6 +10981,9 @@ export interface HuggingFaceDatasetListItemApi {
   likes: number;
   /** @minLength 1 */
   author?: string;
+  curated: boolean;
+  /** @minLength 1 */
+  license: string;
 }
 
 export interface HuggingFaceDatasetListResponseResultApi {
@@ -10398,6 +10996,770 @@ export interface HuggingFaceDatasetListResponseResultApi {
 export interface HuggingFaceDatasetListResponseApi {
   status: boolean;
   result: HuggingFaceDatasetListResponseResultApi;
+}
+
+export type ImportRequestApiOp =
+  (typeof ImportRequestApiOp)[keyof typeof ImportRequestApiOp];
+
+export const ImportRequestApiOp = {
+  preview: "preview",
+  commit: "commit",
+} as const;
+
+export type ImportRequestApiEdits = {
+  [key: string]: { [key: string]: { [key: string]: unknown } };
+};
+
+export type ImportRequestApiExpected =
+  (typeof ImportRequestApiExpected)[keyof typeof ImportRequestApiExpected];
+
+export const ImportRequestApiExpected = {
+  empty: "empty",
+  production_output: "production_output",
+} as const;
+
+export type ImportRequestApiShape =
+  (typeof ImportRequestApiShape)[keyof typeof ImportRequestApiShape];
+
+export const ImportRequestApiShape = {
+  row: "row",
+  rows: "rows",
+  per_trace: "per_trace",
+  match_rows: "match_rows",
+} as const;
+
+export type ImportRequestApiGranularity =
+  (typeof ImportRequestApiGranularity)[keyof typeof ImportRequestApiGranularity];
+
+export const ImportRequestApiGranularity = {
+  per_trace: "per_trace",
+} as const;
+
+export type ImportRequestApiDedupe =
+  (typeof ImportRequestApiDedupe)[keyof typeof ImportRequestApiDedupe];
+
+export const ImportRequestApiDedupe = {
+  none: "none",
+} as const;
+
+export type SourceApiKind = (typeof SourceApiKind)[keyof typeof SourceApiKind];
+
+export const SourceApiKind = {
+  dataset: "dataset",
+  traces: "traces",
+  sessions: "sessions",
+  generate: "generate",
+} as const;
+
+export type SourceApiBasis =
+  (typeof SourceApiBasis)[keyof typeof SourceApiBasis];
+
+export const SourceApiBasis = {
+  description: "description",
+  rows: "rows",
+  all: "all",
+  kb: "kb",
+} as const;
+
+export type SourceApiMode = (typeof SourceApiMode)[keyof typeof SourceApiMode];
+
+export const SourceApiMode = {
+  kb_refresh: "kb_refresh",
+} as const;
+
+export type SourceApiVersion =
+  (typeof SourceApiVersion)[keyof typeof SourceApiVersion];
+
+export const SourceApiVersion = {
+  latest: "latest",
+} as const;
+
+export type TraceFiltersApiWindow =
+  (typeof TraceFiltersApiWindow)[keyof typeof TraceFiltersApiWindow];
+
+export const TraceFiltersApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "30d": "30d",
+} as const;
+
+export type TraceConditionApiOp =
+  (typeof TraceConditionApiOp)[keyof typeof TraceConditionApiOp];
+
+export const TraceConditionApiOp = {
+  "=": "=",
+  "≠": "≠",
+  contains: "contains",
+} as const;
+
+export interface TraceConditionApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  key: string;
+  op: TraceConditionApiOp;
+  /** @maxLength 1000 */
+  value?: string;
+}
+
+export interface TraceFiltersApi {
+  window?: TraceFiltersApiWindow;
+  conditions?: TraceConditionApi[];
+}
+
+export type SourceApiColumnMap = { [key: string]: string };
+
+export interface SourceApi {
+  kind: SourceApiKind;
+  dataset_id?: string;
+  project_id?: string;
+  /** @maxItems 100 */
+  trace_ids?: string[];
+  /** @maxItems 50 */
+  row_ids?: string[];
+  /** @maxItems 200 */
+  session_ids?: string[];
+  basis?: SourceApiBasis;
+  /** @maxLength 12000 */
+  description?: string;
+  /** @maxLength 12000 */
+  instructions?: string;
+  /** @maxLength 255 */
+  model?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  n?: number;
+  kb_id?: string;
+  /** @maxItems 0 */
+  keep?: string[];
+  mode?: SourceApiMode;
+  version?: SourceApiVersion;
+  column_map?: SourceApiColumnMap;
+  project_version?: string;
+  filters?: TraceFiltersApi;
+}
+
+export interface NewTargetApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+}
+
+export interface TargetApi {
+  dataset_id?: string;
+  new?: NewTargetApi;
+}
+
+export interface MappingFromApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  field?: string;
+  empty?: boolean;
+}
+
+export interface MappingApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  target: string;
+  from: MappingFromApi;
+}
+
+export type MatchApiBy = (typeof MatchApiBy)[keyof typeof MatchApiBy];
+
+export const MatchApiBy = {
+  metadata: "metadata",
+  input: "input",
+  session: "session",
+} as const;
+
+export interface MatchApi {
+  by: MatchApiBy;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  key?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  column?: string;
+}
+
+export interface ImportRequestApi {
+  op?: ImportRequestApiOp;
+  source: SourceApi;
+  target: TargetApi;
+  estimate_only?: boolean;
+  preview_id?: string;
+  idempotency_key?: string;
+  /** @maxItems 100 */
+  temp_ids?: string[];
+  edits?: ImportRequestApiEdits;
+  mapping?: MappingApi[];
+  expected?: ImportRequestApiExpected;
+  shape?: ImportRequestApiShape;
+  match?: MatchApi;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  max_trials?: number;
+  granularity?: ImportRequestApiGranularity;
+  dedupe?: ImportRequestApiDedupe;
+}
+
+export interface DatasetImportColumnApi {
+  id?: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  data_type: string;
+}
+
+export type DatasetImportPreviewItemApiStatus =
+  (typeof DatasetImportPreviewItemApiStatus)[keyof typeof DatasetImportPreviewItemApiStatus];
+
+export const DatasetImportPreviewItemApiStatus = {
+  new: "new",
+  match: "match",
+} as const;
+
+export interface DatasetImportTraceLinkApi {
+  /** @minLength 1 */
+  trace_id: string;
+  /** @minLength 1 */
+  span_id: string;
+  project_id: string;
+  /** @minLength 1 */
+  start_time: string;
+}
+
+export type DatasetImportPreviewItemApiCells = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetImportPreviewItemApi {
+  /** @minLength 1 */
+  temp_id: string;
+  status: DatasetImportPreviewItemApiStatus;
+  cells: DatasetImportPreviewItemApiCells;
+  row_id?: string;
+  /** @minLength 1 */
+  row_label?: string;
+  traces?: DatasetImportTraceLinkApi[];
+}
+
+export interface DatasetImportUnmatchedItemsApi {
+  /** @minimum 0 */
+  count: number;
+  listed: string[];
+}
+
+export interface DatasetImportPreviewSummaryApi {
+  /** @minimum 0 */
+  add: number;
+  /** @minimum 0 */
+  skip_duplicates: number;
+  /** @minimum 0 */
+  needs_review: number;
+  /** @minimum 0 */
+  rejected: number;
+  /** @minimum 0 */
+  matched?: number;
+  /** @minimum 0 */
+  unmatched_rows?: number;
+  unmatched_row_ids?: string[];
+  unmatched_row_labels?: string[];
+  unmatched_items?: DatasetImportUnmatchedItemsApi;
+  /** @minimum 0 */
+  rows_with_more_than_trials?: number;
+  /** @minimum 0 */
+  superseded_traces?: number;
+}
+
+export interface DatasetImportNewDatasetApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minimum 0 */
+  rows: number;
+  /** @minimum 0 */
+  columns: number;
+  /** @minLength 1 */
+  note: string;
+}
+
+export type DatasetImportPreviewResultApiEstimate =
+  (typeof DatasetImportPreviewResultApiEstimate)[keyof typeof DatasetImportPreviewResultApiEstimate];
+
+export const DatasetImportPreviewResultApiEstimate = {} as const;
+
+export type DatasetImportPreviewResultApiSupportedBasisItem =
+  (typeof DatasetImportPreviewResultApiSupportedBasisItem)[keyof typeof DatasetImportPreviewResultApiSupportedBasisItem];
+
+export const DatasetImportPreviewResultApiSupportedBasisItem = {
+  description: "description",
+  rows: "rows",
+  all: "all",
+  kb: "kb",
+} as const;
+
+/**
+ * An estimate returns columns, estimate (null), and supported_basis. A preview returns columns, preview_id, items, total, and summary.
+ */
+export interface DatasetImportPreviewResultApi {
+  columns: DatasetImportColumnApi[];
+  preview_id?: string;
+  items?: DatasetImportPreviewItemApi[];
+  /** @minimum 0 */
+  total?: number;
+  summary?: DatasetImportPreviewSummaryApi;
+  v1?: DatasetImportNewDatasetApi;
+  estimate?: DatasetImportPreviewResultApiEstimate;
+  supported_basis?: DatasetImportPreviewResultApiSupportedBasisItem[];
+}
+
+export interface DatasetImportPreviewResponseApi {
+  status: boolean;
+  result: DatasetImportPreviewResultApi;
+}
+
+export type DatasetImportJobResultApiState =
+  (typeof DatasetImportJobResultApiState)[keyof typeof DatasetImportJobResultApiState];
+
+export const DatasetImportJobResultApiState = {
+  preview: "preview",
+  queued: "queued",
+  failed: "failed",
+  done: "done",
+} as const;
+
+export type DatasetImportJobResultApiResult = {
+  dataset_id: string;
+  /** @minimum 0 */
+  rows_created: number;
+  /** @minimum 0 */
+  added: number;
+  /** @minLength 1 */
+  dataset_name?: string;
+  /** @minimum 0 */
+  rows_updated?: number;
+  /** @minimum 0 */
+  matched?: number;
+};
+
+export interface DatasetImportJobResultApi {
+  job_id: string;
+  state: DatasetImportJobResultApiState;
+  dataset_id: string;
+  /** @minimum 0 */
+  done: number;
+  /** @minimum 0 */
+  total: number;
+  result: DatasetImportJobResultApiResult;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface DatasetImportJobResponseApi {
+  status: boolean;
+  result: DatasetImportJobResultApi;
+}
+
+export type ResultsToDatasetRequestApiMode =
+  (typeof ResultsToDatasetRequestApiMode)[keyof typeof ResultsToDatasetRequestApiMode];
+
+export const ResultsToDatasetRequestApiMode = {
+  copy: "copy",
+} as const;
+
+/**
+ * Source selector to existing target column UUID or, for target new, new column name. Selectors: inputs (whole JSON), input:<literal top-level key>, output, expected, score:<metric UUID>, or a source column UUID (native snapshot input.values). Null explicitly skips a source. Destinations must be distinct. Max 100 entries. Required for existing targets. New targets default to inputs/output/expected and score_columns, stored as JSON columns.
+ */
+export type ResultsToDatasetRequestApiColumnMap = { [key: string]: string };
+
+export type ResultsToDatasetRequestApiExpectedFrom =
+  (typeof ResultsToDatasetRequestApiExpectedFrom)[keyof typeof ResultsToDatasetRequestApiExpectedFrom];
+
+export const ResultsToDatasetRequestApiExpectedFrom = {
+  keep: "keep",
+  empty: "empty",
+  output: "output",
+} as const;
+
+export type ResultsToDatasetRequestApiExpectedSource =
+  (typeof ResultsToDatasetRequestApiExpectedSource)[keyof typeof ResultsToDatasetRequestApiExpectedSource];
+
+export const ResultsToDatasetRequestApiExpectedSource = {
+  production_output: "production_output",
+} as const;
+
+export type ResultsToDatasetRequestApiNewSplitsItem = { [key: string]: string };
+
+export interface ResultsToDatasetRequestApi {
+  source_dataset_id: string;
+  run_id: string;
+  /**
+   * Distinct canonical example IDs, in the order to append. Not result or row IDs.
+   * @minItems 1
+   * @maxItems 1000
+   */
+  example_ids: string[];
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  trial?: number;
+  mode?: ResultsToDatasetRequestApiMode;
+  /**
+   * Required for target new; omitted for an existing dataset.
+   * @maxLength 2000
+   */
+  new_dataset_name?: string;
+  /** Source selector to existing target column UUID or, for target new, new column name. Selectors: inputs (whole JSON), input:<literal top-level key>, output, expected, score:<metric UUID>, or a source column UUID (native snapshot input.values). Null explicitly skips a source. Destinations must be distinct. Max 100 entries. Required for existing targets. New targets default to inputs/output/expected and score_columns, stored as JSON columns. */
+  column_map?: ResultsToDatasetRequestApiColumnMap;
+  /**
+   * Chosen pinned metrics. With column_map, each must have a non-null score:<UUID> mapping.
+   * @maxItems 100
+   */
+  score_columns?: string[];
+  expected_from?: ResultsToDatasetRequestApiExpectedFrom;
+  needs_review?: boolean;
+  expected_source?: ResultsToDatasetRequestApiExpectedSource;
+  /**
+   * Recorded as the import note on copied rows; does not create a dataset version.
+   * @maxLength 2000
+   */
+  version_description?: string;
+  /** @maxItems 0 */
+  split_ids?: string[];
+  /** @maxItems 0 */
+  new_splits?: ResultsToDatasetRequestApiNewSplitsItem[];
+  save_version?: boolean;
+}
+
+export type ResultsToDatasetResultApiOutcome =
+  (typeof ResultsToDatasetResultApiOutcome)[keyof typeof ResultsToDatasetResultApiOutcome];
+
+export const ResultsToDatasetResultApiOutcome = {
+  completed: "completed",
+  partial: "partial",
+  failed: "failed",
+} as const;
+
+export interface ResultImportRowApi {
+  example_id: string;
+  result_id: string;
+  row_id: string;
+}
+
+export type ResultImportFailureApiCode =
+  (typeof ResultImportFailureApiCode)[keyof typeof ResultImportFailureApiCode];
+
+export const ResultImportFailureApiCode = {
+  example_unavailable: "example_unavailable",
+  result_unavailable: "result_unavailable",
+  output_unavailable: "output_unavailable",
+  score_unavailable: "score_unavailable",
+  input_unavailable: "input_unavailable",
+  invalid_result: "invalid_result",
+  invalid_value: "invalid_value",
+} as const;
+
+export interface ResultImportFailureApi {
+  example_id: string;
+  code: ResultImportFailureApiCode;
+  /** @minLength 1 */
+  message: string;
+}
+
+export type ResultsToDatasetResultApiColumnMap = { [key: string]: string };
+
+export interface ResultsToDatasetResultApi {
+  dataset_id: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  /** @minLength 1 */
+  dataset_url: string;
+  created: boolean;
+  outcome: ResultsToDatasetResultApiOutcome;
+  /** @minimum 1 */
+  rows_requested: number;
+  /** @minimum 0 */
+  rows_added: number;
+  /** @minimum 0 */
+  rows_failed: number;
+  /** @minimum 1 */
+  trial: number;
+  column_map: ResultsToDatasetResultApiColumnMap;
+  skipped_columns: string[];
+  rows: ResultImportRowApi[];
+  failures: ResultImportFailureApi[];
+}
+
+export interface ResultsToDatasetResponseApi {
+  status: boolean;
+  result: ResultsToDatasetResultApi;
+}
+
+export type ResultsToDatasetErrorApiDetails = { [key: string]: string[] };
+
+export interface ResultsToDatasetErrorApi {
+  status: boolean;
+  /** @minLength 1 */
+  type: string;
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  detail: string;
+  /** @minLength 1 */
+  message: string;
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  result: string;
+  /** @minLength 1 */
+  attr?: string;
+  details?: ResultsToDatasetErrorApiDetails;
+}
+
+export type ResultsToDatasetAllFailedApiDetails = { [key: string]: string[] };
+
+export interface ResultsToDatasetAllFailedApi {
+  status: boolean;
+  /** @minLength 1 */
+  type: string;
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  detail: string;
+  /** @minLength 1 */
+  message: string;
+  /** @minLength 1 */
+  error: string;
+  result: ResultsToDatasetResultApi;
+  /** @minLength 1 */
+  attr?: string;
+  details?: ResultsToDatasetAllFailedApiDetails;
+}
+
+export interface DatasetAgentApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export type DatasetListItemApiMetadata = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetListItemApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  tags: string[];
+  metadata: DatasetListItemApiMetadata;
+  agent_ids: string[];
+  agents: DatasetAgentApi[];
+  folder: string;
+  folder_id: string;
+  starred: boolean;
+  /** @minLength 1 */
+  kind?: string;
+  number_of_datapoints: number;
+  number_of_experiments: number;
+  number_of_optimisations: number;
+  derived_datasets: number;
+  created_by?: string;
+  created_by_name?: string;
+  /** @minLength 1 */
+  source?: string;
+  /** @minLength 1 */
+  created_at: string;
+  /** @minLength 1 */
+  dataset_type: string;
+  updated_at: string;
+}
+
+export interface DatasetQueryGroupApi {
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minimum 0 */
+  count: number;
+  /** @minimum 0 */
+  below_baseline: number;
+  datasets: DatasetListItemApi[];
+}
+
+export interface DatasetQueryFolderApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minimum 0 */
+  count: number;
+  /** @minimum 0 */
+  total: number;
+}
+
+export type DatasetQueryResultApiFacets = { [key: string]: string };
+
+export type DatasetQueryResultApiMetadataTypes = { [key: string]: string };
+
+export type DatasetQueryResultApiLeftOut = { [key: string]: number };
+
+export interface DatasetQueryResultApi {
+  datasets: DatasetListItemApi[];
+  /** @minimum 0 */
+  total_pages: number;
+  /** @minimum 0 */
+  total_count: number;
+  groups: DatasetQueryGroupApi[];
+  folders: DatasetQueryFolderApi[];
+  facets: DatasetQueryResultApiFacets;
+  metadata_types: DatasetQueryResultApiMetadataTypes;
+  left_out: DatasetQueryResultApiLeftOut;
+}
+
+export interface DatasetQueryResponseApi {
+  status: boolean;
+  result: DatasetQueryResultApi;
+}
+
+export interface DatasetSharePersonApi {
+  id: string;
+  name: string;
+}
+
+export interface DatasetShareLevelApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  perms: string[];
+}
+
+export interface DatasetShareMemberApi {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface DatasetShareGrantApi {
+  user: DatasetShareMemberApi;
+  /** @minLength 1 */
+  level: string;
+  granted_by: DatasetSharePersonApi;
+  granted_at: string;
+}
+
+export interface DatasetSharePendingRequestApi {
+  /** @minLength 1 */
+  id: string;
+  user: DatasetShareMemberApi;
+  /** @minLength 1 */
+  perm: string;
+  at: string;
+}
+
+export interface DatasetSharePermissionsApi {
+  view: boolean;
+  download: boolean;
+  edit: boolean;
+  run: boolean;
+  manage: boolean;
+}
+
+export interface DatasetShareMeApi {
+  user_id: string;
+  name: string;
+  /** @minLength 1 */
+  role: string;
+  /** @minLength 1 */
+  level: string;
+  /** @minLength 1 */
+  via: string;
+  perms: DatasetSharePermissionsApi;
+  requestable: string[];
+}
+
+export interface DatasetAccessResponseApi {
+  dataset_id: string;
+  dataset_name: string;
+  workspace: DatasetSharePersonApi;
+  /** @minLength 1 */
+  workspace_level: string;
+  levels: DatasetShareLevelApi[];
+  grant_levels: DatasetShareLevelApi[];
+  grants: DatasetShareGrantApi[];
+  requests: DatasetSharePendingRequestApi[];
+  me: DatasetShareMeApi;
+  can_manage: boolean;
+  ask: DatasetSharePersonApi[];
+}
+
+export type DatasetAccessRequestApiRequest =
+  (typeof DatasetAccessRequestApiRequest)[keyof typeof DatasetAccessRequestApiRequest];
+
+export const DatasetAccessRequestApiRequest = {
+  view: "view",
+  download: "download",
+  edit: "edit",
+  run: "run",
+} as const;
+
+export interface DatasetAccessRequestApi {
+  request: DatasetAccessRequestApiRequest;
+}
+
+export interface AccessRequestedResponseApi {
+  requested: boolean;
+  /** @minLength 1 */
+  request_id: string;
+}
+
+export type DatasetAccessUpdateApiWorkspaceLevel =
+  (typeof DatasetAccessUpdateApiWorkspaceLevel)[keyof typeof DatasetAccessUpdateApiWorkspaceLevel];
+
+export const DatasetAccessUpdateApiWorkspaceLevel = {
+  none: "none",
+  view: "view",
+  view_download: "view_download",
+  edit: "edit",
+  edit_run: "edit_run",
+} as const;
+
+export type DatasetShareGrantInputApiLevel =
+  (typeof DatasetShareGrantInputApiLevel)[keyof typeof DatasetShareGrantInputApiLevel];
+
+export const DatasetShareGrantInputApiLevel = {
+  none: "none",
+  view: "view",
+  view_download: "view_download",
+  edit: "edit",
+  edit_run: "edit_run",
+  manage: "manage",
+} as const;
+
+export interface DatasetShareGrantInputApi {
+  user_id: string;
+  level: DatasetShareGrantInputApiLevel;
+}
+
+export interface DatasetAccessUpdateApi {
+  workspace_level?: DatasetAccessUpdateApiWorkspaceLevel;
+  grants?: DatasetShareGrantInputApi[];
+  /** @maxItems 1000 */
+  dismiss_requests?: string[];
 }
 
 export type AddApiColumnRequestApiConfig = { [key: string]: unknown };
@@ -10437,6 +11799,7 @@ export interface VectorDBColumnRequestApi {
   url?: string;
   search_type?: string;
   key?: string;
+  /** @maximum 5000 */
   limit?: number;
   index_name?: string;
   top_k?: number;
@@ -10445,6 +11808,319 @@ export interface VectorDBColumnRequestApi {
   concurrency?: number;
   query_key?: string;
   vector_length?: number;
+}
+
+export interface AssignmentPersonApi {
+  id: string;
+  name: string;
+}
+
+export type AssignmentApiStatus =
+  (typeof AssignmentApiStatus)[keyof typeof AssignmentApiStatus];
+
+export const AssignmentApiStatus = {
+  open: "open",
+  done: "done",
+} as const;
+
+export interface AssignmentApi {
+  id: string;
+  dataset_id: string;
+  row_id: string;
+  example_id: string;
+  run_id: string;
+  assignee: AssignmentPersonApi;
+  assigned_by: AssignmentPersonApi;
+  note: string;
+  due_at: string;
+  status: AssignmentApiStatus;
+  /** @minLength 1 */
+  batch_id: string;
+  created_at: string;
+  updated_at: string;
+  done_at: string;
+  done_by: AssignmentPersonApi;
+}
+
+export interface AssignmentCountsApi {
+  open: number;
+  overdue: number;
+  done: number;
+  unassigned: number;
+}
+
+export interface AssignmentPersonCountApi {
+  id: string;
+  name: string;
+  open: number;
+  rows: number;
+}
+
+export interface AssignmentLimitsApi {
+  max_rows: number;
+}
+
+export interface AssignmentMemberApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  email: string;
+  can_view: boolean;
+}
+
+export interface AssignmentPermissionsApi {
+  view: boolean;
+  edit: boolean;
+}
+
+export interface AssignmentMeApi {
+  id: string;
+  name: string;
+  perms: AssignmentPermissionsApi;
+}
+
+export interface AssignmentListResultApi {
+  assignments: AssignmentApi[];
+  row_ids: string[];
+  counts: AssignmentCountsApi;
+  open_rows: number;
+  people: AssignmentPersonCountApi[];
+  limits: AssignmentLimitsApi;
+  members: AssignmentMemberApi[];
+  me: AssignmentMeApi;
+}
+
+export interface AssignmentListResponseApi {
+  status: boolean;
+  result: AssignmentListResultApi;
+}
+
+export interface AssignmentCreateApi {
+  row_ids: string[];
+  assignee_id: string;
+  run_id?: string;
+  note?: string;
+  due_at?: string;
+}
+
+export interface AssignmentMovedApi {
+  row_id: string;
+  from: AssignmentPersonApi;
+}
+
+export interface AssignmentCreateResultApi {
+  created: number;
+  moved: AssignmentMovedApi[];
+  assignments: AssignmentApi[];
+  /** @minLength 1 */
+  batch_id: string;
+}
+
+export interface AssignmentCreateResponseApi {
+  status: boolean;
+  result: AssignmentCreateResultApi;
+}
+
+export type AssignmentPatchApiStatus =
+  (typeof AssignmentPatchApiStatus)[keyof typeof AssignmentPatchApiStatus];
+
+export const AssignmentPatchApiStatus = {
+  open: "open",
+  done: "done",
+} as const;
+
+export interface AssignmentPatchApi {
+  status?: AssignmentPatchApiStatus;
+  assignee_id?: string;
+  due_at?: string;
+  unassign?: boolean;
+}
+
+export interface AssignmentPatchResultApi {
+  assignment: AssignmentApi;
+  reassigned?: AssignmentMemberApi;
+  unassigned?: boolean;
+  removed?: AssignmentApi;
+}
+
+export interface AssignmentPatchResponseApi {
+  status: boolean;
+  result: AssignmentPatchResultApi;
+}
+
+export interface DatasetBaselineApi {
+  baseline_run_id: string;
+  /** @minLength 1 */
+  label: string;
+  /**
+   * Name, else email, of who pinned it.
+   * @minLength 1
+   */
+  pinned_by: string;
+  pinned_at: string;
+}
+
+export interface DatasetBaselineResponseApi {
+  status: boolean;
+  result: DatasetBaselineApi;
+}
+
+export interface DatasetBaselinePinRequestApi {
+  run_id: string;
+}
+
+export type BestOfReadResponseApiResult = { [key: string]: string };
+
+export interface BestOfReadResponseApi {
+  status: boolean;
+  result: BestOfReadResponseApiResult;
+}
+
+export type BestOfWriteApiMode =
+  (typeof BestOfWriteApiMode)[keyof typeof BestOfWriteApiMode];
+
+export const BestOfWriteApiMode = {
+  max_score: "max_score",
+} as const;
+
+export interface BestOfWriteApi {
+  /** @maxItems 8 */
+  run_ids: string[];
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  eval_id: string;
+  mode?: BestOfWriteApiMode;
+  /** @maxItems 10000 */
+  row_ids?: string[];
+}
+
+export type BestOfCreatedApiStatus =
+  (typeof BestOfCreatedApiStatus)[keyof typeof BestOfCreatedApiStatus];
+
+export const BestOfCreatedApiStatus = {
+  completed: "completed",
+} as const;
+
+export interface BestOfCreatedApi {
+  id: string;
+  status: BestOfCreatedApiStatus;
+}
+
+export interface BestOfCreatedResponseApi {
+  status: boolean;
+  result: BestOfCreatedApi;
+}
+
+export type ClassificationSetupApiLabelMap = { [key: string]: string };
+
+export interface ClassificationSetupApi {
+  truth_column: string;
+  /**
+   * @minLength 1
+   * @maxLength 512
+   * @pattern \Aoutput(?:\.[A-Za-z_][A-Za-z0-9_]*)*$
+   */
+  predicted: string;
+  /** @maxLength 512 */
+  positive?: string;
+  label_map?: ClassificationSetupApiLabelMap;
+}
+
+export interface ClassificationColumnApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  data_type: string;
+}
+
+export interface ClassificationIntervalApi {
+  low: number;
+  high: number;
+}
+
+export interface ClassificationAccuracyApi {
+  value: number;
+  ci: ClassificationIntervalApi;
+}
+
+export interface ClassificationClassApi {
+  /** @minLength 1 */
+  label: string;
+  precision: number;
+  recall: number;
+  f1: number;
+  /** @minimum 0 */
+  support: number;
+  /** @minimum 0 */
+  predicted: number;
+}
+
+export interface ClassificationPositiveApi {
+  /** @minLength 1 */
+  label: string;
+  precision: number;
+  recall: number;
+  f1: number;
+  /** @minimum 0 */
+  support: number;
+}
+
+export interface ClassificationCellApi {
+  /** @minLength 1 */
+  truth: string;
+  /** @minLength 1 */
+  predicted: string;
+  /** @minimum 0 */
+  count: number;
+  row_ids: string[];
+}
+
+export interface ClassificationMatrixApi {
+  labels: string[];
+  cells: ClassificationCellApi[];
+}
+
+export interface ClassificationRunApi {
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  unparsed: number;
+  /** @minimum 0 */
+  correct: number;
+  accuracy: ClassificationAccuracyApi;
+  macro_f1: number;
+  classes: ClassificationClassApi[];
+  positive: ClassificationPositiveApi;
+  matrix: ClassificationMatrixApi;
+}
+
+export type ClassificationResultApiRuns = {
+  [key: string]: ClassificationRunApi;
+};
+
+export interface ClassificationResultApi {
+  setup: ClassificationSetupApi;
+  columns: ClassificationColumnApi[];
+  runs?: ClassificationResultApiRuns;
+  truth_labels?: string[];
+  predicted_labels?: string[];
+}
+
+export interface ClassificationResponseApi {
+  status: boolean;
+  result: ClassificationResultApi;
+}
+
+export interface ClassificationSavedResultApi {
+  setup: ClassificationSetupApi;
+}
+
+export interface ClassificationSavedResponseApi {
+  status: boolean;
+  result: ClassificationSavedResultApi;
 }
 
 export interface ClassifyColumnRequestApi {
@@ -10456,10 +12132,43 @@ export interface ClassifyColumnRequestApi {
   new_column_name?: string;
 }
 
+export interface CommentSummaryRowApi {
+  row_id: string;
+  n: number;
+  open: number;
+  resolved: number;
+  total: number;
+  latest_at: string;
+}
+
+export interface CommentSummaryResultApi {
+  rows: CommentSummaryRowApi[];
+  row_ids: string[];
+  total_open: number;
+  open_rows: number;
+  mentions_of_me: number;
+  mention_row_ids: string[];
+}
+
+export interface CommentSummaryResponseApi {
+  status: boolean;
+  result: CommentSummaryResultApi;
+}
+
+export type CommentErrorResponseApiDetails = { [key: string]: string[] };
+
+export interface CommentErrorResponseApi {
+  status: boolean;
+  /** @minLength 1 */
+  result: string;
+  details?: CommentErrorResponseApiDetails;
+}
+
 export type CompareDatasetApiDatasetInfo = { [key: string]: unknown };
 
 export interface CompareDatasetApi {
   compare_id?: string;
+  /** @maximum 5000 */
   page_size?: number;
   current_page_index?: number;
   /** @minLength 1 */
@@ -10522,12 +12231,6 @@ export interface CompareExperimentEvalRequestApi {
   dataset_ids?: string[];
 }
 
-export interface DevelopDatasetMessageResponseApi {
-  status: boolean;
-  /** @minLength 1 */
-  result: string;
-}
-
 export interface CompareStartEvalsRequestApi {
   user_eval_names: string[];
   dataset_ids?: string[];
@@ -10568,6 +12271,193 @@ export interface ConditionalColumnRequestApi {
   /** @minLength 1 */
   new_column_name: string;
   concurrency?: number;
+}
+
+export interface CorrectionPersonApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export type CorrectionApiStatus =
+  (typeof CorrectionApiStatus)[keyof typeof CorrectionApiStatus];
+
+export const CorrectionApiStatus = {
+  suggested: "suggested",
+  applied: "applied",
+  dismissed: "dismissed",
+} as const;
+
+export type CorrectionApiSource = { [key: string]: unknown };
+
+export interface CorrectionApi {
+  id: string;
+  dataset_id: string;
+  row_id: string;
+  /** @minLength 1 */
+  row_label: string;
+  column_id: string;
+  /** @minLength 1 */
+  column_name: string;
+  reviewer: CorrectionPersonApi;
+  before: string;
+  after: string;
+  current: string;
+  /** @minLength 1 */
+  reason: string;
+  source: CorrectionApiSource;
+  status: CorrectionApiStatus;
+  stale: boolean;
+  in_dataset: boolean;
+  applied_version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CorrectionListResultApi {
+  corrections: CorrectionApi[];
+  can_apply: boolean;
+  total: number;
+  page: number;
+  page_size: number;
+  has_more: boolean;
+}
+
+export interface CorrectionListResponseApi {
+  status: boolean;
+  result: CorrectionListResultApi;
+}
+
+export type CorrectionErrorApiDetails = { [key: string]: unknown };
+
+export interface CorrectionErrorApi {
+  status: boolean;
+  /** @minLength 1 */
+  result: string;
+  details?: CorrectionErrorApiDetails;
+}
+
+export interface CorrectionSourceApi {
+  queue_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  queue_name?: string;
+  item_id?: string;
+}
+
+export interface CorrectionCreateApi {
+  row_id: string;
+  column_id: string;
+  /** @maxLength 100000 */
+  value: string;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  reason: string;
+  source?: CorrectionSourceApi;
+}
+
+export interface CorrectionResponseApi {
+  status: boolean;
+  result: CorrectionApi;
+}
+
+export type CorrectionPatchApiStatus =
+  (typeof CorrectionPatchApiStatus)[keyof typeof CorrectionPatchApiStatus];
+
+export const CorrectionPatchApiStatus = {
+  applied: "applied",
+  dismissed: "dismissed",
+} as const;
+
+export interface CorrectionPatchApi {
+  status: CorrectionPatchApiStatus;
+}
+
+export type ModelHubDerivedMetricResultApiFormat =
+  (typeof ModelHubDerivedMetricResultApiFormat)[keyof typeof ModelHubDerivedMetricResultApiFormat];
+
+export const ModelHubDerivedMetricResultApiFormat = {
+  percent: "percent",
+  number: "number",
+  usd: "usd",
+  ms: "ms",
+} as const;
+
+export interface ModelHubDerivedMetricResultApi {
+  /** @minLength 1 */
+  id: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[a-z][a-z0-9_]{0,39}$
+   */
+  name: string;
+  formula: string;
+  format: ModelHubDerivedMetricResultApiFormat;
+  higher_is_better?: boolean;
+}
+
+export type DerivedMetricValueApiParts = { [key: string]: number };
+
+export interface DerivedMetricValueApi {
+  value: number;
+  parts: DerivedMetricValueApiParts;
+}
+
+export type DerivedMetricsResultApiValues = {
+  [key: string]: { [key: string]: DerivedMetricValueApi };
+};
+
+export type DerivedMetricsResultApiErrors = { [key: string]: string };
+
+export interface DerivedMetricsResultApi {
+  metrics: ModelHubDerivedMetricResultApi[];
+  values?: DerivedMetricsResultApiValues;
+  errors?: DerivedMetricsResultApiErrors;
+}
+
+export interface DerivedMetricsResponseApi {
+  status: boolean;
+  result: DerivedMetricsResultApi;
+}
+
+export type ModelHubDerivedMetricApiFormat =
+  (typeof ModelHubDerivedMetricApiFormat)[keyof typeof ModelHubDerivedMetricApiFormat];
+
+export const ModelHubDerivedMetricApiFormat = {
+  percent: "percent",
+  number: "number",
+  usd: "usd",
+  ms: "ms",
+} as const;
+
+export interface ModelHubDerivedMetricApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[a-z][a-z0-9_]{0,39}$
+   */
+  name: string;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  formula: string;
+  format: ModelHubDerivedMetricApiFormat;
+  higher_is_better?: boolean;
+}
+
+export interface DerivedMetricsRequestApi {
+  metrics: ModelHubDerivedMetricApi[];
 }
 
 export type DerivedVariableDetailApiSchema = { [key: string]: unknown };
@@ -10682,6 +12572,244 @@ export interface DatasetLimitCheckFailedErrorApi {
   details?: DatasetLimitCheckFailedErrorApiDetails;
 }
 
+export interface PythonCodeColumnRequestApi {
+  /** @minLength 1 */
+  code: string;
+  new_column_name?: string;
+  concurrency?: number;
+  /**
+   * @minimum 1
+   * @maximum 30
+   */
+  timeout_s?: number;
+}
+
+export type DatasetRunApiStatus =
+  (typeof DatasetRunApiStatus)[keyof typeof DatasetRunApiStatus];
+
+export const DatasetRunApiStatus = {
+  draft: "draft",
+  queued: "queued",
+  running: "running",
+  partial: "partial",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type DatasetRunApiTaskKind =
+  (typeof DatasetRunApiTaskKind)[keyof typeof DatasetRunApiTaskKind];
+
+export const DatasetRunApiTaskKind = {
+  prompt: "prompt",
+  graph: "graph",
+  external: "external",
+} as const;
+
+export interface ExperimentRunItemCountsApi {
+  pending: number;
+  running: number;
+  completed: number;
+  failed: number;
+  skipped: number;
+  /** Planned identities with no recorded item yet. */
+  not_started: number;
+}
+
+export interface DatasetRunApi {
+  id: string;
+  /** 1, 2, 3 ... per dataset in creation order; never reused. */
+  ordinal: number;
+  /**
+   * "#" + ordinal.
+   * @minLength 1
+   */
+  label: string;
+  /** metadata.name as the caller sent it (the SDK sends one). */
+  name: string;
+  status: DatasetRunApiStatus;
+  task_kind: DatasetRunApiTaskKind;
+  dataset_version_id: string;
+  experiment_id: string;
+  /** False when the caller marked the run non_final (a sample). */
+  final: boolean;
+  is_baseline: boolean;
+  plan_size: number;
+  item_counts: ExperimentRunItemCountsApi;
+  started_at: string;
+  completed_at: string;
+  created_at: string;
+  updated_at: string;
+  /**
+   * Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.
+   * @minLength 1
+   */
+  app_url: string;
+}
+
+export interface DatasetRunsResultApi {
+  dataset_id: string;
+  baseline: DatasetBaselineApi;
+  runs: DatasetRunApi[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface DatasetRunsResponseApi {
+  status: boolean;
+  result: DatasetRunsResultApi;
+}
+
+export interface ExperimentTrendRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  name: string;
+  experiment_id: string;
+  /** @minLength 1 */
+  experiment_name: string;
+  completed_at: string;
+  is_baseline: boolean;
+}
+
+export type ExperimentTrendEvaluatorApiKind =
+  (typeof ExperimentTrendEvaluatorApiKind)[keyof typeof ExperimentTrendEvaluatorApiKind];
+
+export const ExperimentTrendEvaluatorApiKind = {
+  mean: "mean",
+  pass_rate: "pass_rate",
+} as const;
+
+export interface ExperimentTrendPointApi {
+  run_id: string;
+  value: number;
+  n: number;
+}
+
+export interface ExperimentTrendEvaluatorApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  name: string;
+  kind: ExperimentTrendEvaluatorApiKind;
+  /** @minLength 1 */
+  output_type: string;
+  higher_is_better: boolean;
+  points: ExperimentTrendPointApi[];
+}
+
+export interface ExperimentTrendResultApi {
+  dataset_id: string;
+  baseline_run_id: string;
+  truncated: boolean;
+  runs: ExperimentTrendRunApi[];
+  evaluators: ExperimentTrendEvaluatorApi[];
+}
+
+export interface ExperimentTrendResponseApi {
+  status: boolean;
+  result: ExperimentTrendResultApi;
+}
+
+export type ExternalMetricApiOutputType =
+  (typeof ExternalMetricApiOutputType)[keyof typeof ExternalMetricApiOutputType];
+
+export const ExternalMetricApiOutputType = {
+  pass_fail: "pass_fail",
+  percentage: "percentage",
+  numeric: "numeric",
+} as const;
+
+export interface ExternalMetricApi {
+  metric_id: string;
+  evaluator_version_id: string;
+  template_id: string;
+  version_number: number;
+  dataset_id: string;
+  /** @minLength 1 */
+  name: string;
+  output_type: ExternalMetricApiOutputType;
+  higher_is_better: boolean;
+  pass_threshold: number;
+  /** @minLength 1 */
+  source_hash: string;
+  created_at: string;
+}
+
+export interface ExternalMetricListResultApi {
+  dataset_id: string;
+  metrics: ExternalMetricApi[];
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface ExternalMetricListResponseApi {
+  status: boolean;
+  result: ExternalMetricListResultApi;
+}
+
+export type ExternalMetricCreateRequestApiOutputType =
+  (typeof ExternalMetricCreateRequestApiOutputType)[keyof typeof ExternalMetricCreateRequestApiOutputType];
+
+export const ExternalMetricCreateRequestApiOutputType = {
+  pass_fail: "pass_fail",
+  percentage: "percentage",
+  numeric: "numeric",
+} as const;
+
+export interface ExternalMetricCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  output_type: ExternalMetricCreateRequestApiOutputType;
+  higher_is_better?: boolean;
+  pass_threshold?: number;
+  /**
+   * Lowercase sha256 hex digest of the evaluator source. The source itself is never sent or stored.
+   * @minLength 1
+   * @pattern ^[0-9a-f]{64}$
+   */
+  source_hash: string;
+}
+
+export type ExternalMetricCreateResultApiOutputType =
+  (typeof ExternalMetricCreateResultApiOutputType)[keyof typeof ExternalMetricCreateResultApiOutputType];
+
+export const ExternalMetricCreateResultApiOutputType = {
+  pass_fail: "pass_fail",
+  percentage: "percentage",
+  numeric: "numeric",
+} as const;
+
+export interface ExternalMetricCreateResultApi {
+  metric_id: string;
+  evaluator_version_id: string;
+  template_id: string;
+  version_number: number;
+  dataset_id: string;
+  /** @minLength 1 */
+  name: string;
+  output_type: ExternalMetricCreateResultApiOutputType;
+  higher_is_better: boolean;
+  pass_threshold: number;
+  /** @minLength 1 */
+  source_hash: string;
+  created_at: string;
+  /** True when this request created the metric; false when it reused one. */
+  created: boolean;
+}
+
+export interface ExternalMetricCreateResponseApi {
+  status: boolean;
+  result: ExternalMetricCreateResultApi;
+}
+
 export interface ExtractEntitiesRequestApi {
   column_id: string;
   /** @minLength 1 */
@@ -10764,6 +12892,2426 @@ export interface PreviewDatasetOperationResultApi {
 export interface PreviewDatasetOperationResponseApi {
   status: boolean;
   result: PreviewDatasetOperationResultApi;
+}
+
+export type QuickTestConfigApiKind =
+  (typeof QuickTestConfigApiKind)[keyof typeof QuickTestConfigApiKind];
+
+export const QuickTestConfigApiKind = {
+  prompt: "prompt",
+  agent: "agent",
+  http: "http",
+} as const;
+
+export interface QuickTestConfigApi {
+  kind: QuickTestConfigApiKind;
+}
+
+export interface QuickTestRequestApi {
+  row_id: string;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  trials: number;
+  config: QuickTestConfigApi;
+}
+
+export interface QuickTestResultApi {
+  run_id: string;
+  experiment_id: string;
+}
+
+export interface QuickTestResponseApi {
+  status: boolean;
+  result: QuickTestResultApi;
+}
+
+export type ResultColumnApiKind =
+  (typeof ResultColumnApiKind)[keyof typeof ResultColumnApiKind];
+
+export const ResultColumnApiKind = {
+  path: "path",
+  expression: "expression",
+} as const;
+
+export type ResultColumnApiAppliesTo =
+  (typeof ResultColumnApiAppliesTo)[keyof typeof ResultColumnApiAppliesTo];
+
+export const ResultColumnApiAppliesTo = {
+  row: "row",
+  run: "run",
+} as const;
+
+export type ResultColumnApiType =
+  (typeof ResultColumnApiType)[keyof typeof ResultColumnApiType];
+
+export const ResultColumnApiType = {
+  number: "number",
+  text: "text",
+  boolean: "boolean",
+} as const;
+
+export interface ResultColumnApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  name: string;
+  kind?: ResultColumnApiKind;
+  /** @maxLength 2048 */
+  path?: string;
+  /** @maxLength 2048 */
+  expr?: string;
+  applies_to?: ResultColumnApiAppliesTo;
+  type?: ResultColumnApiType;
+  /** @minLength 1 */
+  created_by?: string;
+  /** @minLength 1 */
+  created_at?: string;
+}
+
+export interface ResultColumnsResultApi {
+  columns: ResultColumnApi[];
+}
+
+export interface ResultColumnsResponseApi {
+  status: boolean;
+  result: ResultColumnsResultApi;
+}
+
+export interface ResultColumnsRequestApi {
+  columns: ResultColumnApi[];
+}
+
+export type ResultColumnValuesResultApiRowOrders = { [key: string]: number };
+
+export type ResultColumnValuesResultApiValues = { [key: string]: string };
+
+export type ResultColumnValuesResultApiCellErrors = { [key: string]: string };
+
+export type ResultColumnValuesResultApiErrors = { [key: string]: string };
+
+export interface ResultColumnValuesResultApi {
+  columns: ResultColumnApi[];
+  example_ids: string[];
+  row_orders: ResultColumnValuesResultApiRowOrders;
+  values: ResultColumnValuesResultApiValues;
+  cell_errors: ResultColumnValuesResultApiCellErrors;
+  errors: ResultColumnValuesResultApiErrors;
+}
+
+export interface ResultColumnValuesResponseApi {
+  status: boolean;
+  result: ResultColumnValuesResultApi;
+}
+
+export type ResultReviewCapabilitiesApiModesItem =
+  (typeof ResultReviewCapabilitiesApiModesItem)[keyof typeof ResultReviewCapabilitiesApiModesItem];
+
+export const ResultReviewCapabilitiesApiModesItem = {
+  rubric: "rubric",
+  pairwise: "pairwise",
+} as const;
+
+export interface ResultReviewCapabilitiesApi {
+  modes: ResultReviewCapabilitiesApiModesItem[];
+  max_items: number;
+  outside_reviews: boolean;
+  corrections: boolean;
+}
+
+export interface ResultReviewCapabilitiesResponseApi {
+  status: boolean;
+  result: ResultReviewCapabilitiesApi;
+}
+
+export type ResultReviewApiMode =
+  (typeof ResultReviewApiMode)[keyof typeof ResultReviewApiMode];
+
+export const ResultReviewApiMode = {
+  rubric: "rubric",
+  pairwise: "pairwise",
+} as const;
+
+export interface ResultReviewApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 10000 */
+  instructions?: string;
+  mode: ResultReviewApiMode;
+  run_id: string;
+  run_b_id?: string;
+  blind?: boolean;
+  /**
+   * @minItems 1
+   * @maxItems 500
+   */
+  example_ids: string[];
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  label_ids: string[];
+  queue_id?: string;
+}
+
+export interface ResultReviewCreatedApi {
+  queue_id: string;
+  /** @minLength 1 */
+  name: string;
+  added: number;
+  item_ids: string[];
+}
+
+export interface ResultReviewCreatedResponseApi {
+  status: boolean;
+  result: ResultReviewCreatedApi;
+}
+
+export interface ResultsPaginationApi {
+  page: number;
+  page_size: number;
+  total: number;
+  has_more: boolean;
+  next: number;
+}
+
+export interface ResultsScopeApi {
+  population: number;
+  complete: boolean;
+  /** @minLength 1 */
+  reason?: string;
+  /** @minLength 1 */
+  selection_id: string;
+}
+
+export type DatasetResultsResultApiRowsItem = { [key: string]: string };
+
+export type DatasetResultsResultApiColumns = { [key: string]: string };
+
+/**
+ * Run, metric and aggregate summary. metadata_keys lists the example metadata keys offered for Group by and filters; metadata_values maps each to its distinct values (at most 50).
+ */
+export type DatasetResultsResultApiSummary = { [key: string]: string };
+
+/**
+ * Evaluator key to run ID to improved/regressed/unchanged/not_comparable counts over shared recorded rows in view, before paging. Null without a baseline.
+ */
+export type DatasetResultsResultApiVsBaseline = { [key: string]: unknown };
+
+export interface DatasetResultsResultApi {
+  total: number;
+  /** Grid and Matrix rows include captured expected values and metadata, and group_values: the example's public scalar metadata. */
+  rows?: DatasetResultsResultApiRowsItem[];
+  example_ids?: string[];
+  columns?: DatasetResultsResultApiColumns;
+  /** Run, metric and aggregate summary. metadata_keys lists the example metadata keys offered for Group by and filters; metadata_values maps each to its distinct values (at most 50). */
+  summary: DatasetResultsResultApiSummary;
+  /** Evaluator key to run ID to improved/regressed/unchanged/not_comparable counts over shared recorded rows in view, before paging. Null without a baseline. */
+  readonly vs_baseline?: DatasetResultsResultApiVsBaseline;
+  pagination: ResultsPaginationApi;
+  scope: ResultsScopeApi;
+}
+
+export interface DatasetResultsResponseApi {
+  status: boolean;
+  result: DatasetResultsResultApi;
+}
+
+export interface AnalysisRunApi {
+  run_id: string;
+  dataset_id: string;
+  experiment_id: string;
+  dataset_version_id: string;
+  /** @minLength 1 */
+  task_kind: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minimum 0 */
+  planned_trials: number;
+  /** @minimum 0 */
+  recorded_trials: number;
+  /** @minimum 0 */
+  missing_trials: number;
+  /** Sum of the stored per-row price figure; null unless every recorded trial in view has one (see cost_n and cost_expected_n). */
+  cost_total?: number;
+  /**
+   * Recorded trials in view with a stored price figure.
+   * @minimum 0
+   */
+  cost_n?: number;
+  /**
+   * Recorded trials in view (what cost_n is out of).
+   * @minimum 0
+   */
+  cost_expected_n?: number;
+}
+
+export type AnalysisMetricApiFamily =
+  (typeof AnalysisMetricApiFamily)[keyof typeof AnalysisMetricApiFamily];
+
+export const AnalysisMetricApiFamily = {
+  eval: "eval",
+} as const;
+
+export type AnalysisMetricApiAggregation =
+  (typeof AnalysisMetricApiAggregation)[keyof typeof AnalysisMetricApiAggregation];
+
+export const AnalysisMetricApiAggregation = {
+  assessed_trial_mean: "assessed_trial_mean",
+} as const;
+
+export type AnalysisMetricApiDenominatorUnit =
+  (typeof AnalysisMetricApiDenominatorUnit)[keyof typeof AnalysisMetricApiDenominatorUnit];
+
+export const AnalysisMetricApiDenominatorUnit = {
+  example_trial: "example_trial",
+} as const;
+
+export type AnalysisValueApiScoreStatusCounts = { [key: string]: number };
+
+/**
+ * Binary classification over full filtered example/trials: expected_column_id, tp, fp, tn, fn, n_used, n_skipped, precision, recall, f1, accuracy. Undefined ratios are null; pass/true/1 is positive.
+ */
+export type AnalysisValueApiClassificationSummary = { [key: string]: unknown };
+
+export interface AnalysisValueApi {
+  run_id: string;
+  value: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  expected_n: number;
+  /** @minimum 0 */
+  missing_n: number;
+  evaluator_version_id: string;
+  /** @minLength 1 */
+  unavailable_reason: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  ci95: number[];
+  score_status_counts: AnalysisValueApiScoreStatusCounts;
+  /** Binary classification over full filtered example/trials: expected_column_id, tp, fp, tn, fn, n_used, n_skipped, precision, recall, f1, accuracy. Undefined ratios are null; pass/true/1 is positive. */
+  readonly classification_summary?: AnalysisValueApiClassificationSummary;
+}
+
+export type AvailabilityApiState =
+  (typeof AvailabilityApiState)[keyof typeof AvailabilityApiState];
+
+export const AvailabilityApiState = {
+  available: "available",
+  unavailable: "unavailable",
+  incompatible: "incompatible",
+} as const;
+
+export interface AvailabilityApi {
+  state: AvailabilityApiState;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface OverlapApi {
+  /** @minimum 0 */
+  n_shared: number;
+  /** @minimum 0 */
+  excluded_candidate: number;
+  /** @minimum 0 */
+  excluded_baseline: number;
+}
+
+export interface AnalysisComparisonApi {
+  run_id: string;
+  baseline_run_id: string;
+  delta: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  expected_n: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  ci95: number[];
+  p_value: number;
+  significant: boolean;
+  availability: AvailabilityApi;
+  overlap?: OverlapApi;
+}
+
+export interface AnalysisMetricApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  name: string;
+  family: AnalysisMetricApiFamily;
+  aggregation: AnalysisMetricApiAggregation;
+  denominator_unit: AnalysisMetricApiDenominatorUnit;
+  higher_is_better: boolean;
+  pass_threshold: number;
+  per_run: AnalysisValueApi[];
+  vs_baseline: AnalysisComparisonApi[];
+}
+
+export interface UnsharedEvaluatorApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  name: string;
+  scored_run_ids: string[];
+  missing_run_ids: string[];
+}
+
+export type AnalysisVerdictApiStatus =
+  (typeof AnalysisVerdictApiStatus)[keyof typeof AnalysisVerdictApiStatus];
+
+export const AnalysisVerdictApiStatus = {
+  observed_difference: "observed_difference",
+  unavailable: "unavailable",
+} as const;
+
+export interface AnalysisVerdictApi {
+  run_id: string;
+  baseline_run_id: string;
+  /** @minLength 1 */
+  metric: string;
+  status: AnalysisVerdictApiStatus;
+  delta: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minLength 1 */
+  reason: string;
+  significant: boolean;
+}
+
+export type AnalysisScopeApiPopulation =
+  (typeof AnalysisScopeApiPopulation)[keyof typeof AnalysisScopeApiPopulation];
+
+export const AnalysisScopeApiPopulation = {
+  full_filtered_plan: "full_filtered_plan",
+} as const;
+
+export interface AnalysisScopeApi {
+  population: AnalysisScopeApiPopulation;
+  complete: boolean;
+}
+
+export interface BreakdownValueApi {
+  run_id: string;
+  value: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface BreakdownComparisonApi {
+  run_id: string;
+  baseline_run_id: string;
+  delta: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface BreakdownGroupApi {
+  /**
+   * Split name; null for the examples with no split.
+   * @minLength 1
+   */
+  label: string;
+  /** True for the group of examples that belong to no split. */
+  no_split: boolean;
+  per_run: BreakdownValueApi[];
+  vs_baseline: BreakdownComparisonApi[];
+}
+
+/**
+ * baseline: an example's splits are the baseline run's; own: each run's.
+ */
+export type BreakdownApiMembership =
+  (typeof BreakdownApiMembership)[keyof typeof BreakdownApiMembership];
+
+export const BreakdownApiMembership = {
+  baseline: "baseline",
+  own: "own",
+} as const;
+
+export interface BreakdownApi {
+  /**
+   * split, or meta:<key>.
+   * @minLength 1
+   */
+  group_by: string;
+  /** @minLength 1 */
+  metric: string;
+  groups: BreakdownGroupApi[];
+  /**
+   * Number of groups before the 50-group cap.
+   * @minimum 0
+   */
+  groups_total: number;
+  /** True when groups were cut to the cap. */
+  truncated: boolean;
+  /** baseline: an example's splits are the baseline run's; own: each run's. */
+  membership: BreakdownApiMembership;
+  /** @minLength 1 */
+  description: string;
+}
+
+export type OpsMetricApiKey =
+  (typeof OpsMetricApiKey)[keyof typeof OpsMetricApiKey];
+
+export const OpsMetricApiKey = {
+  "ops:latency": "ops:latency",
+  "ops:tokens": "ops:tokens",
+  "ops:cost": "ops:cost",
+} as const;
+
+export type OpsMetricApiFamily =
+  (typeof OpsMetricApiFamily)[keyof typeof OpsMetricApiFamily];
+
+export const OpsMetricApiFamily = {
+  ops: "ops",
+} as const;
+
+export interface OpsPerRunApi {
+  run_id: string;
+  value: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  expected_n: number;
+  p50?: number;
+  p99?: number;
+}
+
+export interface OpsComparisonApi {
+  run_id: string;
+  baseline_run_id: string;
+  delta: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  n_shared: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  ci95: number[];
+  p_value: number;
+  significant: boolean;
+  availability: AvailabilityApi;
+}
+
+export interface OpsMetricApi {
+  key: OpsMetricApiKey;
+  /** @minLength 1 */
+  name: string;
+  family: OpsMetricApiFamily;
+  higher_is_better: boolean;
+  per_run: OpsPerRunApi[];
+  vs_baseline: OpsComparisonApi[];
+}
+
+export interface ObservedFailureApi {
+  run_id: string;
+  /** @minLength 1 */
+  metric: string;
+  /** @minimum 0 */
+  failed_trials: number;
+  /** @minimum 0 */
+  assessed_trials: number;
+  /** @maxItems 50 */
+  example_ids: string[];
+  /** @minimum 0 */
+  examples_total: number;
+  examples_has_more: boolean;
+  causal: boolean;
+}
+
+export interface ObservedFailuresApi {
+  groups: ObservedFailureApi[];
+  /** @minimum 0 */
+  total: number;
+  has_more: boolean;
+  availability: AvailabilityApi;
+}
+
+export type ResultsAnalysisResultApiAvailability = {
+  [key: string]: AvailabilityApi;
+};
+
+export interface ResultsAnalysisResultApi {
+  dataset_id: string;
+  running: boolean;
+  runs: AnalysisRunApi[];
+  metrics: AnalysisMetricApi[];
+  unshared_evaluators?: UnsharedEvaluatorApi[];
+  verdicts: AnalysisVerdictApi[];
+  baseline_run_id: string;
+  /** @minLength 1 */
+  baseline_label: string;
+  candidate_run_id: string;
+  /** @minimum 0 */
+  examples_in_view: number;
+  /** @minimum 0 */
+  examples_total: number;
+  scope: AnalysisScopeApi;
+  default_evals: string[];
+  preference: string;
+  human: string;
+  agent: string;
+  worklist: string;
+  breakdown: BreakdownApi;
+  breakdown_options: string[];
+  pattern: string;
+  root_causes: string;
+  ops?: OpsMetricApi[];
+  observed_failures: ObservedFailuresApi;
+  availability: ResultsAnalysisResultApiAvailability;
+}
+
+export interface ResultsAnalysisResponseApi {
+  status: boolean;
+  result: ResultsAnalysisResultApi;
+}
+
+export type DatasetRowReadSourceApiType =
+  (typeof DatasetRowReadSourceApiType)[keyof typeof DatasetRowReadSourceApiType];
+
+export const DatasetRowReadSourceApiType = {
+  trace: "trace",
+  span: "span",
+  session: "session",
+  file: "file",
+  huggingface: "huggingface",
+  generated: "generated",
+  copied: "copied",
+} as const;
+
+export interface DatasetRowReadSourceApi {
+  type: DatasetRowReadSourceApiType;
+  /** @minLength 1 */
+  label: string;
+  project_id?: string;
+  /** @minLength 1 */
+  trace_id?: string;
+  /** @minLength 1 */
+  span_id?: string;
+  /** @minLength 1 */
+  session_id?: string;
+  /** @minLength 1 */
+  file_name?: string;
+  expired?: boolean;
+}
+
+export type DatasetRowReadMetaApiStatus =
+  (typeof DatasetRowReadMetaApiStatus)[keyof typeof DatasetRowReadMetaApiStatus];
+
+export const DatasetRowReadMetaApiStatus = {
+  draft: "draft",
+  needs_review: "needs_review",
+  approved: "approved",
+  archived: "archived",
+} as const;
+
+/**
+ * Imported failure context; not trusted source provenance.
+ */
+export type DatasetRowReadMetaApiProduction = {
+  [key: string]: { [key: string]: unknown };
+};
+
+/**
+ * User metadata, including tags; never trusted provenance.
+ */
+export type DatasetRowReadMetaApiMetadata = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetRowReadMetaApi {
+  /** Imported failure context; not trusted source provenance. */
+  production?: DatasetRowReadMetaApiProduction;
+  source?: DatasetRowReadSourceApi;
+  /** User metadata, including tags; never trusted provenance. */
+  metadata?: DatasetRowReadMetaApiMetadata;
+  status?: DatasetRowReadMetaApiStatus;
+  status_reason?: string;
+}
+
+export type DatasetRowReadCellMetadataApiAnnotation =
+  (typeof DatasetRowReadCellMetadataApiAnnotation)[keyof typeof DatasetRowReadCellMetadataApiAnnotation];
+
+export const DatasetRowReadCellMetadataApiAnnotation = {
+  auto: "auto",
+  verified: "verified",
+  human: "human",
+} as const;
+
+export interface DatasetRowReadCellMetadataApi {
+  response_time_ms: number;
+  token_count: number;
+  annotation: DatasetRowReadCellMetadataApiAnnotation;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type DatasetRowReadCellApiValueInfos = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type DatasetRowReadCellApiFeedbackInfo = { [key: string]: unknown };
+
+export interface DatasetRowReadCellApi {
+  cell_id: string;
+  cell_value: string;
+  metadata: DatasetRowReadCellMetadataApi;
+  status: string;
+  /** Any valid JSON value. */
+  value_infos: DatasetRowReadCellApiValueInfos;
+  /** Any valid JSON value. */
+  feedback_info: DatasetRowReadCellApiFeedbackInfo;
+}
+
+export type DatasetRowReadResultApiExpectedSource = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type DatasetRowReadResultApiContent = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type DatasetRowReadResultApiCells = {
+  [key: string]: DatasetRowReadCellApi;
+};
+
+export interface DatasetRowReadResultApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  kind?: string;
+  expected_source?: DatasetRowReadResultApiExpectedSource;
+  content?: DatasetRowReadResultApiContent;
+  row_id: string;
+  order: number;
+  row_meta: DatasetRowReadMetaApi;
+  cells: DatasetRowReadResultApiCells;
+}
+
+export interface DatasetRowReadResponseApi {
+  status: boolean;
+  result: DatasetRowReadResultApi;
+}
+
+export type RowActivityEventApiType =
+  (typeof RowActivityEventApiType)[keyof typeof RowActivityEventApiType];
+
+export const RowActivityEventApiType = {
+  created: "created",
+  edit: "edit",
+  deleted: "deleted",
+  restored: "restored",
+} as const;
+
+export type RowActivityEventApiSubject =
+  (typeof RowActivityEventApiSubject)[keyof typeof RowActivityEventApiSubject];
+
+export const RowActivityEventApiSubject = {
+  row: "row",
+  cell: "cell",
+} as const;
+
+export type RowActivityEventApiAction =
+  (typeof RowActivityEventApiAction)[keyof typeof RowActivityEventApiAction];
+
+export const RowActivityEventApiAction = {
+  create: "create",
+  edit: "edit",
+  delete: "delete",
+  restore: "restore",
+} as const;
+
+export type RowActivityEventApiOrigin =
+  (typeof RowActivityEventApiOrigin)[keyof typeof RowActivityEventApiOrigin];
+
+export const RowActivityEventApiOrigin = {
+  write: "write",
+  import: "import",
+} as const;
+
+export type RowActivitySourceApiType =
+  (typeof RowActivitySourceApiType)[keyof typeof RowActivitySourceApiType];
+
+export const RowActivitySourceApiType = {
+  upload: "upload",
+} as const;
+
+export interface RowActivitySourceApi {
+  type: RowActivitySourceApiType;
+}
+
+export interface RowActivityEventApi {
+  /** @minLength 1 */
+  id: string;
+  type: RowActivityEventApiType;
+  subject: RowActivityEventApiSubject;
+  action: RowActivityEventApiAction;
+  at: string;
+  /** @minLength 1 */
+  actor_id: string;
+  /** @minLength 1 */
+  actor: string;
+  origin: RowActivityEventApiOrigin;
+  cell_id: string;
+  column_id: string;
+  column: string;
+  before: string;
+  after: string;
+  before_truncated: boolean;
+  after_truncated: boolean;
+  /** @minLength 1 */
+  text: string;
+  source: RowActivitySourceApi;
+}
+
+export interface RowActivityResultApi {
+  events: RowActivityEventApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+  has_more: boolean;
+}
+
+export interface RowActivityResponseApi {
+  status: boolean;
+  result: RowActivityResultApi;
+}
+
+export interface CommentPersonApi {
+  id: string;
+  name: string;
+}
+
+export interface CommentMentionApi {
+  id: string;
+  name: string;
+  can_view: boolean;
+}
+
+export type CommentApiAnchor = { [key: string]: unknown };
+
+export type CommentApiReactions = { [key: string]: string[] };
+
+export interface CommentApi {
+  id: string;
+  dataset_id: string;
+  row_id: string;
+  run_id: string;
+  parent_id: string;
+  author: CommentPersonApi;
+  anchor: CommentApiAnchor;
+  body: string;
+  mentions: CommentMentionApi[];
+  reactions: CommentApiReactions;
+  resolved: boolean;
+  resolved_by: CommentPersonApi;
+  resolved_at: string;
+  created_at: string;
+  edited_at: string;
+  deleted: boolean;
+}
+
+export interface CommentThreadApi {
+  root: CommentApi;
+  replies: CommentApi[];
+  can_resolve: boolean;
+  mention_ids: string[];
+  /** @minLength 1 */
+  run_label: string;
+}
+
+export interface CommentLimitsApi {
+  body_max: number;
+  warn_from: number;
+  reactions: string[];
+  excerpt: number;
+}
+
+export interface CommentPermissionsApi {
+  view: boolean;
+  edit: boolean;
+}
+
+export interface CommentMeApi {
+  id: string;
+  name: string;
+  is_admin: boolean;
+  perms: CommentPermissionsApi;
+}
+
+export type RowCommentsResultApiAccess = { [key: string]: boolean };
+
+export interface RowCommentsResultApi {
+  threads: CommentThreadApi[];
+  open: number;
+  limits: CommentLimitsApi;
+  access: RowCommentsResultApiAccess;
+  me: CommentMeApi;
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  /** @minLength 1 */
+  read_only?: string;
+}
+
+export interface RowCommentsResponseApi {
+  status: boolean;
+  result: RowCommentsResultApi;
+}
+
+export type CommentCreateApiAnchor = { [key: string]: unknown };
+
+export interface CommentCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  body: string;
+  anchor?: CommentCreateApiAnchor;
+  run_id?: string;
+  parent_id?: string;
+}
+
+export interface CommentResponseApi {
+  status: boolean;
+  result: CommentApi;
+}
+
+export interface CommentPatchApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  body?: string;
+  resolved?: boolean;
+  /** @minLength 1 */
+  react?: string;
+}
+
+export interface CommentDeletedResultApi {
+  deleted: boolean;
+}
+
+export interface CommentDeletedResponseApi {
+  status: boolean;
+  result: CommentDeletedResultApi;
+}
+
+export interface DatasetRowRunsFlagsApi {
+  hard_case: boolean;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  fails_of_runs: number[];
+  flaky: boolean;
+  expected_changed_after_runs: number;
+}
+
+export interface DatasetRowRunsSummaryApi {
+  runs: number;
+  experiments: number;
+  /** @minLength 1 */
+  primary_metric_name: string;
+  primary_scored: number;
+  primary_pass: number;
+  classic_experiments: number;
+  flags: DatasetRowRunsFlagsApi;
+}
+
+export interface DatasetRowRunsMetricApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  output_type: string;
+  higher_is_better: boolean;
+  pass_threshold: number;
+}
+
+export interface DatasetRowRunsEvalApi {
+  value: number;
+  passed: boolean;
+  n: number;
+  /** @minLength 1 */
+  status: string;
+  std: number;
+  flaky: boolean;
+}
+
+export type DatasetRowRunsTrialApiOutput = { [key: string]: unknown };
+
+export type DatasetRowRunsTrialApiError = { [key: string]: unknown };
+
+export type DatasetRowRunsTrialApiScores = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetRowRunsTrialApi {
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  trace_id: string;
+  output: DatasetRowRunsTrialApiOutput;
+  error: DatasetRowRunsTrialApiError;
+  scores: DatasetRowRunsTrialApiScores;
+}
+
+export type DatasetRowRunsRunApiOutput = { [key: string]: unknown };
+
+export type DatasetRowRunsRunApiEvals = {
+  [key: string]: DatasetRowRunsEvalApi;
+};
+
+export type DatasetRowRunsRunApiDatasetVersion = { [key: string]: string };
+
+export interface DatasetRowRunsRunApi {
+  run_id: string;
+  example_id: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  name: string;
+  experiment_id: string;
+  /** @minLength 1 */
+  experiment_name: string;
+  /** @minLength 1 */
+  status: string;
+  output: DatasetRowRunsRunApiOutput;
+  /** @minLength 1 */
+  error: string;
+  trials: number;
+  evals: DatasetRowRunsRunApiEvals;
+  latency_ms: number;
+  cost: number;
+  ran_at: string;
+  dataset_version: DatasetRowRunsRunApiDatasetVersion;
+  is_dataset_baseline: boolean;
+  row_changed_after: boolean;
+  /** @minLength 1 */
+  target_type: string;
+  /** @minLength 1 */
+  trace_id: string;
+  trials_detail: DatasetRowRunsTrialApi[];
+}
+
+export interface DatasetRowRunsResultApi {
+  summary: DatasetRowRunsSummaryApi;
+  metrics: DatasetRowRunsMetricApi[];
+  runs: DatasetRowRunsRunApi[];
+}
+
+export interface DatasetRowRunsResponseApi {
+  status: boolean;
+  result: DatasetRowRunsResultApi;
+}
+
+export type CanonicalRunApiDatasetVersion = { [key: string]: unknown };
+
+export type CanonicalRunApiTrialReducer = { [key: string]: unknown };
+
+export type CanonicalRunApiErrorPolicy = { [key: string]: unknown };
+
+export type CanonicalRunApiRequestedSettings = { [key: string]: unknown };
+
+export type CanonicalRunApiEffectiveSettings = { [key: string]: unknown };
+
+export type CanonicalRunApiAvailability = { [key: string]: unknown };
+
+export type CanonicalRunApiCounts = { [key: string]: unknown };
+
+export type CanonicalRunApiProgress = { [key: string]: unknown };
+
+export type CanonicalRunApiSuccessRate = { [key: string]: unknown };
+
+export type CanonicalRunApiMetrics = { [key: string]: unknown };
+
+export type CanonicalRunApiEvalVersionsItem = { [key: string]: string };
+
+export type CanonicalRunApiConfig = { [key: string]: unknown };
+
+export type CanonicalRunApiSource = { [key: string]: unknown };
+
+export type CanonicalRunApiSplits = { [key: string]: unknown };
+
+export type CanonicalRunApiSample = { [key: string]: unknown };
+
+export type CanonicalRunApiIteration = { [key: string]: unknown };
+
+export interface CanonicalRunApi {
+  run_id: string;
+  dataset_id: string;
+  experiment_id: string;
+  experiment_name: string;
+  experiment_description: string;
+  dataset_version_id: string;
+  /** @minLength 1 */
+  comparison_group?: string;
+  dataset_version: CanonicalRunApiDatasetVersion;
+  /** @minLength 1 */
+  task_kind: string;
+  ordinal: number;
+  /** @minLength 1 */
+  label: string;
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  final: boolean;
+  listed: boolean;
+  recorded: boolean;
+  expires_at: string;
+  start_from_experiment_id: string;
+  /** @minLength 1 */
+  kind: string;
+  trials: number;
+  concurrency: number;
+  trial_reducer: CanonicalRunApiTrialReducer;
+  error_policy: CanonicalRunApiErrorPolicy;
+  requested_settings: CanonicalRunApiRequestedSettings;
+  effective_settings: CanonicalRunApiEffectiveSettings;
+  availability: CanonicalRunApiAvailability;
+  counts: CanonicalRunApiCounts;
+  progress: CanonicalRunApiProgress;
+  first_error?: string;
+  success_rate?: CanonicalRunApiSuccessRate;
+  latency_p50_ms?: number;
+  metrics: CanonicalRunApiMetrics;
+  eval_versions: CanonicalRunApiEvalVersionsItem[];
+  config?: CanonicalRunApiConfig;
+  source?: CanonicalRunApiSource;
+  output_column_id?: string;
+  prompt_config_id?: string;
+  agent_config_id?: string;
+  splits?: CanonicalRunApiSplits;
+  sample?: CanonicalRunApiSample;
+  parent_run_id?: string;
+  iteration?: CanonicalRunApiIteration;
+  started_at: string;
+  completed_at: string;
+  created_at: string;
+}
+
+export interface ResultsRunsScopeApi {
+  population: number;
+  complete: boolean;
+}
+
+export type ResultsRunsResultApiBaseline = { [key: string]: string };
+
+export type ResultsRunsResultApiMetricDefsItem = { [key: string]: string };
+
+export interface ResultsRunsResultApi {
+  count: number;
+  pinned_run_id: string;
+  baseline_run_id: string;
+  baseline: ResultsRunsResultApiBaseline;
+  baseline_run: CanonicalRunApi;
+  metric_defs: ResultsRunsResultApiMetricDefsItem[];
+  results: CanonicalRunApi[];
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  next: number;
+  scope: ResultsRunsScopeApi;
+}
+
+export interface ResultsRunsResponseApi {
+  status: boolean;
+  result: ResultsRunsResultApi;
+}
+
+export type DatasetSchemaResultApiEnforce =
+  (typeof DatasetSchemaResultApiEnforce)[keyof typeof DatasetSchemaResultApiEnforce];
+
+export const DatasetSchemaResultApiEnforce = {
+  off: "off",
+  check: "check",
+  reject: "reject",
+} as const;
+
+export type DatasetSchemaTransformApiKind =
+  (typeof DatasetSchemaTransformApiKind)[keyof typeof DatasetSchemaTransformApiKind];
+
+export const DatasetSchemaTransformApiKind = {
+  remove_system_messages: "remove_system_messages",
+  to_openai_messages: "to_openai_messages",
+  to_openai_tools: "to_openai_tools",
+  drop_unknown_fields: "drop_unknown_fields",
+  trim_whitespace: "trim_whitespace",
+} as const;
+
+export interface DatasetSchemaTransformApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  column: string;
+  kind: DatasetSchemaTransformApiKind;
+}
+
+/**
+ * Empty until a row schema is declared.
+ */
+export type DatasetSchemaResultApiDeclared = { [key: string]: unknown };
+
+export interface DatasetSchemaResultApi {
+  /** Empty until a row schema is declared. */
+  declared: DatasetSchemaResultApiDeclared;
+  enforce: DatasetSchemaResultApiEnforce;
+  preset: string;
+  transforms?: DatasetSchemaTransformApi[];
+}
+
+export interface DatasetSchemaResponseApi {
+  status: boolean;
+  result: DatasetSchemaResultApi;
+}
+
+export type DatasetSchemaWriteApiDeclared = { [key: string]: unknown };
+
+export type DatasetSchemaWriteApiEnforce =
+  (typeof DatasetSchemaWriteApiEnforce)[keyof typeof DatasetSchemaWriteApiEnforce];
+
+export const DatasetSchemaWriteApiEnforce = {
+  off: "off",
+  check: "check",
+  reject: "reject",
+} as const;
+
+export interface DatasetSchemaWriteApi {
+  declared: DatasetSchemaWriteApiDeclared;
+  enforce: DatasetSchemaWriteApiEnforce;
+  /** @maxLength 100 */
+  preset?: string;
+  /** Transformations run on rows as they are added. Omit to keep the stored list. */
+  transforms?: DatasetSchemaTransformApi[];
+}
+
+export type DatasetImportSourceResultApiWindow =
+  (typeof DatasetImportSourceResultApiWindow)[keyof typeof DatasetImportSourceResultApiWindow];
+
+export const DatasetImportSourceResultApiWindow = {
+  "7d": "7d",
+} as const;
+
+export type DatasetImportSourceResultApiOnRefresh =
+  (typeof DatasetImportSourceResultApiOnRefresh)[keyof typeof DatasetImportSourceResultApiOnRefresh];
+
+export const DatasetImportSourceResultApiOnRefresh = {
+  append: "append",
+} as const;
+
+export interface DatasetImportSourceResultApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  window: DatasetImportSourceResultApiWindow;
+  on_refresh: DatasetImportSourceResultApiOnRefresh;
+  paused: boolean;
+  id: string;
+  import: ImportRequestApi;
+}
+
+export interface DatasetImportSourceListResultApi {
+  sources: DatasetImportSourceResultApi[];
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 0 */
+  page: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size: number;
+}
+
+export interface DatasetImportSourceListResponseApi {
+  status: boolean;
+  result: DatasetImportSourceListResultApi;
+}
+
+export type SourceCreateApiWindow =
+  (typeof SourceCreateApiWindow)[keyof typeof SourceCreateApiWindow];
+
+export const SourceCreateApiWindow = {
+  "7d": "7d",
+} as const;
+
+export type SourceCreateApiOnRefresh =
+  (typeof SourceCreateApiOnRefresh)[keyof typeof SourceCreateApiOnRefresh];
+
+export const SourceCreateApiOnRefresh = {
+  append: "append",
+} as const;
+
+export interface SourceCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  window?: SourceCreateApiWindow;
+  on_refresh?: SourceCreateApiOnRefresh;
+  paused?: boolean;
+  import: ImportRequestApi;
+}
+
+export interface DatasetImportSourceResponseApi {
+  status: boolean;
+  result: DatasetImportSourceResultApi;
+}
+
+export type SourcePatchApiWindow =
+  (typeof SourcePatchApiWindow)[keyof typeof SourcePatchApiWindow];
+
+export const SourcePatchApiWindow = {
+  "7d": "7d",
+} as const;
+
+export type SourcePatchApiOnRefresh =
+  (typeof SourcePatchApiOnRefresh)[keyof typeof SourcePatchApiOnRefresh];
+
+export const SourcePatchApiOnRefresh = {
+  append: "append",
+} as const;
+
+export interface SourcePatchApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name?: string;
+  window?: SourcePatchApiWindow;
+  on_refresh?: SourcePatchApiOnRefresh;
+  paused?: boolean;
+}
+
+export interface EmptyApi {
+  [key: string]: unknown;
+}
+
+export interface DatasetImportSourceDeleteResultApi {
+  deleted: boolean;
+}
+
+export interface DatasetImportSourceDeleteResponseApi {
+  status: boolean;
+  result: DatasetImportSourceDeleteResultApi;
+}
+
+export interface RefreshApi {
+  idempotency_key: string;
+}
+
+export interface DatasetSplitApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  color: string;
+  description: string;
+  row_count: number;
+}
+
+export interface DatasetSplitListResultApi {
+  splits: DatasetSplitApi[];
+  no_split_count: number;
+}
+
+export interface DatasetSplitListResponseApi {
+  status: boolean;
+  result: DatasetSplitListResultApi;
+}
+
+export type DatasetSplitWriteApiColor =
+  (typeof DatasetSplitWriteApiColor)[keyof typeof DatasetSplitWriteApiColor];
+
+export const DatasetSplitWriteApiColor = {
+  info: "info",
+  secondary: "secondary",
+  error: "error",
+  warning: "warning",
+  success: "success",
+  primary: "primary",
+  grey: "grey",
+  dark: "dark",
+} as const;
+
+export interface DatasetSplitWriteApi {
+  /**
+   * @minLength 1
+   * @maxLength 30
+   * @pattern ^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$
+   */
+  name: string;
+  color?: DatasetSplitWriteApiColor;
+  /** @maxLength 500 */
+  description?: string;
+}
+
+export interface DatasetSplitResponseApi {
+  status: boolean;
+  result: DatasetSplitApi;
+}
+
+export type DatasetSplitExportRowApiFields = { [key: string]: string };
+
+export interface DatasetSplitExportRowApi {
+  row_id: string;
+  fields: DatasetSplitExportRowApiFields;
+}
+
+export interface DatasetSplitExportResultApi {
+  dataset_id: string;
+  split: DatasetSplitApi;
+  rows: DatasetSplitExportRowApi[];
+}
+
+export interface DatasetSplitExportResponseApi {
+  status: boolean;
+  result: DatasetSplitExportResultApi;
+}
+
+export interface DatasetSplitRowResultApi {
+  row_id: string;
+  split_ids: string[];
+}
+
+export interface DatasetSplitRowResponseApi {
+  status: boolean;
+  result: DatasetSplitRowResultApi;
+}
+
+export interface DatasetSplitMembershipApi {
+  /**
+   * @minItems 1
+   * @maxItems 1000
+   */
+  row_ids: string[];
+  /** @maxItems 100 */
+  add?: string[];
+  /** @maxItems 100 */
+  remove?: string[];
+}
+
+export interface DatasetSplitUpdateResultApi {
+  updated: number;
+}
+
+export interface DatasetSplitUpdateResponseApi {
+  status: boolean;
+  result: DatasetSplitUpdateResultApi;
+}
+
+export type DatasetSplitPatchApiColor =
+  (typeof DatasetSplitPatchApiColor)[keyof typeof DatasetSplitPatchApiColor];
+
+export const DatasetSplitPatchApiColor = {
+  info: "info",
+  secondary: "secondary",
+  error: "error",
+  warning: "warning",
+  success: "success",
+  primary: "primary",
+  grey: "grey",
+  dark: "dark",
+} as const;
+
+export interface DatasetSplitPatchApi {
+  /**
+   * @minLength 1
+   * @maxLength 30
+   * @pattern ^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$
+   */
+  name?: string;
+  color?: DatasetSplitPatchApiColor;
+  /** @maxLength 500 */
+  description?: string;
+}
+
+export interface DatasetSplitDeleteResultApi {
+  deleted: string;
+}
+
+export interface DatasetSplitDeleteResponseApi {
+  status: boolean;
+  result: DatasetSplitDeleteResultApi;
+}
+
+export interface DatasetStarResultApi {
+  dataset_id: string;
+  starred: boolean;
+}
+
+export interface DatasetStarResponseApi {
+  status: boolean;
+  result: DatasetStarResultApi;
+}
+
+export type TaskResultApiRow = { [key: string]: string };
+
+export type TaskResultApiLanesItem = { [key: string]: string };
+
+export interface TaskResultApi {
+  row: TaskResultApiRow;
+  lanes: TaskResultApiLanesItem[];
+}
+
+export interface TaskResponseApi {
+  status: boolean;
+  result: TaskResultApi;
+}
+
+export type ReviewResultApiVerdictsItem = { [key: string]: string };
+
+export type ReviewResultApiNotesItem = { [key: string]: string };
+
+export type ReviewResultApiProgress = { [key: string]: number };
+
+export type ReviewResultApiRows = { [key: string]: { [key: string]: string } };
+
+export interface ReviewResultApi {
+  viewed: boolean;
+  flagged: boolean;
+  verdicts: ReviewResultApiVerdictsItem[];
+  notes: ReviewResultApiNotesItem[];
+  progress: ReviewResultApiProgress;
+  rows: ReviewResultApiRows;
+}
+
+export interface ReviewResponseApi {
+  status: boolean;
+  result: ReviewResultApi;
+}
+
+export type VerdictApiChoice =
+  (typeof VerdictApiChoice)[keyof typeof VerdictApiChoice];
+
+export const VerdictApiChoice = {
+  left: "left",
+  right: "right",
+  tie: "tie",
+  both_bad: "both_bad",
+} as const;
+
+export interface VerdictApi {
+  /**
+   * @minLength 1
+   * @maxLength 263
+   */
+  left_run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 263
+   */
+  right_run_id?: string;
+  choice?: VerdictApiChoice;
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
+  reason?: string;
+  blind?: boolean;
+}
+
+export interface ReviewNoteApi {
+  /**
+   * @minLength 1
+   * @maxLength 8000
+   */
+  text: string;
+  /**
+   * @minLength 1
+   * @maxLength 263
+   */
+  run_id?: string;
+  /** @minimum 1 */
+  step_n?: number;
+}
+
+export interface ReviewWriteApi {
+  row_id: string;
+  /**
+   * @minItems 1
+   * @maxItems 8
+   */
+  run_ids: string[];
+  viewed?: boolean;
+  flagged?: boolean;
+  verdict?: VerdictApi;
+  note?: ReviewNoteApi;
+  /**
+   * @minLength 1
+   * @maxLength 41
+   */
+  undo?: string;
+}
+
+export interface TraceRunWindowApi {
+  start?: string;
+  end?: string;
+}
+
+export type TraceRunFilterApiOp =
+  (typeof TraceRunFilterApiOp)[keyof typeof TraceRunFilterApiOp];
+
+export const TraceRunFilterApiOp = {
+  eq: "eq",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type TraceRunFilterApiValue = { [key: string]: unknown };
+
+export interface TraceRunFilterApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  column: string;
+  op?: TraceRunFilterApiOp;
+  /** Any valid JSON value. */
+  value: TraceRunFilterApiValue;
+}
+
+export interface TraceRunCreateRequestApi {
+  dataset_version_id: string;
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  match_key?: string;
+  window?: TraceRunWindowApi;
+  /** @maxItems 10 */
+  filters?: TraceRunFilterApi[];
+  /** @maxItems 100 */
+  evaluator_metric_ids?: string[];
+  experiment_id?: string;
+  run_id?: string;
+  preview?: boolean;
+}
+
+export type ExternalRunHeaderApiTaskKind =
+  (typeof ExternalRunHeaderApiTaskKind)[keyof typeof ExternalRunHeaderApiTaskKind];
+
+export const ExternalRunHeaderApiTaskKind = {
+  external: "external",
+} as const;
+
+export type ExternalRunHeaderApiStatus =
+  (typeof ExternalRunHeaderApiStatus)[keyof typeof ExternalRunHeaderApiStatus];
+
+export const ExternalRunHeaderApiStatus = {
+  draft: "draft",
+  queued: "queued",
+  running: "running",
+  partial: "partial",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export interface ExternalRunIdentityApi {
+  example_id: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  trial_number?: number;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type ExternalRunBindingApiBindingConfig = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ExternalRunBindingApiPromptMessages = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ExternalRunBindingApiConfigSnapshot = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ExternalRunBindingApiChoiceScores = { [key: string]: unknown };
+
+export interface ExternalRunBindingApi {
+  metric_id: string;
+  evaluator_version_id: string;
+  template_id: string;
+  version_number: number;
+  /** Any valid JSON value. */
+  binding_config: ExternalRunBindingApiBindingConfig;
+  binding_model: string;
+  /** Any valid JSON value. */
+  prompt_messages: ExternalRunBindingApiPromptMessages;
+  /** Any valid JSON value. */
+  config_snapshot: ExternalRunBindingApiConfigSnapshot;
+  criteria: string;
+  model: string;
+  output_type_normalized: string;
+  pass_threshold: number;
+  /** Any valid JSON value. */
+  choice_scores: ExternalRunBindingApiChoiceScores;
+}
+
+export type ExternalRunHeaderApiModelConfig = { [key: string]: unknown };
+
+export type ExternalRunHeaderApiMetadata = { [key: string]: unknown };
+
+export interface ExternalRunHeaderApi {
+  id: string;
+  /** 1, 2, 3 ... per dataset in creation order; never reused. */
+  ordinal: number;
+  /**
+   * "#" + ordinal.
+   * @minLength 1
+   */
+  label: string;
+  /**
+   * Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.
+   * @minLength 1
+   */
+  app_url: string;
+  /** The dataset of the pinned version, so a client needs no second read. */
+  dataset_id: string;
+  dataset_version_id: string;
+  experiment_id: string;
+  task_kind: ExternalRunHeaderApiTaskKind;
+  status: ExternalRunHeaderApiStatus;
+  expected_items: ExternalRunIdentityApi[];
+  evaluator_bindings: ExternalRunBindingApi[];
+  model_config: ExternalRunHeaderApiModelConfig;
+  metadata: ExternalRunHeaderApiMetadata;
+  started_at: string;
+  completed_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TraceRunScoringApi {
+  metric_id: string;
+  run_id?: string;
+  /** @minLength 1 */
+  error?: string;
+}
+
+export interface TraceRunResultApi {
+  matched: number;
+  unmatched: number;
+  unmatched_span_ids: string[];
+  spans_read: number;
+  duplicates: number;
+  run?: ExternalRunHeaderApi;
+  scoring?: TraceRunScoringApi[];
+}
+
+export interface TraceRunResponseApi {
+  status: boolean;
+  result: TraceRunResultApi;
+}
+
+export type DatasetTransferRequestApiMode =
+  (typeof DatasetTransferRequestApiMode)[keyof typeof DatasetTransferRequestApiMode];
+
+export const DatasetTransferRequestApiMode = {
+  copy: "copy",
+  move: "move",
+} as const;
+
+export interface DatasetTransferRequestApi {
+  to_workspace_id: string;
+  mode: DatasetTransferRequestApiMode;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  new_dataset_name?: string;
+  dry_run?: boolean;
+}
+
+export type DatasetTransferResultApiMode =
+  (typeof DatasetTransferResultApiMode)[keyof typeof DatasetTransferResultApiMode];
+
+export const DatasetTransferResultApiMode = {
+  copy: "copy",
+  move: "move",
+} as const;
+
+export interface DatasetTransferWorkspaceApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface DatasetTransferPlanApi {
+  rows: number;
+  columns: number;
+  columns_left_out: number;
+  leaves_folder: boolean;
+}
+
+export interface DatasetTransferResultApi {
+  mode: DatasetTransferResultApiMode;
+  dry_run: boolean;
+  source_dataset_id: string;
+  dataset_id: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  from_workspace: DatasetTransferWorkspaceApi;
+  to_workspace: DatasetTransferWorkspaceApi;
+  plan: DatasetTransferPlanApi;
+}
+
+export interface DatasetTransferResponseApi {
+  status: boolean;
+  result: DatasetTransferResultApi;
+}
+
+export interface TranslationLimitsApi {
+  /** @minimum 1 */
+  max_fields: number;
+  /** @minimum 1 */
+  max_characters: number;
+}
+
+export interface TranslationOtherRowsApi {
+  /** @minimum 0 */
+  count: number;
+  row_ids: string[];
+}
+
+export interface TranslationLanguageApi {
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface TranslationFieldApi {
+  column_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  role: string;
+  /** @minimum 0 */
+  character_count: number;
+  /** @minLength 1 */
+  language: string;
+  /** @minLength 1 */
+  language_name: string;
+  available: string[];
+}
+
+export interface TranslationInfoApi {
+  statistics_included: boolean;
+  limits: TranslationLimitsApi;
+  /** @minLength 1 */
+  dataset_language: string;
+  /** @minLength 1 */
+  dataset_language_name: string;
+  other_language_rows: TranslationOtherRowsApi;
+  languages: TranslationLanguageApi[];
+  /** @minLength 1 */
+  model: string;
+  fields: TranslationFieldApi[];
+  row_id?: string;
+  /** @minLength 1 */
+  read_only?: string;
+}
+
+export interface TranslationInfoResponseApi {
+  status?: boolean;
+  result: TranslationInfoApi;
+}
+
+export interface TranslationRequestApi {
+  row_id?: string;
+  /** @maxItems 16 */
+  column_ids?: string[];
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  target?: string;
+}
+
+export interface TranslationItemApi {
+  column_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  source_language: string;
+  /** @minLength 1 */
+  text: string;
+  cached: boolean;
+}
+
+export interface TranslationResultApi {
+  /** @minLength 1 */
+  target: string;
+  /** @minLength 1 */
+  target_name: string;
+  /** @minLength 1 */
+  model: string;
+  translations: TranslationItemApi[];
+  /** @minimum 0 */
+  cost_usd: number;
+}
+
+export interface TranslationResponseApi {
+  status?: boolean;
+  result: TranslationResultApi;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type DatasetVersionReadApiCreatedBy = { [key: string]: unknown };
+
+export type DatasetVersionReadApiMetadata = { [key: string]: unknown };
+
+export type DatasetVersionReadApiCounts = { [key: string]: number };
+
+export type DatasetVersionReadApiLabelsItem = { [key: string]: string };
+
+export type DatasetVersionReadApiLabelMovesItem = { [key: string]: string };
+
+export interface DatasetVersionReadApi {
+  readonly id?: string;
+  readonly dataset?: string;
+  readonly parent_version?: string;
+  /** Any valid JSON value. */
+  readonly created_by?: DatasetVersionReadApiCreatedBy;
+  readonly organization?: string;
+  readonly workspace?: string;
+  readonly content_hash?: string;
+  readonly description?: string;
+  readonly metadata?: DatasetVersionReadApiMetadata;
+  readonly source_revision?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly item_count?: number;
+  readonly tags?: readonly string[];
+  readonly number?: number;
+  readonly is_latest?: boolean;
+  readonly row_count?: number;
+  readonly counts?: DatasetVersionReadApiCounts;
+  readonly labels?: readonly DatasetVersionReadApiLabelsItem[];
+  readonly environment_labels?: readonly string[];
+  readonly label_moves?: readonly DatasetVersionReadApiLabelMovesItem[];
+}
+
+export interface DatasetVersionListResultApi {
+  dataset_id: string;
+  versions: DatasetVersionReadApi[];
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface DatasetVersionListResponseApi {
+  status: boolean;
+  result: DatasetVersionListResultApi;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type DatasetVersionCreateApiRestoreFrom = { [key: string]: unknown };
+
+export type DatasetVersionCreateApiMetadata = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type DatasetVersionOperationApiOp =
+  (typeof DatasetVersionOperationApiOp)[keyof typeof DatasetVersionOperationApiOp];
+
+export const DatasetVersionOperationApiOp = {
+  add_row: "add_row",
+  update_cell: "update_cell",
+  delete_rows: "delete_rows",
+  restore_rows: "restore_rows",
+  set_row_metadata: "set_row_metadata",
+  set_splits: "set_splits",
+  set_tags: "set_tags",
+  set_status: "set_status",
+  set_environment: "set_environment",
+} as const;
+
+export type DatasetVersionOperationApiStatus =
+  (typeof DatasetVersionOperationApiStatus)[keyof typeof DatasetVersionOperationApiStatus];
+
+export const DatasetVersionOperationApiStatus = {
+  draft: "draft",
+  needs_review: "needs_review",
+  approved: "approved",
+  archived: "archived",
+} as const;
+
+export type DatasetVersionOperationApiCells = { [key: string]: unknown };
+
+export type DatasetVersionOperationApiCellsByColumnId = {
+  [key: string]: unknown;
+};
+
+export type DatasetVersionOperationApiMetadata = { [key: string]: unknown };
+
+export type DatasetVersionOperationApiSelectionFiltersItem = {
+  [key: string]: unknown;
+};
+
+export type DatasetVersionOperationApiSelectionSearch = {
+  [key: string]: unknown;
+};
+
+/**
+ * Use selection OR row_ids. Resolve filters against the tenant-scoped live readable columns, including evaluation columns, system:row_failed and system:row_failed_in. Hidden/deleted/foreign columns are refused as in live reads. Search uses only readable cells. Predicates resolve persisted rows at the checked base, not newly staged additions or edits. Exclusions are applied after filtering. Evaluation cells are never added to the writable snapshot.
+ */
+export type DatasetVersionOperationApiSelection = {
+  filters?: DatasetVersionOperationApiSelectionFiltersItem[];
+  exclude_row_ids?: string[];
+  search?: DatasetVersionOperationApiSelectionSearch;
+  /** Select every persisted live row matching filters/search, minus exclude_row_ids. Must be literal true when present. Omitted remains supported for legacy selection payloads; false requires explicit row_ids instead of selection. */
+  selected_all_rows?: true;
+  /** Legacy UI selection hint; does not change the matching-row semantics. */
+  mode?: unknown;
+};
+
+/**
+ * Imported failure context, not trusted provenance. When present, outcome, criterion, reason, reply and template_id are text or null; failing_turn is a positive integer or null. Other context keys are preserved.
+ */
+export type DatasetVersionOperationApiProduction = { [key: string]: unknown };
+
+/**
+ * Imported row content, preserved independently of column values.
+ */
+export type DatasetVersionOperationApiContent = { [key: string]: unknown };
+
+/**
+ * Each op accepts only its operation-specific fields plus op and optional description_hint. Hints may be mixed with operations without hints.
+ */
+export interface DatasetVersionOperationApi {
+  op: DatasetVersionOperationApiOp;
+  temp_id?: string;
+  row_id?: string;
+  row_ids?: string[];
+  column_id?: string;
+  /** Any valid JSON value. */
+  value?: unknown;
+  cells?: DatasetVersionOperationApiCells;
+  cells_by_column_id?: DatasetVersionOperationApiCellsByColumnId;
+  metadata?: DatasetVersionOperationApiMetadata;
+  split_ids?: string[];
+  split_names?: string[];
+  /** Any valid JSON value. */
+  from_version?: unknown;
+  add?: string[];
+  remove?: string[];
+  status?: DatasetVersionOperationApiStatus;
+  reason?: string;
+  /** Use selection OR row_ids. Resolve filters against the tenant-scoped live readable columns, including evaluation columns, system:row_failed and system:row_failed_in. Hidden/deleted/foreign columns are refused as in live reads. Search uses only readable cells. Predicates resolve persisted rows at the checked base, not newly staged additions or edits. Exclusions are applied after filtering. Evaluation cells are never added to the writable snapshot. */
+  selection?: DatasetVersionOperationApiSelection;
+  /** Any valid JSON value. */
+  source?: unknown;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  kind?: string;
+  /** Any valid JSON value. */
+  status_reason?: unknown;
+  /** For add_row only: null, a nonempty string kind (at most 64 characters), or an object with that kind and arbitrary JSON context keys. String input is normalized to {kind: value}; live reads return the object at row.expected_source. */
+  expected_source?: unknown;
+  /** Imported failure context, not trusted provenance. When present, outcome, criterion, reason, reply and template_id are text or null; failing_turn is a positive integer or null. Other context keys are preserved. */
+  production?: DatasetVersionOperationApiProduction;
+  /** Imported row content, preserved independently of column values. */
+  content?: DatasetVersionOperationApiContent;
+  /** Any valid JSON value. */
+  image?: unknown;
+  /** Any valid JSON value. */
+  resources?: unknown;
+  /** Any valid JSON value. */
+  mcp?: unknown;
+  /** Any valid JSON value. */
+  reset_command?: unknown;
+  /** Any valid JSON value. */
+  suite_checks?: unknown;
+  /** Any valid JSON value. */
+  env_vars?: unknown;
+  /** Any valid JSON value. */
+  setup_commands?: unknown;
+  /** Any valid JSON value. */
+  timeout_seconds?: unknown;
+  /** Any valid JSON value. */
+  network?: unknown;
+  /** Any valid JSON value. */
+  description?: unknown;
+  /** Optional UI description suggestion on any operation. Validated as text, then discarded; only the top-level description is stored. */
+  description_hint?: string;
+}
+
+/**
+ * Any non-null JSON value; nested nulls are allowed.
+ */
+export type DatasetVersionItemCreateApiInput = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type DatasetVersionItemCreateApiExpected = { [key: string]: unknown };
+
+export type DatasetVersionItemCreateApiMetadata = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetVersionItemCreateApi {
+  /** Any non-null JSON value; nested nulls are allowed. */
+  input: DatasetVersionItemCreateApiInput;
+  /** Any valid JSON value. */
+  expected?: DatasetVersionItemCreateApiExpected;
+  metadata?: DatasetVersionItemCreateApiMetadata;
+  example_id?: string;
+  /** @maxLength 500 */
+  external_id?: string;
+  /** @maxLength 255 */
+  source_trace_id?: string;
+  /** @maxLength 255 */
+  source_span_id?: string;
+  legacy_row_id?: string;
+}
+
+export interface DatasetVersionCreateApi {
+  base_version_id?: string;
+  /** @maxItems 10000 */
+  operations?: DatasetVersionOperationApi[];
+  /** Any valid JSON value. */
+  restore_from?: DatasetVersionCreateApiRestoreFrom;
+  /** @minLength 1 */
+  tag?: string;
+  /** @maxItems 10000 */
+  items?: DatasetVersionItemCreateApi[];
+  parent_version_id?: string;
+  description?: string;
+  metadata?: DatasetVersionCreateApiMetadata;
+  /** @maxLength 255 */
+  source_revision?: string;
+}
+
+export type DatasetVersionCreateResultApiMetadata = { [key: string]: unknown };
+
+export type DatasetVersionCreateResultApiCounts = { [key: string]: number };
+
+export type DatasetVersionCreateResultApiLabelsItem = { [key: string]: string };
+
+export type DatasetVersionCreateResultApiLabelMovesItem = {
+  [key: string]: string;
+};
+
+export type DatasetVersionCreateResultApiRowIdMap = { [key: string]: string };
+
+export interface DatasetVersionCreateResultApi {
+  readonly id?: string;
+  readonly dataset?: string;
+  readonly parent_version?: string;
+  readonly created_by?: string;
+  readonly organization?: string;
+  readonly workspace?: string;
+  readonly content_hash?: string;
+  readonly description?: string;
+  readonly metadata?: DatasetVersionCreateResultApiMetadata;
+  readonly source_revision?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly item_count?: number;
+  readonly tags?: readonly string[];
+  readonly number?: number;
+  readonly is_latest?: boolean;
+  readonly row_count?: number;
+  readonly counts?: DatasetVersionCreateResultApiCounts;
+  readonly labels?: readonly DatasetVersionCreateResultApiLabelsItem[];
+  readonly environment_labels?: readonly string[];
+  readonly label_moves?: readonly DatasetVersionCreateResultApiLabelMovesItem[];
+  version?: DatasetVersionReadApi;
+  readonly row_id_map?: DatasetVersionCreateResultApiRowIdMap;
+}
+
+export interface DatasetVersionCreateResponseApi {
+  status: boolean;
+  result: DatasetVersionCreateResultApi;
+}
+
+export interface DatasetVersionResolveResultApi {
+  version: DatasetVersionReadApi;
+}
+
+export interface DatasetVersionResolveResponseApi {
+  status: boolean;
+  result: DatasetVersionResolveResultApi;
+}
+
+/**
+ * Any non-null JSON value; nested nulls are allowed.
+ */
+export type DatasetVersionItemReadApiInput = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type DatasetVersionItemReadApiExpected = { [key: string]: unknown };
+
+export type DatasetVersionItemReadApiMetadata = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetVersionItemReadApi {
+  readonly id?: string;
+  readonly example_id?: string;
+  readonly external_id?: string;
+  /** Any non-null JSON value; nested nulls are allowed. */
+  readonly input?: DatasetVersionItemReadApiInput;
+  /** Any valid JSON value. */
+  readonly expected?: DatasetVersionItemReadApiExpected;
+  readonly metadata?: DatasetVersionItemReadApiMetadata;
+  readonly source_trace_id?: string;
+  readonly source_span_id?: string;
+  readonly content_hash?: string;
+  readonly legacy_row?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+}
+
+export interface DatasetVersionDetailResultApi {
+  version: DatasetVersionReadApi;
+  items: DatasetVersionItemReadApi[];
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface DatasetVersionDetailResponseApi {
+  status: boolean;
+  result: DatasetVersionDetailResultApi;
+}
+
+export interface DatasetVersionUpdateApi {
+  tag?: string;
+  description?: string;
+  /** @maxLength 200 */
+  note?: string;
+}
+
+export interface DatasetVersionUpdateResultApi {
+  version: DatasetVersionReadApi;
+  tag_moved_from: string;
+}
+
+export interface DatasetVersionUpdateResponseApi {
+  status: boolean;
+  result: DatasetVersionUpdateResultApi;
+}
+
+export interface VersionChangeCountsApi {
+  /** @minimum 0 */
+  added: number;
+  /** @minimum 0 */
+  modified: number;
+  /** @minimum 0 */
+  deleted: number;
+  /** @minimum 0 */
+  split_changes: number;
+  /** @minimum 0 */
+  status_changes: number;
+}
+
+export type VersionChangeRowApiKind =
+  (typeof VersionChangeRowApiKind)[keyof typeof VersionChangeRowApiKind];
+
+export const VersionChangeRowApiKind = {
+  added: "added",
+  modified: "modified",
+  deleted: "deleted",
+  splits: "splits",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type VersionChangeCellApiBefore = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type VersionChangeCellApiAfter = { [key: string]: unknown };
+
+export interface VersionChangeCellApi {
+  column_name: string;
+  /** Any valid JSON value. */
+  before: VersionChangeCellApiBefore;
+  /** Any valid JSON value. */
+  after: VersionChangeCellApiAfter;
+}
+
+export interface VersionChangeSplitsApi {
+  before: string[];
+  after: string[];
+}
+
+export interface VersionChangePreviewApi {
+  /** @minLength 1 */
+  column_id: string;
+  column_name: string;
+  /** @minLength 1 */
+  value: string;
+}
+
+export type VersionChangeRowApiCells = { [key: string]: VersionChangeCellApi };
+
+export interface VersionChangeRowApi {
+  row_id: string;
+  order: number;
+  /** @minLength 1 */
+  row_label: string;
+  kind: VersionChangeRowApiKind;
+  /** @minimum 1 */
+  version: number;
+  cells: VersionChangeRowApiCells;
+  splits: VersionChangeSplitsApi;
+  preview: VersionChangePreviewApi;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type VersionChangeStatusApiBefore = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type VersionChangeStatusApiAfter = { [key: string]: unknown };
+
+export interface VersionChangeStatusApi {
+  row_id: string;
+  order: number;
+  /** @minLength 1 */
+  row_label: string;
+  /** Any valid JSON value. */
+  before: VersionChangeStatusApiBefore;
+  /** Any valid JSON value. */
+  after: VersionChangeStatusApiAfter;
+}
+
+export interface VersionChangeSplitDefinitionApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  color: string;
+}
+
+export interface DatasetVersionChangesResultApi {
+  /** @minimum 1 */
+  to: number;
+  counts: VersionChangeCountsApi;
+  rows: VersionChangeRowApi[];
+  status_rows: VersionChangeStatusApi[];
+  split_defs: VersionChangeSplitDefinitionApi[];
+  /** @maxItems 0 */
+  emptied_by_type_change: string[];
+  has_more: boolean;
+  /** @minimum 0 */
+  from: number;
+}
+
+export interface DatasetVersionChangesResponseApi {
+  status: boolean;
+  result: DatasetVersionChangesResultApi;
+}
+
+export type DatasetVersionTableMetadataApiStatus = { [key: string]: string };
+
+export type DatasetVersionTableMetadataApiAsOf = { [key: string]: string };
+
+export type DatasetVersionTableMetadataApiSplitsItem = {
+  [key: string]: string;
+};
+
+export interface DatasetVersionTableMetadataApi {
+  /** @minLength 1 */
+  dataset_name: string;
+  total_rows: number;
+  total_pages: number;
+  page_size: number;
+  current_page_index: number;
+  has_more: boolean;
+  next_page_index: number;
+  /** @minLength 1 */
+  next_cursor: string;
+  is_exact: boolean;
+  snapshot_bound: boolean;
+  error_messages: string[];
+  status: DatasetVersionTableMetadataApiStatus;
+  as_of: DatasetVersionTableMetadataApiAsOf;
+  splits: DatasetVersionTableMetadataApiSplitsItem[];
+}
+
+export type DatasetVersionTableResultApiColumnConfigItem = {
+  [key: string]: string;
+};
+
+export type DatasetVersionTableResultApiTableItem = { [key: string]: string };
+
+export type DatasetVersionTableResultApiDatasetConfig = {
+  [key: string]: string;
+};
+
+export interface DatasetVersionTableResultApi {
+  metadata: DatasetVersionTableMetadataApi;
+  column_config: DatasetVersionTableResultApiColumnConfigItem[];
+  table: DatasetVersionTableResultApiTableItem[];
+  dataset_config: DatasetVersionTableResultApiDatasetConfig;
+  synthetic_dataset: boolean;
+  is_processing_data: boolean;
+}
+
+export interface DatasetVersionTableResponseApi {
+  status: boolean;
+  result: DatasetVersionTableResultApi;
 }
 
 export interface DeleteEvalTemplateApi {
@@ -10992,6 +15540,8 @@ export interface HuggingFaceDatasetCreateRequestApi {
   huggingface_dataset_config?: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
+  /** @maxLength 200 */
+  revision?: string;
 }
 
 export interface DatasetCreateStartedResultApi {
@@ -11001,6 +15551,15 @@ export interface DatasetCreateStartedResultApi {
   /** @minLength 1 */
   dataset_name: string;
   dataset_model_type?: string;
+  /** Legacy SDK alias */
+  datasetId?: string;
+  /**
+   * Legacy SDK alias
+   * @minLength 1
+   */
+  datasetName?: string;
+  /** Legacy SDK alias */
+  datasetModelType?: string;
 }
 
 export interface DatasetCreateStartedResponseApi {
@@ -11008,11 +15567,30 @@ export interface DatasetCreateStartedResponseApi {
   result: DatasetCreateStartedResultApi;
 }
 
+/**
+ * Optional preview transforms for CSV, JSON and JSONL dialog uploads. Only flatten and parse_json booleans are accepted; both default to false.
+ */
+export type CreateDatasetFromLocalFileRequestApiImportOptions = {
+  flatten?: boolean;
+  parse_json?: boolean;
+};
+
+/**
+ * Optional JSON object mapping file column names to input, expected, metadata, id, tags, split or ignore. At most one ID, Tags and Split column.
+ */
+export type CreateDatasetFromLocalFileRequestApiColumnRoles = {
+  [key: string]: unknown;
+};
+
 export interface CreateDatasetFromLocalFileRequestApi {
+  /** Optional preview transforms for CSV, JSON and JSONL dialog uploads. Only flatten and parse_json booleans are accepted; both default to false. */
+  import_options?: CreateDatasetFromLocalFileRequestApiImportOptions;
   readonly file?: string;
   new_dataset_name?: string;
   model_type?: string;
   source?: string;
+  /** Optional JSON object mapping file column names to input, expected, metadata, id, tags, split or ignore. At most one ID, Tags and Split column. */
+  column_roles?: CreateDatasetFromLocalFileRequestApiColumnRoles;
 }
 
 export interface LocalFileDatasetCreateStartedResultApi {
@@ -11022,6 +15600,15 @@ export interface LocalFileDatasetCreateStartedResultApi {
   /** @minLength 1 */
   dataset_name: string;
   dataset_model_type?: string;
+  /** Legacy SDK alias */
+  datasetId?: string;
+  /**
+   * Legacy SDK alias
+   * @minLength 1
+   */
+  datasetName?: string;
+  /** Legacy SDK alias */
+  datasetModelType?: string;
   /** @minLength 1 */
   processing_status: string;
   estimated_rows: number;
@@ -11033,13 +15620,69 @@ export interface LocalFileDatasetCreateStartedResponseApi {
   result: LocalFileDatasetCreateStartedResultApi;
 }
 
+export type ManualDatasetCreateRequestApiKind =
+  (typeof ManualDatasetCreateRequestApiKind)[keyof typeof ManualDatasetCreateRequestApiKind];
+
+export const ManualDatasetCreateRequestApiKind = {
+  rows: "rows",
+  task_suite: "task_suite",
+} as const;
+
+export type ManualDatasetCreateRequestApiEnvironment = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type ManualDatasetColumnApiType =
+  (typeof ManualDatasetColumnApiType)[keyof typeof ManualDatasetColumnApiType];
+
+export const ManualDatasetColumnApiType = {
+  text: "text",
+  integer: "integer",
+  float: "float",
+  boolean: "boolean",
+  json: "json",
+  array: "array",
+  datetime: "datetime",
+} as const;
+
+export type ManualDatasetColumnApiRole =
+  (typeof ManualDatasetColumnApiRole)[keyof typeof ManualDatasetColumnApiRole];
+
+export const ManualDatasetColumnApiRole = {
+  input: "input",
+  expected: "expected",
+  metadata: "metadata",
+} as const;
+
+export interface ManualDatasetColumnApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  name: string;
+  type?: ManualDatasetColumnApiType;
+  role?: ManualDatasetColumnApiRole;
+}
+
 export interface ManualDatasetCreateRequestApi {
-  /** @minLength 1 */
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
   dataset_name: string;
-  /** @minimum 1 */
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
   number_of_rows?: number;
-  /** @minimum 1 */
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
   number_of_columns?: number;
+  columns?: ManualDatasetColumnApi[];
+  kind?: ManualDatasetCreateRequestApiKind;
+  environment?: ManualDatasetCreateRequestApiEnvironment;
 }
 
 export interface ManualDatasetCreateResultApi {
@@ -11105,6 +15748,15 @@ export interface SyntheticDatasetCreateStartedResponseApi {
   result: SyntheticDatasetCreateStartedResultApi;
 }
 
+export type DatasetCreationProgressResultApiMediaDispatchStatus =
+  (typeof DatasetCreationProgressResultApiMediaDispatchStatus)[keyof typeof DatasetCreationProgressResultApiMediaDispatchStatus];
+
+export const DatasetCreationProgressResultApiMediaDispatchStatus = {
+  pending: "pending",
+  dispatched: "dispatched",
+  failed: "failed",
+} as const;
+
 export interface DatasetCreationProgressResultApi {
   dataset_id: string;
   /** @minLength 1 */
@@ -11114,6 +15766,13 @@ export interface DatasetCreationProgressResultApi {
   is_processing: boolean;
   is_completed: boolean;
   is_failed: boolean;
+  media_dispatch_status?: DatasetCreationProgressResultApiMediaDispatchStatus;
+  /** @minimum 0 */
+  media_dispatch_attempts?: number;
+  /** @minLength 1 */
+  media_dispatch_last_error_class?: string;
+  /** @minLength 1 */
+  media_processing_message?: string;
   original_filename?: string;
   estimated_rows?: number;
   estimated_columns?: number;
@@ -11134,12 +15793,22 @@ export interface DatasetDeleteApi {
   dataset_ids: string[];
 }
 
+export type EditRunPromptColumnApiScope =
+  (typeof EditRunPromptColumnApiScope)[keyof typeof EditRunPromptColumnApiScope];
+
+export const EditRunPromptColumnApiScope = {
+  all: "all",
+  changed: "changed",
+  failed: "failed",
+} as const;
+
 export interface EditRunPromptColumnApi {
   dataset_id: string;
   column_id: string;
   /** @minLength 1 */
   name?: string;
   config?: PromptConfigApi;
+  scope?: EditRunPromptColumnApiScope;
 }
 
 export interface DatasetCellDataRequestApi {
@@ -11193,11 +15862,23 @@ export interface DatasetCellDataResponseApi {
   result: DatasetCellDataResponseApiResult;
 }
 
+export type DatasetNameItemApiEnvironment = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface DatasetNameItemApi {
   dataset_id: string;
   /** @minLength 1 */
   name: string;
   model_type?: string;
+  row_count?: number;
+  /** @minLength 1 */
+  kind?: string;
+  environment?: DatasetNameItemApiEnvironment;
+  /** Legacy SDK alias */
+  datasetId?: string;
+  /** Legacy SDK alias */
+  modelType?: string;
 }
 
 export interface DatasetNamesResultApi {
@@ -11207,26 +15888,6 @@ export interface DatasetNamesResultApi {
 export interface DatasetNamesResponseApi {
   status: boolean;
   result: DatasetNamesResultApi;
-}
-
-export interface DatasetListItemApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  number_of_datapoints: number;
-  number_of_experiments: number;
-  number_of_optimisations: number;
-  derived_datasets: number;
-  /** @minLength 1 */
-  created_at: string;
-  /** @minLength 1 */
-  dataset_type: string;
-  /**
-   * Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.
-   * @minLength 1
-   */
-  source: string;
-  updated_at: string;
 }
 
 export interface DatasetListResultApi {
@@ -11243,6 +15904,8 @@ export interface DatasetListResponseApi {
 export interface HuggingFaceDatasetConfigRequestApi {
   /** @minLength 1 */
   dataset_path: string;
+  /** @maxLength 200 */
+  revision?: string;
 }
 
 export type HuggingFaceDatasetConfigResultApiDatasetInfo = {
@@ -11514,6 +16177,95 @@ export interface DatasetAddEmptyRowsRequestApi {
   num_rows?: number;
 }
 
+export type ExpressionColumnRequestApiScope =
+  (typeof ExpressionColumnRequestApiScope)[keyof typeof ExpressionColumnRequestApiScope];
+
+export const ExpressionColumnRequestApiScope = {
+  all: "all",
+  changed: "changed",
+  failed: "failed",
+} as const;
+
+export interface ExpressionColumnRequestApi {
+  /** @maxLength 255 */
+  new_column_name?: string;
+  /** @maxLength 255 */
+  name?: string;
+  /** @maxLength 2000 */
+  expr: string;
+  /** @maxItems 1000 */
+  reads?: string[];
+  dry_run?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  first_n_rows?: number;
+  column_id?: string;
+  scope?: ExpressionColumnRequestApiScope;
+}
+
+export type ExpressionColumnResultApiDataType =
+  (typeof ExpressionColumnResultApiDataType)[keyof typeof ExpressionColumnResultApiDataType];
+
+export const ExpressionColumnResultApiDataType = {
+  text: "text",
+  integer: "integer",
+  float: "float",
+  boolean: "boolean",
+  json: "json",
+} as const;
+
+export type ExpressionPreviewCellApiStatus =
+  (typeof ExpressionPreviewCellApiStatus)[keyof typeof ExpressionPreviewCellApiStatus];
+
+export const ExpressionPreviewCellApiStatus = {
+  pass: "pass",
+  error: "error",
+} as const;
+
+export interface ExpressionPreviewCellApi {
+  row_id: string;
+  row_number: number;
+  output: string;
+  status: ExpressionPreviewCellApiStatus;
+  /** @minLength 1 */
+  error: string;
+}
+
+export type ExpressionColumnResultApiScope =
+  (typeof ExpressionColumnResultApiScope)[keyof typeof ExpressionColumnResultApiScope];
+
+export const ExpressionColumnResultApiScope = {
+  all: "all",
+  changed: "changed",
+  failed: "failed",
+} as const;
+
+export interface ExpressionColumnResultApi {
+  data_type: ExpressionColumnResultApiDataType;
+  preview_results?: ExpressionPreviewCellApi[];
+  /** @minLength 1 */
+  message?: string;
+  column_id?: string;
+  cells?: number;
+  /** @minLength 1 */
+  name?: string;
+  scope?: ExpressionColumnResultApiScope;
+  rows?: number;
+}
+
+export interface ExpressionColumnResponseApi {
+  status: boolean;
+  result: ExpressionColumnResultApi;
+}
+
+export interface ExpressionColumnErrorApi {
+  status: boolean;
+  /** @minLength 1 */
+  result: string;
+}
+
 export type DatasetMultipleStaticColumnsRequestApiColumnsItem = {
   [key: string]: unknown;
 };
@@ -11521,6 +16273,17 @@ export type DatasetMultipleStaticColumnsRequestApiColumnsItem = {
 export interface DatasetMultipleStaticColumnsRequestApi {
   columns: DatasetMultipleStaticColumnsRequestApiColumnsItem[];
 }
+
+/**
+ * insert (the default when omitted) refuses an id that already exists in the dataset with 409. upsert updates the cells sent for an existing id of this dataset, as a manual edit would, and creates a row for a new id.
+ */
+export type DatasetAddRowsRequestApiMode =
+  (typeof DatasetAddRowsRequestApiMode)[keyof typeof DatasetAddRowsRequestApiMode];
+
+export const DatasetAddRowsRequestApiMode = {
+  insert: "insert",
+  upsert: "upsert",
+} as const;
 
 /**
  * Any valid JSON value.
@@ -11543,6 +16306,18 @@ export interface DatasetRowRequestApi {
 
 export interface DatasetAddRowsRequestApi {
   rows: DatasetRowRequestApi[];
+  /** insert (the default when omitted) refuses an id that already exists in the dataset with 409. upsert updates the cells sent for an existing id of this dataset, as a manual edit would, and creates a row for a new id. */
+  mode?: DatasetAddRowsRequestApiMode;
+}
+
+export interface DatasetAddRowsResponseApi {
+  status: boolean;
+  /** @minLength 1 */
+  result: string;
+  /** Rows created. Present for mode=upsert. */
+  created?: number;
+  /** Existing rows updated. Present for mode=upsert. */
+  updated?: number;
 }
 
 export type DatasetAddRowsFromExistingRequestApiColumnMapping = {
@@ -11574,6 +16349,8 @@ export interface HuggingFaceAddRowsRequestApi {
   huggingface_dataset_config: string;
   /** @minLength 1 */
   huggingface_dataset_split: string;
+  /** @maxLength 200 */
+  revision?: string;
 }
 
 export interface DatasetRowsImportMessageResultApi {
@@ -11586,19 +16363,46 @@ export interface DatasetRowsImportMessageResponseApi {
   result: DatasetRowsImportMessageResultApi;
 }
 
+export type DatasetStaticColumnRequestApiRole =
+  (typeof DatasetStaticColumnRequestApiRole)[keyof typeof DatasetStaticColumnRequestApiRole];
+
+export const DatasetStaticColumnRequestApiRole = {
+  input: "input",
+  expected: "expected",
+  metadata: "metadata",
+  id: "id",
+  none: "none",
+} as const;
+
 export interface DatasetStaticColumnRequestApi {
   /** @minLength 1 */
   new_column_name: string;
   /** @minLength 1 */
   column_type: string;
   source?: string;
+  role?: DatasetStaticColumnRequestApiRole;
 }
+
+export type SyntheticDataApiGenerationMode =
+  (typeof SyntheticDataApiGenerationMode)[keyof typeof SyntheticDataApiGenerationMode];
+
+export const SyntheticDataApiGenerationMode = {
+  append: "append",
+} as const;
 
 export interface SyntheticDataApi {
   num_rows: number;
   columns: SyntheticDatasetColumnApi[];
   dataset: SyntheticDatasetPayloadApi;
   kb_id?: string;
+  generation_mode?: SyntheticDataApiGenerationMode;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model?: string;
+  /** @maxItems 50 */
+  reference_row_ids?: string[];
   fill_existing_rows?: boolean;
 }
 
@@ -11629,6 +16433,21 @@ export interface UserEvalMutationRequestApi {
   save_as_template?: boolean;
   experiment_id?: string;
   composite_weight_overrides?: UserEvalMutationRequestApiCompositeWeightOverrides;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  pinned_version_id?: string;
+}
+
+export interface AddUserEvalResultApi {
+  id: string;
+  column_id: string;
+}
+
+export interface AddUserEvalResponseApi {
+  status: boolean;
+  result: AddUserEvalResultApi;
 }
 
 export interface DatasetColumnRunItemApi {
@@ -11686,21 +16505,78 @@ export interface UserEvalUpdateRequestApi {
   model?: string;
   eval_type?: string;
   run?: boolean;
+  /** Validate and preview the scores that would change without persisting changes or starting a re-score. */
+  dry_run?: boolean;
+  /** When false, refuse overwriting existing scores with HTTP 409 so the caller can ask the user to confirm first. */
+  confirm_overwrite?: boolean;
   save_as_template?: boolean;
   experiment_id?: string;
   composite_weight_overrides?: UserEvalUpdateRequestApiCompositeWeightOverrides;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
   pinned_version_id?: string;
+  /**
+   * The evaluation's pass threshold (0 to 1). Stored in the evaluation's run settings (config.run_config.pass_threshold), where runs and the evaluation list read it. It replaces any threshold in the config sent with the same request, and it never saves a new version.
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  /** Score direction for the evaluation (true: higher is better; false: lower is better). Stored in the evaluation's run settings (config.run_config.higher_is_better), where runs, results and the evaluation list read it. It replaces any direction in the config sent with the same request, and it never saves a new version. */
+  higher_is_better?: boolean;
+}
+
+export type DatasetDetailsApiMetadata = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetDetailsApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  tags: string[];
+  metadata: DatasetDetailsApiMetadata;
+}
+
+export interface DatasetDetailsResponseApi {
+  status: boolean;
+  result: DatasetDetailsApi;
 }
 
 export type DatasetBehaviorRequestApiColumnConfig = { [key: string]: unknown };
 
 export type DatasetBehaviorRequestApiDatasetConfig = { [key: string]: unknown };
 
+/**
+ * Merge a flat metadata object. Null values delete keys; omitted or empty metadata preserves existing keys. Top-level null is invalid. At most 30 resulting keys; text up to 200 characters, finite numbers and booleans only.
+ */
+export type DatasetBehaviorRequestApiMetadata = { [key: string]: unknown };
+
 export interface DatasetBehaviorRequestApi {
   dataset_name?: string;
   column_order?: string[];
   column_config?: DatasetBehaviorRequestApiColumnConfig;
   dataset_config?: DatasetBehaviorRequestApiDatasetConfig;
+  /** The dataset evals new experiments preselect: the whole set, [] clears it. Omit to leave the defaults unchanged. */
+  experiment_default_eval_ids?: string[];
+  /**
+   * Graph ids to attach; attached ids are kept.
+   * @maxItems 20
+   */
+  attach_agent_ids?: string[];
+  /**
+   * Graph ids to detach; unknown or deleted ids are accepted.
+   * @maxItems 20
+   */
+  detach_agent_ids?: string[];
+  /** Merge a flat metadata object. Null values delete keys; omitted or empty metadata preserves existing keys. Top-level null is invalid. At most 30 resulting keys; text up to 200 characters, finite numbers and booleans only. */
+  metadata?: DatasetBehaviorRequestApiMetadata;
+  /** @maxLength 500 */
+  description?: string;
+  /** @maxItems 20 */
+  tags?: string[];
 }
 
 export interface ExtractJsonColumnRequestApi {
@@ -11712,6 +16588,8 @@ export interface ExtractJsonColumnRequestApi {
 }
 
 export type DatasetTableMetadataApiStatus = { [key: string]: unknown };
+
+export type DatasetTableMetadataApiCounts = { [key: string]: unknown };
 
 export interface DatasetTableMetadataApi {
   /** @minLength 1 */
@@ -11740,7 +16618,18 @@ export interface DatasetTableMetadataApi {
   snapshot_bound?: boolean;
   error_messages?: string[];
   status?: DatasetTableMetadataApiStatus;
+  counts?: DatasetTableMetadataApiCounts;
 }
+
+export type DatasetTableColumnApiRole =
+  (typeof DatasetTableColumnApiRole)[keyof typeof DatasetTableColumnApiRole];
+
+export const DatasetTableColumnApiRole = {
+  input: "input",
+  expected: "expected",
+  metadata: "metadata",
+  id: "id",
+} as const;
 
 export type DatasetTableColumnApiMetadata = { [key: string]: unknown };
 
@@ -11770,10 +16659,29 @@ export interface DatasetTableColumnApi {
   eval_tag?: string[];
   metadata: DatasetTableColumnApiMetadata;
   choices_map: DatasetTableColumnApiChoicesMap;
+  role?: DatasetTableColumnApiRole;
 }
 
+export type DatasetTableRowApiExpectedSource = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type DatasetTableRowApiContent = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface DatasetTableRowApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  kind?: string;
+  expected_source?: DatasetTableRowApiExpectedSource;
+  content?: DatasetTableRowApiContent;
   row_id: string;
+  order?: number;
+  row_meta?: DatasetRowReadMetaApi;
+  [key: string]: unknown;
 }
 
 export type DatasetTableResultApiDatasetConfig = { [key: string]: unknown };
@@ -11831,6 +16739,8 @@ export type DatasetRowDataRequestApiFiltersItem = {
   filter_config: DatasetRowDataRequestApiFiltersItemFilterConfig;
 };
 
+export type DatasetRowDataRequestApiSearch = { [key: string]: unknown };
+
 export type DatasetRowDataRequestApiSortItemType =
   (typeof DatasetRowDataRequestApiSortItemType)[keyof typeof DatasetRowDataRequestApiSortItemType];
 
@@ -11844,22 +16754,49 @@ export type DatasetRowDataRequestApiSortItem = {
   type?: DatasetRowDataRequestApiSortItemType;
 };
 
+export type DatasetRowDataRequestApiCompare =
+  (typeof DatasetRowDataRequestApiCompare)[keyof typeof DatasetRowDataRequestApiCompare];
+
+export const DatasetRowDataRequestApiCompare = {
+  in: "in",
+  since: "since",
+} as const;
+
+export type DatasetRowDataRequestApiChange =
+  (typeof DatasetRowDataRequestApiChange)[keyof typeof DatasetRowDataRequestApiChange];
+
+export const DatasetRowDataRequestApiChange = {
+  added: "added",
+  modified: "modified",
+  deleted: "deleted",
+} as const;
+
 export interface DatasetRowDataRequestApi {
   filters?: DatasetRowDataRequestApiFiltersItem[];
-  /** @maxItems 1 */
+  search?: DatasetRowDataRequestApiSearch;
   sort?: DatasetRowDataRequestApiSortItem[];
   row_id: string;
+  version_id?: string;
+  compare?: DatasetRowDataRequestApiCompare;
+  change?: DatasetRowDataRequestApiChange;
 }
 
 export interface DatasetRowNavigationApi {
   row_id?: string[];
 }
 
-export type DatasetRowDataResultApiCurrent = { [key: string]: unknown };
+export interface DatasetRowPositionApi {
+  /** @minimum 0 */
+  index: number;
+  /** @minimum 0 */
+  total: number;
+}
 
 export interface DatasetRowDataResultApi {
   next: DatasetRowNavigationApi;
-  current: DatasetRowDataResultApiCurrent;
+  current: DatasetTableRowApi;
+  prev?: DatasetRowNavigationApi;
+  position?: DatasetRowPositionApi;
 }
 
 export interface DatasetRowDataResponseApi {
@@ -11893,6 +16830,7 @@ export interface EvalStructureApi {
   /** @minLength 1 */
   name: string;
   description?: string;
+  instance_description?: string;
   eval_tags?: string[];
   /** @minLength 1 */
   template_name?: string;
@@ -11962,6 +16900,13 @@ export interface StopUserEvalRequestApi {
   experiment_id?: string;
 }
 
+export type SyntheticDatasetConfigPayloadApiGenerationMode =
+  (typeof SyntheticDatasetConfigPayloadApiGenerationMode)[keyof typeof SyntheticDatasetConfigPayloadApiGenerationMode];
+
+export const SyntheticDatasetConfigPayloadApiGenerationMode = {
+  append: "append",
+} as const;
+
 export type SyntheticDatasetConfigPayloadApiColumnsItem = {
   [key: string]: unknown;
 };
@@ -11971,6 +16916,10 @@ export type SyntheticDatasetConfigPayloadApiDataset = {
 };
 
 export interface SyntheticDatasetConfigPayloadApi {
+  reference_row_ids?: string[];
+  generation_mode?: SyntheticDatasetConfigPayloadApiGenerationMode;
+  /** @minLength 1 */
+  model?: string;
   num_rows?: number;
   columns?: SyntheticDatasetConfigPayloadApiColumnsItem[];
   dataset?: SyntheticDatasetConfigPayloadApiDataset;
@@ -11988,7 +16937,23 @@ export interface SyntheticDatasetConfigResponseApi {
   result: SyntheticDatasetConfigResultApi;
 }
 
+export type SyntheticDatasetConfigApiGenerationMode =
+  (typeof SyntheticDatasetConfigApiGenerationMode)[keyof typeof SyntheticDatasetConfigApiGenerationMode];
+
+export const SyntheticDatasetConfigApiGenerationMode = {
+  append: "append",
+  append_synthetic: "append_synthetic",
+} as const;
+
 export interface SyntheticDatasetConfigApi {
+  generation_mode?: SyntheticDatasetConfigApiGenerationMode;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model?: string;
+  /** @maxItems 50 */
+  reference_row_ids?: string[];
   num_rows: number;
   columns: SyntheticDatasetColumnApi[];
   dataset: SyntheticDatasetPayloadApi;
@@ -12060,6 +17025,29 @@ export interface ColumnTypeConversionResponseApi {
   result: ColumnTypeConversionResultApi;
 }
 
+export interface UserEvalStatusCellsApi {
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 0 */
+  error: number;
+  /** @minimum 0 */
+  running: number;
+  /** @minimum 0 */
+  pass: number;
+}
+
+export interface UserEvalStatusResultApi {
+  /** @minLength 1 */
+  status: string;
+  cells: UserEvalStatusCellsApi;
+  updated_at: string;
+}
+
+export interface UserEvalStatusResponseApi {
+  status: boolean;
+  result: UserEvalStatusResultApi;
+}
+
 export interface CreateDatasetFromExperimentRequestApi {
   name?: string;
   model_type?: string;
@@ -12121,6 +17109,24 @@ export interface EmbeddingsResponseApi {
   result: EmbeddingsResponseResultApi;
 }
 
+export interface EvalGroupListItemApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  created_at: string;
+  /** Union of the member templates' required mapping keys. */
+  required_keys: string[];
+  evals_count: number;
+  is_sample: boolean;
+}
+
+export interface EvalGroupListResultApi {
+  data: EvalGroupListItemApi[];
+  total_count: number;
+  total_pages: number;
+}
+
 export interface EvalGroupApi {
   readonly id?: string;
   /**
@@ -12135,6 +17141,93 @@ export interface EvalGroupApi {
   description?: string;
   readonly created_by?: string;
   readonly is_sample?: boolean;
+}
+
+export interface EvalGroupFunctionParamTemplateApi {
+  eval_template_id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type EvalGroupFunctionParamRequirementApiSchema = {
+  [key: string]: unknown;
+};
+
+export interface EvalGroupFunctionParamRequirementApi {
+  /** Any valid JSON value. */
+  schema: EvalGroupFunctionParamRequirementApiSchema;
+  supported_by: EvalGroupFunctionParamTemplateApi[];
+  required_for: EvalGroupFunctionParamTemplateApi[];
+}
+
+/**
+ * Function parameters keyed by name.
+ */
+export type EvalGroupDetailResultApiFunctionParamsRequirements = {
+  [key: string]: EvalGroupFunctionParamRequirementApi;
+};
+
+export interface EvalGroupMemberApi {
+  eval_template_id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  added_on: string;
+  /** @minLength 1 */
+  added_by: string;
+  tags: string[];
+  required_keys: string[];
+  optional_keys: string[];
+  models: string[];
+  apply_model?: string;
+  apply_refusal?: string;
+  apply_refusal_code?: string;
+}
+
+export interface EvalGroupDetailResultApi {
+  eval_group?: EvalGroupApi;
+  members: EvalGroupMemberApi[];
+  required_keys: string[];
+  /** Models every member template supports. */
+  models: string[];
+  /** Function parameters keyed by name. */
+  function_params_requirements: EvalGroupDetailResultApiFunctionParamsRequirements;
+}
+
+export type EvalMappingPreviewRequestApiConfig = { [key: string]: unknown };
+
+export interface EvalMappingPreviewRequestApi {
+  dataset_id: string;
+  template_id: string;
+  /**
+   * @minItems 1
+   * @maxItems 10
+   */
+  row_ids: string[];
+  config?: EvalMappingPreviewRequestApiConfig;
+  pinned_version_id?: string;
+}
+
+export type EvalMappingPreviewRowApiInputsUsed = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface EvalMappingPreviewRowApi {
+  row_id: string;
+  inputs_used: EvalMappingPreviewRowApiInputsUsed;
+}
+
+export interface EvalMappingPreviewResultApi {
+  version_number: number;
+  rows: EvalMappingPreviewRowApi[];
+}
+
+export interface EvalMappingPreviewResponseApi {
+  status: boolean;
+  result: EvalMappingPreviewResultApi;
 }
 
 export type EvalPlayGroundApiConfig = { [key: string]: unknown };
@@ -12157,8 +17250,70 @@ export type EvalPlayGroundApiSessionContext = { [key: string]: unknown };
 
 export type EvalPlayGroundApiCallContext = { [key: string]: unknown };
 
-export interface EvalPlayGroundApi {
+export type EvalMetricEntryApiConfig = { [key: string]: unknown };
+
+export type EvalMetricEntryApiCompositeWeightOverrides = {
+  [key: string]: unknown;
+};
+
+export interface EvalMetricEntryApi {
+  id?: string;
   template_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  name: string;
+  config: EvalMetricEntryApiConfig;
+  /** @maxLength 255 */
+  model?: string;
+  error_localizer?: boolean;
+  kb_id?: string;
+  composite_weight_overrides?: EvalMetricEntryApiCompositeWeightOverrides;
+  pinned_version_id?: string;
+}
+
+export type ExperimentPreviewApiOutputType =
+  (typeof ExperimentPreviewApiOutputType)[keyof typeof ExperimentPreviewApiOutputType];
+
+export const ExperimentPreviewApiOutputType = {
+  text: "text",
+  boolean: "boolean",
+  integer: "integer",
+  float: "float",
+  json: "json",
+  array: "array",
+  image: "image",
+  images: "images",
+  datetime: "datetime",
+  audio: "audio",
+  document: "document",
+  others: "others",
+  persona: "persona",
+} as const;
+
+export type ExperimentPreviewApiOutput = { [key: string]: unknown };
+
+export type ExperimentPreviewApiMessagesItem = { [key: string]: string };
+
+export interface ExperimentPreviewApi {
+  dataset_id: string;
+  dataset_version_id: string;
+  version_item_id: string;
+  evaluator: EvalMetricEntryApi;
+  output: ExperimentPreviewApiOutput;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  output_name?: string;
+  output_type?: ExperimentPreviewApiOutputType;
+  messages?: ExperimentPreviewApiMessagesItem[];
+}
+
+export interface EvalPlayGroundApi {
+  experiment_preview?: ExperimentPreviewApi;
+  template_id?: string;
   /** @maxLength 100 */
   model?: string;
   kb_id?: string;
@@ -12566,6 +17721,175 @@ export interface CompositeEvalCreateResponseApi {
   result: CompositeEvalCreateResponseResultApi;
 }
 
+export type DagCreateRequestApiOutputType =
+  (typeof DagCreateRequestApiOutputType)[keyof typeof DagCreateRequestApiOutputType];
+
+export const DagCreateRequestApiOutputType = {
+  score: "score",
+  pass_fail: "pass_fail",
+} as const;
+
+export type DagCreateRequestApiDag = { [key: string]: unknown };
+
+export type DagCreateRequestApiMapping = { [key: string]: string };
+
+export interface DagCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 1000 */
+  description?: string;
+  output_type?: DagCreateRequestApiOutputType;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  dag: DagCreateRequestApiDag;
+  mapping?: DagCreateRequestApiMapping;
+  /** @maxLength 255 */
+  model?: string;
+}
+
+export interface DagCreatedApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  eval_type: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export interface DagCreateResponseApi {
+  result: DagCreatedApi;
+}
+
+export interface DagErrorResponseApi {
+  errors: string[];
+  /** @minLength 1 */
+  error?: string;
+}
+
+export type RemoteAuthApiKind =
+  (typeof RemoteAuthApiKind)[keyof typeof RemoteAuthApiKind];
+
+export const RemoteAuthApiKind = {
+  none: "none",
+  hmac: "hmac",
+  bearer: "bearer",
+  oauth: "oauth",
+  header: "header",
+} as const;
+
+export type RemoteAuthApiOauth = { [key: string]: string };
+
+export interface RemoteAuthApi {
+  kind?: RemoteAuthApiKind;
+  /**
+   * @minLength 16
+   * @maxLength 8192
+   */
+  token?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @pattern ^[A-Za-z0-9-]+$
+   */
+  header_name?: string;
+  oauth?: RemoteAuthApiOauth;
+}
+
+export type RemoteOutputApiType =
+  (typeof RemoteOutputApiType)[keyof typeof RemoteOutputApiType];
+
+export const RemoteOutputApiType = {
+  score: "score",
+  pass_fail: "pass_fail",
+  choice: "choice",
+} as const;
+
+export type RemoteOutputApiChoicesItem = { [key: string]: string };
+
+export interface RemoteOutputApi {
+  type?: RemoteOutputApiType;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  score_field?: string;
+  /** @maxLength 200 */
+  reason_field?: string;
+  /** @maxItems 100 */
+  choices?: RemoteOutputApiChoicesItem[];
+}
+
+export type RemoteDefinitionApiRetryOnItem =
+  (typeof RemoteDefinitionApiRetryOnItem)[keyof typeof RemoteDefinitionApiRetryOnItem];
+
+export const RemoteDefinitionApiRetryOnItem = {
+  NUMBER_429: "429",
+  "5xx": "5xx",
+  timeout: "timeout",
+} as const;
+
+export type RemoteDefinitionApiSend =
+  (typeof RemoteDefinitionApiSend)[keyof typeof RemoteDefinitionApiSend];
+
+export const RemoteDefinitionApiSend = {
+  row: "row",
+  trace: "trace",
+} as const;
+
+export type RemoteDefinitionApiMapping = { [key: string]: string };
+
+export interface RemoteDefinitionApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  auth?: RemoteAuthApi;
+  mapping?: RemoteDefinitionApiMapping;
+  output?: RemoteOutputApi;
+  /**
+   * @minimum 5000
+   * @maximum 30000
+   */
+  timeout_ms?: number;
+  /**
+   * @minimum 0
+   * @maximum 3
+   */
+  retries?: number;
+  retry_on?: RemoteDefinitionApiRetryOnItem[];
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  calls_at_a_time?: number;
+  send?: RemoteDefinitionApiSend;
+}
+
+export interface RemoteSaveApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 1000 */
+  description?: string;
+  remote?: RemoteDefinitionApi;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  rotate_secret?: boolean;
+}
+
 export type EvalTemplateCreateV2RequestApiJevMapping = {
   [key: string]: unknown;
 };
@@ -12686,6 +18010,140 @@ export interface EvalTemplateCreateResponseApi {
   result: EvalTemplateCreateResponseResultApi;
 }
 
+export type DagExecuteRequestApiDag = { [key: string]: unknown };
+
+export type DagExecuteRequestApiMapping = { [key: string]: string };
+
+export type DagExecuteRequestApiValues = { [key: string]: string };
+
+export interface DagExecuteRequestApi {
+  dag: DagExecuteRequestApiDag;
+  /** @maxLength 20000 */
+  output: string;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  template_id?: string;
+  dataset_id?: string;
+  row_id?: string;
+  mapping?: DagExecuteRequestApiMapping;
+  values?: DagExecuteRequestApiValues;
+}
+
+export type DagExecutionApiPath = { [key: string]: unknown };
+
+export type DagExecutionApiLeaf = { [key: string]: unknown };
+
+export interface DagExecutionApi {
+  value: number;
+  passed: boolean;
+  score: number;
+  /** @minLength 1 */
+  skipped: string;
+  /** @minLength 1 */
+  reason: string;
+  path: DagExecutionApiPath;
+  /** @minLength 1 */
+  path_key: string;
+  path_label: string;
+  leaf: DagExecutionApiLeaf;
+  judge_calls: number;
+  judge_cost_usd: number;
+  latency_ms: number;
+}
+
+export interface DagExecuteResponseApi {
+  result: DagExecutionApi;
+}
+
+export type DagInputsRequestApiDag = { [key: string]: unknown };
+
+export interface DagInputsRequestApi {
+  dag: DagInputsRequestApiDag;
+}
+
+export interface DagInputsApi {
+  required_keys: string[];
+}
+
+export interface DagInputsResponseApi {
+  result: DagInputsApi;
+}
+
+export type EvaluatorDocumentApiFormat =
+  (typeof EvaluatorDocumentApiFormat)[keyof typeof EvaluatorDocumentApiFormat];
+
+export const EvaluatorDocumentApiFormat = {
+  "futureagi-evaluator/1": "futureagi-evaluator/1",
+} as const;
+
+export type EvaluatorDocumentApiKind =
+  (typeof EvaluatorDocumentApiKind)[keyof typeof EvaluatorDocumentApiKind];
+
+export const EvaluatorDocumentApiKind = {
+  llm: "llm",
+  code: "code",
+} as const;
+
+export type EvaluatorDocumentConfigApiOutputType =
+  (typeof EvaluatorDocumentConfigApiOutputType)[keyof typeof EvaluatorDocumentConfigApiOutputType];
+
+export const EvaluatorDocumentConfigApiOutputType = {
+  pass_fail: "pass_fail",
+  percentage: "percentage",
+  deterministic: "deterministic",
+} as const;
+
+export type EvaluatorDocumentConfigApiTemplateFormat =
+  (typeof EvaluatorDocumentConfigApiTemplateFormat)[keyof typeof EvaluatorDocumentConfigApiTemplateFormat];
+
+export const EvaluatorDocumentConfigApiTemplateFormat = {
+  mustache: "mustache",
+  jinja: "jinja",
+} as const;
+
+export type EvaluatorDocumentConfigApiCodeLanguage =
+  (typeof EvaluatorDocumentConfigApiCodeLanguage)[keyof typeof EvaluatorDocumentConfigApiCodeLanguage];
+
+export const EvaluatorDocumentConfigApiCodeLanguage = {
+  python: "python",
+  javascript: "javascript",
+} as const;
+
+export type EvaluatorDocumentConfigApiMessagesItem = { [key: string]: string };
+
+export type EvaluatorDocumentConfigApiChoiceScores = { [key: string]: number };
+
+export interface EvaluatorDocumentConfigApi {
+  instructions?: string;
+  messages?: EvaluatorDocumentConfigApiMessagesItem[];
+  /** @minLength 1 */
+  model?: string;
+  output_type?: EvaluatorDocumentConfigApiOutputType;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  choice_scores?: EvaluatorDocumentConfigApiChoiceScores;
+  multi_choice?: boolean;
+  template_format?: EvaluatorDocumentConfigApiTemplateFormat;
+  check_internet?: boolean;
+  code?: string;
+  code_language?: EvaluatorDocumentConfigApiCodeLanguage;
+}
+
+export interface EvaluatorDocumentApi {
+  format: EvaluatorDocumentApiFormat;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  kind: EvaluatorDocumentApiKind;
+  config: EvaluatorDocumentConfigApi;
+}
+
 export interface EvalTemplateListChartsRequestApi {
   template_ids: string[];
 }
@@ -12754,6 +18212,7 @@ export const EvalListRequestApiSortBy = {
   name: "name",
   updated_at: "updated_at",
   created_at: "created_at",
+  created_by_name: "created_by_name",
 } as const;
 
 export type EvalListRequestApiSortOrder =
@@ -12771,6 +18230,8 @@ export const EvalListFiltersApiEvalTypeItem = {
   llm: "llm",
   code: "code",
   agent: "agent",
+  dag: "dag",
+  remote: "remote",
 } as const;
 
 export type EvalListFiltersApiEvalTypeNotItem =
@@ -12780,6 +18241,8 @@ export const EvalListFiltersApiEvalTypeNotItem = {
   llm: "llm",
   code: "code",
   agent: "agent",
+  dag: "dag",
+  remote: "remote",
 } as const;
 
 export type EvalListFiltersApiOutputTypeItem =
@@ -12885,6 +18348,135 @@ export interface EvalTemplateListResponseResultApi {
 export interface EvalTemplateListResponseApi {
   status: boolean;
   result: EvalTemplateListResponseResultApi;
+}
+
+export type RemoteTestApiInputs = { [key: string]: string };
+
+export type RemoteTestApiMapping = { [key: string]: string };
+
+export type RemoteTestApiOutput = { [key: string]: unknown };
+
+export interface RemoteTestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 1000 */
+  description?: string;
+  remote?: RemoteDefinitionApi;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  rotate_secret?: boolean;
+  template_id?: string;
+  dataset_id?: string;
+  row_id?: string;
+  inputs?: RemoteTestApiInputs;
+  mapping?: RemoteTestApiMapping;
+  output?: RemoteTestApiOutput;
+}
+
+export interface EvalAgreementSourceApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  /** @minLength 1 */
+  binding_name: string;
+  /** @minLength 1 */
+  label_name: string;
+}
+
+export interface EvalAgreementLabelStatisticsApi {
+  /** @minLength 1 */
+  label: string;
+  precision: number;
+  recall: number;
+  f1: number;
+  support: number;
+}
+
+export type EvalAgreementPairApiHuman = { [key: string]: unknown };
+
+export type EvalAgreementPairApiJudge = { [key: string]: unknown };
+
+export interface EvalAgreementPairApi {
+  row_id: string;
+  human: EvalAgreementPairApiHuman;
+  judge: EvalAgreementPairApiJudge;
+}
+
+export type EvalAgreementReportApiCompare = { [key: string]: string };
+
+export interface EvalAgreementReportApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  /** @minLength 1 */
+  binding_name: string;
+  /** @minLength 1 */
+  label_name: string;
+  n: number;
+  binding_id: string;
+  dataset_id: string;
+  label_id: string;
+  /** @minLength 1 */
+  label_type: string;
+  numeric: boolean;
+  accuracy: number;
+  kappa: number;
+  mad: number;
+  spearman: number;
+  labels: string[];
+  matrix: number[][];
+  per_label: EvalAgreementLabelStatisticsApi[];
+  excluded: number;
+  disagreements: EvalAgreementPairApi[];
+  labelled_rows?: string[];
+  compare?: EvalAgreementReportApiCompare;
+}
+
+export type EvalAgreementImprovementApiMode =
+  (typeof EvalAgreementImprovementApiMode)[keyof typeof EvalAgreementImprovementApiMode];
+
+export const EvalAgreementImprovementApiMode = {
+  improve: "improve",
+} as const;
+
+export interface EvalAgreementImprovementApi {
+  from_saved: boolean;
+  version: number;
+  /** @minLength 1 */
+  judge_model: string;
+  mode: EvalAgreementImprovementApiMode;
+}
+
+export type EvalAgreementResultApiTraining = { [key: string]: string };
+
+export type EvalAgreementResultApiRunsItem = { [key: string]: string };
+
+export type EvalAgreementResultApiBinsItem = { [key: string]: string };
+
+export interface EvalAgreementResultApi {
+  sources?: EvalAgreementSourceApi[];
+  report?: EvalAgreementReportApi;
+  improvement?: EvalAgreementImprovementApi;
+  pairs?: EvalAgreementPairApi[];
+  training?: EvalAgreementResultApiTraining;
+  runs?: EvalAgreementResultApiRunsItem[];
+  /** @minLength 1 */
+  run_id?: string;
+  n?: number;
+  bins?: EvalAgreementResultApiBinsItem[];
+}
+
+export interface EvalAgreementResponseApi {
+  status: boolean;
+  result: EvalAgreementResultApi;
 }
 
 export interface CompositeEvalDetailResponseResultApi {
@@ -13002,6 +18594,333 @@ export interface CompositeEvalExecuteRequestApi {
   row_context?: CompositeEvalExecuteRequestApiRowContext;
 }
 
+export interface JuryReportRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+}
+
+export type JuryReportSeatApiKind =
+  (typeof JuryReportSeatApiKind)[keyof typeof JuryReportSeatApiKind];
+
+export const JuryReportSeatApiKind = {
+  eval: "eval",
+  check: "check",
+} as const;
+
+export type JuryReportSeatApiLevel =
+  (typeof JuryReportSeatApiLevel)[keyof typeof JuryReportSeatApiLevel];
+
+export const JuryReportSeatApiLevel = {
+  row: "row",
+  step: "step",
+} as const;
+
+export type JuryReportSeatApiStepKind =
+  (typeof JuryReportSeatApiStepKind)[keyof typeof JuryReportSeatApiStepKind];
+
+export const JuryReportSeatApiStepKind = {
+  llm: "llm",
+  tool: "tool",
+} as const;
+
+export type JuryReportSeatApiReduce =
+  (typeof JuryReportSeatApiReduce)[keyof typeof JuryReportSeatApiReduce];
+
+export const JuryReportSeatApiReduce = {
+  all_pass: "all_pass",
+  mean: "mean",
+  min: "min",
+} as const;
+
+export interface JuryReportSeatApi {
+  /** @minLength 1 */
+  id: string;
+  kind: JuryReportSeatApiKind;
+  child_id?: string;
+  model?: string;
+  level?: JuryReportSeatApiLevel;
+  step_kind?: JuryReportSeatApiStepKind;
+  reduce?: JuryReportSeatApiReduce;
+  /** @minLength 1 */
+  check_key?: string;
+  weight: number;
+  /** @minLength 1 */
+  child_name: string;
+  score: number;
+  passed: boolean;
+  threshold: number;
+  /** @minLength 1 */
+  status: string;
+  reason: string;
+  error: string;
+  steps: CompositeChildResultApi[];
+}
+
+export type JuryReportApiKind =
+  (typeof JuryReportApiKind)[keyof typeof JuryReportApiKind];
+
+export const JuryReportApiKind = {
+  dataset: "dataset",
+} as const;
+
+export interface JuryDatasetRowApi {
+  row_id: string;
+  row_number: number;
+  evaluation_id: string;
+  seats: JuryReportSeatApi[];
+  complete: boolean;
+  disagreement: boolean;
+  aggregate_score: number;
+}
+
+export interface JurySeatSummaryApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  judge_model: string;
+  n: number;
+  pass_rate: number;
+}
+
+export interface JuryPairApi {
+  /** @minLength 1 */
+  a: string;
+  /** @minLength 1 */
+  b: string;
+  n: number;
+  agreement: number;
+  ci: number[];
+  kappa: number;
+  low_sample: boolean;
+}
+
+export interface JuryReportApi {
+  runs: JuryReportRunApi[];
+  run_id?: string;
+  seats?: JuryReportSeatApi[];
+  aggregate_score?: number;
+  aggregate_pass?: boolean;
+  disagreement?: boolean;
+  complete?: boolean;
+  kind?: JuryReportApiKind;
+  dataset_id?: string;
+  experiment_id?: string;
+  version_id?: string;
+  n?: number;
+  rows?: JuryDatasetRowApi[];
+  children?: JurySeatSummaryApi[];
+  pairs?: JuryPairApi[];
+  split_rows?: string[];
+}
+
+export interface JuryReportResponseApi {
+  result: JuryReportApi;
+}
+
+export type JurySeatApiKind =
+  (typeof JurySeatApiKind)[keyof typeof JurySeatApiKind];
+
+export const JurySeatApiKind = {
+  eval: "eval",
+  check: "check",
+} as const;
+
+export type JurySeatApiLevel =
+  (typeof JurySeatApiLevel)[keyof typeof JurySeatApiLevel];
+
+export const JurySeatApiLevel = {
+  row: "row",
+  step: "step",
+} as const;
+
+export type JurySeatApiStepKind =
+  (typeof JurySeatApiStepKind)[keyof typeof JurySeatApiStepKind];
+
+export const JurySeatApiStepKind = {
+  llm: "llm",
+  tool: "tool",
+} as const;
+
+export type JurySeatApiReduce =
+  (typeof JurySeatApiReduce)[keyof typeof JurySeatApiReduce];
+
+export const JurySeatApiReduce = {
+  all_pass: "all_pass",
+  mean: "mean",
+  min: "min",
+} as const;
+
+export interface JurySeatApi {
+  /**
+   * @minLength 1
+   * @pattern ^[a-zA-Z0-9_-]{1,64}$
+   */
+  id: string;
+  kind: JurySeatApiKind;
+  child_id?: string;
+  /** @maxLength 200 */
+  model?: string;
+  level?: JurySeatApiLevel;
+  step_kind?: JurySeatApiStepKind;
+  reduce?: JurySeatApiReduce;
+  /**
+   * @minLength 1
+   * @pattern ^[a-zA-Z0-9_.-]{1,128}$
+   */
+  check_key?: string;
+  /**
+   * @minimum 0.001
+   * @maximum 10
+   */
+  weight?: number;
+}
+
+export interface JuryDefinitionApi {
+  seats: JurySeatApi[];
+}
+
+export interface JuryDefinitionResponseApi {
+  result: JuryDefinitionApi;
+}
+
+export type DagDetailApiDag = { [key: string]: unknown };
+
+export type DagDetailApiMapping = { [key: string]: unknown };
+
+export interface DagDetailApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  /** @minLength 1 */
+  output_type: string;
+  pass_threshold: number;
+  dag: DagDetailApiDag;
+  mapping: DagDetailApiMapping;
+  instructions: string;
+  /** @minLength 1 */
+  model: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export interface DagDetailResponseApi {
+  result: DagDetailApi;
+}
+
+export type DagUpdateRequestApiOutputType =
+  (typeof DagUpdateRequestApiOutputType)[keyof typeof DagUpdateRequestApiOutputType];
+
+export const DagUpdateRequestApiOutputType = {
+  score: "score",
+  pass_fail: "pass_fail",
+} as const;
+
+export type DagUpdateRequestApiDag = { [key: string]: unknown };
+
+export type DagUpdateRequestApiMapping = { [key: string]: string };
+
+export interface DagUpdateRequestApi {
+  /** @maxLength 1000 */
+  description?: string;
+  output_type?: DagUpdateRequestApiOutputType;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  dag?: DagUpdateRequestApiDag;
+  mapping?: DagUpdateRequestApiMapping;
+}
+
+export interface DagUpdatedApi {
+  /** @minLength 1 */
+  version: string;
+  /** @minLength 1 */
+  instructions: string;
+}
+
+export interface DagUpdateResponseApi {
+  result: DagUpdatedApi;
+}
+
+export interface DagPathRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+}
+
+export interface DagPathGroupApi {
+  /** @minLength 1 */
+  path_key: string;
+  label: string;
+  rows: string[];
+  /** @minimum 0 */
+  n: number;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  share: number;
+  mean: number;
+}
+
+export interface DagPathsApi {
+  template_id: string;
+  /** @minLength 1 */
+  name: string;
+  runs: DagPathRunApi[];
+  experiment_id: string;
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  dataset_id: string;
+  /** @minimum 0 */
+  n: number;
+  paths: DagPathGroupApi[];
+}
+
+export interface DagPathsResponseApi {
+  result: DagPathsApi;
+}
+
+export type DagRunRequestApiMapping = { [key: string]: string };
+
+export interface DagRunRequestApi {
+  dataset_id: string;
+  mapping: DagRunRequestApiMapping;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  limit?: number;
+}
+
+export interface DagRunRowApi {
+  row_id: string;
+  value: number;
+  passed: boolean;
+  /** @minLength 1 */
+  skipped: string;
+  /** @minLength 1 */
+  path_key: string;
+  path_label: string;
+}
+
+export interface DagRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  n: number;
+  rows: DagRunRowApi[];
+}
+
+export interface DagRunResponseApi {
+  result: DagRunApi;
+}
+
 export type EvalTemplateDetailResponseResultApiJevMapping = {
   [key: string]: unknown;
 };
@@ -13071,6 +18990,11 @@ export interface EvalTemplateDetailResponseResultApi {
 export interface EvalTemplateDetailResponseApi {
   status: boolean;
   result: EvalTemplateDetailResponseResultApi;
+}
+
+export interface EvaluatorExportResponseApi {
+  status: boolean;
+  result: EvaluatorDocumentApi;
 }
 
 export interface EvalFeedbackListItemApi {
@@ -13200,6 +19124,191 @@ export interface GroundTruthUploadResponseApi {
   result: GroundTruthUploadResponseResultApi;
 }
 
+export type EvalImproveEditApiKind =
+  (typeof EvalImproveEditApiKind)[keyof typeof EvalImproveEditApiKind];
+
+export const EvalImproveEditApiKind = {
+  add: "add",
+  remove: "remove",
+} as const;
+
+export type EvalImproveEditApiFrom = { [key: string]: unknown };
+
+export interface EvalImproveEditApi {
+  kind: EvalImproveEditApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
+  clause: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  source?: string;
+  from?: EvalImproveEditApiFrom;
+}
+
+export interface EvalImproveRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  source_key: string;
+  source_template_id?: string;
+  draft_share: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  seed: string;
+  edits?: EvalImproveEditApi[];
+  /**
+   * @minLength 1
+   * @maxLength 16000
+   */
+  instructions?: string;
+}
+
+export interface EvalImproveCurrentApi {
+  from_saved: boolean;
+  version: number;
+  /** @minLength 1 */
+  judge_model: string;
+}
+
+export interface EvalImproveSplitApi {
+  draft_rows: string[];
+  check_rows: string[];
+  /** @minLength 1 */
+  seed: string;
+  draft_share: number;
+}
+
+export interface EvalImproveAgreementApi {
+  draft: number;
+  check: number;
+  all: number;
+  stored?: number;
+}
+
+export type EvalImproveCandidateApiKind =
+  (typeof EvalImproveCandidateApiKind)[keyof typeof EvalImproveCandidateApiKind];
+
+export const EvalImproveCandidateApiKind = {
+  add: "add",
+  remove: "remove",
+} as const;
+
+export type EvalImprovePairApiHuman = { [key: string]: unknown };
+
+export type EvalImprovePairApiJudge = { [key: string]: unknown };
+
+export interface EvalImprovePairApi {
+  row_id: string;
+  human: EvalImprovePairApiHuman;
+  judge: EvalImprovePairApiJudge;
+}
+
+export type EvalImproveCandidateApiFrom = { [key: string]: unknown };
+
+export interface EvalImproveCandidateApi {
+  kind: EvalImproveCandidateApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
+  clause: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  source?: string;
+  /** @minLength 1 */
+  instructions: string;
+  agreement: EvalImproveAgreementApi;
+  disagreements: EvalImprovePairApi[];
+  from?: EvalImproveCandidateApiFrom;
+}
+
+export interface EvalImproveDraftApi {
+  /** @minLength 1 */
+  instructions: string;
+}
+
+export type EvalImproveVerdictApiPart =
+  (typeof EvalImproveVerdictApiPart)[keyof typeof EvalImproveVerdictApiPart];
+
+export const EvalImproveVerdictApiPart = {
+  draft: "draft",
+  check: "check",
+} as const;
+
+export type EvalImproveVerdictApiHuman = { [key: string]: unknown };
+
+export type EvalImproveVerdictApiStored = { [key: string]: unknown };
+
+export type EvalImproveVerdictApiBefore = { [key: string]: unknown };
+
+export type EvalImproveVerdictApiAfter = { [key: string]: unknown };
+
+export interface EvalImproveVerdictApi {
+  row_id: string;
+  /** @minLength 1 */
+  row_label: string;
+  part: EvalImproveVerdictApiPart;
+  human: EvalImproveVerdictApiHuman;
+  stored: EvalImproveVerdictApiStored;
+  before: EvalImproveVerdictApiBefore;
+  after: EvalImproveVerdictApiAfter;
+}
+
+export type EvalImproveFlipApiPart =
+  (typeof EvalImproveFlipApiPart)[keyof typeof EvalImproveFlipApiPart];
+
+export const EvalImproveFlipApiPart = {
+  draft: "draft",
+  check: "check",
+} as const;
+
+export type EvalImproveFlipApiHuman = { [key: string]: unknown };
+
+export type EvalImproveFlipApiStored = { [key: string]: unknown };
+
+export type EvalImproveFlipApiBefore = { [key: string]: unknown };
+
+export type EvalImproveFlipApiAfter = { [key: string]: unknown };
+
+export interface EvalImproveFlipApi {
+  row_id: string;
+  /** @minLength 1 */
+  row_label: string;
+  part: EvalImproveFlipApiPart;
+  human: EvalImproveFlipApiHuman;
+  stored: EvalImproveFlipApiStored;
+  before: EvalImproveFlipApiBefore;
+  after: EvalImproveFlipApiAfter;
+  toward_reviewer: boolean;
+}
+
+export interface EvalImproveResultApi {
+  current: EvalImproveCurrentApi;
+  split: EvalImproveSplitApi;
+  draft_notes: number;
+  before: EvalImproveAgreementApi;
+  candidates?: EvalImproveCandidateApi[];
+  draft?: EvalImproveDraftApi;
+  after?: EvalImproveAgreementApi;
+  verdicts?: EvalImproveVerdictApi[];
+  flips?: EvalImproveFlipApi[];
+  disagreements?: EvalImprovePairApi[];
+}
+
+export interface EvalImproveResponseApi {
+  status: boolean;
+  result: EvalImproveResultApi;
+}
+
 export interface JudgeAgreementSkippedApi {
   no_cell: number;
   errored_cell: number;
@@ -13248,6 +19357,12 @@ export interface JudgeAgreementResultApi {
 export interface JudgeAgreementResponseApi {
   status: boolean;
   result: JudgeAgreementResultApi;
+}
+
+export interface RemoteScoreRunApi {
+  run_id: string;
+  /** @maxItems 1000 */
+  row_ids?: string[];
 }
 
 export type EvalTemplateUpdateV2RequestApiJevMapping = {
@@ -13545,6 +19660,34 @@ export interface EvalTemplateVersionListResponseApi {
   result: EvalTemplateVersionListResponseResultApi;
 }
 
+export type EvalTemplateVersionDiffApiVersionAValue = {
+  [key: string]: unknown;
+};
+
+export type EvalTemplateVersionDiffApiVersionBValue = {
+  [key: string]: unknown;
+};
+
+export interface EvalTemplateVersionDiffApi {
+  /** @minLength 1 */
+  field: string;
+  version_a_value: EvalTemplateVersionDiffApiVersionAValue;
+  version_b_value: EvalTemplateVersionDiffApiVersionBValue;
+  changed: boolean;
+}
+
+export interface EvalTemplateVersionCompareResultApi {
+  template_id: string;
+  version_a: number;
+  version_b: number;
+  diffs: EvalTemplateVersionDiffApi[];
+}
+
+export interface EvalTemplateVersionCompareResponseApi {
+  status: boolean;
+  result: EvalTemplateVersionCompareResultApi;
+}
+
 export type EvalTemplateVersionCreateRequestApiJevMapping = {
   [key: string]: unknown;
 };
@@ -13581,6 +19724,117 @@ export interface EvalTemplateVersionRestoreResponseResultApi {
 export interface EvalTemplateVersionRestoreResponseApi {
   status: boolean;
   result: EvalTemplateVersionRestoreResponseResultApi;
+}
+
+export type EvalVersionActionApiKind =
+  (typeof EvalVersionActionApiKind)[keyof typeof EvalVersionActionApiKind];
+
+export const EvalVersionActionApiKind = {
+  experiment: "experiment",
+  external: "external",
+} as const;
+
+export interface EvalVersionActionApi {
+  kind: EvalVersionActionApiKind;
+  metric_id: string;
+  experiment_id: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface EvalVersionImpactChangeApi {
+  /** @minLength 1 */
+  field: string;
+  /** @minLength 1 */
+  label: string;
+  from: string;
+  to: string;
+}
+
+export interface EvalVersionImpactModelApi {
+  /** @minLength 1 */
+  model: string;
+  /** @minimum 0 */
+  calls: number;
+}
+
+export type EvalVersionImpactSampledScoreApiStatus =
+  (typeof EvalVersionImpactSampledScoreApiStatus)[keyof typeof EvalVersionImpactSampledScoreApiStatus];
+
+export const EvalVersionImpactSampledScoreApiStatus = {
+  assessed: "assessed",
+  not_assessed: "not_assessed",
+  error: "error",
+} as const;
+
+export interface EvalVersionImpactSampledScoreApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  /** @minimum 1 */
+  row_number: number;
+  old_score: number;
+  old_passed: boolean;
+  new_score: number;
+  new_passed: boolean;
+  flipped: boolean;
+  status: EvalVersionImpactSampledScoreApiStatus;
+  explanation?: string;
+}
+
+export interface EvalVersionImpactResultApi {
+  version_action: EvalVersionActionApi;
+  template_id: string;
+  eval_key: string;
+  /** @minLength 1 */
+  eval_name: string;
+  /** @minLength 1 */
+  version: string;
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  /** @minLength 1 */
+  run_version: string;
+  changes: EvalVersionImpactChangeApi[];
+  would_flip: string[];
+  would_flip_rows: number[];
+  /** @minimum 0 */
+  fail_to_pass: number;
+  /** @minimum 0 */
+  pass_to_fail: number;
+  /** @minimum 0 */
+  cells: number;
+  /** @minimum 0 */
+  kept: number;
+  /** @minimum 0 */
+  judge_calls: number;
+  by_model: EvalVersionImpactModelApi[];
+  /** @minimum 0 */
+  estimate_usd: number;
+  preview_complete: boolean;
+  definition_complete: boolean;
+  /** @minimum 0 */
+  uncomputed_cells: number;
+  /** @minimum 0 */
+  unassessed_cells: number;
+  /** @minLength 1 */
+  preview_message: string;
+  /**
+   * @minimum 0
+   * @maximum 20
+   */
+  sampled_cells?: number;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  sample_limit?: number;
+  sampled_scores?: EvalVersionImpactSampledScoreApi[];
+}
+
+export interface EvalVersionImpactResponseApi {
+  status: boolean;
+  result: EvalVersionImpactResultApi;
 }
 
 export type EvalUserTemplateApiConfig = { [key: string]: unknown };
@@ -13632,6 +19886,733 @@ export interface ExperimentsTableGetApi {
    * @maxLength 255
    */
   name: string;
+}
+
+export type ExternalRunCreateRequestApiModelConfig = { [key: string]: unknown };
+
+export type ExternalRunCreateRequestApiMetadata = { [key: string]: unknown };
+
+export interface ExternalRunCreateRequestApi {
+  run_id: string;
+  dataset_version_id: string;
+  /**
+   * @minItems 1
+   * @maxItems 10000
+   */
+  expected_items: ExternalRunIdentityApi[];
+  /** @maxItems 100 */
+  evaluator_metric_ids?: string[];
+  experiment_id?: string;
+  model_config?: ExternalRunCreateRequestApiModelConfig;
+  metadata?: ExternalRunCreateRequestApiMetadata;
+}
+
+export interface ExternalRunCreateResponseApi {
+  status: boolean;
+  result: ExternalRunHeaderApi;
+}
+
+export type RunComparisonRequestApiMetadataEquals = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface ReleaseGateCaseApi {
+  example_id: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  trial_number: number;
+}
+
+export interface ReleaseGatePolicyApi {
+  /** @minimum 0 */
+  max_regressions?: number;
+  /** @maxItems 10000 */
+  critical_cases?: ReleaseGateCaseApi[];
+}
+
+export interface DiffCaseRequestApi {
+  example_id: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  trial_number: number;
+}
+
+export interface RunComparisonRequestApi {
+  baseline_run_id: string;
+  candidate_run_id: string;
+  metric_id: string;
+  passing_score?: number;
+  higher_is_better?: boolean;
+  include_trial_stability?: boolean;
+  release_gate?: ReleaseGatePolicyApi;
+  diff_case?: DiffCaseRequestApi;
+  metadata_equals?: RunComparisonRequestApiMetadataEquals;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  split_name?: string;
+}
+
+export type RunAggregateApiStatusCounts = { [key: string]: number };
+
+export type RunAggregateApiScoreStatusCounts = { [key: string]: number };
+
+export interface RunAggregateApi {
+  /** @minimum 0 */
+  item_count: number;
+  /** @minimum 0 */
+  completed_count: number;
+  /** @minimum 0 */
+  failed_count: number;
+  /** @minimum 0 */
+  score_count: number;
+  score_average: number;
+  score_min: number;
+  score_max: number;
+  /** @minimum 0 */
+  pass_count: number;
+  pass_rate: number;
+  status_counts: RunAggregateApiStatusCounts;
+  score_status_counts: RunAggregateApiScoreStatusCounts;
+}
+
+export type RunCaseComparisonApiStatus =
+  (typeof RunCaseComparisonApiStatus)[keyof typeof RunCaseComparisonApiStatus];
+
+export const RunCaseComparisonApiStatus = {
+  improved: "improved",
+  regressed: "regressed",
+  tie: "tie",
+  missing: "missing",
+  duplicate: "duplicate",
+  invalid: "invalid",
+  error: "error",
+  unknown: "unknown",
+  unsupported: "unsupported",
+  not_assessed: "not_assessed",
+} as const;
+
+export type RunCaseComparisonApiMissingSide =
+  (typeof RunCaseComparisonApiMissingSide)[keyof typeof RunCaseComparisonApiMissingSide];
+
+export const RunCaseComparisonApiMissingSide = {
+  baseline: "baseline",
+  candidate: "candidate",
+} as const;
+
+export interface RunCaseComparisonApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  status: RunCaseComparisonApiStatus;
+  /** @minLength 1 */
+  baseline_status: string;
+  /** @minLength 1 */
+  candidate_status: string;
+  baseline_score: number;
+  candidate_score: number;
+  score_delta: number;
+  missing_side: RunCaseComparisonApiMissingSide;
+}
+
+export type RunComparisonSummaryApiStatusCounts = { [key: string]: number };
+
+export interface RunComparisonSummaryApi {
+  baseline: RunAggregateApi;
+  candidate: RunAggregateApi;
+  cases: RunCaseComparisonApi[];
+  status_counts: RunComparisonSummaryApiStatusCounts;
+  /** @minimum 0 */
+  comparable_count: number;
+}
+
+export interface RunCountsApi {
+  /** @minimum 0 */
+  expected: number;
+  /** @minimum 0 */
+  recorded: number;
+  /** @minimum 0 */
+  missing: number;
+  /** @minimum 0 */
+  completed: number;
+  /** @minimum 0 */
+  failed: number;
+  /** @minimum 0 */
+  assessed: number;
+}
+
+export interface RunItemIdentityApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+}
+
+export interface MissingRunItemsApi {
+  baseline: RunItemIdentityApi[];
+  candidate: RunItemIdentityApi[];
+}
+
+export interface RunTraceReferenceApi {
+  run_item_id: string;
+  trace_id: string;
+  root_span_id: string;
+}
+
+export interface RunCaseTraceReferencesApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  baseline: RunTraceReferenceApi;
+  candidate: RunTraceReferenceApi;
+}
+
+export type ReleaseGateReportApiVerdict =
+  (typeof ReleaseGateReportApiVerdict)[keyof typeof ReleaseGateReportApiVerdict];
+
+export const ReleaseGateReportApiVerdict = {
+  pass: "pass",
+  fail: "fail",
+} as const;
+
+export type ReleaseGateBlockerApiReason =
+  (typeof ReleaseGateBlockerApiReason)[keyof typeof ReleaseGateBlockerApiReason];
+
+export const ReleaseGateBlockerApiReason = {
+  missing: "missing",
+  duplicate: "duplicate",
+  invalid: "invalid",
+  error: "error",
+  unknown: "unknown",
+  unsupported: "unsupported",
+  not_assessed: "not_assessed",
+  critical_regression: "critical_regression",
+  critical_threshold: "critical_threshold",
+  regression_limit_exceeded: "regression_limit_exceeded",
+  empty_plan: "empty_plan",
+} as const;
+
+export interface ReleaseGateBlockerApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  reason: ReleaseGateBlockerApiReason;
+}
+
+export interface ReleaseGateReportApi {
+  verdict: ReleaseGateReportApiVerdict;
+  /** @minimum 0 */
+  expected_count: number;
+  /** @minimum 0 */
+  comparable_count: number;
+  /** @minimum 0 */
+  regression_count: number;
+  policy: ReleaseGatePolicyApi;
+  passing_score: number;
+  higher_is_better: boolean;
+  blockers: ReleaseGateBlockerApi[];
+}
+
+export interface TrialAggregateApi {
+  /** @minimum 0 */
+  recorded_trial_count: number;
+  /** @minimum 0 */
+  missing_trial_count: number;
+  /** @minimum 0 */
+  assessed_trial_count: number;
+  score_average: number;
+  score_min: number;
+  score_max: number;
+  score_stddev: number;
+}
+
+export interface TrialDeltaAggregateApi {
+  /** @minimum 0 */
+  paired_trial_count: number;
+  delta_average: number;
+  delta_stddev: number;
+}
+
+export interface TrialStabilityApi {
+  example_id: string;
+  /** @minimum 1 */
+  expected_trial_count: number;
+  baseline: TrialAggregateApi;
+  candidate: TrialAggregateApi;
+  paired: TrialDeltaAggregateApi;
+}
+
+export type OutputDiffSideApiOutputState =
+  (typeof OutputDiffSideApiOutputState)[keyof typeof OutputDiffSideApiOutputState];
+
+export const OutputDiffSideApiOutputState = {
+  missing: "missing",
+  unavailable: "unavailable",
+  over_limit: "over_limit",
+  invalid: "invalid",
+  available: "available",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type OutputDiffSideApiOutputPreview = { [key: string]: unknown };
+
+export interface OutputDiffSideApi {
+  item_id: string;
+  /** @minLength 1 */
+  status: string;
+  output_state: OutputDiffSideApiOutputState;
+  output_digest: string;
+  /** @minimum 0 */
+  output_bytes: number;
+  /** Any valid JSON value. */
+  output_preview: OutputDiffSideApiOutputPreview;
+  preview_omitted: boolean;
+}
+
+export type OutputDiffComparisonApiStatus =
+  (typeof OutputDiffComparisonApiStatus)[keyof typeof OutputDiffComparisonApiStatus];
+
+export const OutputDiffComparisonApiStatus = {
+  unchanged: "unchanged",
+  changed: "changed",
+  not_comparable: "not_comparable",
+} as const;
+
+export type OutputDiffComparisonApiMissingSide =
+  (typeof OutputDiffComparisonApiMissingSide)[keyof typeof OutputDiffComparisonApiMissingSide];
+
+export const OutputDiffComparisonApiMissingSide = {
+  baseline: "baseline",
+  candidate: "candidate",
+  both: "both",
+} as const;
+
+export interface OutputDiffComparisonApi {
+  status: OutputDiffComparisonApiStatus;
+  missing_side: OutputDiffComparisonApiMissingSide;
+  /** @maxItems 100 */
+  changed_paths: string[];
+  /** @minimum 0 */
+  changed_path_count: number;
+  truncated: boolean;
+}
+
+export interface CaseOutputDiffApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  baseline: OutputDiffSideApi;
+  candidate: OutputDiffSideApi;
+  output_comparison: OutputDiffComparisonApi;
+}
+
+export type ComparisonSelectionApiMetadataEquals = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface ComparisonSelectionApi {
+  /** @minimum 0 */
+  total_plan_count: number;
+  /** @minimum 0 */
+  selected_count: number;
+  metadata_equals: ComparisonSelectionApiMetadataEquals;
+  /** @minLength 1 */
+  split_name: string;
+}
+
+export interface RunComparisonResultApi {
+  baseline_run_id: string;
+  candidate_run_id: string;
+  dataset_version_id: string;
+  metric_id: string;
+  evaluator_version_id: string;
+  comparison: RunComparisonSummaryApi;
+  baseline_counts: RunCountsApi;
+  candidate_counts: RunCountsApi;
+  missing_by_side: MissingRunItemsApi;
+  trace_refs: RunCaseTraceReferencesApi[];
+  release_gate?: ReleaseGateReportApi;
+  trial_stability?: TrialStabilityApi[];
+  case_diff?: CaseOutputDiffApi;
+  selection?: ComparisonSelectionApi;
+}
+
+export interface RunComparisonResponseApi {
+  status: boolean;
+  result: RunComparisonResultApi;
+}
+
+export type ExperimentRunReadApiTaskKind =
+  (typeof ExperimentRunReadApiTaskKind)[keyof typeof ExperimentRunReadApiTaskKind];
+
+export const ExperimentRunReadApiTaskKind = {
+  prompt: "prompt",
+  graph: "graph",
+  external: "external",
+} as const;
+
+export type ExperimentRunReadApiStatus =
+  (typeof ExperimentRunReadApiStatus)[keyof typeof ExperimentRunReadApiStatus];
+
+export const ExperimentRunReadApiStatus = {
+  draft: "draft",
+  queued: "queued",
+  running: "running",
+  partial: "partial",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export interface ExperimentRunResultSummaryApi {
+  passed: number;
+  total: number;
+  pass_rate: number;
+  median_latency_ms: number;
+}
+
+export type ExperimentRunReadApiModelConfig = { [key: string]: unknown };
+
+export type ExperimentRunReadApiMetadata = { [key: string]: unknown };
+
+export interface ExperimentRunReadApi {
+  id: string;
+  /** 1, 2, 3 ... per dataset in creation order; never reused. */
+  ordinal: number;
+  /**
+   * "#" + ordinal.
+   * @minLength 1
+   */
+  label: string;
+  /**
+   * Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.
+   * @minLength 1
+   */
+  app_url: string;
+  /** The dataset of the pinned version, so a client needs no second read. */
+  dataset_id: string;
+  dataset_version_id: string;
+  experiment_id: string;
+  task_kind: ExperimentRunReadApiTaskKind;
+  status: ExperimentRunReadApiStatus;
+  expected_items: ExternalRunIdentityApi[];
+  evaluator_bindings: ExternalRunBindingApi[];
+  model_config: ExperimentRunReadApiModelConfig;
+  metadata: ExperimentRunReadApiMetadata;
+  started_at: string;
+  completed_at: string;
+  created_at: string;
+  updated_at: string;
+  plan_size: number;
+  item_counts: ExperimentRunItemCountsApi;
+  summary: ExperimentRunResultSummaryApi;
+}
+
+export interface ExperimentRunReadResponseApi {
+  status: boolean;
+  result: ExperimentRunReadApi;
+}
+
+/**
+ * Evaluator input names to input/expected/output JSON dot paths.
+ */
+export type ExternalRunEvaluationRequestApiMapping = { [key: string]: string };
+
+export interface ExternalRunEvaluationRequestApi {
+  /** New child UUID; reuse on retries. */
+  run_id: string;
+  evaluator_metric_id: string;
+  evaluator_version_id?: string;
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  item_ids?: string[];
+  /** Evaluator input names to input/expected/output JSON dot paths. */
+  mapping?: ExternalRunEvaluationRequestApiMapping;
+}
+
+export type ExperimentRunItemReadApiStatus =
+  (typeof ExperimentRunItemReadApiStatus)[keyof typeof ExperimentRunItemReadApiStatus];
+
+export const ExperimentRunItemReadApiStatus = {
+  pending: "pending",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  skipped: "skipped",
+} as const;
+
+export interface ExperimentRunScoreReadApi {
+  metric_id: string;
+  evaluator_version_id: string;
+  /** @minLength 1 */
+  status: string;
+  value: number;
+  explanation: string;
+  trace_id: string;
+  span_id: string;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type ExperimentRunItemReadApiTokenUsage = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ExperimentRunItemReadApiOutput = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ExperimentRunItemReadApiError = { [key: string]: unknown };
+
+export interface ExperimentRunItemReadApi {
+  id: string;
+  example_id: string;
+  trial_number: number;
+  status: ExperimentRunItemReadApiStatus;
+  /** @minLength 1 */
+  receipt_key: string;
+  trace_id: string;
+  root_span_id: string;
+  latency_ms: number;
+  cost: number;
+  /** Any valid JSON value. */
+  token_usage: ExperimentRunItemReadApiTokenUsage;
+  score_refs: ExperimentRunScoreReadApi[];
+  /** Any valid JSON value. */
+  output: ExperimentRunItemReadApiOutput;
+  output_truncated: boolean;
+  output_bytes: number;
+  /** Any valid JSON value. */
+  error: ExperimentRunItemReadApiError;
+  error_truncated: boolean;
+  error_bytes: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExperimentRunItemsResultApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_status: string;
+  items: ExperimentRunItemReadApi[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface ExperimentRunItemsResponseApi {
+  status: boolean;
+  result: ExperimentRunItemsResultApi;
+}
+
+export type ExternalRunResultApiStatus =
+  (typeof ExternalRunResultApiStatus)[keyof typeof ExternalRunResultApiStatus];
+
+export const ExternalRunResultApiStatus = {
+  completed: "completed",
+  failed: "failed",
+  skipped: "skipped",
+} as const;
+
+export type ExternalRunScoreApiStatus =
+  (typeof ExternalRunScoreApiStatus)[keyof typeof ExternalRunScoreApiStatus];
+
+export const ExternalRunScoreApiStatus = {
+  assessed: "assessed",
+  error: "error",
+  unknown: "unknown",
+  not_assessed: "not_assessed",
+  unsupported: "unsupported",
+} as const;
+
+export interface ExternalRunScoreApi {
+  metric_id: string;
+  evaluator_version_id: string;
+  status: ExternalRunScoreApiStatus;
+  value?: number;
+  /** @maxLength 16384 */
+  explanation?: string;
+  /** @maxLength 255 */
+  trace_id?: string;
+  /** @maxLength 255 */
+  span_id?: string;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type ExternalRunResultApiOutput = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ExternalRunResultApiError = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ExternalRunResultApiTokenUsage = { [key: string]: unknown };
+
+export interface ExternalRunResultApi {
+  example_id: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  trial_number?: number;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  receipt_key: string;
+  status: ExternalRunResultApiStatus;
+  /** Any valid JSON value. */
+  output?: ExternalRunResultApiOutput;
+  /** Any valid JSON value. */
+  error?: ExternalRunResultApiError;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  trace_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  root_span_id?: string;
+  /** @minimum 0 */
+  latency_ms?: number;
+  /** Any valid JSON value. */
+  token_usage?: ExternalRunResultApiTokenUsage;
+  /** @minimum 0 */
+  cost?: number;
+  /** @maxItems 100 */
+  score_refs?: ExternalRunScoreApi[];
+}
+
+export interface ExternalRunResultsRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  items: ExternalRunResultApi[];
+}
+
+export type ExternalRunItemReceiptApiStatus =
+  (typeof ExternalRunItemReceiptApiStatus)[keyof typeof ExternalRunItemReceiptApiStatus];
+
+export const ExternalRunItemReceiptApiStatus = {
+  completed: "completed",
+  failed: "failed",
+  skipped: "skipped",
+} as const;
+
+export interface ExternalRunItemReceiptApi {
+  example_id: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  trial_number?: number;
+  id: string;
+  /** @minLength 1 */
+  receipt_key: string;
+  status: ExternalRunItemReceiptApiStatus;
+  trace_id: string;
+  root_span_id: string;
+  score_refs: ExternalRunScoreApi[];
+}
+
+export interface ExternalRunResultsResultApi {
+  run: ExternalRunHeaderApi;
+  items: ExternalRunItemReceiptApi[];
+}
+
+export interface ExternalRunResultsResponseApi {
+  status: boolean;
+  result: ExternalRunResultsResultApi;
+}
+
+export interface ExperimentRunTraceApi {
+  /** @minLength 1 */
+  trace_id: string;
+  /** @minLength 1 */
+  root_span_id: string;
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  item_status: string;
+  /**
+   * The run id the trace's root span carries (fi.experiment.run_id).
+   * @minLength 1
+   */
+  trace_run_id: string;
+  project_id: string;
+  /** @minLength 1 */
+  root_span_name: string;
+  /** @minLength 1 */
+  start_time: string;
+  span_count: number;
+  /** @minLength 1 */
+  trace_example_id: string;
+  trace_trial: number;
+}
+
+/**
+ * not_found: the span store has no such trace in the caller's projects (yet); other_run: its root span names another run; no_run_id: its root span names no run.
+ */
+export type ExperimentRunTraceNotJoinedApiReason =
+  (typeof ExperimentRunTraceNotJoinedApiReason)[keyof typeof ExperimentRunTraceNotJoinedApiReason];
+
+export const ExperimentRunTraceNotJoinedApiReason = {
+  not_found: "not_found",
+  other_run: "other_run",
+  no_run_id: "no_run_id",
+} as const;
+
+export interface ExperimentRunTraceNotJoinedApi {
+  /** @minLength 1 */
+  trace_id: string;
+  /** @minLength 1 */
+  root_span_id: string;
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  item_status: string;
+  /**
+   * The run id the trace's root span carries (fi.experiment.run_id).
+   * @minLength 1
+   */
+  trace_run_id: string;
+  /** not_found: the span store has no such trace in the caller's projects (yet); other_run: its root span names another run; no_run_id: its root span names no run. */
+  reason: ExperimentRunTraceNotJoinedApiReason;
+}
+
+export interface ExperimentRunTracesResultApi {
+  run_id: string;
+  traces: ExperimentRunTraceApi[];
+  not_joined: ExperimentRunTraceNotJoinedApi[];
+  items_with_trace: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface ExperimentRunTracesResponseApi {
+  status: boolean;
+  result: ExperimentRunTracesResultApi;
 }
 
 export type ExperimentsTableApiPromptConfig = { [key: string]: unknown };
@@ -13762,6 +20743,263 @@ export const ExperimentCreateV2ApiExperimentType = {
 } as const;
 
 /**
+ * Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).
+ */
+export type ExperimentCreateV2ApiMetadata = { [key: string]: string };
+
+/**
+ * How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).
+ */
+export type ExperimentCreateV2ApiErrorPolicy =
+  (typeof ExperimentCreateV2ApiErrorPolicy)[keyof typeof ExperimentCreateV2ApiErrorPolicy];
+
+export const ExperimentCreateV2ApiErrorPolicy = {
+  zero: "zero",
+  exclude: "exclude",
+} as const;
+
+export type PromptConfigEntryApiTargetType =
+  (typeof PromptConfigEntryApiTargetType)[keyof typeof PromptConfigEntryApiTargetType];
+
+export const PromptConfigEntryApiTargetType = {
+  prompt: "prompt",
+  agent: "agent",
+  http: "http",
+  a2a: "a2a",
+  mcp_tool: "mcp_tool",
+  harness: "harness",
+} as const;
+
+export interface HarnessLimitsApi {
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  max_turns?: number;
+  /**
+   * @minimum 1
+   * @maximum 86400
+   */
+  timeout_s?: number;
+  /**
+   * @minimum 0
+   * @maximum 100000
+   */
+  max_cost_usd?: number;
+}
+
+export type HarnessConfigApiSandbox = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type HarnessConfigApiMcpServersItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type HarnessConfigApiUserSim = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type HarnessConfigApiSecretsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface HarnessConfigApi {
+  /** @maxLength 200 */
+  name?: string;
+  /** @maxLength 200 */
+  model?: string;
+  sandbox?: HarnessConfigApiSandbox;
+  /** @maxItems 64 */
+  mcp_servers?: HarnessConfigApiMcpServersItem[];
+  user_sim?: HarnessConfigApiUserSim;
+  limits?: HarnessLimitsApi;
+  /** @maxLength 200000 */
+  instructions?: string;
+  /** @maxItems 64 */
+  secrets?: HarnessConfigApiSecretsItem[];
+}
+
+export type HttpExperimentSettingsApiMethod =
+  (typeof HttpExperimentSettingsApiMethod)[keyof typeof HttpExperimentSettingsApiMethod];
+
+export const HttpExperimentSettingsApiMethod = {
+  GET: "GET",
+  POST: "POST",
+  PUT: "PUT",
+  PATCH: "PATCH",
+  DELETE: "DELETE",
+  HEAD: "HEAD",
+  OPTIONS: "OPTIONS",
+} as const;
+
+/**
+ * bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.
+ */
+export type HttpExperimentHeaderApiScheme =
+  (typeof HttpExperimentHeaderApiScheme)[keyof typeof HttpExperimentHeaderApiScheme];
+
+export const HttpExperimentHeaderApiScheme = {
+  bearer: "bearer",
+} as const;
+
+export interface HttpExperimentHeaderApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[!#$%&'*+.^_`|~0-9A-Za-z-]+$
+   */
+  name: string;
+  /** @maxLength 16384 */
+  value?: string;
+  /** @maxLength 255 */
+  secret?: string;
+  /** @maxLength 255 */
+  secret_ref?: string;
+  /** bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference. */
+  scheme?: HttpExperimentHeaderApiScheme;
+}
+
+export type HttpExperimentSettingsApiAudio =
+  (typeof HttpExperimentSettingsApiAudio)[keyof typeof HttpExperimentSettingsApiAudio];
+
+export const HttpExperimentSettingsApiAudio = {
+  text: "text",
+} as const;
+
+/**
+ * a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.
+ */
+export type HttpExperimentSettingsApiProtocol =
+  (typeof HttpExperimentSettingsApiProtocol)[keyof typeof HttpExperimentSettingsApiProtocol];
+
+export const HttpExperimentSettingsApiProtocol = {
+  a2a: "a2a",
+  voice: "voice",
+  mcp_tool: "mcp_tool",
+} as const;
+
+/**
+ * mcp_tool only: tool name and argument bindings for MCP tools/call.
+ */
+export type HttpExperimentSettingsApiMcpTool = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface HttpExperimentSettingsApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  url?: string;
+  method?: HttpExperimentSettingsApiMethod;
+  headers?: HttpExperimentHeaderApi[];
+  /** @maxLength 2097152 */
+  body_template?: string;
+  output_path?: string;
+  streaming?: boolean;
+  audio?: HttpExperimentSettingsApiAudio;
+  /**
+   * @minimum 1
+   * @maximum 30
+   */
+  timeout_seconds?: number;
+  /** a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output. */
+  protocol?: HttpExperimentSettingsApiProtocol;
+  /** mcp_tool only: tool name and argument bindings for MCP tools/call. */
+  mcp_tool?: HttpExperimentSettingsApiMcpTool;
+  /** voice only: the voice agent definition each row's call goes to. */
+  agent_definition_id?: string;
+  /** voice only: the scenario the simulated caller follows. */
+  scenario_id?: string;
+}
+
+/**
+ * The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.
+ */
+export type A2aExperimentSettingsApiCard = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type A2aExperimentSettingsApiAuth = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface A2aExperimentSettingsApi {
+  /** @maxLength 4096 */
+  card_url?: string;
+  /** The agent card the form discovered. Its JSON-RPC URL is where each row's message goes. */
+  card: A2aExperimentSettingsApiCard;
+  /** @maxLength 255 */
+  skill_id?: string;
+  text_column: string;
+  /** @maxItems 64 */
+  data_columns?: string[];
+  context_column?: string;
+  auth?: A2aExperimentSettingsApiAuth;
+}
+
+export type McpToolServerApiTransport =
+  (typeof McpToolServerApiTransport)[keyof typeof McpToolServerApiTransport];
+
+export const McpToolServerApiTransport = {
+  http: "http",
+  stdio: "stdio",
+} as const;
+
+export type McpToolServerApiEnvItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface McpToolServerApi {
+  transport?: McpToolServerApiTransport;
+  /** @maxLength 4096 */
+  url?: string;
+  /** @maxLength 4096 */
+  command?: string;
+  /** @maxLength 255 */
+  name?: string;
+  known?: boolean;
+  /** @maxLength 255 */
+  env_secret?: string;
+  /** @maxItems 64 */
+  env?: McpToolServerApiEnvItem[];
+}
+
+export type McpToolExperimentSettingsApiSideEffects =
+  (typeof McpToolExperimentSettingsApiSideEffects)[keyof typeof McpToolExperimentSettingsApiSideEffects];
+
+export const McpToolExperimentSettingsApiSideEffects = {
+  real: "real",
+  stubs: "stubs",
+  dry_run: "dry_run",
+} as const;
+
+export type McpToolExperimentSettingsApiArguments = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type McpToolExperimentSettingsApiAuth = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface McpToolExperimentSettingsApi {
+  server: McpToolServerApi;
+  /** @maxLength 255 */
+  tool: string;
+  arguments?: McpToolExperimentSettingsApiArguments;
+  side_effects?: McpToolExperimentSettingsApiSideEffects;
+  auth?: McpToolExperimentSettingsApiAuth;
+  headers?: HttpExperimentHeaderApi[];
+}
+
+export interface PromptCopyOfApi {
+  experiment_id: string;
+  /** @minimum 0 */
+  prompt_index: number;
+}
+
+/**
  * String or JSON object.
  */
 export type PromptModelParamsApiResponseFormat =
@@ -13827,6 +21065,10 @@ export interface MessageItemApi {
   [key: string]: unknown;
 }
 
+export type PromptConfigEntryApiVariableMapping = {
+  [key: string]: { [key: string]: unknown };
+};
+
 /**
  * String or JSON object.
  */
@@ -13835,8 +21077,15 @@ export type PromptConfigEntryApiModel = string | { [key: string]: unknown };
 export interface PromptConfigEntryApi {
   id?: string;
   name?: string;
+  target_type?: PromptConfigEntryApiTargetType;
+  harness_config?: HarnessConfigApi;
+  http?: HttpExperimentSettingsApi;
+  variable_mapping?: PromptConfigEntryApiVariableMapping;
+  a2a?: A2aExperimentSettingsApi;
+  mcp_tool?: McpToolExperimentSettingsApi;
   prompt_id?: string;
   prompt_version?: string;
+  copy_of?: PromptCopyOfApi;
   agent_id?: string;
   agent_version?: string;
   /** String or JSON object. */
@@ -13849,39 +21098,101 @@ export interface PromptConfigEntryApi {
   voice_input_column_id?: string;
 }
 
-export type EvalMetricEntryApiConfig = { [key: string]: unknown };
-
-export type EvalMetricEntryApiCompositeWeightOverrides = {
-  [key: string]: unknown;
-};
-
-export interface EvalMetricEntryApi {
-  id?: string;
-  template_id: string;
+/**
+ * Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.
+ */
+export interface ExperimentSampleApi {
   /**
-   * @minLength 1
-   * @maxLength 2000
+   * @minimum 1
+   * @maximum 100000
    */
-  name: string;
-  config: EvalMetricEntryApiConfig;
-  /** @maxLength 255 */
-  model?: string;
-  error_localizer?: boolean;
-  kb_id?: string;
-  composite_weight_overrides?: EvalMetricEntryApiCompositeWeightOverrides;
+  size: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  seed: number;
+}
+
+/**
+ * Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.
+ */
+export interface ExperimentLimitsApi {
+  /**
+   * @minimum 1
+   * @maximum 10000000
+   */
+  tokens?: number;
+  /**
+   * @minimum 1
+   * @maximum 100000
+   */
+  messages?: number;
+  /**
+   * @minimum 0.000001
+   * @maximum 100000
+   */
+  cost_usd?: number;
+  /**
+   * Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.
+   * @minimum 0.000001
+   * @maximum 100000
+   */
+  max_cost_usd?: number;
+  /**
+   * @minimum 1
+   * @maximum 43200
+   */
+  timeout_s?: number;
 }
 
 export interface ExperimentCreateV2Api {
+  record?: boolean;
+  start_from_experiment_id?: string;
+  /** An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment. */
+  carry_over_from_experiment_id?: string;
   /**
    * @minLength 1
    * @maxLength 255
    */
   name: string;
+  /** @maxLength 4000 */
+  description?: string;
   dataset_id: string;
+  /** An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400). */
+  dataset_version_id?: string;
   column_id?: string;
   experiment_type?: ExperimentCreateV2ApiExperimentType;
   prompt_config: PromptConfigEntryApi[];
   user_eval_metrics: EvalMetricEntryApi[];
+  /**
+   * Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).
+   * @maxItems 100000
+   */
+  row_ids?: string[];
+  /**
+   * Union of live dataset splits, intersected with row_ids before sampling.
+   * @maxItems 100
+   */
+  split_ids?: string[];
+  sample?: ExperimentSampleApi;
+  /** Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400). */
+  metadata?: ExperimentCreateV2ApiMetadata;
+  /** How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400). */
+  error_policy?: ExperimentCreateV2ApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
+  /**
+   * Number of attempts to run per row (1 to 10). Omitted, each row runs once.
+   * @minimum 1
+   * @maximum 10
+   */
+  trials?: number;
+  /**
+   * Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.
+   * @minimum 1
+   * @maximum 50
+   */
+  max_concurrency?: number;
 }
 
 export interface ExperimentCreateV2ResultApi {
@@ -13903,6 +21214,104 @@ export interface ExperimentCreateV2ResultApi {
 export interface ExperimentCreateV2ResponseApi {
   status: boolean;
   result: ExperimentCreateV2ResultApi;
+}
+
+export type ExperimentCarryOverPreviewApiExperimentType =
+  (typeof ExperimentCarryOverPreviewApiExperimentType)[keyof typeof ExperimentCarryOverPreviewApiExperimentType];
+
+export const ExperimentCarryOverPreviewApiExperimentType = {
+  llm: "llm",
+  tts: "tts",
+  stt: "stt",
+  image: "image",
+} as const;
+
+/**
+ * Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).
+ */
+export type ExperimentCarryOverPreviewApiMetadata = { [key: string]: string };
+
+/**
+ * How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).
+ */
+export type ExperimentCarryOverPreviewApiErrorPolicy =
+  (typeof ExperimentCarryOverPreviewApiErrorPolicy)[keyof typeof ExperimentCarryOverPreviewApiErrorPolicy];
+
+export const ExperimentCarryOverPreviewApiErrorPolicy = {
+  zero: "zero",
+  exclude: "exclude",
+} as const;
+
+export interface ExperimentCarryOverPreviewApi {
+  record?: boolean;
+  start_from_experiment_id?: string;
+  /** The earlier experiment on this dataset to carry results over from. */
+  carry_over_from_experiment_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 4000 */
+  description?: string;
+  dataset_id: string;
+  /** An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400). */
+  dataset_version_id?: string;
+  column_id?: string;
+  experiment_type?: ExperimentCarryOverPreviewApiExperimentType;
+  prompt_config: PromptConfigEntryApi[];
+  user_eval_metrics: EvalMetricEntryApi[];
+  /**
+   * Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).
+   * @maxItems 100000
+   */
+  row_ids?: string[];
+  /**
+   * Union of live dataset splits, intersected with row_ids before sampling.
+   * @maxItems 100
+   */
+  split_ids?: string[];
+  sample?: ExperimentSampleApi;
+  /** Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400). */
+  metadata?: ExperimentCarryOverPreviewApiMetadata;
+  /** How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400). */
+  error_policy?: ExperimentCarryOverPreviewApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
+  /**
+   * Number of attempts to run per row (1 to 10). Omitted, each row runs once.
+   * @minimum 1
+   * @maximum 10
+   */
+  trials?: number;
+  /**
+   * Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.
+   * @minimum 1
+   * @maximum 50
+   */
+  max_concurrency?: number;
+}
+
+export interface ExperimentCarryOverVariantApi {
+  variant_id: string;
+  carried: number;
+  to_run: number;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface ExperimentCarryOverApi {
+  carried: number;
+  to_run: number;
+  variants: ExperimentCarryOverVariantApi[];
+}
+
+export interface ExperimentCarryOverPreviewResultApi {
+  carry_over: ExperimentCarryOverApi;
+}
+
+export interface ExperimentCarryOverPreviewResponseApi {
+  status: boolean;
+  result: ExperimentCarryOverPreviewResultApi;
 }
 
 export type ExperimentListV2ApiStatus =
@@ -13948,6 +21357,8 @@ export interface ExperimentListV2Api {
    * @maxLength 255
    */
   name: string;
+  /** @maxLength 4000 */
+  description?: string;
   status?: ExperimentListV2ApiStatus;
   /** Determines how the experiment executes: llm, tts, stt, or image. */
   experiment_type?: ExperimentListV2ApiExperimentType;
@@ -13956,6 +21367,8 @@ export interface ExperimentListV2Api {
   readonly models_count?: string;
   readonly agents_count?: string;
   dataset: string;
+  /** True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read. */
+  readonly opens_in_full_results?: boolean;
 }
 
 export interface ExperimentNameSuggestionResultApi {
@@ -14014,6 +21427,73 @@ export const ExperimentDetailV2ApiStatus = {
   Cancelled: "Cancelled",
 } as const;
 
+export type ExperimentDetailV2ApiErrorPolicy =
+  (typeof ExperimentDetailV2ApiErrorPolicy)[keyof typeof ExperimentDetailV2ApiErrorPolicy];
+
+export const ExperimentDetailV2ApiErrorPolicy = {
+  zero: "zero",
+  exclude: "exclude",
+} as const;
+
+export type InlinePromptConfigOutputApiModelParams = { [key: string]: string };
+
+export type InlinePromptConfigOutputApiConfiguration = {
+  [key: string]: string;
+};
+
+export type InlinePromptConfigOutputApiMessagesItem = { [key: string]: string };
+
+export interface InlinePromptConfigOutputApi {
+  /** @minLength 1 */
+  name: string;
+  prompt_index: number;
+  /** @minLength 1 */
+  model: string;
+  /** @minLength 1 */
+  model_display_name: string;
+  model_params: InlinePromptConfigOutputApiModelParams;
+  configuration: InlinePromptConfigOutputApiConfiguration;
+  /** @minLength 1 */
+  output_format: string;
+  messages: InlinePromptConfigOutputApiMessagesItem[];
+}
+
+export type HttpExperimentConfigOutputApiTargetType =
+  (typeof HttpExperimentConfigOutputApiTargetType)[keyof typeof HttpExperimentConfigOutputApiTargetType];
+
+export const HttpExperimentConfigOutputApiTargetType = {
+  http: "http",
+} as const;
+
+export type HttpExperimentConfigOutputApiVariableMapping = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface HttpExperimentConfigOutputApi {
+  id?: string;
+  /** @maxLength 2000 */
+  name?: string;
+  target_type: HttpExperimentConfigOutputApiTargetType;
+  http: HttpExperimentSettingsApi;
+  variable_mapping?: HttpExperimentConfigOutputApiVariableMapping;
+  readonly order?: number;
+}
+
+/**
+ * Exact snapshot-to-source identities for copied evaluator mappings.
+ */
+export type ExperimentDetailV2ApiSourceColumnIds = { [key: string]: string };
+
+export type ExperimentDetailV2ApiRunScope = { [key: string]: unknown };
+
+export type ExperimentDetailV2ApiMetadata = { [key: string]: string };
+
+export type ExperimentDetailV2ApiRunsAvailability = { [key: string]: string };
+
+export type ExperimentDetailV2ApiResultsAvailability = {
+  [key: string]: string;
+};
+
 export interface ExperimentDetailV2Api {
   readonly id?: string;
   /**
@@ -14021,16 +21501,45 @@ export interface ExperimentDetailV2Api {
    * @maxLength 255
    */
   name: string;
+  /** @maxLength 4000 */
+  description?: string;
   readonly dataset_id?: string;
   readonly column_id?: string;
+  readonly source_column_id?: string;
+  /** Exact snapshot-to-source identities for copied evaluator mappings. */
+  readonly source_column_ids?: ExperimentDetailV2ApiSourceColumnIds;
   /** Determines how the experiment executes: llm, tts, stt, or image. */
   experiment_type?: ExperimentDetailV2ApiExperimentType;
   status?: ExperimentDetailV2ApiStatus;
   readonly snapshot_dataset_id?: string;
+  readonly run_scope?: ExperimentDetailV2ApiRunScope;
+  readonly record?: boolean;
+  readonly start_from_experiment_id?: string;
+  readonly row_ids?: readonly string[];
+  sample?: ExperimentSampleApi;
+  readonly metadata?: ExperimentDetailV2ApiMetadata;
+  readonly error_policy?: ExperimentDetailV2ApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
+  readonly trials?: number;
+  readonly max_concurrency?: number;
   readonly prompt_configs?: string;
+  /** An experiment from before snapshots keeps its prompts only inline:
+          one entry per prompt and model, for a copy to run them. Empty for any
+          other experiment. Reading creates nothing. */
+  readonly inline_prompt_configs?: readonly InlinePromptConfigOutputApi[];
   readonly agent_configs?: string;
+  readonly http_configs?: readonly HttpExperimentConfigOutputApi[];
+  readonly harness_configs?: string;
   readonly user_eval_metrics?: string;
   readonly created_at?: string;
+  readonly runs?: readonly CanonicalRunApi[];
+  readonly runs_total?: number;
+  readonly runs_has_more?: boolean;
+  readonly runs_next?: number;
+  readonly runs_availability?: ExperimentDetailV2ApiRunsAvailability;
+  readonly results_availability?: ExperimentDetailV2ApiResultsAvailability;
+  /** True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read. */
+  readonly opens_in_full_results?: boolean;
 }
 
 export interface ExperimentV2DetailResponseApi {
@@ -14038,10 +21547,198 @@ export interface ExperimentV2DetailResponseApi {
   result: ExperimentDetailV2Api;
 }
 
+/**
+ * Replaces the experiment's metadata; {} clears it. Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).
+ */
+export type ExperimentUpdateV2ApiMetadata = { [key: string]: string };
+
+/**
+ * How the next run scores a row whose model call failed. null restores the default: the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Finished runs keep the policy they ran with. When a server turns run settings off, an update that sends this field is refused (HTTP 400).
+ */
+export type ExperimentUpdateV2ApiErrorPolicy =
+  (typeof ExperimentUpdateV2ApiErrorPolicy)[keyof typeof ExperimentUpdateV2ApiErrorPolicy];
+
+export const ExperimentUpdateV2ApiErrorPolicy = {
+  zero: "zero",
+  exclude: "exclude",
+} as const;
+
+export type HttpAppendSelectionApiScope =
+  (typeof HttpAppendSelectionApiScope)[keyof typeof HttpAppendSelectionApiScope];
+
+export const HttpAppendSelectionApiScope = {
+  rows: "rows",
+  failed: "failed",
+} as const;
+
+export interface HttpAppendSelectionApi {
+  parent_run_id: string;
+  scope: HttpAppendSelectionApiScope;
+  /** @maxItems 10000 */
+  example_ids?: string[];
+}
+
 export interface ExperimentUpdateV2Api {
+  record?: boolean;
+  start_from_experiment_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 4000 */
+  description?: string;
   column_id?: string;
   prompt_config?: PromptConfigEntryApi[];
   user_eval_metrics?: EvalMetricEntryApi[];
+  append_only?: boolean;
+  http_selection?: HttpAppendSelectionApi;
+  /** With append_only=true and row_ids, return an HTTP add-rows preview without saving or sending requests. */
+  preview?: boolean;
+  /**
+   * HTTP append only: candidate original source-dataset row IDs. Preview returns the exact new IDs to submit; an empty candidate list is allowed only for preview.
+   * @maxItems 10000
+   */
+  row_ids?: string[];
+  /** Replaces the experiment's metadata; {} clears it. Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400). */
+  metadata?: ExperimentUpdateV2ApiMetadata;
+  /** How the next run scores a row whose model call failed. null restores the default: the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Finished runs keep the policy they ran with. When a server turns run settings off, an update that sends this field is refused (HTTP 400). */
+  error_policy?: ExperimentUpdateV2ApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
+}
+
+/**
+ * Determines how the experiment executes: llm, tts, stt, or image.
+ */
+export type ExperimentUpdateV2ResultApiExperimentType =
+  (typeof ExperimentUpdateV2ResultApiExperimentType)[keyof typeof ExperimentUpdateV2ResultApiExperimentType];
+
+export const ExperimentUpdateV2ResultApiExperimentType = {
+  llm: "llm",
+  tts: "tts",
+  stt: "stt",
+  image: "image",
+} as const;
+
+export type ExperimentUpdateV2ResultApiStatus =
+  (typeof ExperimentUpdateV2ResultApiStatus)[keyof typeof ExperimentUpdateV2ResultApiStatus];
+
+export const ExperimentUpdateV2ResultApiStatus = {
+  NotStarted: "NotStarted",
+  Queued: "Queued",
+  Running: "Running",
+  Completed: "Completed",
+  Editing: "Editing",
+  Inactive: "Inactive",
+  Failed: "Failed",
+  PartialRun: "PartialRun",
+  ExperimentEvaluation: "ExperimentEvaluation",
+  Uploading: "Uploading",
+  PartialExtracted: "PartialExtracted",
+  Processing: "Processing",
+  Deleting: "Deleting",
+  PartialCompleted: "PartialCompleted",
+  OptimizationEvaluation: "OptimizationEvaluation",
+  Error: "Error",
+  Cancelled: "Cancelled",
+} as const;
+
+export type ExperimentUpdateV2ResultApiErrorPolicy =
+  (typeof ExperimentUpdateV2ResultApiErrorPolicy)[keyof typeof ExperimentUpdateV2ResultApiErrorPolicy];
+
+export const ExperimentUpdateV2ResultApiErrorPolicy = {
+  zero: "zero",
+  exclude: "exclude",
+} as const;
+
+/**
+ * Exact snapshot-to-source identities for copied evaluator mappings.
+ */
+export type ExperimentUpdateV2ResultApiSourceColumnIds = {
+  [key: string]: string;
+};
+
+export type ExperimentUpdateV2ResultApiRunScope = { [key: string]: unknown };
+
+export type ExperimentUpdateV2ResultApiMetadata = { [key: string]: string };
+
+export type ExperimentUpdateV2ResultApiRunsAvailability = {
+  [key: string]: string;
+};
+
+export type ExperimentUpdateV2ResultApiResultsAvailability = {
+  [key: string]: string;
+};
+
+/**
+ * Experiment detail, or {preview, new_row_ids, request_count, held_count, limit} for an HTTP add-rows preview.
+ */
+export interface ExperimentUpdateV2ResultApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 4000 */
+  description?: string;
+  readonly dataset_id?: string;
+  readonly column_id?: string;
+  readonly source_column_id?: string;
+  /** Exact snapshot-to-source identities for copied evaluator mappings. */
+  readonly source_column_ids?: ExperimentUpdateV2ResultApiSourceColumnIds;
+  /** Determines how the experiment executes: llm, tts, stt, or image. */
+  experiment_type?: ExperimentUpdateV2ResultApiExperimentType;
+  status?: ExperimentUpdateV2ResultApiStatus;
+  readonly snapshot_dataset_id?: string;
+  readonly run_scope?: ExperimentUpdateV2ResultApiRunScope;
+  readonly record?: boolean;
+  readonly start_from_experiment_id?: string;
+  readonly row_ids?: readonly string[];
+  sample?: ExperimentSampleApi;
+  readonly metadata?: ExperimentUpdateV2ResultApiMetadata;
+  readonly error_policy?: ExperimentUpdateV2ResultApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
+  readonly trials?: number;
+  readonly max_concurrency?: number;
+  readonly prompt_configs?: string;
+  /** An experiment from before snapshots keeps its prompts only inline:
+          one entry per prompt and model, for a copy to run them. Empty for any
+          other experiment. Reading creates nothing. */
+  readonly inline_prompt_configs?: readonly InlinePromptConfigOutputApi[];
+  readonly agent_configs?: string;
+  readonly http_configs?: readonly HttpExperimentConfigOutputApi[];
+  readonly harness_configs?: string;
+  readonly user_eval_metrics?: string;
+  readonly created_at?: string;
+  readonly runs?: readonly CanonicalRunApi[];
+  readonly runs_total?: number;
+  readonly runs_has_more?: boolean;
+  readonly runs_next?: number;
+  readonly runs_availability?: ExperimentUpdateV2ResultApiRunsAvailability;
+  readonly results_availability?: ExperimentUpdateV2ResultApiResultsAvailability;
+  /** True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read. */
+  readonly opens_in_full_results?: boolean;
+  preview?: boolean;
+  /** @maxItems 10000 */
+  new_row_ids?: string[];
+  /** @minimum 0 */
+  request_count?: number;
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  held_count?: number;
+  /**
+   * @minimum 10000
+   * @maximum 10000
+   */
+  limit?: number;
+}
+
+export interface ExperimentUpdateV2ResponseApi {
+  status: boolean;
+  result: ExperimentUpdateV2ResultApi;
 }
 
 export type ExperimentComparisonWeightsRequestApiWeights = {
@@ -14327,6 +22024,18 @@ export interface ExperimentFeedbackSubmitResponseApi {
   result: ExperimentFeedbackSubmitResultApi;
 }
 
+export type ExperimentFrozenResultCreateApiRowsItem = { [key: string]: string };
+
+export type ExperimentFrozenResultCreateApiMetrics = { [key: string]: string };
+
+export interface ExperimentFrozenResultCreateApi {
+  label?: string;
+  /** @minLength 1 */
+  run_id?: string;
+  rows?: ExperimentFrozenResultCreateApiRowsItem[];
+  metrics?: ExperimentFrozenResultCreateApiMetrics;
+}
+
 export type ExperimentJsonSchemaResponseApiResult = {
   [key: string]: JsonColumnSchemaEntryApi;
 };
@@ -14336,18 +22045,35 @@ export interface ExperimentJsonSchemaResponseApi {
   result: ExperimentJsonSchemaResponseApiResult;
 }
 
+/**
+ * Local evaluator UUID to saved version UUID for this scoring run.
+ */
+export type ExperimentRerunCellsApiEvaluatorVersionIds = {
+  [key: string]: string;
+};
+
 export interface RerunCellEntryApi {
   column_id: string;
-  row_id: string;
+  row_id?: string;
+  run_id?: string;
+  example_id?: string;
 }
 
 export interface ExperimentRerunCellsApi {
   source_ids?: string[];
   cells?: RerunCellEntryApi[];
   user_eval_metric_ids?: string[];
+  /** Local evaluator UUID to saved version UUID for this scoring run. */
+  evaluator_version_ids?: ExperimentRerunCellsApiEvaluatorVersionIds;
+  /** Required true for HTTP retries: a prior attempt may have had side effects even after a timeout. */
+  acknowledge_http_side_effects?: boolean;
   failed_only?: boolean;
   /** @minimum 1 */
   max_concurrent_rows?: number;
+  /** Validate and return the scores that would change without writing or starting a re-score workflow. */
+  dry_run?: boolean;
+  /** When false, refuse overwriting existing scores with HTTP 409 so the caller can confirm before overwriting. */
+  confirm_overwrite?: boolean;
 }
 
 export interface ExperimentWorkflowResultApi {
@@ -14359,6 +22085,32 @@ export interface ExperimentWorkflowResultApi {
 export interface ExperimentWorkflowResponseApi {
   status: boolean;
   result: ExperimentWorkflowResultApi;
+}
+
+export interface ExperimentRunSelectionApi {
+  /**
+   * Variant (experiment dataset) IDs. Omit to select all variants.
+   * @maxItems 1000
+   */
+  run_ids?: string[];
+}
+
+export interface ExperimentRunControlItemApi {
+  run_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+}
+
+export interface ExperimentRunControlResultApi {
+  experiment_id: string;
+  runs: ExperimentRunControlItemApi[];
+}
+
+export interface ExperimentRunControlResponseApi {
+  status: boolean;
+  result: ExperimentRunControlResultApi;
 }
 
 export type ExperimentTableRowsColumnConfigApiGroup = {
@@ -14391,6 +22143,7 @@ export interface ExperimentTableRowsColumnConfigApi {
   source_id?: string;
   is_agent?: boolean;
   is_final?: boolean;
+  scored_before_edit?: boolean;
 }
 
 export interface ExperimentTableRowApi {
@@ -14424,6 +22177,264 @@ export interface ExperimentTableRowsResponseApi {
   result: ExperimentTableRowsResultApi;
 }
 
+export type IterateRequestApiKind =
+  (typeof IterateRequestApiKind)[keyof typeof IterateRequestApiKind];
+
+export const IterateRequestApiKind = {
+  iteration: "iteration",
+} as const;
+
+export type IterateScopeApiType =
+  (typeof IterateScopeApiType)[keyof typeof IterateScopeApiType];
+
+export const IterateScopeApiType = {
+  all: "all",
+  rows: "rows",
+  failed: "failed",
+} as const;
+
+export interface IterateScopeApi {
+  type: IterateScopeApiType;
+  row_ids?: string[];
+}
+
+export type IterateChangeApiAxis =
+  (typeof IterateChangeApiAxis)[keyof typeof IterateChangeApiAxis];
+
+export const IterateChangeApiAxis = {
+  prompt: "prompt",
+  model: "model",
+  params: "params",
+} as const;
+
+export type IterateChangeApiValue = { [key: string]: unknown };
+
+export interface IterateChangeApi {
+  axis: IterateChangeApiAxis;
+  /** @minLength 1 */
+  field: string;
+  value: IterateChangeApiValue;
+}
+
+export interface IterateRequestApi {
+  parent_run_id: string;
+  kind: IterateRequestApiKind;
+  scope: IterateScopeApi;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  trials: number;
+  carry_over: boolean;
+  changes: IterateChangeApi[];
+}
+
+export interface IterateResultApi {
+  experiment_id: string;
+  run_id: string;
+}
+
+export interface IterateResponseApi {
+  status: boolean;
+  result: IterateResultApi;
+}
+
+export interface RecordRunRequestApi {
+  [key: string]: unknown;
+}
+
+export interface RecordRunResultApi {
+  run_id: string;
+  /** @minLength 1 */
+  label: string;
+  recorded: boolean;
+  listed: boolean;
+}
+
+export interface RecordRunResponseApi {
+  status: boolean;
+  result: RecordRunResultApi;
+}
+
+export type IterateDraftApiScope =
+  (typeof IterateDraftApiScope)[keyof typeof IterateDraftApiScope];
+
+export const IterateDraftApiScope = {
+  all: "all",
+  rows: "rows",
+  failed: "failed",
+} as const;
+
+export interface IterateModelApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  id?: string;
+  /**
+   * @minimum 0
+   * @maximum 2
+   */
+  temperature?: number;
+  /** @minimum 1 */
+  maxTokens?: number;
+}
+
+export type IterateDraftApiTab =
+  (typeof IterateDraftApiTab)[keyof typeof IterateDraftApiTab];
+
+export const IterateDraftApiTab = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  code: "code",
+} as const;
+
+export interface IterateDraftApi {
+  scope?: IterateDraftApiScope;
+  rows?: string[];
+  messages?: string[];
+  model?: IterateModelApi;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  trials?: number;
+  carryOver?: boolean;
+  quickTest?: boolean;
+  tab?: IterateDraftApiTab;
+}
+
+export interface IterateSessionResultApi {
+  experiment_id: string;
+  run_id: string;
+  draft: IterateDraftApi;
+}
+
+export interface IterateSessionResponseApi {
+  status: boolean;
+  result: IterateSessionResultApi;
+}
+
+export interface IterateSessionRequestApi {
+  draft: IterateDraftApi;
+}
+
+export type SummaryScoreApiStatus =
+  (typeof SummaryScoreApiStatus)[keyof typeof SummaryScoreApiStatus];
+
+export const SummaryScoreApiStatus = {
+  pending: "pending",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export type SummaryScoreApiMetadata = { [key: string]: unknown };
+
+export interface SummaryScoreApi {
+  readonly id?: string;
+  readonly binding_id?: string;
+  readonly run_id?: string;
+  readonly version_id?: string;
+  version_number: number;
+  /** @minLength 1 */
+  name: string;
+  readonly status?: SummaryScoreApiStatus;
+  readonly score?: number;
+  /** @minLength 1 */
+  readonly reason?: string;
+  readonly metadata?: SummaryScoreApiMetadata;
+  /** @minLength 1 */
+  readonly error_code?: string;
+  readonly attempt?: number;
+  readonly created_at?: string;
+  readonly started_at?: string;
+  readonly completed_at?: string;
+  readonly interrupted?: boolean;
+  readonly publication_pending?: boolean;
+}
+
+export interface SummaryScoresApi {
+  scores: SummaryScoreApi[];
+}
+
+export interface SummaryScoresResponseApi {
+  status: boolean;
+  result: SummaryScoresApi;
+}
+
+export interface SummaryEvaluateApi {
+  binding_id: string;
+  retry_failed?: boolean;
+}
+
+export interface SummaryScoreResponseApi {
+  status: boolean;
+  result: SummaryScoreApi;
+}
+
+export type ExperimentScheduleApiFrequency =
+  (typeof ExperimentScheduleApiFrequency)[keyof typeof ExperimentScheduleApiFrequency];
+
+export const ExperimentScheduleApiFrequency = {
+  off: "off",
+  daily: "daily",
+  weekly: "weekly",
+} as const;
+
+export interface ExperimentScheduleApi {
+  frequency: ExperimentScheduleApiFrequency;
+  /** @minLength 1 */
+  time: string;
+  /**
+   * @minimum 0
+   * @maximum 6
+   */
+  weekday: number;
+  /** @minLength 1 */
+  timezone: string;
+  /** @minimum 0 */
+  threshold: number;
+  notification_emails: string[];
+  /** @minLength 1 */
+  webhook_url: string;
+  next_run_at: string;
+  last_run_at: string;
+}
+
+export interface ExperimentScheduleResponseApi {
+  status: boolean;
+  result: ExperimentScheduleApi;
+}
+
+export type ExperimentScheduleWriteApiFrequency =
+  (typeof ExperimentScheduleWriteApiFrequency)[keyof typeof ExperimentScheduleWriteApiFrequency];
+
+export const ExperimentScheduleWriteApiFrequency = {
+  off: "off",
+  daily: "daily",
+  weekly: "weekly",
+} as const;
+
+export interface ExperimentScheduleWriteApi {
+  frequency: ExperimentScheduleWriteApiFrequency;
+  /** @minLength 1 */
+  time?: string;
+  /**
+   * @minimum 0
+   * @maximum 6
+   */
+  weekday?: number;
+  /** @minLength 1 */
+  timezone?: string;
+  /** @minimum 0 */
+  threshold?: number;
+  /** @maxItems 10 */
+  notification_emails?: string[];
+  webhook_url?: string;
+}
+
 export interface ExperimentStatsColumnConfigApi {
   status?: string;
   /** @minLength 1 */
@@ -14452,7 +22463,8 @@ export interface ExperimentStatsResponseApi {
 
 export interface ExperimentStopWorkflowsCancelledApi {
   main: boolean;
-  reruns: boolean;
+  /** Number of rerun workflows this stop cancelled. */
+  reruns: number;
 }
 
 export interface ExperimentStopResultApi {
@@ -14460,11 +22472,71 @@ export interface ExperimentStopResultApi {
   message: string;
   experiment_id: string;
   workflows_cancelled: ExperimentStopWorkflowsCancelledApi;
+  /**
+   * Rows whose call was sent before the stop and whose result is not in yet. They finish, and their results are saved and counted.
+   * @minimum 0
+   */
+  rows_in_flight?: number;
 }
 
 export interface ExperimentStopResponseApi {
   status: boolean;
   result: ExperimentStopResultApi;
+}
+
+export type SummaryBindingApiMapping = { [key: string]: unknown };
+
+export interface SummaryBindingApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  readonly name?: string;
+  template_id: string;
+  readonly version_id?: string;
+  version_number: number;
+  readonly mapping?: SummaryBindingApiMapping;
+  readonly created_at?: string;
+}
+
+export interface SummaryBindingsApi {
+  bindings: SummaryBindingApi[];
+}
+
+export interface SummaryBindingsResponseApi {
+  status: boolean;
+  result: SummaryBindingsApi;
+}
+
+export type SummaryBindingCreateApiMapping = { [key: string]: string };
+
+export interface SummaryBindingCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  template_id: string;
+  version_id: string;
+  mapping?: SummaryBindingCreateApiMapping;
+}
+
+export interface SummaryBindingResponseApi {
+  status: boolean;
+  result: SummaryBindingApi;
+}
+
+export interface ExperimentTagsApi {
+  /** @maxItems 50 */
+  tag_ids: string[];
+}
+
+export interface ExperimentTagsResultApi {
+  experiment_id: string;
+  tag_ids: string[];
+}
+
+export interface ExperimentTagsResponseApi {
+  status: boolean;
+  result: ExperimentTagsResultApi;
 }
 
 export interface ExperimentAddEvalResultApi {
@@ -14883,6 +22955,7 @@ export interface EvalTemplateNamesResponseApi {
 export type LegacyEvalTemplatesRequestApiSortItem = { [key: string]: unknown };
 
 export interface LegacyEvalTemplatesRequestApi {
+  /** @maximum 5000 */
   page_size?: number;
   current_page_index?: number;
   search_text?: string;
@@ -15195,6 +23268,7 @@ export interface LegacyKnowledgeBaseFilesRequestApi {
   search?: string;
   sort?: LegacyKnowledgeBaseFilesRequestApiSortItem[];
   page_number?: number;
+  /** @maximum 5000 */
   page_size?: number;
 }
 
@@ -15212,6 +23286,7 @@ export interface LegacyKnowledgeBaseFileRowApi {
 
 export interface LegacyKnowledgeBaseFilesResultApi {
   table_data: LegacyKnowledgeBaseFileRowApi[];
+  matching_file_ids: string[];
   last_updated: string;
   /** @minLength 1 */
   status: string;
@@ -15303,6 +23378,243 @@ export interface KnowledgeBaseReadinessResultApi {
 export interface KnowledgeBaseReadinessResponseApi {
   status: boolean;
   result: KnowledgeBaseReadinessResultApi;
+}
+
+export interface BoardColumnApi {
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  key: string;
+  /** @maxLength 200 */
+  label?: string;
+}
+
+export type BoardSortApiDir =
+  (typeof BoardSortApiDir)[keyof typeof BoardSortApiDir];
+
+export const BoardSortApiDir = {
+  asc: "asc",
+  desc: "desc",
+} as const;
+
+export interface BoardSortApi {
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  column: string;
+  dir: BoardSortApiDir;
+}
+
+export interface BoardDatasetApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface BoardSummaryApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  dataset_ids: string[];
+  columns: BoardColumnApi[];
+  /** @maxLength 2000 */
+  run_filter?: string;
+  sort?: BoardSortApi;
+  id: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  /** Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids. */
+  unavailable_dataset_count: number;
+  datasets: BoardDatasetApi[];
+  /** Ranked rows; null when the board's runs could not be read. */
+  row_count: number;
+  /**
+   * Why the board's runs could not be read; null when they were.
+   * @minLength 1
+   */
+  read_error: string;
+}
+
+export interface BoardListApi {
+  /** @minLength 1 */
+  snapshot: string;
+  count: number;
+  limit: number;
+  offset: number;
+  next: number;
+  results: BoardSummaryApi[];
+}
+
+export interface BoardListResponseApi {
+  status: boolean;
+  result: BoardListApi;
+}
+
+export interface BoardWriteApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  dataset_ids: string[];
+  columns: BoardColumnApi[];
+  /** @maxLength 2000 */
+  run_filter?: string;
+  sort?: BoardSortApi;
+}
+
+export interface BoardDefinitionApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  dataset_ids: string[];
+  columns: BoardColumnApi[];
+  /** @maxLength 2000 */
+  run_filter?: string;
+  sort?: BoardSortApi;
+  id: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type BoardRowApiValues = { [key: string]: number };
+
+export type BoardRowApiN = { [key: string]: number };
+
+export interface BoardRowApi {
+  rank: number;
+  run_id: string;
+  /** @minLength 1 */
+  label: string;
+  name: string;
+  experiment_id: string;
+  experiment_name: string;
+  dataset_id: string;
+  /** @minLength 1 */
+  dataset: string;
+  tags: string[];
+  /** @minLength 1 */
+  status: string;
+  created_at: string;
+  values: BoardRowApiValues;
+  n: BoardRowApiN;
+}
+
+export type BoardReadApiColumnsItem = { [key: string]: string };
+
+export type BoardReadApiLeftOut = { [key: string]: number };
+
+export interface BoardReadApi {
+  /** @minLength 1 */
+  snapshot: string;
+  count: number;
+  limit: number;
+  offset: number;
+  next: number;
+  definition: BoardDefinitionApi;
+  /** Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids. */
+  unavailable_dataset_count: number;
+  datasets: BoardDatasetApi[];
+  columns: BoardReadApiColumnsItem[];
+  rows: BoardRowApi[];
+  unranked: BoardRowApi[];
+  left_out: BoardReadApiLeftOut;
+  matched: number;
+  /** @minLength 1 */
+  filter_error: string;
+}
+
+export interface BoardResponseApi {
+  status: boolean;
+  result: BoardReadApi;
+}
+
+export type BoardErrorResponseApiType =
+  (typeof BoardErrorResponseApiType)[keyof typeof BoardErrorResponseApiType];
+
+export const BoardErrorResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type BoardErrorResponseApiResultErrors = { [key: string]: string };
+
+export type BoardErrorResponseApiResult = {
+  message: string;
+  errors: BoardErrorResponseApiResultErrors;
+};
+
+export type BoardErrorResponseApiDetails = { [key: string]: string[] };
+
+export interface BoardErrorResponseApi {
+  status?: boolean;
+  type?: BoardErrorResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: BoardErrorResponseApiResult;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: BoardErrorResponseApiDetails;
+}
+
+export interface BoardPatchApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  dataset_ids: string[];
+  columns: BoardColumnApi[];
+  /** @maxLength 2000 */
+  run_filter?: string;
+  sort?: BoardSortApi;
+  /** The updated_at the edit was made from. When it no longer matches, the edit is refused with 409 instead of reverting a newer save. */
+  updated_at?: string;
+}
+
+export interface BoardDeletedApi {
+  deleted: string;
+}
+
+export interface BoardDeletedResponseApi {
+  status: boolean;
+  result: BoardDeletedApi;
 }
 
 export type MetricsByColumnItemApiMapping = { [key: string]: unknown };
@@ -15641,6 +23953,20 @@ export interface OptimizeDatasetPaginatedResponseApi {
   current_page?: number;
 }
 
+export type OptimizeDatasetMutationRequestApiEnvironment =
+  (typeof OptimizeDatasetMutationRequestApiEnvironment)[keyof typeof OptimizeDatasetMutationRequestApiEnvironment];
+
+export const OptimizeDatasetMutationRequestApiEnvironment = {
+  Production: "Production",
+  Training: "Training",
+  Validation: "Validation",
+  Corpus: "Corpus",
+  NUMBER_1: "1",
+  NUMBER_2: "2",
+  NUMBER_3: "3",
+  NUMBER_4: "4",
+} as const;
+
 export type OptimizeDatasetMutationRequestApiVariables = {
   [key: string]: unknown;
 };
@@ -15651,7 +23977,11 @@ export interface OptimizeDatasetMutationRequestApi {
   end_date: string;
   model: string;
   optimize_type: string;
-  environment: string;
+  environment: OptimizeDatasetMutationRequestApiEnvironment;
+  /**
+   * @minLength 1
+   * @pattern ^[A-Za-z0-9._-]{1,64}$
+   */
   version: string;
   metrics: string[];
   prompt?: string;
@@ -15698,7 +24028,10 @@ export interface OptimizeDatasetColumnConfigUpdateResponseApi {
 export interface OptimizeDatasetPageRequestApi {
   /** @minimum 1 */
   page?: number;
-  /** @minimum 1 */
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
   limit?: number;
 }
 
@@ -16017,6 +24350,82 @@ export interface PerformanceQueryRequestApi {
   end_date: string;
 }
 
+export type ProjectAutomationRuleApiSourceType =
+  (typeof ProjectAutomationRuleApiSourceType)[keyof typeof ProjectAutomationRuleApiSourceType];
+
+export const ProjectAutomationRuleApiSourceType = {
+  dataset_row: "dataset_row",
+  trace: "trace",
+  observation_span: "observation_span",
+  prototype_run: "prototype_run",
+  call_execution: "call_execution",
+  trace_session: "trace_session",
+} as const;
+
+export type ProjectAutomationRuleApiTriggerFrequency =
+  (typeof ProjectAutomationRuleApiTriggerFrequency)[keyof typeof ProjectAutomationRuleApiTriggerFrequency];
+
+export const ProjectAutomationRuleApiTriggerFrequency = {
+  manual: "manual",
+  hourly: "hourly",
+  daily: "daily",
+  weekly: "weekly",
+  monthly: "monthly",
+} as const;
+
+export type ProjectAutomationRuleApiDestination =
+  (typeof ProjectAutomationRuleApiDestination)[keyof typeof ProjectAutomationRuleApiDestination];
+
+export const ProjectAutomationRuleApiDestination = {
+  queue: "queue",
+  dataset: "dataset",
+  webhook: "webhook",
+  add_tags: "add_tags",
+} as const;
+
+export type ProjectAutomationRuleApiColumnSpanMapping = {
+  [key: string]: unknown;
+};
+
+export type ProjectAutomationRuleApiActionConfig = { [key: string]: unknown };
+
+export interface ProjectAutomationRuleApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  queue?: string;
+  source_type: ProjectAutomationRuleApiSourceType;
+  conditions?: AutomationRuleConditionsApi;
+  enabled?: boolean;
+  trigger_frequency?: ProjectAutomationRuleApiTriggerFrequency;
+  readonly organization?: string;
+  readonly created_by?: string;
+  /** @minLength 1 */
+  readonly created_by_name?: string;
+  readonly last_triggered_at?: string;
+  readonly trigger_count?: number;
+  readonly routed_count?: number;
+  destination?: ProjectAutomationRuleApiDestination;
+  dataset?: string;
+  readonly project?: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  sampling_rate?: number;
+  column_span_mapping?: ProjectAutomationRuleApiColumnSpanMapping;
+  /** @maxLength 2048 */
+  webhook_url?: string;
+  /** @maxLength 256 */
+  webhook_secret?: string;
+  readonly has_webhook_secret?: boolean;
+  action_config?: ProjectAutomationRuleApiActionConfig;
+  readonly created_at?: string;
+}
+
 export type PromptBaseTemplateApiPromptConfigSnapshot = {
   [key: string]: unknown;
 };
@@ -16078,6 +24487,9 @@ export interface PromptFolderListResponseApi {
   result: PromptFolderApi[];
 }
 
+/**
+ * Any valid JSON value.
+ */
 export type PromptHistoryExecutionApiOutput = { [key: string]: unknown };
 
 /**
@@ -16102,9 +24514,15 @@ export type PromptHistoryExecutionApiEvaluationConfigs = {
   [key: string]: unknown;
 };
 
-export type PromptHistoryExecutionApiLabels = { [key: string]: unknown };
-
 export type PromptHistoryExecutionApiPlaceholders = { [key: string]: unknown };
+
+export interface PromptVersionLabelApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  type: string;
+}
 
 export interface PromptHistoryExecutionApi {
   readonly id?: string;
@@ -16113,6 +24531,7 @@ export interface PromptHistoryExecutionApi {
    * @maxLength 50
    */
   template_version: string;
+  /** Any valid JSON value. */
   readonly output?: PromptHistoryExecutionApiOutput;
   /**
   Get prompt_config_snapshot with backward compatibility for modelDetail.
@@ -16131,7 +24550,7 @@ export interface PromptHistoryExecutionApi {
   commit_message?: string;
   readonly updated_at?: string;
   is_draft?: boolean;
-  readonly labels?: PromptHistoryExecutionApiLabels;
+  readonly labels?: readonly PromptVersionLabelApi[];
   placeholders?: PromptHistoryExecutionApiPlaceholders;
   prompt_base_template?: string;
 }
@@ -16193,6 +24612,9 @@ export interface ModelHubTextErrorResponseApi {
   details?: ModelHubTextErrorResponseApiDetails;
 }
 
+/**
+ * Any valid JSON value.
+ */
 export type PromptTemplateApiVariableNames = { [key: string]: unknown };
 
 export type PromptTemplateApiPlaceholders = { [key: string]: unknown };
@@ -16205,6 +24627,7 @@ export interface PromptTemplateApi {
    */
   name: string;
   description?: string;
+  /** Any valid JSON value. */
   variable_names?: PromptTemplateApiVariableNames;
   readonly organization?: string;
   prompt_folder?: string;
@@ -16227,6 +24650,9 @@ export interface DerivedVariableDetailResponseApi {
   result: DerivedVariableDetailApi;
 }
 
+/**
+ * Any valid JSON value.
+ */
 export type PromptTemplatePatchApiVariableNames = { [key: string]: unknown };
 
 export type PromptTemplatePatchApiPlaceholders = { [key: string]: unknown };
@@ -16239,6 +24665,7 @@ export interface PromptTemplatePatchApi {
    */
   name?: string;
   description?: string;
+  /** Any valid JSON value. */
   variable_names?: PromptTemplatePatchApiVariableNames;
   readonly organization?: string;
   prompt_folder?: string;
@@ -16467,6 +24894,650 @@ export interface PromptMetricsEmptyScreenResponseApi {
   result: PromptMetricsEmptyScreenResultApi;
 }
 
+export type DatasetViewApiState = { [key: string]: unknown };
+
+export interface DatasetViewApi {
+  id: string;
+  /** @minLength 1 */
+  surface: string;
+  scope: string;
+  /** @minLength 1 */
+  name: string;
+  state: DatasetViewApiState;
+  shared: boolean;
+  mine: boolean;
+  can_delete: boolean;
+  /** @minLength 1 */
+  created_by: string;
+  created_at: string;
+}
+
+export interface DatasetViewListResultApi {
+  results: DatasetViewApi[];
+  /** Continuation view ID, or null on the final page. */
+  next: string;
+}
+
+export interface DatasetViewListResponseApi {
+  status: boolean;
+  result: DatasetViewListResultApi;
+}
+
+export type DatasetViewWriteApiSurface =
+  (typeof DatasetViewWriteApiSurface)[keyof typeof DatasetViewWriteApiSurface];
+
+export const DatasetViewWriteApiSurface = {
+  grid: "grid",
+} as const;
+
+export type DatasetViewWriteApiState = { [key: string]: unknown };
+
+export interface DatasetViewWriteApi {
+  surface: DatasetViewWriteApiSurface;
+  scope: string;
+  restore_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  name?: string;
+  state?: DatasetViewWriteApiState;
+  shared?: boolean;
+}
+
+export interface DatasetViewResponseApi {
+  status: boolean;
+  result: DatasetViewApi;
+}
+
+export interface DatasetViewDeletedResultApi {
+  id: string;
+}
+
+export interface DatasetViewDeletedResponseApi {
+  status: boolean;
+  result: DatasetViewDeletedResultApi;
+}
+
+export type RunnerMachineApiStatus =
+  (typeof RunnerMachineApiStatus)[keyof typeof RunnerMachineApiStatus];
+
+export const RunnerMachineApiStatus = {
+  online: "online",
+  stale: "stale",
+  offline: "offline",
+} as const;
+
+export interface RunnerOwnerApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export type RunnerMachineApiAgentsItem = { [key: string]: string };
+
+export interface RunnerMachineApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  status: RunnerMachineApiStatus;
+  last_seen_at: string;
+  owner: RunnerOwnerApi;
+  you: boolean;
+  may_use: boolean;
+  agents: RunnerMachineApiAgentsItem[];
+}
+
+export interface RunnerMachinePageApi {
+  results: RunnerMachineApi[];
+  count: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface RunnerMachinesResponseApi {
+  status: boolean;
+  result: RunnerMachinePageApi;
+}
+
+export interface VoiceThresholdsApi {
+  latency_p90_ms: number;
+  kept_talking_ms: number;
+  wer: number;
+  talk_ratio: number[];
+}
+
+export interface VoicePersonaApi {
+  /** @minLength 1 */
+  key: string;
+  p: number;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  short: string;
+}
+
+export interface VoiceShaApi {
+  /** @minLength 1 */
+  sha: string;
+  n: number;
+}
+
+export interface VoiceTriesApi {
+  total: number;
+  by_sha: VoiceShaApi[];
+}
+
+export interface VoiceProviderSourceApi {
+  /** @minLength 1 */
+  text: string;
+  preview: boolean;
+}
+
+export interface VoiceCompletionApi {
+  k: number;
+  n: number;
+}
+
+export interface VoiceLatencyApi {
+  p50: number;
+  p90: number;
+  p99: number;
+  n: number;
+}
+
+export interface VoiceSourcesApi {
+  recording: number;
+  provider: number;
+}
+
+export interface VoiceStagesApi {
+  stt: number;
+  llm: number;
+  tts: number;
+}
+
+export interface VoiceInterruptionsApi {
+  caller_barge_ins: number;
+  agent_kept_talking: number;
+  avg_stop_ms: number;
+}
+
+export interface VoiceGapApi {
+  stt: number;
+  llm: number;
+  tts: number;
+  ms: number;
+  tool: boolean;
+  turn: number;
+}
+
+export interface VoiceCostApi {
+  stt: number;
+  llm: number;
+  tts: number;
+  total: number;
+  telephony: number;
+}
+
+export type VoiceCallApiScenario = { [key: string]: unknown };
+
+export type VoiceCallApiTrialsItem = { [key: string]: unknown };
+
+export interface VoiceCallApi {
+  row_id: string;
+  row_no: number;
+  trial: number;
+  scenario: VoiceCallApiScenario;
+  /** @minLength 1 */
+  persona: string;
+  /** @minLength 1 */
+  call_id: string;
+  /** @minLength 1 */
+  depth: string;
+  acoustic_available: boolean;
+  trials: VoiceCallApiTrialsItem[];
+  gaps: VoiceGapApi[];
+  barge_in_stops_ms: number[];
+  wer_words: number;
+  wer_edits: number;
+  cost_usd: VoiceCostApi;
+  duration_ms: number;
+  talk_agent: number;
+  /** @minLength 1 */
+  ended_reason: string;
+  /** @minLength 1 */
+  recording_status: string;
+  /** @minLength 1 */
+  latency_source: string;
+  failed_tool: boolean;
+}
+
+export interface VoiceRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  label: string;
+  name: string;
+  tries: VoiceTriesApi;
+  voice: boolean;
+  /** @minLength 1 */
+  depth?: string;
+  /** @minLength 1 */
+  provider?: string;
+  provider_source?: VoiceProviderSourceApi;
+  task_completion?: VoiceCompletionApi;
+  latency_ms?: VoiceLatencyApi;
+  /** @minLength 1 */
+  latency_source?: string;
+  latency_sources?: VoiceSourcesApi;
+  stage_p50_ms?: VoiceStagesApi;
+  interruptions?: VoiceInterruptionsApi;
+  wer?: number;
+  cost_per_call?: number;
+  duration_p50_ms?: number;
+  calls?: VoiceCallApi[];
+}
+
+export interface DatasetVoiceSummaryResultApi {
+  dataset_id: string;
+  voice: boolean;
+  thresholds: VoiceThresholdsApi;
+  personas: VoicePersonaApi[];
+  runs: VoiceRunApi[];
+  sources: VoiceSourcesApi;
+}
+
+export interface DatasetVoiceSummaryResponseApi {
+  status: boolean;
+  result: DatasetVoiceSummaryResultApi;
+}
+
+export type HttpEndpointTestRequestApiHeadersItem = { [key: string]: unknown };
+
+export type HttpEndpointTestRequestApiTransform = { [key: string]: unknown };
+
+export type HttpEndpointTestRequestApiMapping = { [key: string]: string };
+
+export type HttpEndpointTestRequestApiTraceContext = { [key: string]: unknown };
+
+export type HttpPreparedRequestApiMethod =
+  (typeof HttpPreparedRequestApiMethod)[keyof typeof HttpPreparedRequestApiMethod];
+
+export const HttpPreparedRequestApiMethod = {
+  GET: "GET",
+  POST: "POST",
+  PUT: "PUT",
+  PATCH: "PATCH",
+  DELETE: "DELETE",
+  HEAD: "HEAD",
+  OPTIONS: "OPTIONS",
+} as const;
+
+/**
+ * bearer sends the secret's value as 'Bearer <value>'. Needs secret_ref.
+ */
+export type HttpEndpointHeaderApiScheme =
+  (typeof HttpEndpointHeaderApiScheme)[keyof typeof HttpEndpointHeaderApiScheme];
+
+export const HttpEndpointHeaderApiScheme = {
+  bearer: "bearer",
+} as const;
+
+export interface HttpEndpointHeaderApi {
+  /**
+   * @minLength 1
+   * @maxLength 256
+   * @pattern ^[!#$%&'*+.^_`|~0-9A-Za-z-]+$
+   */
+  name: string;
+  /** @maxLength 16384 */
+  value?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  secret_ref?: string;
+  /** bearer sends the secret's value as 'Bearer <value>'. Needs secret_ref. */
+  scheme?: HttpEndpointHeaderApiScheme;
+}
+
+/**
+ * URL, method, header references and exact body bytes from requestModel.buildRequest.
+ */
+export interface HttpPreparedRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  url: string;
+  method: HttpPreparedRequestApiMethod;
+  headers: HttpEndpointHeaderApi[];
+  /** @maxLength 2097152 */
+  body: string;
+}
+
+export interface HttpEndpointTestRequestApi {
+  prepared_request: HttpPreparedRequestApi;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  url?: string;
+  /**
+   * @minLength 1
+   * @maxLength 16
+   */
+  method?: string;
+  /** @maxItems 64 */
+  headers?: HttpEndpointTestRequestApiHeadersItem[];
+  body_template?: string;
+  output_path?: string;
+  transform?: HttpEndpointTestRequestApiTransform;
+  mapping?: HttpEndpointTestRequestApiMapping;
+  dataset_id?: string;
+  row_id?: string;
+  trace_context?: HttpEndpointTestRequestApiTraceContext;
+}
+
+export type HttpEndpointTestResultApiProvenance =
+  (typeof HttpEndpointTestResultApiProvenance)[keyof typeof HttpEndpointTestResultApiProvenance];
+
+export const HttpEndpointTestResultApiProvenance = {
+  upstream: "upstream",
+} as const;
+
+export type HttpEndpointDisplayedRequestApiHeaders = { [key: string]: string };
+
+export interface HttpEndpointDisplayedRequestApi {
+  /** @minLength 1 */
+  url: string;
+  /** @minLength 1 */
+  method: string;
+  headers: HttpEndpointDisplayedRequestApiHeaders;
+  body: string;
+}
+
+export type HttpEndpointTestResultApiResponse = { [key: string]: unknown };
+
+export interface HttpEndpointTestResultApi {
+  simulated: boolean;
+  provenance: HttpEndpointTestResultApiProvenance;
+  /** @minLength 1 */
+  host: string;
+  status: number;
+  latency_ms: number;
+  request: HttpEndpointDisplayedRequestApi;
+  traceparent: string;
+  /** @minLength 1 */
+  echoed: string;
+  response: HttpEndpointTestResultApiResponse;
+  response_is_json: boolean;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface HttpEndpointTestResponseApi {
+  status: boolean;
+  result: HttpEndpointTestResultApi;
+}
+
+export type McpToolCallRequestApiArguments = { [key: string]: string };
+
+export interface McpServerSpecApi {
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  transport?: string;
+  /** @maxLength 8192 */
+  url?: string;
+  /** @maxLength 1024 */
+  command?: string;
+  /** @maxLength 256 */
+  name?: string;
+  known?: boolean;
+  /** @maxLength 255 */
+  env_secret?: string;
+  headers?: HttpEndpointHeaderApi[];
+}
+
+export interface McpToolCallRequestApi {
+  server: McpServerSpecApi;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  tool: string;
+  arguments?: McpToolCallRequestApiArguments;
+  /** @maxLength 32 */
+  side_effects?: string;
+  dataset_id?: string;
+  /** @maxLength 128 */
+  row_id?: string;
+}
+
+export type McpToolCallResultApiContentItem = { [key: string]: string };
+
+export type McpToolCallResultApiOutput = { [key: string]: unknown };
+
+export interface McpToolCallResultApi {
+  content?: McpToolCallResultApiContentItem[];
+  is_error?: boolean;
+  output?: McpToolCallResultApiOutput;
+}
+
+export interface McpToolCallResponseApi {
+  status: boolean;
+  result: McpToolCallResultApi;
+}
+
+export type McpToolListResultApiToolsItem = { [key: string]: string };
+
+export interface McpToolListResultApi {
+  tools?: McpToolListResultApiToolsItem[];
+  server?: string;
+}
+
+export interface McpToolListResponseApi {
+  status: boolean;
+  result: McpToolListResultApi;
+}
+
+export interface RunnerLineApi {
+  row_id: string;
+  /** @minLength 1 */
+  row_label: string;
+  trial: number;
+  at: string;
+  code_sha: string;
+  /** @minLength 1 */
+  status: string;
+  passed: boolean;
+  stopped: boolean;
+  duration_ms: number;
+}
+
+export interface RunnerActivityApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  /** @minLength 1 */
+  state: string;
+  machine: RunnerMachineApi;
+  cooperative: boolean;
+  total: number;
+  done: number;
+  left: number;
+  running: number;
+  failed: number;
+  slots: number;
+  sha: string;
+  slot_rows: RunnerLineApi[];
+  lines: RunnerLineApi[];
+  count: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface RunnerActivityResponseApi {
+  status: boolean;
+  result: RunnerActivityApi;
+}
+
+export type RunnerControlRequestApiAction =
+  (typeof RunnerControlRequestApiAction)[keyof typeof RunnerControlRequestApiAction];
+
+export const RunnerControlRequestApiAction = {
+  stop: "stop",
+  resume: "resume",
+} as const;
+
+export interface RunnerControlRequestApi {
+  action: RunnerControlRequestApiAction;
+}
+
+export type RunPathsResultApiNodeSource =
+  (typeof RunPathsResultApiNodeSource)[keyof typeof RunPathsResultApiNodeSource];
+
+export const RunPathsResultApiNodeSource = {
+  graph_nodes: "graph_nodes",
+  span_names: "span_names",
+} as const;
+
+export type PathStepApiFailingChecks = { [key: string]: number };
+
+export interface PathStepApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minimum 1 */
+  repeat: number;
+  failing_checks?: PathStepApiFailingChecks;
+}
+
+export interface ExecutionPathApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  key: string;
+  steps: PathStepApi[];
+  /** @minimum 0 */
+  attempts: number;
+  /** @minimum 0 */
+  failed: number;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  share: number;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  fail_share: number;
+  /** @maxItems 6 */
+  example_rows: string[];
+  /** @maxItems 6 */
+  example_labels: string[];
+  /** @minimum 0 */
+  example_count: number;
+}
+
+export type PathNodeApiFailingChecks = { [key: string]: number };
+
+export interface PathNodeApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  type: string;
+  /** @minimum 0 */
+  span_count: number;
+  /** @minimum 0 */
+  avg_latency_ms: number;
+  /** @minimum 0 */
+  total_tokens: number;
+  /** @minimum 0 */
+  total_cost: number;
+  /** @minimum 0 */
+  error_count: number;
+  /** @minimum 0 */
+  trace_count: number;
+  failing_checks: PathNodeApiFailingChecks;
+}
+
+export interface PathEdgeApi {
+  /** @minLength 1 */
+  source: string;
+  /** @minLength 1 */
+  target: string;
+  /** @minimum 0 */
+  transition_count: number;
+  /** @minimum 0 */
+  avg_latency_ms: number;
+  /** @minimum 0 */
+  total_tokens: number;
+  /** @minimum 0 */
+  total_cost: number;
+  /** @minimum 0 */
+  error_count: number;
+  /** @minimum 0 */
+  trace_count: number;
+  is_self_loop: boolean;
+}
+
+export interface PathGraphApi {
+  nodes: PathNodeApi[];
+  edges: PathEdgeApi[];
+  path_edges: PathEdgeApi[];
+}
+
+export type PathAggregateApiNodeSource =
+  (typeof PathAggregateApiNodeSource)[keyof typeof PathAggregateApiNodeSource];
+
+export const PathAggregateApiNodeSource = {
+  graph_nodes: "graph_nodes",
+  span_names: "span_names",
+} as const;
+
+export interface PathAggregateApi {
+  run_id: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minimum 0 */
+  scored: number;
+  /** @minimum 0 */
+  attempts: number;
+  /** @minimum 0 */
+  failed: number;
+  node_source: PathAggregateApiNodeSource;
+  paths: ExecutionPathApi[];
+  graph: PathGraphApi;
+}
+
+export interface RunPathsResultApi {
+  run_id: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minimum 0 */
+  scored: number;
+  /** @minimum 0 */
+  attempts: number;
+  /** @minimum 0 */
+  failed: number;
+  node_source: RunPathsResultApiNodeSource;
+  paths: ExecutionPathApi[];
+  graph: PathGraphApi;
+  compare?: PathAggregateApi;
+}
+
+export interface RunPathsResponseApi {
+  status: boolean;
+  result: RunPathsResultApi;
+}
+
 export type UserResponseSchemaApiSchema = { [key: string]: unknown };
 
 export type UserResponseSchemaApiSchemaType =
@@ -16488,6 +25559,197 @@ export interface UserResponseSchemaApi {
   schema?: UserResponseSchemaApiSchema;
   readonly organization?: string;
   schema_type?: UserResponseSchemaApiSchemaType;
+}
+
+export type MatchResultApiTargetsItem = { [key: string]: string };
+
+export type MatchResultApiOptions = { [key: string]: string };
+
+export type MatchResultApiA = { [key: string]: string };
+
+export type MatchResultApiB = { [key: string]: string };
+
+export type MatchResultApiMetricsItem = { [key: string]: string };
+
+export type MatchResultApiRowsItem = { [key: string]: string };
+
+export interface MatchResultApi {
+  targets?: MatchResultApiTargetsItem[];
+  options?: MatchResultApiOptions;
+  /** @minLength 1 */
+  match_by?: string;
+  a?: MatchResultApiA;
+  b?: MatchResultApiB;
+  matched?: number;
+  only_a?: number;
+  only_b?: number;
+  duplicates_a?: number;
+  duplicates_b?: number;
+  no_key_a?: number;
+  no_key_b?: number;
+  metrics?: MatchResultApiMetricsItem[];
+  rows?: MatchResultApiRowsItem[];
+}
+
+export interface MatchResponseApi {
+  status: boolean;
+  result: MatchResultApi;
+}
+
+export type PublicReviewLabelSettingsApiOptionsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface PublicReviewLabelSettingsApi {
+  /** @minLength 1 */
+  kind?: string;
+  options?: PublicReviewLabelSettingsApiOptionsItem[];
+  multi_choice?: boolean;
+  min?: number;
+  max?: number;
+  step_size?: number;
+  /** @minLength 1 */
+  display_type?: string;
+  no_of_stars?: number;
+  min_length?: number;
+  max_length?: number;
+  placeholder?: string;
+}
+
+export interface PublicReviewLabelApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  type: string;
+  allow_notes: boolean;
+  settings: PublicReviewLabelSettingsApi;
+}
+
+export interface PublicReviewQueueApi {
+  instructions: string;
+  labels: PublicReviewLabelApi[];
+}
+
+export interface PublicReviewPageApi {
+  /** @minLength 1 */
+  org_name: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  expires_at: string;
+  progress: ResultReviewProgressApi;
+  item_ids: string[];
+  next_item_id: string;
+  queue: PublicReviewQueueApi;
+}
+
+export interface PublicReviewPageResponseApi {
+  status: boolean;
+  result: PublicReviewPageApi;
+}
+
+export type PublicReviewContentApiMode =
+  (typeof PublicReviewContentApiMode)[keyof typeof PublicReviewContentApiMode];
+
+export const PublicReviewContentApiMode = {
+  rubric: "rubric",
+  pairwise: "pairwise",
+} as const;
+
+export type PublicReviewCandidateApiSide =
+  (typeof PublicReviewCandidateApiSide)[keyof typeof PublicReviewCandidateApiSide];
+
+export const PublicReviewCandidateApiSide = {
+  A: "A",
+  B: "B",
+} as const;
+
+export type PublicReviewCandidateApiStatus =
+  (typeof PublicReviewCandidateApiStatus)[keyof typeof PublicReviewCandidateApiStatus];
+
+export const PublicReviewCandidateApiStatus = {
+  completed: "completed",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicReviewCandidateApiOutput = { [key: string]: unknown };
+
+export interface PublicReviewCandidateApi {
+  slot: number;
+  side?: PublicReviewCandidateApiSide;
+  status: PublicReviewCandidateApiStatus;
+  /** Any valid JSON value. */
+  output: PublicReviewCandidateApiOutput;
+}
+
+/**
+ * Any non-null JSON value; nested nulls are allowed.
+ */
+export type PublicReviewContentApiInput = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicReviewContentApiExpected = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicReviewContentApiOutput = { [key: string]: unknown };
+
+export interface PublicReviewContentApi {
+  /** Any non-null JSON value; nested nulls are allowed. */
+  input: PublicReviewContentApiInput;
+  /** Any valid JSON value. */
+  expected: PublicReviewContentApiExpected;
+  /** Any valid JSON value. */
+  output?: PublicReviewContentApiOutput;
+  mode: PublicReviewContentApiMode;
+  candidates: PublicReviewCandidateApi[];
+}
+
+export type ReviewValueApiValue = { [key: string]: unknown };
+
+export interface ReviewValueApi {
+  label_id: string;
+  value: ReviewValueApiValue;
+  /** @maxLength 2000 */
+  notes?: string;
+}
+
+export type PublicReviewItemApiMyAnswer = {
+  values: ReviewValueApi[];
+};
+
+export interface PublicReviewItemApi {
+  item_id: string;
+  index: number;
+  total: number;
+  content: PublicReviewContentApi;
+  labels: PublicReviewLabelApi[];
+  my_answer: PublicReviewItemApiMyAnswer;
+}
+
+export interface PublicReviewItemResponseApi {
+  status: boolean;
+  result: PublicReviewItemApi;
+}
+
+export interface ReviewSubmitApi {
+  values: ReviewValueApi[];
+}
+
+export interface PublicReviewSavedApi {
+  saved: boolean;
+  progress: ResultReviewProgressApi;
+  next_item_id: string;
+}
+
+export interface PublicReviewSavedResponseApi {
+  status: boolean;
+  result: PublicReviewSavedApi;
 }
 
 export interface RunPromptForRowsRequestApi {
@@ -16626,6 +25888,7 @@ export const CreateScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export interface CreateScoreApi {
@@ -16664,6 +25927,7 @@ export const BulkCreateScoreItemApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export type BulkCreateScoreItemApiValue = { [key: string]: unknown };
@@ -16698,6 +25962,69 @@ export interface BulkCreateScoresResponseApi {
   result: BulkCreateScoresResultApi;
 }
 
+export type FeedbackTokenApiSourceType =
+  (typeof FeedbackTokenApiSourceType)[keyof typeof FeedbackTokenApiSourceType];
+
+export const FeedbackTokenApiSourceType = {
+  trace: "trace",
+  span: "span",
+} as const;
+
+export interface FeedbackTokenApi {
+  source_type: FeedbackTokenApiSourceType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  /**
+   * @minimum 1
+   * @maximum 604800
+   */
+  expires_in?: number;
+}
+
+export interface FeedbackTokenResultApi {
+  /** @minLength 1 */
+  token: string;
+  /** @minLength 1 */
+  url_path: string;
+  expires_at: string;
+}
+
+export interface FeedbackTokenResponseApi {
+  status?: boolean;
+  result: FeedbackTokenResultApi;
+}
+
+export type SubmitFeedbackApiValue = { [key: string]: unknown };
+
+export interface SubmitFeedbackApi {
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  token: string;
+  score?: number;
+  value?: SubmitFeedbackApiValue;
+  /** @maxLength 10000 */
+  comment?: string;
+}
+
+export interface FeedbackAcceptedResultApi {
+  accepted: boolean;
+}
+
+export interface FeedbackAcceptedResponseApi {
+  status?: boolean;
+  result: FeedbackAcceptedResultApi;
+}
+
 export type ScoreForSourceResponseApiSpanNotesItem = { [key: string]: unknown };
 
 export interface ScoreForSourceResponseApi {
@@ -16716,6 +26043,7 @@ export const UpdateScoreApiScoreSource = {
   api: "api",
   auto: "auto",
   imported: "imported",
+  end_user: "end_user",
 } as const;
 
 export interface UpdateScoreApi {
@@ -24825,6 +34153,117 @@ export interface SkillsHubRestoreRequestApi {
   note?: string;
 }
 
+export type TagApiColor = (typeof TagApiColor)[keyof typeof TagApiColor];
+
+export const TagApiColor = {
+  blue: "blue",
+  green: "green",
+  amber: "amber",
+  violet: "violet",
+  red: "red",
+  teal: "teal",
+  pink: "pink",
+  slate: "slate",
+} as const;
+
+export interface TagUsedOnApi {
+  experiments: number;
+  datasets: number;
+  rows: number;
+}
+
+export interface TagApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  color: TagApiColor;
+  description: string;
+  used_on: TagUsedOnApi;
+  /** @minLength 1 */
+  created_by: string;
+  created_at: string;
+}
+
+/**
+ * With include=experiments: experiment id to its tag ids.
+ */
+export type TagListResultApiExperiments = { [key: string]: string[] };
+
+export interface TagListResultApi {
+  results: TagApi[];
+  /** With include=experiments: experiment id to its tag ids. */
+  experiments?: TagListResultApiExperiments;
+}
+
+export interface TagListResponseApi {
+  status: boolean;
+  result: TagListResultApi;
+}
+
+export type TagCreateApiColor =
+  (typeof TagCreateApiColor)[keyof typeof TagCreateApiColor];
+
+export const TagCreateApiColor = {
+  blue: "blue",
+  green: "green",
+  amber: "amber",
+  violet: "violet",
+  red: "red",
+  teal: "teal",
+  pink: "pink",
+  slate: "slate",
+} as const;
+
+export interface TagCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  name: string;
+  color?: TagCreateApiColor;
+  /** @maxLength 500 */
+  description?: string;
+}
+
+export interface TagResponseApi {
+  status: boolean;
+  result: TagApi;
+}
+
+export type TagUpdateApiColor =
+  (typeof TagUpdateApiColor)[keyof typeof TagUpdateApiColor];
+
+export const TagUpdateApiColor = {
+  blue: "blue",
+  green: "green",
+  amber: "amber",
+  violet: "violet",
+  red: "red",
+  teal: "teal",
+  pink: "pink",
+  slate: "slate",
+} as const;
+
+export interface TagUpdateApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  name?: string;
+  color?: TagUpdateApiColor;
+  /** @maxLength 500 */
+  description?: string;
+}
+
+export interface TagDeletedResultApi {
+  id: string;
+}
+
+export interface TagDeletedResponseApi {
+  status: boolean;
+  result: TagDeletedResultApi;
+}
+
 export type TestEvalTemplateApiConfig = { [key: string]: unknown };
 
 export type TestEvalTemplateApiChoices = { [key: string]: string };
@@ -25014,6 +34453,188 @@ export interface UploadedFileResultApi {
 export interface UploadFileResponseApi {
   status: boolean;
   result: UploadedFileResultApi[];
+}
+
+export interface VersionEvaluationTargetApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  agentId: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  version: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  definitionDigest: string;
+}
+
+export type VersionEvaluationDatasetRefApiSource =
+  (typeof VersionEvaluationDatasetRefApiSource)[keyof typeof VersionEvaluationDatasetRefApiSource];
+
+export const VersionEvaluationDatasetRefApiSource = {
+  dsx: "dsx",
+} as const;
+
+export interface VersionEvaluationDatasetRefApi {
+  source: VersionEvaluationDatasetRefApiSource;
+  datasetId: string;
+  datasetVersion: string;
+}
+
+export interface VersionEvaluationEvaluatorRefApi {
+  templateId: string;
+  /** @minimum 1 */
+  version: number;
+}
+
+export type VersionEvaluationEndpointApiProtocol =
+  (typeof VersionEvaluationEndpointApiProtocol)[keyof typeof VersionEvaluationEndpointApiProtocol];
+
+export const VersionEvaluationEndpointApiProtocol = {
+  a2a: "a2a",
+} as const;
+
+export interface VersionEvaluationEndpointApi {
+  protocol: VersionEvaluationEndpointApiProtocol;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+}
+
+export interface VersionEvaluationRunCredentialApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  token: string;
+  expiresAt: string;
+}
+
+export interface VersionEvaluationCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$
+   */
+  evaluationId: string;
+  target: VersionEvaluationTargetApi;
+  dataset: VersionEvaluationDatasetRefApi;
+  evaluators: VersionEvaluationEvaluatorRefApi[];
+  endpoint: VersionEvaluationEndpointApi;
+  runCredential: VersionEvaluationRunCredentialApi;
+}
+
+export interface VersionEvaluationCreatedApi {
+  /** @minLength 1 */
+  evaluationId: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  evaluatorDigest: string;
+}
+
+export type VersionEvaluationErrorApiError = { [key: string]: string };
+
+export interface VersionEvaluationErrorApi {
+  error: VersionEvaluationErrorApiError;
+}
+
+export interface VersionEvaluationEndpointOriginApi {
+  /**
+   * @minLength 1
+   * @maxLength 300
+   */
+  origin: string;
+}
+
+export type VersionEvaluationApiStatus =
+  (typeof VersionEvaluationApiStatus)[keyof typeof VersionEvaluationApiStatus];
+
+export const VersionEvaluationApiStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type VersionEvaluationApiTarget = { [key: string]: unknown };
+
+export type VersionEvaluationApiDataset = { [key: string]: unknown };
+
+export type VersionEvaluationApiEvaluators = { [key: string]: unknown };
+
+export interface VersionEvaluationCountsApi {
+  cases: number;
+  pass_: number;
+  fail: number;
+  error: number;
+}
+
+export interface VersionEvaluationApi {
+  /** @minLength 1 */
+  evaluationId: string;
+  status: VersionEvaluationApiStatus;
+  target: VersionEvaluationApiTarget;
+  dataset: VersionEvaluationApiDataset;
+  evaluators: VersionEvaluationApiEvaluators;
+  /** @minLength 1 */
+  evaluatorDigest: string;
+  counts: VersionEvaluationCountsApi;
+  /** @minLength 1 */
+  failureCode?: string;
+}
+
+export type VersionEvaluationVerdictApiVerdict =
+  (typeof VersionEvaluationVerdictApiVerdict)[keyof typeof VersionEvaluationVerdictApiVerdict];
+
+export const VersionEvaluationVerdictApiVerdict = {
+  pass: "pass",
+  fail: "fail",
+  error: "error",
+} as const;
+
+export interface VersionEvaluationVerdictApi {
+  caseId: string;
+  verdict: VersionEvaluationVerdictApiVerdict;
+  score?: number;
+}
+
+export interface VersionEvaluationVerdictPageApi {
+  verdicts: VersionEvaluationVerdictApi[];
+  /** @minLength 1 */
+  next: string;
+}
+
+export interface SharingPolicyResponseApi {
+  workspace_id: string;
+  /** @minLength 1 */
+  workspace_name: string;
+  public_links: boolean;
+  max_days: number;
+  max_days_limit: number;
+  expiry_choices: number[];
+  default_expiry_days: number;
+  active_links?: number;
+  can_edit: boolean;
+  updated_by: DatasetSharePersonApi;
+  updated_at: string;
+}
+
+export interface SharingPolicyUpdateApi {
+  public_links?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 30
+   */
+  max_days?: number;
 }
 
 export interface SAMLErrorResponseApi {
@@ -38680,6 +48301,11 @@ export type EvidenceSelectionApiFilterItem = {
  * Session, call and trace imports, instead of ids: every source the filter matches, minus exclude_ids.
  */
 export interface EvidenceSelectionApi {
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  max_items?: number;
   mode: EvidenceSelectionApiMode;
   source_type: EvidenceSelectionApiSourceType;
   project_id: string;
@@ -68382,6 +78008,7 @@ export type ModelHubAnnotationQueuesListParams = {
   archived?: boolean;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   page_size?: number;
 };
@@ -68454,6 +78081,19 @@ export type ModelHubAnnotationQueuesAutomationRulesList200 = {
   results: AutomationRuleApi[];
 };
 
+export type ModelHubAnnotationQueuesInvitesListParams = {
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  offset?: number;
+};
+
 export type ModelHubAnnotationQueuesItemsListParams = {
   /**
    * A page number within the paginated result set.
@@ -68505,6 +78145,19 @@ export type ModelHubAnnotationQueuesItemsNextItemParams = {
   include_completed?: boolean;
   view_mode?: string;
   include_all_annotations?: boolean;
+};
+
+export type ModelHubAnnotationQueuesItemsPairwiseResultsParams = {
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
 };
 
 export type ModelHubAnnotationQueuesItemsAnnotateDetailParams = {
@@ -68621,6 +78274,34 @@ export type ModelHubApiModelsListListParams = {
   limit?: number;
 };
 
+export type DatasetAuditListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  scope: string;
+  /**
+   * @maxLength 2000
+   */
+  action?: string;
+  /**
+   * @maxLength 64
+   */
+  actor?: string;
+  since?: string;
+  until?: string;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+};
+
 export type ModelHubDatasetOptimizationListParams = {
   dataset_id?: string;
   column_id?: string;
@@ -68631,18 +78312,853 @@ export type ModelHubDatasetOptimizationListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
 
 export type ModelHubDatasetOptimizationList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: DatasetOptimizationListApi[];
+  status?: boolean;
+  result: DatasetOptimizationListResultApi;
 };
 
+export type ModelHubDatasetEvalStatsListParams = {
+  /**
+   * @minLength 1
+   */
+  split_ids?: string;
+  /**
+   * @minLength 1
+   */
+  version?: string;
+  /**
+   * @minLength 1
+   */
+  column_ids?: string;
+};
+
+export type ModelHubDatasetsQueryListParams = {
+  /**
+   * @minimum 0
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  search_text?: string;
+  sort?: string;
+  /**
+   * @maxLength 65536
+   */
+  filters?: string;
+  /**
+   * @maxLength 128
+   */
+  group_by?: string;
+  starred_first?: boolean;
+};
+
+export type DatasetAssignmentsListParams = {
+  /**
+   * @minLength 1
+   */
+  assignee?: string;
+  status?: string;
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  timezone?: string;
+};
+
+export type DatasetBestOfReadParams = {
+  id?: string;
+  example_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 296
+   */
+  runs?: string;
+  /**
+   * @maxLength 370000
+   */
+  row_ids?: string;
+};
+
+export type DatasetClassificationReadParams = {
+  /**
+   * @maxLength 296
+   */
+  runs?: string;
+  truth_column?: string;
+  /**
+   * @minLength 1
+   * @maxLength 512
+   * @pattern \Aoutput(?:\.[A-Za-z_][A-Za-z0-9_]*)*$
+   */
+  predicted?: string;
+  /**
+   * @maxLength 512
+   */
+  positive?: string;
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  label_map?: string;
+};
+
+export type DatasetCommentsSummaryParams = {
+  /**
+   * @maxLength 80
+   */
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 20
+   */
+  status?: string;
+  /**
+   * @minLength 1
+   * @maxLength 80
+   */
+  mentions?: string;
+};
+
+export type DatasetCorrectionsListParams = {
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  queue_id?: string;
+  status?: DatasetCorrectionsListStatus;
+};
+
+export type DatasetCorrectionsListStatus =
+  (typeof DatasetCorrectionsListStatus)[keyof typeof DatasetCorrectionsListStatus];
+
+export const DatasetCorrectionsListStatus = {
+  suggested: "suggested",
+  applied: "applied",
+  dismissed: "dismissed",
+} as const;
+
+export type DatasetDerivedMetricsReadParams = {
+  /**
+   * @maxLength 2000
+   */
+  runs?: string;
+  /**
+   * @maxLength 2000
+   */
+  formula?: string;
+};
+
+export type DatasetExperimentRunsListParams = {
+  /**
+   * Comma-separated run statuses: draft, queued, running, partial, completed, failed, cancelled.
+   * @maxLength 128
+   */
+  status?: string;
+  /**
+   * Only runs on this version of the dataset.
+   */
+  dataset_version_id?: string;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+};
+
+export type DatasetExternalMetricsListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+};
+
+export type DatasetResultColumnValuesParams = {
+  /**
+   * @minLength 1
+   * @maxLength 296
+   */
+  runs: string;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  baseline?: string;
+  /**
+   * @minLength 1
+   * @maxLength 512000
+   */
+  filters?: string;
+  /**
+   * Strict expression over the results: an and(...) of op(field, value) conditions, op one of eq, neq, gt, gte, lt, lte, in, has_substring. Fields: run_id (eq, in); status (eq, in); eval.<evaluator id> score and eval.<evaluator id>.passed (eq true/false); vs_baseline.<evaluator id> (eq, in of worse, better, unchanged; needs a baseline); input and output (has_substring, case-insensitive, at most 256 characters; output is any try's output of the run; structured values are read as JSON text); metadata.<key> (eq, neq, in on the dataset row's top-level metadata; a missing key reads as null; numbers, text and booleans are distinct). A row matches when one run satisfies every condition. or and not are refused. Applies before paging; total counts the matching rows.
+   * @maxLength 65536
+   */
+  filter?: string;
+  show?: DatasetResultColumnValuesShow;
+  /**
+   * @maxLength 200
+   */
+  search?: string;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  sort?: string;
+  agg?: DatasetResultColumnValuesAgg;
+  mix_versions?: boolean;
+  /**
+   * @maxLength 6500
+   */
+  columns?: string;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  draft?: string;
+};
+
+export type DatasetResultColumnValuesShow =
+  (typeof DatasetResultColumnValuesShow)[keyof typeof DatasetResultColumnValuesShow];
+
+export const DatasetResultColumnValuesShow = {
+  all: "all",
+  errors: "errors",
+  failed: "failed",
+  flaky: "flaky",
+  regressed: "regressed",
+  improved: "improved",
+  changed: "changed",
+} as const;
+
+export type DatasetResultColumnValuesAgg =
+  (typeof DatasetResultColumnValuesAgg)[keyof typeof DatasetResultColumnValuesAgg];
+
+export const DatasetResultColumnValuesAgg = {
+  mean: "mean",
+  median: "median",
+  na_rate: "na_rate",
+  mode: "mode",
+  max: "max",
+  pass_at_k: "pass_at_k",
+  pass_hat_k: "pass_hat_k",
+  "at_least:1": "at_least:1",
+  "at_least:2": "at_least:2",
+  "at_least:3": "at_least:3",
+  "at_least:4": "at_least:4",
+  "at_least:5": "at_least:5",
+  "at_least:6": "at_least:6",
+  "at_least:7": "at_least:7",
+  "at_least:8": "at_least:8",
+  "at_least:9": "at_least:9",
+  "at_least:10": "at_least:10",
+  "at_least:11": "at_least:11",
+  "at_least:12": "at_least:12",
+  "at_least:13": "at_least:13",
+  "at_least:14": "at_least:14",
+  "at_least:15": "at_least:15",
+  "at_least:16": "at_least:16",
+  "at_least:17": "at_least:17",
+  "at_least:18": "at_least:18",
+  "at_least:19": "at_least:19",
+  "at_least:20": "at_least:20",
+  "at_least:21": "at_least:21",
+  "at_least:22": "at_least:22",
+  "at_least:23": "at_least:23",
+  "at_least:24": "at_least:24",
+  "at_least:25": "at_least:25",
+  "at_least:26": "at_least:26",
+  "at_least:27": "at_least:27",
+  "at_least:28": "at_least:28",
+  "at_least:29": "at_least:29",
+  "at_least:30": "at_least:30",
+  "at_least:31": "at_least:31",
+  "at_least:32": "at_least:32",
+  "at_least:33": "at_least:33",
+  "at_least:34": "at_least:34",
+  "at_least:35": "at_least:35",
+  "at_least:36": "at_least:36",
+  "at_least:37": "at_least:37",
+  "at_least:38": "at_least:38",
+  "at_least:39": "at_least:39",
+  "at_least:40": "at_least:40",
+  "at_least:41": "at_least:41",
+  "at_least:42": "at_least:42",
+  "at_least:43": "at_least:43",
+  "at_least:44": "at_least:44",
+  "at_least:45": "at_least:45",
+  "at_least:46": "at_least:46",
+  "at_least:47": "at_least:47",
+  "at_least:48": "at_least:48",
+  "at_least:49": "at_least:49",
+  "at_least:50": "at_least:50",
+  "at_least:51": "at_least:51",
+  "at_least:52": "at_least:52",
+  "at_least:53": "at_least:53",
+  "at_least:54": "at_least:54",
+  "at_least:55": "at_least:55",
+  "at_least:56": "at_least:56",
+  "at_least:57": "at_least:57",
+  "at_least:58": "at_least:58",
+  "at_least:59": "at_least:59",
+  "at_least:60": "at_least:60",
+  "at_least:61": "at_least:61",
+  "at_least:62": "at_least:62",
+  "at_least:63": "at_least:63",
+  "at_least:64": "at_least:64",
+  "at_least:65": "at_least:65",
+  "at_least:66": "at_least:66",
+  "at_least:67": "at_least:67",
+  "at_least:68": "at_least:68",
+  "at_least:69": "at_least:69",
+  "at_least:70": "at_least:70",
+  "at_least:71": "at_least:71",
+  "at_least:72": "at_least:72",
+  "at_least:73": "at_least:73",
+  "at_least:74": "at_least:74",
+  "at_least:75": "at_least:75",
+  "at_least:76": "at_least:76",
+  "at_least:77": "at_least:77",
+  "at_least:78": "at_least:78",
+  "at_least:79": "at_least:79",
+  "at_least:80": "at_least:80",
+  "at_least:81": "at_least:81",
+  "at_least:82": "at_least:82",
+  "at_least:83": "at_least:83",
+  "at_least:84": "at_least:84",
+  "at_least:85": "at_least:85",
+  "at_least:86": "at_least:86",
+  "at_least:87": "at_least:87",
+  "at_least:88": "at_least:88",
+  "at_least:89": "at_least:89",
+  "at_least:90": "at_least:90",
+  "at_least:91": "at_least:91",
+  "at_least:92": "at_least:92",
+  "at_least:93": "at_least:93",
+  "at_least:94": "at_least:94",
+  "at_least:95": "at_least:95",
+  "at_least:96": "at_least:96",
+  "at_least:97": "at_least:97",
+  "at_least:98": "at_least:98",
+  "at_least:99": "at_least:99",
+  "at_least:100": "at_least:100",
+} as const;
+
+export type DatasetResultsReadParams = {
+  /**
+   * @minLength 1
+   * @maxLength 296
+   */
+  runs: string;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  baseline?: string;
+  /**
+   * @minLength 1
+   * @maxLength 512000
+   */
+  filters?: string;
+  /**
+   * Strict expression over the results: an and(...) of op(field, value) conditions, op one of eq, neq, gt, gte, lt, lte, in, has_substring. Fields: run_id (eq, in); status (eq, in); eval.<evaluator id> score and eval.<evaluator id>.passed (eq true/false); vs_baseline.<evaluator id> (eq, in of worse, better, unchanged; needs a baseline); input and output (has_substring, case-insensitive, at most 256 characters; output is any try's output of the run; structured values are read as JSON text); metadata.<key> (eq, neq, in on the dataset row's top-level metadata; a missing key reads as null; numbers, text and booleans are distinct). A row matches when one run satisfies every condition. or and not are refused. Applies before paging; total counts the matching rows.
+   * @maxLength 65536
+   */
+  filter?: string;
+  show?: DatasetResultsReadShow;
+  /**
+   * @maxLength 200
+   */
+  search?: string;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  sort?: string;
+  agg?: DatasetResultsReadAgg;
+  mix_versions?: boolean;
+  shape?: DatasetResultsReadShape;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  measure?: string;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  page_size?: number;
+  example_id?: string;
+  full?: boolean;
+  ids_only?: boolean;
+};
+
+export type DatasetResultsReadShow =
+  (typeof DatasetResultsReadShow)[keyof typeof DatasetResultsReadShow];
+
+export const DatasetResultsReadShow = {
+  all: "all",
+  errors: "errors",
+  failed: "failed",
+  flaky: "flaky",
+  regressed: "regressed",
+  improved: "improved",
+  changed: "changed",
+} as const;
+
+export type DatasetResultsReadAgg =
+  (typeof DatasetResultsReadAgg)[keyof typeof DatasetResultsReadAgg];
+
+export const DatasetResultsReadAgg = {
+  mean: "mean",
+  median: "median",
+  na_rate: "na_rate",
+  mode: "mode",
+  max: "max",
+  pass_at_k: "pass_at_k",
+  pass_hat_k: "pass_hat_k",
+  "at_least:1": "at_least:1",
+  "at_least:2": "at_least:2",
+  "at_least:3": "at_least:3",
+  "at_least:4": "at_least:4",
+  "at_least:5": "at_least:5",
+  "at_least:6": "at_least:6",
+  "at_least:7": "at_least:7",
+  "at_least:8": "at_least:8",
+  "at_least:9": "at_least:9",
+  "at_least:10": "at_least:10",
+  "at_least:11": "at_least:11",
+  "at_least:12": "at_least:12",
+  "at_least:13": "at_least:13",
+  "at_least:14": "at_least:14",
+  "at_least:15": "at_least:15",
+  "at_least:16": "at_least:16",
+  "at_least:17": "at_least:17",
+  "at_least:18": "at_least:18",
+  "at_least:19": "at_least:19",
+  "at_least:20": "at_least:20",
+  "at_least:21": "at_least:21",
+  "at_least:22": "at_least:22",
+  "at_least:23": "at_least:23",
+  "at_least:24": "at_least:24",
+  "at_least:25": "at_least:25",
+  "at_least:26": "at_least:26",
+  "at_least:27": "at_least:27",
+  "at_least:28": "at_least:28",
+  "at_least:29": "at_least:29",
+  "at_least:30": "at_least:30",
+  "at_least:31": "at_least:31",
+  "at_least:32": "at_least:32",
+  "at_least:33": "at_least:33",
+  "at_least:34": "at_least:34",
+  "at_least:35": "at_least:35",
+  "at_least:36": "at_least:36",
+  "at_least:37": "at_least:37",
+  "at_least:38": "at_least:38",
+  "at_least:39": "at_least:39",
+  "at_least:40": "at_least:40",
+  "at_least:41": "at_least:41",
+  "at_least:42": "at_least:42",
+  "at_least:43": "at_least:43",
+  "at_least:44": "at_least:44",
+  "at_least:45": "at_least:45",
+  "at_least:46": "at_least:46",
+  "at_least:47": "at_least:47",
+  "at_least:48": "at_least:48",
+  "at_least:49": "at_least:49",
+  "at_least:50": "at_least:50",
+  "at_least:51": "at_least:51",
+  "at_least:52": "at_least:52",
+  "at_least:53": "at_least:53",
+  "at_least:54": "at_least:54",
+  "at_least:55": "at_least:55",
+  "at_least:56": "at_least:56",
+  "at_least:57": "at_least:57",
+  "at_least:58": "at_least:58",
+  "at_least:59": "at_least:59",
+  "at_least:60": "at_least:60",
+  "at_least:61": "at_least:61",
+  "at_least:62": "at_least:62",
+  "at_least:63": "at_least:63",
+  "at_least:64": "at_least:64",
+  "at_least:65": "at_least:65",
+  "at_least:66": "at_least:66",
+  "at_least:67": "at_least:67",
+  "at_least:68": "at_least:68",
+  "at_least:69": "at_least:69",
+  "at_least:70": "at_least:70",
+  "at_least:71": "at_least:71",
+  "at_least:72": "at_least:72",
+  "at_least:73": "at_least:73",
+  "at_least:74": "at_least:74",
+  "at_least:75": "at_least:75",
+  "at_least:76": "at_least:76",
+  "at_least:77": "at_least:77",
+  "at_least:78": "at_least:78",
+  "at_least:79": "at_least:79",
+  "at_least:80": "at_least:80",
+  "at_least:81": "at_least:81",
+  "at_least:82": "at_least:82",
+  "at_least:83": "at_least:83",
+  "at_least:84": "at_least:84",
+  "at_least:85": "at_least:85",
+  "at_least:86": "at_least:86",
+  "at_least:87": "at_least:87",
+  "at_least:88": "at_least:88",
+  "at_least:89": "at_least:89",
+  "at_least:90": "at_least:90",
+  "at_least:91": "at_least:91",
+  "at_least:92": "at_least:92",
+  "at_least:93": "at_least:93",
+  "at_least:94": "at_least:94",
+  "at_least:95": "at_least:95",
+  "at_least:96": "at_least:96",
+  "at_least:97": "at_least:97",
+  "at_least:98": "at_least:98",
+  "at_least:99": "at_least:99",
+  "at_least:100": "at_least:100",
+} as const;
+
+export type DatasetResultsReadShape =
+  (typeof DatasetResultsReadShape)[keyof typeof DatasetResultsReadShape];
+
+export const DatasetResultsReadShape = {
+  grid: "grid",
+  matrix: "matrix",
+} as const;
+
+export type DatasetResultsAnalysisParams = {
+  /**
+   * @minLength 1
+   * @maxLength 296
+   */
+  runs: string;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  baseline?: string;
+  cand?: string;
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  filters?: string;
+  /**
+   * none, split, or meta:<key> to group by one scalar example metadata key.
+   * @minLength 1
+   */
+  group_by?: string;
+  /**
+   * shared compares runs on the examples and trials both plans contain.
+   */
+  overlap?: DatasetResultsAnalysisOverlap;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  bmetric?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  wmetric?: string;
+  include?: DatasetResultsAnalysisInclude;
+  /**
+   * Captured source or snapshot column UUID; pass/true/1 is positive.
+   */
+  expected_column_id?: string;
+};
+
+export type DatasetResultsAnalysisOverlap =
+  (typeof DatasetResultsAnalysisOverlap)[keyof typeof DatasetResultsAnalysisOverlap];
+
+export const DatasetResultsAnalysisOverlap = {
+  exact: "exact",
+  shared: "shared",
+} as const;
+
+export type DatasetResultsAnalysisInclude =
+  (typeof DatasetResultsAnalysisInclude)[keyof typeof DatasetResultsAnalysisInclude];
+
+export const DatasetResultsAnalysisInclude = {
+  root_causes: "root_causes",
+} as const;
+
+export type ModelHubDatasetsRowsActivityListParams = {
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  cursor?: string;
+};
+
+export type DatasetRowCommentsListParams = {
+  /**
+   * @maxLength 80
+   */
+  run_id?: string;
+  /**
+   * @minimum 1
+   */
+  version?: number;
+};
+
+export type DatasetRowRunsReadParams = {
+  scope?: DatasetRowRunsReadScope;
+  sort?: DatasetRowRunsReadSort;
+  /**
+   * @minimum 1
+   */
+  version?: number;
+};
+
+export type DatasetRowRunsReadScope =
+  (typeof DatasetRowRunsReadScope)[keyof typeof DatasetRowRunsReadScope];
+
+export const DatasetRowRunsReadScope = {
+  all: "all",
+  current_version: "current_version",
+  baseline_latest: "baseline_latest",
+} as const;
+
+export type DatasetRowRunsReadSort =
+  (typeof DatasetRowRunsReadSort)[keyof typeof DatasetRowRunsReadSort];
+
+export const DatasetRowRunsReadSort = {
+  newest: "newest",
+  worst: "worst",
+  best: "best",
+} as const;
+
+export type ResultsRunsListParams = {
+  /**
+   * @maxLength 128
+   */
+  include?: string;
+  /**
+   * @maxLength 128
+   */
+  status?: string;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  baseline?: string;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  dataset_version_id?: string;
+  same_target_as?: string;
+  experiment_id?: string;
+  /**
+   * @maxLength 200
+   */
+  search?: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
+export type DatasetImportSourcesListParams = {
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+};
+
+export type ModelHubDatasetsSplitsExportListParams = {
+  split_id: string;
+};
+
+export type ModelHubDatasetsSplitsMembershipListParams = {
+  row_id: string;
+};
+
+export type DatasetTaskCompareParams = {
+  row: string;
+  /**
+   * @minLength 1
+   * @maxLength 2111
+   */
+  runs: string;
+  /**
+   * @minLength 1
+   * @maxLength 2167
+   */
+  trials?: string;
+};
+
+export type DatasetTaskReviewReadParams = {
+  row: string;
+  /**
+   * @minLength 1
+   * @maxLength 2111
+   */
+  runs: string;
+};
+
+export type DatasetTranslateInfoParams = {
+  include_statistics?: boolean;
+  row_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  version?: string;
+};
+
+export type ModelHubDatasetsVersionsListParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+};
+
+export type DatasetVersionsResolveParams = {
+  /**
+   * @minLength 1
+   * @maxLength 30
+   */
+  tag?: string;
+  as_of?: string;
+};
+
+export type ModelHubDatasetsVersionsReadParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+};
+
+export type DatasetVersionChangesParams = {
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  against?: string;
+  row_id?: string;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  page?: number;
+};
+
+export type DatasetVersionTableReadParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  page_size?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  current_page_index?: number;
+  row_ids?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+  /**
+   * @minLength 1
+   */
+  sort?: string;
+  search?: string;
+  compare?: DatasetVersionTableReadCompare;
+  change?: DatasetVersionTableReadChange;
+};
+
+export type DatasetVersionTableReadCompare =
+  (typeof DatasetVersionTableReadCompare)[keyof typeof DatasetVersionTableReadCompare];
+
+export const DatasetVersionTableReadCompare = {
+  since: "since",
+  in: "in",
+  none: "none",
+} as const;
+
+export type DatasetVersionTableReadChange =
+  (typeof DatasetVersionTableReadChange)[keyof typeof DatasetVersionTableReadChange];
+
+export const DatasetVersionTableReadChange = {
+  added: "added",
+  modified: "modified",
+  deleted: "deleted",
+} as const;
+
 export type ModelHubDevelopsGetDatasetsListParams = {
+  /**
+   * @maxLength 500
+   */
+  folder_path?: string;
+  starred?: boolean;
   search_text?: string;
   /**
    * @minimum 0
@@ -68734,6 +79250,17 @@ export type ModelHubDevelopsGetEvalsListListParams = {
   order?: string;
 };
 
+export type ModelHubDevelopsSyntheticConfigListParams = {
+  generation_mode?: ModelHubDevelopsSyntheticConfigListGenerationMode;
+};
+
+export type ModelHubDevelopsSyntheticConfigListGenerationMode =
+  (typeof ModelHubDevelopsSyntheticConfigListGenerationMode)[keyof typeof ModelHubDevelopsSyntheticConfigListGenerationMode];
+
+export const ModelHubDevelopsSyntheticConfigListGenerationMode = {
+  append: "append",
+} as const;
+
 export type ModelHubDevelopsGetExperimentDatasetTableListParams = {
   /**
    * @minimum 1
@@ -68754,19 +79281,93 @@ export type ModelHubEvalGroupsListParams = {
   page_number?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   page_size?: number;
 };
 
 export type ModelHubEvalGroupsList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: EvalGroupApi[];
+  status?: boolean;
+  result: EvalGroupListResultApi;
 };
 
 export type ModelHubEvalGroupsReadParams = {
   name?: string;
+};
+
+export type ModelHubEvalGroupsRead200 = {
+  status?: boolean;
+  result: EvalGroupDetailResultApi;
+};
+
+export type ModelHubEvalTemplatesAgreementListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  source?: string;
+  dataset_id?: string;
+  label_id?: string;
+  include?: ModelHubEvalTemplatesAgreementListInclude;
+  view?: ModelHubEvalTemplatesAgreementListView;
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  compare_judge_model?: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  train_share?: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  validation_share?: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  test_share?: number;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  seed?: string;
+};
+
+export type ModelHubEvalTemplatesAgreementListInclude =
+  (typeof ModelHubEvalTemplatesAgreementListInclude)[keyof typeof ModelHubEvalTemplatesAgreementListInclude];
+
+export const ModelHubEvalTemplatesAgreementListInclude = {
+  pairs: "pairs",
+  training: "training",
+} as const;
+
+export type ModelHubEvalTemplatesAgreementListView =
+  (typeof ModelHubEvalTemplatesAgreementListView)[keyof typeof ModelHubEvalTemplatesAgreementListView];
+
+export const ModelHubEvalTemplatesAgreementListView = {
+  confidence: "confidence",
+} as const;
+
+export type ModelHubEvalTemplatesCompositeJuryListParams = {
+  run_id?: string;
+  dataset_id?: string;
+};
+
+export type ModelHubEvalTemplatesCompositeJuryConfigListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  version_id?: string;
+};
+
+export type ModelHubEvalTemplatesDagPathsListParams = {
+  run_id?: string;
 };
 
 export type ModelHubEvalTemplatesJudgeAgreementListParams = {
@@ -68819,6 +79420,34 @@ export const ModelHubEvalTemplatesUsageListPeriod = {
   "365d": "365d",
 } as const;
 
+export type EvalTemplateVersionsCompareParams = {
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  a: number;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  b: number;
+};
+
+export type EvalTemplateVersionPreviewParams = {
+  run_id: string;
+  metric_id?: string;
+  /**
+   * Run the selected version on up to 20 stored outputs without persisting changes.
+   * @minimum 1
+   * @maximum 20
+   */
+  sample_size?: number;
+  /**
+   * When true and sample_size is omitted, evaluate up to 20 stored outputs with the selected version.
+   */
+  run_sample?: boolean;
+};
+
 export type ModelHubExperimentDetailListParams = {
   /**
    * A search term.
@@ -68839,6 +79468,43 @@ export type ModelHubExperimentDetailList200 = {
   next?: string;
   previous?: string;
   results: ExperimentsTableGetApi[];
+};
+
+export type ExperimentRunItemsListParams = {
+  /**
+   * Comma-separated item statuses: pending, running, completed, failed, skipped.
+   * @maxLength 64
+   */
+  status?: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
+  /**
+   * Per-item bound for output and error; larger values return a flagged prefix.
+   * @minimum 0
+   * @maximum 262144
+   */
+  max_value_bytes?: number;
+};
+
+export type ExperimentRunTracesListParams = {
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  offset?: number;
 };
 
 export type ModelHubExperimentsDataListParams = {
@@ -68897,6 +79563,516 @@ export type ModelHubExperimentsV2ListList200 = {
   next?: string;
   previous?: string;
   results: ExperimentListV2Api[];
+};
+
+export type ExperimentCiSummaryParams = {
+  run_id: string;
+  /**
+   * @minimum 0
+   */
+  max_regressed?: number;
+};
+
+export type ExperimentCiSummary200Evaluators = {
+  [key: string]: {
+    /** @minimum 0 */
+    improved: number;
+    /** @minimum 0 */
+    regressed: number;
+    /** @minimum 0 */
+    unchanged: number;
+    /** @minimum 0 */
+    not_comparable: number;
+    mean: number;
+    baseline_mean: number;
+  };
+};
+
+export type ExperimentCiSummary200 = {
+  experiment_id: string;
+  run_id: string;
+  baseline_run_id: string;
+  evaluators: ExperimentCiSummary200Evaluators;
+  /** @minimum 0 */
+  regressed_total: number;
+  passed: boolean;
+};
+
+export type ExperimentCiCommentParams = {
+  run_id: string;
+  /**
+   * @minimum 0
+   */
+  max_regressed?: number;
+  baseline_run_id?: string;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  top_n?: number;
+};
+
+export type ExperimentCiComment200 = {
+  /** @minLength 1 */
+  body: string;
+  passed: boolean;
+  /** @minLength 1 */
+  results_path: string;
+};
+
+export type ModelHubExperimentsV2PairwiseListParams = {
+  run_a: string;
+  run_b: string;
+  judge_job?: string;
+};
+
+export type ModelHubExperimentsV2PairwiseList200Human = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseList200Judge = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseList200Agreement = {
+  matches: number;
+  compared: number;
+  rate: number;
+};
+
+export type ModelHubExperimentsV2PairwiseList200Mine = {
+  [key: string]: "a" | "b" | "tie";
+};
+
+export type ModelHubExperimentsV2PairwiseList200 = {
+  a_wins: number;
+  b_wins: number;
+  ties: number;
+  /** Distinct reviewed rows. */
+  rows_reviewed: number;
+  /** Rows shared by both versions. */
+  rows_total: number;
+  human?: ModelHubExperimentsV2PairwiseList200Human;
+  judge?: ModelHubExperimentsV2PairwiseList200Judge;
+  agreement?: ModelHubExperimentsV2PairwiseList200Agreement;
+  mine: ModelHubExperimentsV2PairwiseList200Mine;
+};
+
+export type ModelHubExperimentsV2PairwiseCreateBodyWinner =
+  (typeof ModelHubExperimentsV2PairwiseCreateBodyWinner)[keyof typeof ModelHubExperimentsV2PairwiseCreateBodyWinner];
+
+export const ModelHubExperimentsV2PairwiseCreateBodyWinner = {
+  a: "a",
+  b: "b",
+  tie: "tie",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseCreateBody = {
+  run_a: string;
+  run_b: string;
+  /** Stable dataset-version example_id. */
+  row_id: string;
+  winner: ModelHubExperimentsV2PairwiseCreateBodyWinner;
+  /** @maxLength 4000 */
+  note?: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesListParams = {
+  /**
+   * @minimum 0
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  run_a: string;
+  run_b: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource =
+  (typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource)[keyof typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource];
+
+export const ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus =
+  (typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus)[keyof typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus];
+
+export const ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemCounts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItem = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus;
+  counts: ModelHubExperimentsV2PairwiseJudgesList200JobsItemCounts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesList200 = {
+  jobs: ModelHubExperimentsV2PairwiseJudgesList200JobsItem[];
+  next_offset: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreateBody = {
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200Source =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate200Source)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate200Source];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate200Source = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200Status =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate200Status)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate200Status];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate200Status = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200Counts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200 = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesCreate200Source;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesCreate200Status;
+  counts: ModelHubExperimentsV2PairwiseJudgesCreate200Counts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202Source =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate202Source)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate202Source];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate202Source = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202Status =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate202Status)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate202Status];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate202Status = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202Counts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202 = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesCreate202Source;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesCreate202Status;
+  counts: ModelHubExperimentsV2PairwiseJudgesCreate202Counts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesReadParams = {
+  /**
+   * @minimum 0
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200Source =
+  (typeof ModelHubExperimentsV2PairwiseJudgesRead200Source)[keyof typeof ModelHubExperimentsV2PairwiseJudgesRead200Source];
+
+export const ModelHubExperimentsV2PairwiseJudgesRead200Source = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200Status =
+  (typeof ModelHubExperimentsV2PairwiseJudgesRead200Status)[keyof typeof ModelHubExperimentsV2PairwiseJudgesRead200Status];
+
+export const ModelHubExperimentsV2PairwiseJudgesRead200Status = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200Counts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200ItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200 = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesRead200Source;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesRead200Status;
+  counts: ModelHubExperimentsV2PairwiseJudgesRead200Counts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesRead200ItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreateBody = {
+  [key: string]: unknown;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source];
+
+export const ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status];
+
+export const ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200Counts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200 = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status;
+  counts: ModelHubExperimentsV2PairwiseJudgesCancelCreate200Counts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryListParams = {
+  run_a: string;
+  run_b: string;
+  judge_job?: string;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200Human = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200Judge = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200Agreement = {
+  matches: number;
+  compared: number;
+  rate: number;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200Mine = {
+  [key: string]: "a" | "b" | "tie";
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200 = {
+  a_wins: number;
+  b_wins: number;
+  ties: number;
+  /** Distinct reviewed rows. */
+  rows_reviewed: number;
+  /** Rows shared by both versions. */
+  rows_total: number;
+  human?: ModelHubExperimentsV2PairwiseSummaryList200Human;
+  judge?: ModelHubExperimentsV2PairwiseSummaryList200Judge;
+  agreement?: ModelHubExperimentsV2PairwiseSummaryList200Agreement;
+  mine: ModelHubExperimentsV2PairwiseSummaryList200Mine;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner =
+  (typeof ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner)[keyof typeof ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner];
+
+export const ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner = {
+  a: "a",
+  b: "b",
+  tie: "tie",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseSummaryCreateBody = {
+  run_a: string;
+  run_b: string;
+  /** Stable dataset-version example_id. */
+  row_id: string;
+  winner: ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner;
+  /** @maxLength 4000 */
+  note?: string;
 };
 
 export type ModelHubExperimentsV2RowsListParams = {
@@ -69105,6 +80281,42 @@ export type ModelHubKbDownloadFileParams = {
   file_id: string;
 };
 
+export type LeaderboardsListParams = {
+  /**
+   * @minLength 1
+   * @pattern ^[a-f0-9]{64}$
+   */
+  snapshot?: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
+export type LeaderboardsReadParams = {
+  /**
+   * @minLength 1
+   * @pattern ^[a-f0-9]{64}$
+   */
+  snapshot?: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
 export type ModelHubOptimisationListParams = {
   optimize_type?: string;
   status?: string;
@@ -69162,6 +80374,7 @@ export type ModelHubOptimizeDatasetReadParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -69247,6 +80460,24 @@ export type ModelHubPerformanceTagDistributionCreate200 = {
  * Map of dataset or breakdown label to chart rows.
  */
 export type ModelHubPerformanceCreate200 = { [key: string]: string[][] };
+
+export type ModelHubProjectsAutomationRulesListParams = {
+  /**
+   * A page number within the paginated result set.
+   */
+  page?: number;
+  /**
+   * Number of results to return per page.
+   */
+  limit?: number;
+};
+
+export type ModelHubProjectsAutomationRulesList200 = {
+  count: number;
+  next?: string;
+  previous?: string;
+  results: ProjectAutomationRuleApi[];
+};
 
 export type ModelHubPromptBaseTemplatesListParams = {
   /**
@@ -69493,6 +80724,7 @@ export type ModelHubPromptTemplatesVersionsParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -69532,6 +80764,65 @@ export type ModelHubPromptSpanMetricsListParams = {
   search_term?: string;
 };
 
+export type ModelHubR3SavedViewsListParams = {
+  surface: ModelHubR3SavedViewsListSurface;
+  scope: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  after?: string;
+};
+
+export type ModelHubR3SavedViewsListSurface =
+  (typeof ModelHubR3SavedViewsListSurface)[keyof typeof ModelHubR3SavedViewsListSurface];
+
+export const ModelHubR3SavedViewsListSurface = {
+  grid: "grid",
+} as const;
+
+export type RunnersMachinesListParams = {
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
+export type DatasetVoiceSummaryReadParams = {
+  /**
+   * @maxLength 19000
+   */
+  runs?: string;
+  /**
+   * @maxLength 36
+   */
+  baseline?: string;
+};
+
+export type RunnersActivityReadParams = {
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
+export type RunPathsReadParams = {
+  compare?: string;
+};
+
 export type ModelHubResponseSchemaListParams = {
   /**
    * A page number within the paginated result set.
@@ -69548,6 +80839,19 @@ export type ModelHubResponseSchemaList200 = {
   next?: string;
   previous?: string;
   results: UserResponseSchemaApi[];
+};
+
+export type ResultsMatchParams = {
+  /**
+   * @minLength 1
+   * @maxLength 73
+   */
+  runs: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  match_by?: string;
 };
 
 export type ModelHubScoresListParams = {
@@ -70679,6 +81983,20 @@ export type ModelHubSkillsVersionsFilesListParams = {
   max_bytes?: number;
 };
 
+export type ModelHubTagsListParams = {
+  /**
+   * experiments: also return each experiment's tag ids.
+   */
+  include?: ModelHubTagsListInclude;
+};
+
+export type ModelHubTagsListInclude =
+  (typeof ModelHubTagsListInclude)[keyof typeof ModelHubTagsListInclude];
+
+export const ModelHubTagsListInclude = {
+  experiments: "experiments",
+} as const;
+
 export type ModelHubToolsListParams = {
   /**
    * A page number within the paginated result set.
@@ -70713,6 +82031,13 @@ export type ModelHubTtsVoicesList200 = {
   next?: string;
   previous?: string;
   results: TTSVoiceApi[];
+};
+
+export type VersionEvaluationsVerdictsParams = {
+  /**
+   * @maxLength 20
+   */
+  cursor?: string;
 };
 
 /**

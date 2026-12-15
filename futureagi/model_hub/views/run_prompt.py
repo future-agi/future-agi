@@ -803,7 +803,11 @@ chevron.renderer._get_key = _mustache_get_key
 
 
 def render_template(
-    template_str: str, context: dict, template_format: str | None = None
+    template_str: str,
+    context: dict,
+    template_format: str | None = None,
+    *,
+    refuse_unsafe: bool = False,
 ) -> str:
     """
     Render a template string with the given context.
@@ -865,6 +869,21 @@ def render_template(
             if _MAX_JINJA_RENDER_SECONDS != DEFAULT_RENDER_TIMEOUT_SECONDS
             else None
         )
+        if refuse_unsafe:
+            from jinja2.exceptions import SecurityError as _JinjaSecurityError
+
+            from model_hub.utils.prompt_rendering import (
+                TemplateExpressionRefused,
+                _jinja2_refusing_env,
+                _refused_message,
+            )
+
+            try:
+                _jinja2_refusing_env.from_string(processed).render(**vars_dict)
+            except _JinjaSecurityError as refused:
+                raise TemplateExpressionRefused(
+                    _refused_message(getattr(refused, "attribute", None))
+                ) from None
         try:
             return render_jinja_bounded(
                 processed,
@@ -873,12 +892,27 @@ def render_template(
                 timeout_seconds=timeout_override,
             )
         except NonSerializableContextError:
-            return render_in_sandbox(
-                processed,
-                vars_dict,
-                max_render_chars=_MAX_JINJA_RENDER_CHARS,
-                timeout_seconds=timeout_override,
-            )
+            try:
+                return render_in_sandbox(
+                    processed,
+                    vars_dict,
+                    max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                    timeout_seconds=timeout_override,
+                )
+            except Exception as exc:
+                if refuse_unsafe:
+                    from jinja2.exceptions import SecurityError as _JinjaSecurityError
+
+                    from model_hub.utils.prompt_rendering import (
+                        TemplateExpressionRefused,
+                        _refused_message,
+                    )
+
+                    if isinstance(exc, _JinjaSecurityError):
+                        raise TemplateExpressionRefused(
+                            _refused_message(getattr(exc, "attribute", None))
+                        ) from None
+                raise
 
     else:
         raise ValueError(
@@ -3127,9 +3161,6 @@ class LiteLLMModelListView(APIView):
         # Cache provider logo URLs to avoid repeated lookups
         logo_cache = {}
         response_data = []
-
-        # Pre-compute provider checks
-        json_provider_set = set(PROVIDERS_WITH_JSON)
 
         for model in available_models:
             if model is None:

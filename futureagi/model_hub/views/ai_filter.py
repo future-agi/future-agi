@@ -1426,7 +1426,7 @@ def _run_smart_agent(
     talk to Bedrock directly here.
     """
     try:
-        from model_hub._compat.platform_model import PlatformFeature
+        from agentic_eval.core.llm.platform_model import PlatformFeature
     except ImportError:
         from model_hub._compat.platform_model import PlatformFeature
     from model_hub.services.model_route import platform_llm
@@ -2161,6 +2161,17 @@ class AIFilterView(PlatformFeatureLimited, APIView):
                         "'simulation', or 'dataset'"
                     )
 
+                import inspect as _inspect
+
+                _agent_kwargs = {"deadline": grounding_deadline}
+                _agent_params = _inspect.signature(_run_smart_agent).parameters
+                if "organization" in _agent_params:
+                    _agent_kwargs["organization"] = (
+                        getattr(request, "organization", None)
+                        or request.user.organization
+                    )
+                if "workspace" in _agent_params:
+                    _agent_kwargs["workspace"] = getattr(request, "workspace", None)
                 filters = _run_smart_agent(
                     query,
                     schema,
@@ -2169,10 +2180,7 @@ class AIFilterView(PlatformFeatureLimited, APIView):
                         if prepare_trace_values is None
                         else _ValueFetcher(fetch_values, prepare_trace_values)
                     ),
-                    deadline=grounding_deadline,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    workspace=getattr(request, "workspace", None),
+                    **_agent_kwargs,
                 )
                 _remaining_request_ms(request_deadline)
                 return self._gm.success_response({"filters": filters})

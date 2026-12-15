@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Drawer,
   FormControlLabel,
   IconButton,
   MenuItem,
@@ -26,6 +25,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import { FormCodeEditor } from "src/components/form-code-editor";
+import SideDrawer from "src/components/side-drawer";
 import { EvalPickerDrawer } from "src/sections/common/EvalPicker";
 import PathInput from "src/sections/common/Values/PathInput";
 import { DraftChip } from "src/sections/develop-detail/_compat/sections/common/DevelopCellRenderer/CellRenderers/ChecksCellRenderer";
@@ -326,14 +326,13 @@ const CheckEditor = ({
 
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={Boolean(open)}
         onClose={close}
+        size="md"
         PaperProps={{
           sx: {
             width: 600,
-            maxWidth: "100vw",
             display: "flex",
             flexDirection: "column",
           },
@@ -518,12 +517,8 @@ const CheckEditor = ({
                       value={draft.expected === "false" ? "false" : "true"}
                       onChange={(_, v) => v && set({ expected: v })}
                     >
-                      <ToggleButton value="true">
-                        exists
-                      </ToggleButton>
-                      <ToggleButton value="false">
-                        does not exist
-                      </ToggleButton>
+                      <ToggleButton value="true">exists</ToggleButton>
+                      <ToggleButton value="false">does not exist</ToggleButton>
                     </ToggleButtonGroup>
                   ) : (
                     <TextField
@@ -587,12 +582,8 @@ const CheckEditor = ({
                   value={draft.toolMode}
                   onChange={(_, v) => v && set({ toolMode: v })}
                 >
-                  <ToggleButton value="called">
-                    called
-                  </ToggleButton>
-                  <ToggleButton value="not_called">
-                    not called
-                  </ToggleButton>
+                  <ToggleButton value="called">called</ToggleButton>
+                  <ToggleButton value="not_called">not called</ToggleButton>
                 </ToggleButtonGroup>
               </Box>
               {draft.toolMode === "called" && (
@@ -895,7 +886,7 @@ const CheckEditor = ({
             </span>
           </CustomTooltip>
         </Stack>
-      </Drawer>
+      </SideDrawer>
       {pickerOpen && (
         <EvalPickerDrawer
           open={pickerOpen}

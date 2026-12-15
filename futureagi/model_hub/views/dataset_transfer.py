@@ -14,13 +14,15 @@ from model_hub.serializers.dataset_transfer import (
     DatasetTransferResponseSerializer,
 )
 from model_hub.services import dataset_transfer as transfers
-from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from model_hub.views.utils.dataset_limit import (
+    dataset_add_refusal,
+    dataset_row_add_refusal,
+)
 from model_hub.views.utils.dataset_readiness import dataset_import_refusal
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.default_on import on_unless_turned_off
-from tfc.utils.general_methods import GeneralMethods
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -53,8 +55,9 @@ def _copy_limit_refusal(request, transfer):
         config={"total_rows": transfer.plan["rows"]},
         workspace=transfer.target,
     )
-    if rows is None or rows.status == APICallStatusChoices.RESOURCE_LIMIT.value:
-        return GeneralMethods().too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+    row_refusal = dataset_row_add_refusal(rows, ROW_LIMIT_REACHED_MESSAGE)
+    if row_refusal is not None:
+        return row_refusal
     rows.status = APICallStatusChoices.SUCCESS.value
     rows.save()
     return None

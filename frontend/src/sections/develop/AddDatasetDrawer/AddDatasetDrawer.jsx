@@ -1,11 +1,4 @@
-import {
-  Box,
-  Button,
-  Drawer,
-  IconButton,
-  Typography,
-  Link,
-} from "@mui/material";
+import { Box, Button, IconButton, Typography, Link } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
@@ -31,7 +24,7 @@ import {
   useFeatureLocked,
   CAPABILITY,
 } from "src/hooks/useCapabilities";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 /**
  * New dataset chooser (DL#3, DL#24). A chosen path replaces the drawer
@@ -134,10 +127,10 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid, startWith }) => {
     setPath(id);
   }
 
-  const chooserOpen = open &&
+  const chooserOpen =
+    open &&
     (!path || path === "addFromExistingDataset") &&
     (!startWith?.path || startWithDisabled);
-  const covered = useDrawerCovered(chooserOpen);
   return (
     <>
       <UploadFileModal
@@ -158,11 +151,9 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid, startWith }) => {
         refreshGrid={refreshGrid}
       /> */}
       <NewTaskSuiteDialog open={taskSuiteOpen} onClose={back} />
-      <Drawer
-        anchor="right"
+      <SideDrawer
         // The Copy-from pane opens inside the drawer, beside the chooser.
         open={chooserOpen}
-        sx={coveredDrawerSx(covered)}
         onClose={onClose}
         size="sm"
         PaperProps={{
@@ -287,7 +278,7 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid, startWith }) => {
             closeDrawer={onClose}
           />
         </Box>
-      </Drawer>
+      </SideDrawer>
       {/* Restore row 7: production's SDK dialog (name, then code). Cancel
           returns to the chooser. Mounted after the Drawer on purpose: after
           Next the chooser reopens in the same commit as the code window,

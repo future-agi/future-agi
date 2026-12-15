@@ -36,27 +36,6 @@ const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
 );
 
-const modelHubException = (reason) =>
-  Object.freeze({
-    group: "model-hub",
-    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-    reason,
-    next: NEXT_WORKSPACE_API_STEP,
-  });
-
-const MODEL_HUB_EXPERIMENTS = modelHubException(
-  "Experiment run-control, frozen results, and pairwise judge routes not yet in backend Swagger.",
-);
-const MODEL_HUB_DATASETS = modelHubException(
-  "Dataset classification, schema, transfer, folders, trace-runs, and result-review routes not yet in backend Swagger.",
-);
-const MODEL_HUB_EVALS = modelHubException(
-  "Eval mapping preview, DAG inputs, and composite jury config/report routes not yet in backend Swagger.",
-);
-const MODEL_HUB_ENDPOINTS = modelHubException(
-  "Run source endpoint test route not yet in backend Swagger.",
-);
-
 export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/accounts/omega/session-exchange/": Object.freeze({
     group: "accounts",
@@ -67,7 +46,8 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/omega-rollout/early-access/": Object.freeze({
     group: "omega-rollout",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-    reason: "Agent workspace early-access enrollment endpoint; backend PR pending.",
+    reason:
+      "Agent workspace early-access enrollment endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
@@ -116,23 +96,4 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     reason: "Dataset source preview route not yet in backend Swagger.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
-  "/model-hub/experiments/v2/{experiment_id}/run-control/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/frozen-results/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/": MODEL_HUB_EXPERIMENTS,
-  "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
-  "/model-hub/datasets/{dataset_id}/classification/": MODEL_HUB_DATASETS,
-  "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
-  "/model-hub/datasets/{dataset_id}/transfer/": MODEL_HUB_DATASETS,
-  "/model-hub/datasets/{dataset_id}/result-reviews/": MODEL_HUB_DATASETS,
-  "/model-hub/dataset-folders/": MODEL_HUB_DATASETS,
-  "/model-hub/dataset-folders/move-datasets/": MODEL_HUB_DATASETS,
-  "/model-hub/eval-mapping-preview/": MODEL_HUB_EVALS,
-  "/model-hub/eval-templates/dag/inputs/": MODEL_HUB_EVALS,
-  "/model-hub/eval-templates/{template_id}/composite/jury/config/": MODEL_HUB_EVALS,
-  "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
-  "/model-hub/r4/endpoints/test/": MODEL_HUB_ENDPOINTS,
 });

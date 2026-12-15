@@ -291,7 +291,7 @@ def enforce_dataset_operation(request, view, route_kwargs):
     checked.
     """
     view.dataset_acl_checked = None
-    if not getattr(request, "user", None).is_authenticated:
+    if not getattr(getattr(request, "user", None), "is_authenticated", False):
         return
     if type(view).__module__ == "model_hub.views.dataset_share":
         return  # These endpoints have their own self-service/admin rules.

@@ -1,12 +1,52 @@
+import re
 from datetime import datetime, timedelta
 
 from model_hub.models.dataset_insight_meta import DatasetInsightMeta
+from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.utils.constant import journey_operator_map
-from model_hub.utils.performance_ch import event_filters, number_value, value_list
 from tfc.utils.clickhouse import ClickHouseClientSingleton
 
 # A count filter compares with one of these operators, kept as fixed text.
 COMPARISON_TEXT = {symbol: symbol for symbol in journey_operator_map.values()}
+_WHOLE_NUMBER = re.compile(r"\s*[+-]?\d+\s*")
+
+
+def event_filters(org_id, model_id, dataset, start_date, end_date, filter_end_date):
+    params = {
+        "model_id": str(model_id),
+        "org_id": str(org_id),
+        "version": str(dataset["version"]),
+        "environment": OptimizeDataset.EnvTypes.events_number(dataset["environment"]),
+        "start_date": str(start_date),
+        "end_date": str(end_date),
+        "filter_end_date": str(filter_end_date),
+    }
+    prep_filters = [
+        " AIModel = %(model_id)s ",
+        " OrgID = %(org_id)s ",
+        " ModelVersion = %(version)s ",
+        " Environment = %(environment)s ",
+        " EventDateTime BETWEEN %(start_date)s AND %(filter_end_date)s ",
+        " deleted = 0 ",
+    ]
+    return prep_filters, params
+
+
+def value_list(values):
+    if not isinstance(values, list) or any(
+        isinstance(item, bool) or not isinstance(item, str | int | float)
+        for item in values
+    ):
+        raise ValueError("Filter values must be a list of text or numbers.")
+    return values
+
+
+def number_value(value):
+    if isinstance(value, str):
+        value = int(value) if _WHOLE_NUMBER.fullmatch(value) else float(value)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError("A number filter value must be a number.")
+    return value
 
 
 def addDays(date_string, count=1):

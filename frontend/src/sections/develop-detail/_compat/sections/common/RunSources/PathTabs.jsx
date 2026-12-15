@@ -9,12 +9,12 @@
 // `Run without connecting`. (Name kept; props are additive.)
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
+import SideDrawer from "src/components/side-drawer";
 import {
   Box,
   Button,
   ButtonBase,
   Collapse,
-  Drawer,
   IconButton,
   Link,
   Stack,
@@ -33,7 +33,9 @@ import {
   dryRunNote,
   sampleRowsJsonl,
 } from "src/sections/common/RunSources/snippets/runLocal";
-import ScriptBlock, { useCodeWrap } from "src/sections/common/RunSources/ScriptBlock";
+import ScriptBlock, {
+  useCodeWrap,
+} from "src/sections/common/RunSources/ScriptBlock";
 import { useWizardLayer } from "src/sections/common/RunSources/pickerUi";
 import { SimulatedTag } from "src/sections/common/RunSources/TodayStatus";
 import { STAND_IN_EVENTS } from "src/sections/common/Connect/connectCopy";
@@ -245,7 +247,9 @@ function SandboxStep({ step, wrap, onCopied, bare = false }) {
             onClick={() =>
               downloadText(step.fileName, step.file, "text/x-python")
             }
-            startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
+            startIcon={
+              <Iconify icon="solar:download-minimalistic-linear" width={16} />
+            }
             data-testid="download-sandbox-server"
             sx={{ typography: "s2", mt: 0.5 }}
           >
@@ -351,8 +355,8 @@ CopyLabelButton.propTypes = {
 function ScriptPane({ open, onClose, title, text, language, wrap, onCopied }) {
   useWizardLayer(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={onClose}
       PaperProps={{
@@ -373,7 +377,9 @@ function ScriptPane({ open, onClose, title, text, language, wrap, onCopied }) {
           size="small"
           variant="outlined"
           onClick={() => downloadText(title, text)}
-          startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={16} />
+          }
           data-testid="script-pane-download"
           sx={{ typography: "s2" }}
         >
@@ -399,7 +405,7 @@ function ScriptPane({ open, onClose, title, text, language, wrap, onCopied }) {
           full
         />
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 }
 ScriptPane.propTypes = {
@@ -947,7 +953,9 @@ export default function PathTabs({
                   onCopied?.(snippet.file);
                 }
               }}
-              startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
+              startIcon={
+                <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              }
               data-testid="download-runner"
               sx={{ typography: "s2" }}
             >
@@ -1030,7 +1038,12 @@ export default function PathTabs({
                   variant="outlined"
                   onClick={checkSandbox}
                   disabled={sandboxCheck?.state === "checking"}
-                  startIcon={<Iconify icon="solar:server-minimalistic-linear" width={14} />}
+                  startIcon={
+                    <Iconify
+                      icon="solar:server-minimalistic-linear"
+                      width={14}
+                    />
+                  }
                   data-testid="check-sandbox"
                   sx={{ typography: "s2" }}
                 >
@@ -1123,7 +1136,11 @@ export default function PathTabs({
               aria-expanded={exampleOpen}
               startIcon={
                 <Iconify
-                  icon={exampleOpen ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+                  icon={
+                    exampleOpen
+                      ? "solar:alt-arrow-down-linear"
+                      : "solar:alt-arrow-right-linear"
+                  }
                   width={16}
                 />
               }
@@ -1168,7 +1185,10 @@ export default function PathTabs({
                       )
                     }
                     startIcon={
-                      <Iconify icon="solar:download-minimalistic-linear" width={16} />
+                      <Iconify
+                        icon="solar:download-minimalistic-linear"
+                        width={16}
+                      />
                     }
                     data-testid="download-sample-rows"
                     sx={{ typography: "s2" }}
@@ -1340,7 +1360,9 @@ export default function PathTabs({
             size="small"
             onClick={() => setWrap(!wrap)}
             aria-pressed={wrap}
-            startIcon={<Iconify icon="solar:text-selection-linear" width={16} />}
+            startIcon={
+              <Iconify icon="solar:text-selection-linear" width={16} />
+            }
             sx={{
               typography: "s2",
               color: wrap ? "primary.main" : "text.secondary",
@@ -1406,7 +1428,11 @@ export default function PathTabs({
               }}
             >
               <Iconify
-                icon={scriptOpen ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+                icon={
+                  scriptOpen
+                    ? "solar:alt-arrow-down-linear"
+                    : "solar:alt-arrow-right-linear"
+                }
                 width={16}
               />
               Run without connecting

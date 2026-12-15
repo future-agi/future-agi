@@ -6,7 +6,10 @@
 import { describe, expect, it } from "vitest";
 import { cellTraceChipProps, traceSummaryLabel } from "../traceChipModel";
 
-const cell = (summary) => ({ trace_summary: [summary] });
+const cell = (summary) => ({
+  trace_summary: [summary],
+  trace_ids: ["a".repeat(32)],
+});
 
 describe("trace chip step count matches Side by side", () => {
   it("does not say 0 steps for a Matrix cell whose summary has no counts", () => {

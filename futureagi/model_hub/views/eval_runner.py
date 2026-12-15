@@ -130,7 +130,6 @@ from tfc.utils.error_codes import (
     UsageLimitDeclined,
     get_error_for_api_status,
     get_error_message,
-    get_specific_error_message,
     get_usage_error_code,
 )
 from tfc.utils.functions import get_eval_stats
@@ -165,13 +164,34 @@ def _resolve_column_completion_status(column, dataset):
 def _failed_row_reason(error):
     """The reason a failed run records for its cells, never the judge's text.
 
-    An input-too-large refusal and the refusal to grade an error cell keep the
-    backend's own text; anything else gets the shared fixed reason.
+    Typed internal refusals, an input-too-large refusal, and the refusal to
+    grade an error cell keep the backend's own text; anything else gets the
+    shared fixed reason.
     """
     # evals.py imports this module, so the helper is imported when it is used.
+    from model_hub.services.model_route import ModelRouteError, ModelRouteUnavailable
+    from model_hub.utils.model_key import ModelKeyMissing
     from model_hub.views.utils.evals import failed_evaluation_reason
+    from tfc.utils.evaluation_denials import EvaluationDenied
 
-    if isinstance(error, UsageLimitDeclined):
+    try:
+        from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+            CustomCodeEvalPausedError,
+        )
+    except ImportError:
+        from model_hub._compat.custom_code_pause import CustomCodeEvalPausedError
+
+    if isinstance(
+        error,
+        (
+            UsageLimitDeclined,
+            EvaluationDenied,
+            CustomCodeEvalPausedError,
+            ModelRouteError,
+            ModelRouteUnavailable,
+            ModelKeyMissing,
+        ),
+    ):
         return str(error)
     refusal = input_too_large_refusal(error)
     if refusal is not None:
@@ -179,6 +199,11 @@ def _failed_row_reason(error):
     if str(error) == get_error_message("EVALUATION_NOT_FOR_ERROR_CELL"):
         return str(error)
     return failed_evaluation_reason(error)
+
+
+EVAL_NO_MAPPING_REASON = (
+    "The evaluation has no input mapping. Map its inputs and run it again."
+)
 
 
 def _log_provider_override(template_provider, credential_provider):
@@ -306,13 +331,20 @@ def _request_workspace_filter(request, field_name="workspace"):
     if not workspace:
         try:
             from tfc.utils.workspace_scope import empty_workspace_filter
+
+            from tfc.middleware.workspace_context import workspace_scope_is_empty
         except ImportError:
+            from model_hub._compat.ext_symbols import workspace_scope_is_empty
             from model_hub._compat.workspace_scope import empty_workspace_filter
         from tfc.utils.base_viewset import no_workspace_q
 
         # An authenticated empty scope matches nothing; otherwise every
         # workspace for an organization Admin or Owner, else none.
-        return empty_workspace_filter() or no_workspace_q(request)
+        return (
+            empty_workspace_filter()
+            if workspace_scope_is_empty()
+            else no_workspace_q(request)
+        )
 
     if getattr(workspace, "is_default", False):
         return (
@@ -1236,6 +1268,7 @@ class EvaluationRunner:
         )
         organization_id = run_organization_id
         workspace_id = run_workspace_id
+        dataset = None
         metric = self.user_eval_metric
         if self.user_eval_metric_id and metric is None:
             logger.warning("feedback_retrieval_missing_metric_binding")
@@ -1330,7 +1363,7 @@ class EvaluationRunner:
                 return []
             organization_id = dataset.organization_id
 
-        all_examples = []
+        all_examples = FewShotExamples()
         embedding_manager = None
         try:
             embedding_manager = EmbeddingManager()
@@ -1391,7 +1424,9 @@ class EvaluationRunner:
                 # Retrieval owns the vector client, not the caller's Django
                 # connections (which may be inside a request transaction).
                 try:
-                    embedding_manager.db_client.close()
+                    db_client = getattr(embedding_manager, "db_client", None)
+                    if db_client is not None:
+                        db_client.close()
                 except Exception:
                     logger.exception("Error closing feedback vector client")
         return all_examples
@@ -1928,11 +1963,17 @@ class EvaluationRunner:
                 BillingEventType = None
 
             _is_code_eval = getattr(self.eval_template, "eval_type", "") == "code"
-            column_model = self.user_eval_metric.model  # noqa: F841
+            charged_model = self._charged_model()
             eval_event_type = (
                 BillingEventType.CODE_EVALUATOR.value
                 if _is_code_eval and BillingEventType is not None
-                else _get_api_call_type(self._charged_model())
+                # Can only remove the Jev label from what the configuration gives.
+                else _without_unconfigured_jev_label(
+                    _get_api_call_type(charged_model),
+                    charged_model,
+                    self.eval_template,
+                    getattr(self.user_eval_metric, "config", None),
+                )
             )
             event_properties = {
                 "source": self.source,
@@ -2112,6 +2153,8 @@ class EvaluationRunner:
         api_call_log_row = None
 
         try:
+            if not isinstance(mappings, dict):
+                raise EvalConfigError(EVAL_NO_MAPPING_REASON)
             # A paused custom code template is refused before the run is
             # charged; the handler below records it as this row's reason.
             refuse_paused_custom_code_template(self.eval_template)
@@ -2346,7 +2389,7 @@ class EvaluationRunner:
                 )
 
             # Use the centralized error handling function
-            error_message = get_specific_error_message(e)
+            error_message = _failed_row_reason(e)
 
             response, status, value = self._handle_error(error_message)
 
@@ -3077,7 +3120,7 @@ class EvaluationRunner:
                                 column_ref, self.dataset.id
                             )
                             if not column:
-                                raise ValueError(
+                                raise EvalConfigError(
                                     f"Column '{column_ref}' not found in dataset"
                                 )
 
@@ -3098,7 +3141,7 @@ class EvaluationRunner:
                                 str(cell_value) if cell_value is not None else "",
                             )
                         except Cell.DoesNotExist:
-                            raise ValueError(  # noqa: B904
+                            raise EvalConfigError(  # noqa: B904
                                 f"Cell with column='{column_ref}' and row={row} not found."
                             )
                         except Exception as e:
@@ -3108,8 +3151,8 @@ class EvaluationRunner:
                                 raise ValueError(  # noqa: B904
                                     get_error_message("EVALUATION_NOT_FOR_ERROR_CELL")
                                 )
-                            raise ValueError(  # noqa: B904
-                                f"Error resolving column '{column_ref}': {str(e)}"
+                            raise EvalConfigError(  # noqa: B904
+                                f"Error resolving column '{column_ref}'."
                             )
                     else:
                         value = value.replace(f"{{{{{match}}}}}", match)
@@ -4367,8 +4410,12 @@ class EvaluationRunner:
                 try:
                     future.result()
                     success += 1
-                except Exception as e:
-                    logger.exception(f"Error processing row: {str(e)}")  # noqa: G004
+                except Exception as e:  # noqa: BLE001 - a failed row marks its cell errored; class only
+                    logger.error(
+                        "eval_row_future_failed",
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
+                    )
                     fail += 1
                     if _cancel_requested:
                         # User stopped this eval — leave the "Evaluation
@@ -4380,7 +4427,7 @@ class EvaluationRunner:
                     # experiment completion.
                     row = future_to_row[future]
                     try:
-                        error_msg = str(e)[:500]
+                        error_msg = _failed_row_reason(e)
                         error_value = {
                             "error": error_msg,
                             "reason": error_msg,
@@ -4407,8 +4454,8 @@ class EvaluationRunner:
                                 dataset, column, row, self.column
                             ):
                                 continue
-                            from model_hub.services.rescore_preview import (
-                                merge_previous_scores_into_value_infos,
+                            from model_hub.utils.eval_cell_status import (
+                                merge_error_value_infos,
                             )
 
                             existing_err_cells = list(
@@ -4419,26 +4466,64 @@ class EvaluationRunner:
                                     deleted=False,
                                 )
                             )
-                            for existing_err_cell in existing_err_cells:
-                                preserved = prior_score_value(existing_err_cell)
-                                err_info = {"reason": error_msg}
-                                if preserved is not None:
-                                    existing_err_cell.value = preserved
-                                    err_info["preserved_value"] = preserved
-                                else:
-                                    existing_err_cell.value = json.dumps(error_value)
-                                existing_err_cell.status = CellStatus.ERROR.value
-                                existing_err_cell.value_infos = (
-                                    merge_previous_scores_into_value_infos(
-                                        existing_err_cell.value_infos,
-                                        json.dumps(err_info),
+                            if len(existing_err_cells) > 1:
+                                for existing_err_cell in existing_err_cells:
+                                    preserved = prior_score_value(existing_err_cell)
+                                    existing_err_cell.status = CellStatus.ERROR.value
+                                    existing_err_cell.value = (
+                                        preserved
+                                        if preserved is not None
+                                        else json.dumps(error_value)
                                     )
-                                )
-                            if existing_err_cells:
+                                    existing_err_cell.value_infos = (
+                                        merge_error_value_infos(
+                                            existing_err_cell.value_infos,
+                                            error_value,
+                                            preserved_value=preserved,
+                                        )
+                                    )
                                 Cell.objects.bulk_update(
                                     existing_err_cells,
                                     ["status", "value", "value_infos"],
                                 )
+                            else:
+                                existing_cell = (
+                                    existing_err_cells[0]
+                                    if existing_err_cells
+                                    else Cell.objects.filter(
+                                        column=column,
+                                        row=row,
+                                        dataset=dataset,
+                                        deleted=False,
+                                    ).first()
+                                )
+                                preserved = (
+                                    prior_score_value(existing_cell)
+                                    if existing_cell is not None
+                                    else None
+                                )
+                                if preserved is not None and existing_cell is not None:
+                                    merged_infos = merge_error_value_infos(
+                                        existing_cell.value_infos,
+                                        error_value,
+                                        preserved_value=preserved,
+                                    )
+                                    Cell.objects.filter(id=existing_cell.id).update(
+                                        status=CellStatus.ERROR.value,
+                                        value=preserved,
+                                        value_infos=merged_infos,
+                                    )
+                                else:
+                                    Cell.objects.filter(
+                                        column=column,
+                                        row=row,
+                                        dataset=dataset,
+                                        deleted=False,
+                                    ).update(
+                                        status=CellStatus.ERROR.value,
+                                        value=json.dumps(error_value),
+                                        value_infos=json.dumps(error_value),
+                                    )
                         # Also update reason cell to ERROR. Always-on for
                         # experiments; respect legacy flag for datasets.
                         if (
@@ -4466,7 +4551,10 @@ class EvaluationRunner:
                                     CellStatus.ERROR.value,
                                 )
                     except Exception as cell_error:
-                        logger.error(f"Failed to update cell to ERROR: {cell_error}")
+                        logger.error(
+                            "Failed to update cell to ERROR",
+                            error_type=type(cell_error).__name__,
+                        )
 
         # Only track and update column status if processing all rows
         # For batch processing, status will be checked after each batch
@@ -4602,7 +4690,12 @@ class EvaluationRunner:
             response, status, value = self._process_eval_result(row, mappings)
             self._create_cell(dataset, column, row, response, value, status)
         except Exception as e:
-            logger.error(f"Error processing row {row.id}: {str(e)}")  # noqa: G004
+            logger.error(
+                "eval_row_processing_failed",
+                row_id=str(row.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             raise e
         finally:
             if token is not None:
@@ -4962,8 +5055,12 @@ class EvaluationRunner:
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                 )
         except Exception as e:
-            # traceback.print_exc()
-            logger.exception("Exception in run_prompt")
+            logger.error(
+                "Exception in run_prompt",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            failure_reason = _failed_row_reason(e)
             with http_evaluation_write(
                 (getattr(self, "source_configs", None) or {}).get("http_context")
             ):
@@ -4981,12 +5078,12 @@ class EvaluationRunner:
                 ) is None:
                     mark_eval_cells_stopped(
                         self.user_eval_metric,
-                        reason=str(e)[:500] or "Evaluation failed",
+                        reason=failure_reason,
                     )
                 else:
                     self._mark_http_evaluation_error(
                         row_ids,
-                        {"reason": str(e)[:500] or "Evaluation failed"},
+                        {"reason": failure_reason},
                         running_only=True,
                     )
             logger.info(
@@ -5942,7 +6039,7 @@ class CustomEvalTemplateCreateView(CreateAPIView):
                     user=request.user,
                     organization=organization,
                     workspace=getattr(eval_template, "workspace", None),
-                    set_default=True,
+                    make_default=True,
                 )
             except Exception as e:
                 logger.warning(f"Failed to create v0 for custom eval: {e}")
@@ -6009,7 +6106,7 @@ class EvalTemplateCreateView(CreateAPIView):
                 organization=organization,
                 workspace=workspace,
                 eval_tags=eval_template.eval_tags,
-                set_default=True,
+                make_default=True,
             )
 
             return self._gm.success_response("success")

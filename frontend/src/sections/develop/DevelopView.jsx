@@ -23,6 +23,7 @@ import { useLocation, useNavigate } from "react-router";
 import { handedDeleteOf } from "./deleteHandoff";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
+import ListToolbar from "src/components/list-toolbar";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import { QUICKSTART_DATASET } from "src/sections/develop-detail/_compat/quickstarts";
@@ -963,639 +964,633 @@ const DevelopView = () => {
 
   return (
     <>
-    <Box
-      sx={{
-        position: "relative",
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        gap: 1.5,
-        overflow: "hidden",
-        minHeight: 0,
-      }}
-    >
-      {/* Toolbar: fixed height, selection never shifts it (DL#16). One
-          row of small controls at one height (dsSize.control.sm), so the
-          search, the text buttons and New dataset share a baseline. */}
       <Box
         sx={{
+          position: "relative",
+          height: "100%",
           display: "flex",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 1,
-          minHeight: 40,
-          flexShrink: 0,
-          ...(phone && { flexWrap: "wrap" }),
+          flexDirection: "column",
+          gap: 1.5,
+          overflow: "hidden",
+          minHeight: 0,
         }}
       >
-        <TextField
-          inputRef={searchRef}
-          size="small"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.stopPropagation();
-              if (searchInput) setSearchInput("");
-              else e.currentTarget.querySelector("input")?.blur();
+        {/* Toolbar: fixed height, selection never shifts it (DL#16). One
+          row of small controls at one height (dsSize.control.sm), so the
+          search, the text buttons and New dataset share a baseline. */}
+        <ListToolbar
+          flexWrap="wrap"
+          useFlexGap
+          sx={{ pt: 0, pb: 0, minHeight: 40 }}
+        >
+          <TextField
+            inputRef={searchRef}
+            size="small"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                if (searchInput) setSearchInput("");
+                else e.currentTarget.querySelector("input")?.blur();
+              }
+            }}
+            placeholder={
+              caps.searchScope === "name"
+                ? "Search by name"
+                : "Search name, tag or column"
             }
-          }}
-          placeholder={
-            caps.searchScope === "name"
-              ? "Search by name"
-              : "Search name, tag or column"
-          }
-          inputProps={{ "aria-label": "Search datasets" }}
-          disabled={listFailed}
-          sx={{
-            width: phone ? "100%" : 300,
-            maxWidth: 1,
-            // Faded like the Filter and Group buttons, with no grey fill.
-            "& .MuiOutlinedInput-root.Mui-disabled": {
-              "& .MuiOutlinedInput-notchedOutline": {
-                borderColor: "divider",
+            inputProps={{ "aria-label": "Search datasets" }}
+            disabled={listFailed}
+            sx={{
+              width: phone ? "100%" : 300,
+              maxWidth: 1,
+              // Faded like the Filter and Group buttons, with no grey fill.
+              "& .MuiOutlinedInput-root.Mui-disabled": {
+                "& .MuiOutlinedInput-notchedOutline": {
+                  borderColor: "divider",
+                },
               },
-            },
-            "& .MuiOutlinedInput-root": {
-              height: dsSize.control.sm,
-              minHeight: dsSize.control.sm,
-              typography: "s2",
-            },
-            "& .MuiOutlinedInput-input": { py: 0 },
-          }}
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <Iconify
-                  icon="solar:magnifier-linear"
-                  sx={{ color: "text.secondary" }}
-                />
-              </InputAdornment>
-            ),
-            endAdornment: (
-              <InputAdornment position="end">
-                {searchInput ? (
-                  <IconButton
-                    size="small"
-                    aria-label="Clear search"
-                    onClick={() => {
-                      setSearchInput("");
-                      searchRef.current?.focus();
-                    }}
-                  >
-                    <Iconify icon="solar:close-linear" width={16} />
-                  </IconButton>
-                ) : (
-                  <KeyCap>/</KeyCap>
-                )}
-              </InputAdornment>
-            ),
-          }}
-        />
-        {/* the interface contract, A3: Filter datasets and Group by (L1: not on the real
+              "& .MuiOutlinedInput-root": {
+                height: dsSize.control.sm,
+                minHeight: dsSize.control.sm,
+                typography: "s2",
+              },
+              "& .MuiOutlinedInput-input": { py: 0 },
+            }}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <Iconify
+                    icon="solar:magnifier-linear"
+                    sx={{ color: "text.secondary" }}
+                  />
+                </InputAdornment>
+              ),
+              endAdornment: (
+                <InputAdornment position="end">
+                  {searchInput ? (
+                    <IconButton
+                      size="small"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        setSearchInput("");
+                        searchRef.current?.focus();
+                      }}
+                    >
+                      <Iconify icon="solar:close-linear" width={16} />
+                    </IconButton>
+                  ) : (
+                    <KeyCap>/</KeyCap>
+                  )}
+                </InputAdornment>
+              ),
+            }}
+          />
+          {/* the interface contract, A3: Filter datasets and Group by (L1: not on the real
             backend, whose list takes no filter or grouping). Starred is
             one control: the rail's row while the folder rail shows, else
             this toggle (icon, label and a pressed look, like the one-view
             ActionBar's toggles). */}
-        {caps.real && caps.listStars && !railShown && !phone && (
-          <>
-            <Button
-              size="small"
-              color="inherit"
-              aria-pressed={starredOnly}
-              aria-describedby={
-                !stars.available ? "dataset-star-availability" : undefined
-              }
-              disabled={!stars.available}
-              onClick={() => setView({ starred: !starredOnly, page: 0 })}
-              startIcon={
-                <Iconify
-                  icon={starredOnly ? "solar:star-bold" : "solar:star-linear"}
-                  width={16}
-                  sx={{ color: starredOnly ? "warning.main" : "inherit" }}
-                />
-              }
-              sx={{
-                typography: "s2",
-                minWidth: 0,
-                flexShrink: 0,
-                whiteSpace: "nowrap",
-                color: starredOnly ? "text.primary" : "text.secondary",
-                bgcolor: starredOnly ? "action.selected" : "transparent",
-              }}
-            >
-              Starred
-            </Button>
-            {!stars.available && (
-              <Typography
-                id="dataset-star-availability"
-                role="status"
-                typography="s3"
-                color="text.secondary"
-              >
-                {stars.reason}
-              </Typography>
-            )}
-          </>
-        )}
-        {/* The real list applies no filter or grouping: both controls stay
-            on screen and list every entry, each turned off with its reason
-            (the loaded rows name the metadata keys). */}
-        {caps.listFilters && (
-          <DatasetListControls
-            filters={filters}
-            onFilters={setFilters}
-            group={groupBy}
-            onGroup={(group) => setView({ group, page: 0 })}
-            facets={data?.facets}
-            metadataTypes={data?.metadataTypes}
-            items={data?.items}
-            available={serverListQuery}
-            disabled={listFailed}
-          />
-        )}
-        {/* IT-R5 G2 S4: one `View` (columns and the hidden count inside),
-            not `Columns` plus a `7 hidden` chip. the interface contract: saved views of the
-            list (search, sort, filter, Group by; never the page), shared
-            with the workspace by editors. */}
-        <ViewMenu
-          surface={DATASET_LIST_SURFACE}
-          columns={layout}
-          groups={DATASET_COLUMN_GROUPS}
-          sections={false}
-          iconOnly={phone}
-          disabled={listFailed}
-          savedViews={
-            caps.listSavedViews
-              ? {
-                  state: savedListState(view),
-                  onApply: (state) => setView(applySavedListState(state)),
-                  canShare: canEdit,
+          {caps.real && caps.listStars && !railShown && !phone && (
+            <>
+              <Button
+                size="small"
+                color="inherit"
+                aria-pressed={starredOnly}
+                aria-describedby={
+                  !stars.available ? "dataset-star-availability" : undefined
                 }
-              : undefined
-          }
-          isModified={filtered || Boolean(groupBy)}
-          onReset={() => setView({ f: "", group: "", page: 0 })}
-        />
-        {pick.kind === "folder" && (
-          <FolderBreadcrumb path={pick.path} onPick={pickRail} />
-        )}
-        <Box sx={{ flex: 1 }} />
-        {phone && moreItemsShown && (
-          <Button
-            size="small"
-            color="inherit"
-            aria-haspopup="menu"
-            aria-expanded={Boolean(moreAnchor)}
-            onClick={(e) => setMoreAnchor(e.currentTarget)}
-            startIcon={<Iconify icon="solar:menu-dots-bold" width={16} />}
-            sx={{ flexShrink: 0, color: "text.secondary" }}
-          >
-            More
-          </Button>
-        )}
-        {caps.real && caps.listFolders && !phone && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            disabled={!canEdit}
-            startIcon={<Iconify icon="solar:add-folder-linear" width={16} />}
-            onClick={() => folderActions.open("create", "")}
-            sx={{
-              flexShrink: 0,
-              whiteSpace: "nowrap",
-              color: "text.secondary",
-              borderColor: "divider",
-            }}
-          >
-            New folder
-          </Button>
-        )}
-        {newButton}
-      </Box>
-      {phone && (
-        <Menu
-          open={Boolean(moreAnchor)}
-          anchorEl={moreAnchor}
-          onClose={() => setMoreAnchor(null)}
-        >
-          {showStarredInMore && (
-            <MenuItem
-              selected={starredOnly}
-              disabled={!stars.available}
-              onClick={() => {
-                setMoreAnchor(null);
-                setView({ starred: !starredOnly, page: 0 });
-              }}
-            >
-              Starred
+                disabled={!stars.available}
+                onClick={() => setView({ starred: !starredOnly, page: 0 })}
+                startIcon={
+                  <Iconify
+                    icon={starredOnly ? "solar:star-bold" : "solar:star-linear"}
+                    width={16}
+                    sx={{ color: starredOnly ? "warning.main" : "inherit" }}
+                  />
+                }
+                sx={{
+                  typography: "s2",
+                  minWidth: 0,
+                  flexShrink: 0,
+                  whiteSpace: "nowrap",
+                  color: starredOnly ? "text.primary" : "text.secondary",
+                  bgcolor: starredOnly ? "action.selected" : "transparent",
+                }}
+              >
+                Starred
+              </Button>
               {!stars.available && (
                 <Typography
+                  id="dataset-star-availability"
+                  role="status"
                   typography="s3"
                   color="text.secondary"
-                  sx={{ ml: 1 }}
                 >
                   {stars.reason}
                 </Typography>
               )}
-            </MenuItem>
+            </>
           )}
-          {showFolderInMore && (
-            <MenuItem
+          {/* The real list applies no filter or grouping: both controls stay
+            on screen and list every entry, each turned off with its reason
+            (the loaded rows name the metadata keys). */}
+          {caps.listFilters && (
+            <DatasetListControls
+              filters={filters}
+              onFilters={setFilters}
+              group={groupBy}
+              onGroup={(group) => setView({ group, page: 0 })}
+              facets={data?.facets}
+              metadataTypes={data?.metadataTypes}
+              items={data?.items}
+              available={serverListQuery}
+              disabled={listFailed}
+            />
+          )}
+          {/* IT-R5 G2 S4: one `View` (columns and the hidden count inside),
+            not `Columns` plus a `7 hidden` chip. the interface contract: saved views of the
+            list (search, sort, filter, Group by; never the page), shared
+            with the workspace by editors. */}
+          <ViewMenu
+            surface={DATASET_LIST_SURFACE}
+            columns={layout}
+            groups={DATASET_COLUMN_GROUPS}
+            sections={false}
+            iconOnly={phone}
+            disabled={listFailed}
+            savedViews={
+              caps.listSavedViews
+                ? {
+                    state: savedListState(view),
+                    onApply: (state) => setView(applySavedListState(state)),
+                    canShare: canEdit,
+                  }
+                : undefined
+            }
+            isModified={filtered || Boolean(groupBy)}
+            onReset={() => setView({ f: "", group: "", page: 0 })}
+          />
+          {pick.kind === "folder" && (
+            <FolderBreadcrumb path={pick.path} onPick={pickRail} />
+          )}
+          <Box sx={{ flex: 1 }} />
+          {phone && moreItemsShown && (
+            <Button
+              size="small"
+              color="inherit"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(moreAnchor)}
+              onClick={(e) => setMoreAnchor(e.currentTarget)}
+              startIcon={<Iconify icon="solar:menu-dots-bold" width={16} />}
+              sx={{ flexShrink: 0, color: "text.secondary" }}
+            >
+              More
+            </Button>
+          )}
+          {caps.real && caps.listFolders && !phone && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
               disabled={!canEdit}
-              onClick={() => {
-                setMoreAnchor(null);
-                folderActions.open("create", "");
+              startIcon={<Iconify icon="solar:add-folder-linear" width={16} />}
+              onClick={() => folderActions.open("create", "")}
+              sx={{
+                flexShrink: 0,
+                whiteSpace: "nowrap",
+                color: "text.secondary",
+                borderColor: "divider",
               }}
             >
               New folder
-            </MenuItem>
+            </Button>
           )}
-        </Menu>
-      )}
+          {newButton}
+        </ListToolbar>
+        {phone && (
+          <Menu
+            open={Boolean(moreAnchor)}
+            anchorEl={moreAnchor}
+            onClose={() => setMoreAnchor(null)}
+          >
+            {showStarredInMore && (
+              <MenuItem
+                selected={starredOnly}
+                disabled={!stars.available}
+                onClick={() => {
+                  setMoreAnchor(null);
+                  setView({ starred: !starredOnly, page: 0 });
+                }}
+              >
+                Starred
+                {!stars.available && (
+                  <Typography
+                    typography="s3"
+                    color="text.secondary"
+                    sx={{ ml: 1 }}
+                  >
+                    {stars.reason}
+                  </Typography>
+                )}
+              </MenuItem>
+            )}
+            {showFolderInMore && (
+              <MenuItem
+                disabled={!canEdit}
+                onClick={() => {
+                  setMoreAnchor(null);
+                  folderActions.open("create", "");
+                }}
+              >
+                New folder
+              </MenuItem>
+            )}
+          </Menu>
+        )}
 
-      {/* the interface contract: the conditions as chips, the left-out sentences, and why a
+        {/* the interface contract: the conditions as chips, the left-out sentences, and why a
           condition was refused. */}
-      {(filtered || refused || linkFilterError) && (
-        <Box sx={{ flexShrink: 0 }}>
-          <DatasetFilterChips
-            filters={filters}
-            onFilters={setFilters}
-            facets={data?.facets}
-            metadataTypes={data?.metadataTypes}
-            leftOut={data?.leftOut}
-          />
-          {(refused || linkFilterError) && (
-            <Typography
-              role="alert"
-              typography="s2"
-              color="error.main"
-              sx={{ mt: 0.5 }}
-            >
-              {refused ?? linkFilterError}
-            </Typography>
-          )}
-        </Box>
-      )}
+        {(filtered || refused || linkFilterError) && (
+          <Box sx={{ flexShrink: 0 }}>
+            <DatasetFilterChips
+              filters={filters}
+              onFilters={setFilters}
+              facets={data?.facets}
+              metadataTypes={data?.metadataTypes}
+              leftOut={data?.leftOut}
+            />
+            {(refused || linkFilterError) && (
+              <Typography
+                role="alert"
+                typography="s2"
+                color="error.main"
+                sx={{ mt: 0.5 }}
+              >
+                {refused ?? linkFilterError}
+              </Typography>
+            )}
+          </Box>
+        )}
 
-      <FolderDndProvider selected={selectedItems} canEdit={canEdit}>
-        <Box
-          sx={{
-            flex: 1,
-            minHeight: 0,
-            display: "flex",
-            flexDirection: phone ? "column" : "row",
-            gap: 1.5,
-          }}
-        >
-          {/* the interface contract: the folder rail, while any dataset is in a folder. */}
-          {railShown && !listBusy && (
-            <Box
-              sx={{
-                width: phone ? "100%" : 208,
-                flexShrink: 0,
-                overflowY: "auto",
-                ...(phone && { maxHeight: 160 }),
-              }}
-            >
-              {caps.real && folderInventory.isError && (
-                <ErrorState
-                  thing="folders"
-                  error={folderInventory.error}
-                  onRetry={() => folderInventory.refetch()}
-                />
-              )}
-              <FolderRail
-                starsAvailable={stars.available}
-                folders={railData.folders}
-                {...counts}
-                pick={pick}
-                onPick={pickRail}
-                onAction={folderActions.open}
-                canEdit={canEdit}
-              />
-            </Box>
-          )}
+        <FolderDndProvider selected={selectedItems} canEdit={canEdit}>
           <Box
-            ref={tableBoxRef}
             sx={{
               flex: 1,
-              minWidth: 0,
               minHeight: 0,
               display: "flex",
-              flexDirection: "column",
+              flexDirection: phone ? "column" : "row",
+              gap: 1.5,
             }}
           >
-            {isError && !refused ? (
-              <ListLoadError
-                thing="datasets"
-                error={error}
-                onRetry={() => refetch()}
-              />
-            ) : listBusy ? (
-              <DatasetListSkeleton
-                phone={phone}
-                bars={layout.visibleIds.length - 1}
-                rail={caps.listFolders && caps.real}
-              />
-            ) : phone ? (
-              items.length ? (
-                <DatasetCardList
-                  items={items}
-                  selectedIds={selectedIds}
-                  onToggle={(id) =>
-                    setSelectedIds((s) =>
-                      s.includes(id) ? s.filter((x) => x !== id) : [...s, id],
-                    )
+            {/* the interface contract: the folder rail, while any dataset is in a folder. */}
+            {railShown && !listBusy && (
+              <Box
+                sx={{
+                  width: phone ? "100%" : 208,
+                  flexShrink: 0,
+                  overflowY: "auto",
+                  ...(phone && { maxHeight: 160 }),
+                }}
+              >
+                {caps.real && folderInventory.isError && (
+                  <ErrorState
+                    thing="folders"
+                    error={folderInventory.error}
+                    onRetry={() => folderInventory.refetch()}
+                  />
+                )}
+                <FolderRail
+                  starsAvailable={stars.available}
+                  folders={railData.folders}
+                  {...counts}
+                  pick={pick}
+                  onPick={pickRail}
+                  onAction={folderActions.open}
+                  canEdit={canEdit}
+                />
+              </Box>
+            )}
+            <Box
+              ref={tableBoxRef}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                minHeight: 0,
+                display: "flex",
+                flexDirection: "column",
+              }}
+            >
+              {isError && !refused ? (
+                <ListLoadError
+                  thing="datasets"
+                  error={error}
+                  onRetry={() => refetch()}
+                />
+              ) : listBusy ? (
+                <DatasetListSkeleton
+                  phone={phone}
+                  bars={layout.visibleIds.length - 1}
+                  rail={caps.listFolders && caps.real}
+                />
+              ) : phone ? (
+                items.length ? (
+                  <DatasetCardList
+                    items={items}
+                    selectedIds={selectedIds}
+                    onToggle={(id) =>
+                      setSelectedIds((s) =>
+                        s.includes(id) ? s.filter((x) => x !== id) : [...s, id],
+                      )
+                    }
+                    onOpen={(row) => {
+                      setActiveId(row.id);
+                      openDataset(row);
+                    }}
+                    onContextMenu={(row, e) =>
+                      setContextMenu({ row, x: e.clientX, y: e.clientY })
+                    }
+                    rowActions={rowActions}
+                    canEdit={canEdit}
+                    canDelete={canDelete}
+                  />
+                ) : (
+                  emptyNode
+                )
+              ) : (
+                <DataTable
+                  ariaLabel="Datasets"
+                  columns={columns}
+                  data={items}
+                  rowCount={total}
+                  sorting={sorting}
+                  onSortingChange={(next) =>
+                    setView({ sort: sortParamFrom(next), page: 0 })
                   }
-                  onOpen={(row) => {
+                  rowSelection={rowSelection}
+                  selectionScope={[
+                    view.page,
+                    view.size,
+                    searchInput,
+                    view.q,
+                    view.f,
+                    view.group,
+                    starredOnly,
+                  ]}
+                  onRowSelectionChange={(_selection, selected) =>
+                    setSelectedIds(selected.map((item) => item.id))
+                  }
+                  onRowClick={(row) => {
                     setActiveId(row.id);
                     openDataset(row);
                   }}
-                  onContextMenu={(row, e) =>
+                  onRowContextMenu={(row, e) =>
                     setContextMenu({ row, x: e.clientX, y: e.clientY })
                   }
-                  rowActions={rowActions}
-                  canEdit={canEdit}
-                  canDelete={canDelete}
+                  getRowClassName={(p) =>
+                    p.row?.id === activeId ? "row-active" : ""
+                  }
+                  getRowId={(row) => row.id}
+                  layout={layout}
+                  headerMenu
+                  enableSelection
+                  selectOnHover
+                  rowHeight={56}
+                  // the interface contract: Group by as full-width group rows (`Show all n` on a
+                  // group larger than it shows); a column header's Group by is
+                  // the same setting.
+                  groups={tableGroups(visibleGroups, {
+                    field: fields.find((f) => f.id === groupBy),
+                    filters,
+                    onFilters: setFilters,
+                  })}
+                  collapsedGroups={collapsedGroups}
+                  onToggleGroup={toggleGroup}
+                  group={groupColumnOf(groupBy)}
+                  onGroup={(columnId) =>
+                    setView({ group: groupOfColumn(columnId), page: 0 })
+                  }
+                  groupNoun="dataset"
+                  emptyContent={emptyNode}
                 />
-              ) : (
-                emptyNode
-              )
-            ) : (
-              <DataTable
-                ariaLabel="Datasets"
-                columns={columns}
-                data={items}
-                rowCount={total}
-                sorting={sorting}
-                onSortingChange={(next) =>
-                  setView({ sort: sortParamFrom(next), page: 0 })
-                }
-                rowSelection={rowSelection}
-                selectionScope={[
-                  view.page,
-                  view.size,
-                  searchInput,
-                  view.q,
-                  view.f,
-                  view.group,
-                  starredOnly,
-                ]}
-                onRowSelectionChange={(_selection, selected) =>
-                  setSelectedIds(selected.map((item) => item.id))
-                }
-                onRowClick={(row) => {
-                  setActiveId(row.id);
-                  openDataset(row);
-                }}
-                onRowContextMenu={(row, e) =>
-                  setContextMenu({ row, x: e.clientX, y: e.clientY })
-                }
-                getRowClassName={(p) =>
-                  p.row?.id === activeId ? "row-active" : ""
-                }
-                getRowId={(row) => row.id}
-                layout={layout}
-                headerMenu
-                enableSelection
-                selectOnHover
-                rowHeight={56}
-                // the interface contract: Group by as full-width group rows (`Show all n` on a
-                // group larger than it shows); a column header's Group by is
-                // the same setting.
-                groups={tableGroups(visibleGroups, {
-                  field: fields.find((f) => f.id === groupBy),
-                  filters,
-                  onFilters: setFilters,
-                })}
-                collapsedGroups={collapsedGroups}
-                onToggleGroup={toggleGroup}
-                group={groupColumnOf(groupBy)}
-                onGroup={(columnId) =>
-                  setView({ group: groupOfColumn(columnId), page: 0 })
-                }
-                groupNoun="dataset"
-                emptyContent={emptyNode}
-              />
-            )}
+              )}
+            </Box>
           </Box>
-        </Box>
-      </FolderDndProvider>
+        </FolderDndProvider>
 
-      {/* Footer: count + shortcut hint left, pager right (DL#43, DL#49). */}
-      <Box
-        data-toast-clear
-        data-testid="datasets-list-footer"
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          gap: 2,
-          minHeight: 40,
-          // On a phone a divider with nothing under it (loading, error) is
-          // just a stray line.
-          borderTop: phone && listBusy ? "none" : "1px solid",
-          borderColor: "divider",
-          px: 1,
-          flexShrink: 0,
-        }}
-      >
-        <Typography
-          typography="s2"
-          color="text.secondary"
-          data-testid="datasets-list-count"
-          // A fixed slot, so the shortcuts hint stays where it is whether the
-          // count shows yet or not.
+        {/* Footer: count + shortcut hint left, pager right (DL#43, DL#49). */}
+        <Box
+          data-toast-clear
+          data-testid="datasets-list-footer"
           sx={{
-            fontVariantNumeric: "tabular-nums",
-            whiteSpace: "nowrap",
-            minWidth: 96,
-          }}
-          aria-live="polite"
-        >
-          {listBusy
-            ? ""
-            : filtered && unfilteredTotal != null
-              ? matchLine(total, unfilteredTotal, true)
-              : searching
-                ? `${fmtCount(total, "dataset")} match "${view.q}"`
-                : fmtCount(total, "dataset")}
-        </Typography>
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => openShortcutSheet({ surface: "list" })}
-          sx={{
-            typography: "s3",
-            color: "text.secondary",
-            gap: 0.5,
-            ...(phone && { display: "none" }),
+            display: "flex",
+            alignItems: "center",
+            gap: 2,
+            minHeight: 40,
+            // On a phone a divider with nothing under it (loading, error) is
+            // just a stray line.
+            borderTop: phone && listBusy ? "none" : "1px solid",
+            borderColor: "divider",
+            px: 1,
+            flexShrink: 0,
           }}
         >
-          Press <KeyCap>?</KeyCap> for shortcuts
-        </Button>
-        <Box sx={{ flex: 1 }} />
-        {showPager && (
-          <DataTablePagination
-            page={view.page}
-            pageSize={view.size}
-            total={total}
-            pageSizeOptions={PAGE_SIZES}
-            onPageChange={(p) => setView({ page: p })}
-            onPageSizeChange={(size) => setView({ size, page: 0 })}
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="datasets-list-count"
+            // A fixed slot, so the shortcuts hint stays where it is whether the
+            // count shows yet or not.
+            sx={{
+              fontVariantNumeric: "tabular-nums",
+              whiteSpace: "nowrap",
+              minWidth: 96,
+            }}
+            aria-live="polite"
+          >
+            {listBusy
+              ? ""
+              : filtered && unfilteredTotal != null
+                ? matchLine(total, unfilteredTotal, true)
+                : searching
+                  ? `${fmtCount(total, "dataset")} match "${view.q}"`
+                  : fmtCount(total, "dataset")}
+          </Typography>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => openShortcutSheet({ surface: "list" })}
+            sx={{
+              typography: "s3",
+              color: "text.secondary",
+              gap: 0.5,
+              ...(phone && { display: "none" }),
+            }}
+          >
+            Press <KeyCap>?</KeyCap> for shortcuts
+          </Button>
+          <Box sx={{ flex: 1 }} />
+          {showPager && (
+            <DataTablePagination
+              page={view.page}
+              pageSize={view.size}
+              total={total}
+              pageSizeOptions={PAGE_SIZES}
+              onPageChange={(p) => setView({ page: p })}
+              onPageSizeChange={(size) => setView({ size, page: 0 })}
+            />
+          )}
+        </Box>
+
+        {selectedItems.length > 0 && (
+          <Box
+            role="region"
+            aria-label="Selection actions"
+            sx={{
+              position: "absolute",
+              left: "50%",
+              transform: "translateX(-50%)",
+              bottom: 56,
+              zIndex: 5,
+              maxWidth: "calc(100% - 32px)",
+            }}
+          >
+            <SelectionBar
+              count={selectedItems.length}
+              label={
+                <Box component="span" aria-live="polite">
+                  {selectedItems.length} selected · <KeyCap>Esc</KeyCap>
+                </Box>
+              }
+              onCancel={() => setSelectedIds([])}
+              actions={[
+                {
+                  label: "Duplicate",
+                  icon: "solar:copy-linear",
+                  onClick: () => startDuplicate(selectedItems[0]),
+                  disabled: !canCreate,
+                  hidden: selectedItems.length !== 1,
+                  tooltip: !canCreate
+                    ? "Viewers can't duplicate datasets"
+                    : undefined,
+                },
+                {
+                  label: "Compare datasets",
+                  icon: "solar:transfer-horizontal-linear",
+                  onClick: () => setCompareOpen(true),
+                  // Keep the candidate's stricter count limit and prototype gate.
+                  hidden: selectedItems.length < 2 || isPrototypeMode(),
+                  disabled: selectedItems.length > 3,
+                  tooltip:
+                    selectedItems.length > 3
+                      ? `Compare up to 3 datasets · you selected ${selectedItems.length}`
+                      : "Compare these datasets column by column",
+                },
+                {
+                  label: "Organize",
+                  node: organize.menu,
+                  hidden: !caps.listOrganize,
+                },
+                {
+                  label: `Delete ${selectedItems.length}`,
+                  icon: "solar:trash-bin-trash-linear",
+                  onClick: () =>
+                    setConfirmItems(selectedItems.map((item) => ({ ...item }))),
+                  disabled: !canDelete,
+                  tooltip: !canDelete
+                    ? "Only owners and admins can delete datasets"
+                    : undefined,
+                },
+              ]}
+              sx={{
+                height: "auto",
+                minHeight: 32,
+                flexWrap: "wrap",
+                rowGap: 0.5,
+              }}
+            />
+          </Box>
+        )}
+        {caps.listOrganize && organize.dialogs}
+        {caps.listFolders && folderActions.dialog}
+
+        {contextMenu && (
+          <RowMenuList
+            open
+            row={contextMenu.row}
+            actions={rowActions}
+            canEdit={canEdit}
+            canDelete={canDelete}
+            onClose={() => setContextMenu(null)}
+            anchorReference="anchorPosition"
+            anchorPosition={{ top: contextMenu.y, left: contextMenu.x }}
+          />
+        )}
+
+        {confirm && (
+          <ConfirmDialog
+            open
+            title={confirm.title}
+            body={confirm.body}
+            items={confirmItems.length > 1 ? confirm.names : []}
+            typedConfirm={confirm.typedConfirm}
+            confirmLabel={confirm.confirmLabel}
+            confirmDisabled={confirm.blocked}
+            cancelLabel={confirm.blocked ? "Close" : undefined}
+            onConfirm={() => {
+              if (confirm.blocked) return;
+              const rows = confirmItems;
+              setConfirmItems(null);
+              commitDelete(rows);
+            }}
+            onClose={() => setConfirmItems(null)}
+          />
+        )}
+
+        <DatasetExportDialog
+          open={Boolean(exportTarget)}
+          onClose={() => setExportTarget(null)}
+          datasetId={exportTarget?.id}
+          datasetName={exportTarget?.name}
+        />
+        <DuplicateDataset
+          open={Boolean(duplicateTarget)}
+          onClose={() => {
+            setDuplicateTarget(null);
+            refreshGrid();
+          }}
+          refreshGrid={refreshGrid}
+          selected={duplicateTarget}
+        />
+        {editTarget && caps.real && caps.settings && (
+          <DatasetSettingsDialog
+            datasetId={editTarget.id}
+            onClose={() => setEditTarget(null)}
+          />
+        )}
+        {editTarget && !caps.real && (
+          <ConfigureDatasetModal
+            open
+            onClose={() => setEditTarget(null)}
+            datasetId={editTarget.id}
+            datasetName={editTarget.name}
+            description={editTarget.description ?? ""}
+            tags={editTarget.tags ?? []}
+            title="Dataset settings"
+            onSaved={refreshGrid}
+          />
+        )}
+        {selectedItems.length > 1 && !isPrototypeMode() && (
+          <BaseColumnDrawer
+            baseColumnDrawerVisible={compareOpen}
+            selectedDatasets={selectedItems.map((d) => d.id)}
+            onBaseColumnDrawerClose={() => setCompareOpen(false)}
+            selectedDatasetsValues={selectedItems.map((d) => d.name)}
+            compareFromOutside={true}
           />
         )}
       </Box>
-
-      {selectedItems.length > 0 && (
-        <Box
-          role="region"
-          aria-label="Selection actions"
-          sx={{
-            position: "absolute",
-            left: "50%",
-            transform: "translateX(-50%)",
-            bottom: 56,
-            zIndex: 5,
-            maxWidth: "calc(100% - 32px)",
-          }}
-        >
-          <SelectionBar
-            count={selectedItems.length}
-            label={
-              <Box component="span" aria-live="polite">
-                {selectedItems.length} selected · <KeyCap>Esc</KeyCap>
-              </Box>
-            }
-            onCancel={() => setSelectedIds([])}
-            actions={[
-              {
-                label: "Duplicate",
-                icon: "solar:copy-linear",
-                onClick: () => startDuplicate(selectedItems[0]),
-                disabled: !canCreate,
-                hidden: selectedItems.length !== 1,
-                tooltip: !canCreate
-                  ? "Viewers can't duplicate datasets"
-                  : undefined,
-              },
-              {
-                label: "Compare datasets",
-                icon: "solar:transfer-horizontal-linear",
-                onClick: () => setCompareOpen(true),
-                // Keep the candidate's stricter count limit and prototype gate.
-                hidden: selectedItems.length < 2 || isPrototypeMode(),
-                disabled: selectedItems.length > 3,
-                tooltip:
-                  selectedItems.length > 3
-                    ? `Compare up to 3 datasets · you selected ${selectedItems.length}`
-                    : "Compare these datasets column by column",
-              },
-              {
-                label: "Organize",
-                node: organize.menu,
-                hidden: !caps.listOrganize,
-              },
-              {
-                label: `Delete ${selectedItems.length}`,
-                icon: "solar:trash-bin-trash-linear",
-                onClick: () =>
-                  setConfirmItems(selectedItems.map((item) => ({ ...item }))),
-                disabled: !canDelete,
-                tooltip: !canDelete
-                  ? "Only owners and admins can delete datasets"
-                  : undefined,
-              },
-            ]}
-            sx={{
-              height: "auto",
-              minHeight: 32,
-              flexWrap: "wrap",
-              rowGap: 0.5,
-            }}
-          />
-        </Box>
-      )}
-      {caps.listOrganize && organize.dialogs}
-      {caps.listFolders && folderActions.dialog}
-
-      {contextMenu && (
-        <RowMenuList
-          open
-          row={contextMenu.row}
-          actions={rowActions}
-          canEdit={canEdit}
-          canDelete={canDelete}
-          onClose={() => setContextMenu(null)}
-          anchorReference="anchorPosition"
-          anchorPosition={{ top: contextMenu.y, left: contextMenu.x }}
-        />
-      )}
-
-      {confirm && (
-        <ConfirmDialog
-          open
-          title={confirm.title}
-          body={confirm.body}
-          items={confirmItems.length > 1 ? confirm.names : []}
-          typedConfirm={confirm.typedConfirm}
-          confirmLabel={confirm.confirmLabel}
-          confirmDisabled={confirm.blocked}
-          cancelLabel={confirm.blocked ? "Close" : undefined}
-          onConfirm={() => {
-            if (confirm.blocked) return;
-            const rows = confirmItems;
-            setConfirmItems(null);
-            commitDelete(rows);
-          }}
-          onClose={() => setConfirmItems(null)}
-        />
-      )}
-
-      <DatasetExportDialog
-        open={Boolean(exportTarget)}
-        onClose={() => setExportTarget(null)}
-        datasetId={exportTarget?.id}
-        datasetName={exportTarget?.name}
-      />
-      <DuplicateDataset
-        open={Boolean(duplicateTarget)}
-        onClose={() => {
-          setDuplicateTarget(null);
-          refreshGrid();
-        }}
-        refreshGrid={refreshGrid}
-        selected={duplicateTarget}
-      />
-      {editTarget && caps.real && caps.settings && (
-        <DatasetSettingsDialog
-          datasetId={editTarget.id}
-          onClose={() => setEditTarget(null)}
-        />
-      )}
-      {editTarget && !caps.real && (
-        <ConfigureDatasetModal
-          open
-          onClose={() => setEditTarget(null)}
-          datasetId={editTarget.id}
-          datasetName={editTarget.name}
-          description={editTarget.description ?? ""}
-          tags={editTarget.tags ?? []}
-          title="Dataset settings"
-          onSaved={refreshGrid}
-        />
-      )}
-      {selectedItems.length > 1 && !isPrototypeMode() && (
-        <BaseColumnDrawer
-          baseColumnDrawerVisible={compareOpen}
-          selectedDatasets={selectedItems.map((d) => d.id)}
-          onBaseColumnDrawerClose={() => setCompareOpen(false)}
-          selectedDatasetsValues={selectedItems.map((d) => d.name)}
-          compareFromOutside={true}
-        />
-      )}
-    </Box>
       {addDrawer}
     </>
   );

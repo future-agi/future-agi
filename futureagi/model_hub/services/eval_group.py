@@ -977,7 +977,7 @@ def apply_eval_group_to_experiment(
             UserEvalMetric(
                 name=name,
                 organization=experiment.dataset.organization,
-                dataset=eval_dataset,
+                dataset=experiment.dataset,
                 template=eval_template,
                 config=normalize_eval_runtime_config(
                     eval_template.config,

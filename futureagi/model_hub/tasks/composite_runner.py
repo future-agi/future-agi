@@ -54,6 +54,7 @@ from model_hub.utils.composite_execution import (
     execute_composite_children_sync,
 )
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = logging.getLogger(__name__)
 
@@ -505,6 +506,12 @@ class CompositeEvaluationRunner:
     # Entry point
     # ------------------------------------------------------------------
 
+    def _set_metric_status(self, status: str) -> None:
+        # Use update() to bypass UserEvalMetric.save() -> full_clean() FK checks on the version table.
+        if self.user_eval_metric is not None:
+            self.user_eval_metric.status = status
+        UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(status=status)
+
     def run_prompt(self, row_ids: list[str] | None = None) -> None:
         """Entry point called by `process_eval_batch_async_task`.
 
@@ -518,8 +525,7 @@ class CompositeEvaluationRunner:
             row_ids,
         )
         try:
-            self.user_eval_metric.status = StatusType.RUNNING.value
-            self.user_eval_metric.save(update_fields=["status"])
+            self._set_metric_status(StatusType.RUNNING.value)
 
             column = self._get_or_create_column(row_ids)
             with transaction.atomic():
@@ -633,12 +639,22 @@ class CompositeEvaluationRunner:
                 id=self.user_eval_metric_id, status=StatusType.RUNNING.value
             ).update(status=StatusType.COMPLETED.value)
         except Exception as e:
-            logger.exception("CompositeEvaluationRunner.run_prompt failed")
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            # The run's exception text can quote a judge's reply: log the
+            # class and frames, and record the fixed reason.
+            logger.error(
+                "CompositeEvaluationRunner.run_prompt failed: %s",
+                type(e).__name__,
+                extra={"exception_traceback": sanitized_exception_traceback(e)},
+            )
             try:
-                self.user_eval_metric.status = StatusType.ERROR.value
-                self.user_eval_metric.save(update_fields=["status"])
-            except Exception:
-                logger.exception("Failed to mark user_eval_metric as ERROR")
+                self._set_metric_status(StatusType.ERROR.value)
+            except Exception as status_error:  # noqa: BLE001 - best-effort status write; error re-raised
+                logger.error(
+                    "Failed to mark user_eval_metric as ERROR: %s",
+                    type(status_error).__name__,
+                )
             # Flip any still-running composite cells (+ paired reason cells)
             # to ERROR so the UI doesn't leave a loading skeleton behind.
             try:
@@ -648,10 +664,13 @@ class CompositeEvaluationRunner:
 
                 mark_eval_cells_stopped(
                     self.user_eval_metric,
-                    reason=str(e)[:500] or "Composite evaluation failed",
+                    reason=failed_evaluation_reason(e),
                 )
-            except Exception:
-                logger.exception("Failed to mark composite cells as ERROR")
+            except Exception as mark_error:  # noqa: BLE001 - best-effort cell cleanup; error re-raised
+                logger.error(
+                    "Failed to mark composite cells as ERROR: %s",
+                    type(mark_error).__name__,
+                )
             raise e
 
     def _run_single_row(
@@ -694,28 +713,39 @@ class CompositeEvaluationRunner:
 
             self._write_cell(column, row, outcome)
             self._write_evaluation_rows(row, outcome)
-        except Exception as e:
-            logger.exception("Composite row %s failed: %s", row.id, e)
+        except Exception as e:  # noqa: BLE001 - failed row stores the fixed reason; class only
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            logger.error(
+                "Composite row %s failed: %s",
+                row.id,
+                type(e).__name__,
+                extra={"exception_traceback": sanitized_exception_traceback(e)},
+            )
             try:
+                reason = failed_evaluation_reason(e)
                 error_payload = json.dumps(
                     {
-                        "error": str(e)[:500],
+                        "error": reason,
                         "debug_info": (
                             f"Composite evaluation failed for row {row.id}. "
                             "Check child eval configs and input mappings."
                         ),
                     }
                 )
-                from tfc.temporal.experiments.run_policy import (
-                    experiment_write_lock,
-                    holds_failed_row_outcome,
-                )
+                try:
+                    from tfc.temporal.experiments.run_policy import (
+                        experiment_write_lock,
+                        holds_failed_row_outcome,
+                    )
+                except ImportError:
+                    from model_hub._compat.run_policy import (
+                        experiment_write_lock,
+                        holds_failed_row_outcome,
+                    )
 
-                experiment_id = (
-                    self.experiment_dataset.experiment_id
-                    if self.experiment_dataset is not None
-                    else None
-                )
+                exp_ds = getattr(self, "experiment_dataset", None)
+                experiment_id = exp_ds.experiment_id if exp_ds is not None else None
                 with experiment_write_lock(experiment_id):
                     # A settled failed-row outcome is not replaced by this error.
                     if experiment_id and holds_failed_row_outcome(
@@ -745,5 +775,8 @@ class CompositeEvaluationRunner:
                         value="Evaluation failed",
                         value_infos=error_payload,
                     )
-            except Exception:
-                logger.exception("Failed to mark composite cell as ERROR")
+            except Exception as mark_error:  # noqa: BLE001 - error-cell write is best-effort; class only
+                logger.error(
+                    "Failed to mark composite cell as ERROR: %s",
+                    type(mark_error).__name__,
+                )

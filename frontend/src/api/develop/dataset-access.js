@@ -12,10 +12,7 @@ import axios, { endpoints } from "src/utils/axios";
 // api/shared-links.js keys its queries under "shared-links" (not exported).
 const SHARED_LINKS_KEY = "shared-links";
 
-export const datasetAccessKey = (datasetId) => [
-  "dataset-access",
-  datasetId,
-];
+export const datasetAccessKey = (datasetId) => ["dataset-access", datasetId];
 export const sharingPolicyKey = (workspaceId) => [
   "sharing-policy",
   workspaceId,
@@ -28,7 +25,8 @@ const accessUrl = (datasetId) =>
     ? endpoints.develop?.w4?.access?.(datasetId) ??
       endpoints.develop?.datasetAccess?.(datasetId)
     : null;
-const auditUrl = () => endpoints.develop?.w4?.audit ?? auditUrl();
+const auditUrl = () =>
+  endpoints.develop?.w4?.audit ?? endpoints.develop?.auditLog;
 const sharingPolicyUrl = (workspaceId) =>
   workspaceId
     ? endpoints.develop?.w4?.sharingPolicy?.(workspaceId) ??

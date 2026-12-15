@@ -187,6 +187,10 @@ def test_dataset_row_bulk_and_single_resolve_via_cell_and_enforce_tenant_gate():
     empty_qs.first.return_value = None
     empty_qs.__iter__.return_value = iter([])
 
+    dvi_empty_qs = MagicMock()
+    dvi_empty_qs.select_related.return_value = dvi_empty_qs
+    dvi_empty_qs.order_by.return_value = []
+
     cell_qs = MagicMock()
     cell_qs.select_related.return_value = [cell_a, cell_b]
 
@@ -203,6 +207,10 @@ def test_dataset_row_bulk_and_single_resolve_via_cell_and_enforce_tenant_gate():
         patch(
             "model_hub.models.develop_dataset.Cell.no_workspace_objects.filter",
             return_value=cell_qs,
+        ),
+        patch(
+            "model_hub.models.dataset_versions.DatasetVersionItem.no_workspace_objects.filter",
+            return_value=dvi_empty_qs,
         ),
     ):
         bulk = _resolve_pg_sources_bulk(

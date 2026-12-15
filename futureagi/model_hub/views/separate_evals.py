@@ -210,6 +210,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.functions import calculate_eval_average
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.models.custom_eval_config import CustomEvalConfig, InlineEval, ModelChoices
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.observation_span import EvalLogger
@@ -3906,7 +3907,7 @@ class EvalTemplateCreateV2View(APIView):
                     user=request.user,
                     organization=organization,
                     workspace=workspace,
-                    set_default=True,
+                    make_default=True,
                 )
 
             # 9. Return response
@@ -4228,7 +4229,7 @@ class EvalTemplateDetailView(APIView):
                 if default_version
                 else ("Unversioned" if template.visible_ui else "Draft")
             )
-            has_unsaved_changes = (  # noqa: F841
+            has_unsaved_changes = (
                 counts_as_differing(differing_graded_fields(template, default_version))
                 if (
                     template.owner == OwnerChoices.USER.value
@@ -4304,6 +4305,7 @@ class EvalTemplateDetailView(APIView):
                 created_by_name=get_created_by_name(template),
                 version_count=version_count,
                 current_version=current_version,
+                has_unsaved_changes=has_unsaved_changes,
                 tags=template.eval_tags or [],
                 check_internet=config.get("check_internet", False),
                 error_localizer_enabled=template.error_localizer_enabled,
@@ -4387,7 +4389,7 @@ def _maybe_save_update_version(
         user=user,
         organization=template.organization,
         workspace=getattr(template, "workspace", None),
-        set_default=True,
+        make_default=True,
     )
 
 
@@ -4454,38 +4456,79 @@ class EvalTemplateUpdateView(APIView):
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
+            request_touches_graded_input = any(
+                key not in _NON_GRADED_UPDATE_KEYS
+                and (value is not None or key in _NULLABLE_GRADED_UPDATE_KEYS)
+                for key, value in request.validated_data.items()
+            )
+            needs_row_lock = bool(req.publish) or request_touches_graded_input
 
-            # Lock before reading or mutating JSON, including autosaves.
             with transaction.atomic():
-                row = (
-                    EvalTemplate.objects.filter(
-                        id=template_id,
-                        organization=organization,
-                        owner=OwnerChoices.USER.value,
-                        deleted=False,
-                    )
-                    .values("template_type")
-                    .first()
-                )
-                if row is None:
-                    return self._gm.not_found(
-                        "Eval template not found or cannot be edited (system templates are read-only)."
-                    )
-                if row["template_type"] == COMPOSITE:
-                    return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
-                try:
-                    template = (
-                        EvalTemplate.no_workspace_objects.select_for_update().get(
+                if needs_row_lock:
+                    # Verify workspace-scoped visibility before locking through
+                    # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
+                    # the nullable side of BaseModelManager's workspace LEFT JOIN).
+                    row = (
+                        EvalTemplate.objects.filter(
                             id=template_id,
                             organization=organization,
                             owner=OwnerChoices.USER.value,
                             deleted=False,
                         )
+                        .values("template_type")
+                        .first()
                     )
-                except EvalTemplate.DoesNotExist:
-                    return self._gm.not_found(
-                        "Eval template not found or cannot be edited (system templates are read-only)."
-                    )
+                    if row is None:
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
+                        )
+                    if row["template_type"] == COMPOSITE:
+                        return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
+                    try:
+                        template = (
+                            EvalTemplate.no_workspace_objects.select_for_update().get(
+                                id=template_id,
+                                organization=organization,
+                                owner=OwnerChoices.USER.value,
+                                deleted=False,
+                            )
+                        )
+                    except EvalTemplate.DoesNotExist:
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
+                        )
+                else:
+                    try:
+                        # Metadata-only updates never touch config or versions;
+                        # select_related keeps the fetch to a single query.
+                        template = EvalTemplate.objects.select_related(
+                            "organization", "workspace"
+                        ).get(
+                            id=template_id,
+                            organization=organization,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                    except EvalTemplate.DoesNotExist:
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
+                        )
+
+                    if template.template_type == COMPOSITE:
+                        return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
+
+                    if _metadata_update_needs_row_lock(template):
+                        try:
+                            template = EvalTemplate.no_workspace_objects.select_for_update().get(
+                                id=template_id,
+                                organization=organization,
+                                owner=OwnerChoices.USER.value,
+                                deleted=False,
+                            )
+                        except EvalTemplate.DoesNotExist:
+                            return self._gm.not_found(
+                                "Eval template not found or cannot be edited (system templates are read-only)."
+                            )
 
                 # Snapshot for update_fields diffing at save() below.
                 # deepcopy so in-place JSONField mutations (template.config[...] = ...)
@@ -4495,8 +4538,11 @@ class EvalTemplateUpdateView(APIView):
                     for f in template._meta.concrete_fields
                 }
 
-                # Publication validates the effective name even when it was omitted
-                # or unchanged. Plain autosaves retain the unchanged-name fast path.
+                # Update fields if provided
+                # Skip the validation + uniqueness scan when the name is unchanged;
+                # autosave otherwise fires the collision query on every keystroke.
+                # Same name rules as create-v2, so a bad name is a specific 400
+                # here instead of a ValidationError from EvalTemplate.clean().
                 cleaned = req.name.strip() if req.name is not None else template.name
                 if req.publish or cleaned != template.name:
                     name_error = _eval_name_error(
@@ -4504,7 +4550,8 @@ class EvalTemplateUpdateView(APIView):
                     )
                     if name_error:
                         return self._gm.bad_request(name_error)
-                    template.name = cleaned
+                    if req.name is not None and cleaned != template.name:
+                        template.name = cleaned
 
                 # Single source of truth for template format
                 template_format = req.template_format or (template.config or {}).get(
@@ -4512,9 +4559,44 @@ class EvalTemplateUpdateView(APIView):
                 )
 
                 if req.instructions is not None:
+                    effective_eval_type_id: str | None
+                    if req.eval_type is not None:
+                        effective_eval_type_id = _EVAL_TYPE_ID_MAP[req.eval_type]
+                        effective_is_code = req.eval_type == "code"
+                    elif req.code is not None:
+                        effective_eval_type_id = "CustomCodeEval"
+                        effective_is_code = True
+                    else:
+                        effective_eval_type_id = (template.config or {}).get(
+                            "eval_type_id"
+                        )
+                        effective_is_code = (
+                            template.eval_type == "code"
+                            or effective_eval_type_id == "CustomCodeEval"
+                        )
+                    _msgs = (
+                        req.messages
+                        if req.messages is not None
+                        else (template.config or {}).get("messages") or []
+                    )
+                    if not req.instructions.strip():
+                        if effective_eval_type_id == "DeterministicEvaluator":
+                            return self._gm.bad_request(
+                                "Evaluation criteria (rule_prompt) are required. Add grading instructions."
+                            )
+                        if not effective_is_code and not any(
+                            isinstance(msg, dict)
+                            and isinstance(msg.get("content"), str)
+                            and msg["content"].strip()
+                            for msg in _msgs
+                        ):
+                            return self._gm.bad_request(
+                                "Instructions or at least one non-empty message prompt is required."
+                            )
+
                     # For code evals, `criteria` stores the Python/JS code — don't
                     # overwrite it with LLM prompt instructions.
-                    if template.config.get("eval_type_id") != "CustomCodeEval":
+                    if (template.config or {}).get("eval_type_id") != "CustomCodeEval":
                         template.criteria = req.instructions
                     # Update backward-compat config fields.
                     # Use the same regex as CREATE (any {{...}}) and strip
@@ -4531,16 +4613,12 @@ class EvalTemplateUpdateView(APIView):
                     }
                     # Collect text from instructions + all messages
                     _all_text = [req.instructions or ""]
-                    _msgs = (
-                        req.messages
-                        if req.messages
-                        else (template.config or {}).get("messages", [])
-                    )
                     if _msgs:
                         for msg in _msgs:
-                            _all_text.append(
-                                msg.get("content", "") if isinstance(msg, dict) else ""
-                            )
+                            if isinstance(msg, dict) and isinstance(
+                                msg.get("content"), str
+                            ):
+                                _all_text.append(msg["content"])
                     _combined_text = "\n".join(t for t in _all_text if t)
 
                     if template_format == "jinja":
@@ -4569,7 +4647,14 @@ class EvalTemplateUpdateView(APIView):
 
                     if template.config is None:
                         template.config = {}
-                    template.config["required_keys"] = list(set(_filtered))
+                    extracted_keys = set(_filtered)
+                    stored_keys = template.config.get("required_keys")
+                    keep_stored_keys = (stored_keys is None and not extracted_keys) or (
+                        isinstance(stored_keys, list)
+                        and set(stored_keys) == extracted_keys
+                    )
+                    if not keep_stored_keys:
+                        template.config["required_keys"] = sorted(extracted_keys)
                     template.config["rule_prompt"] = req.instructions
                     if _auto_flags:
                         di = template.config.get("data_injection") or {}
@@ -4580,7 +4665,9 @@ class EvalTemplateUpdateView(APIView):
                         di.pop("variablesOnly", None)
                         template.config["data_injection"] = di
 
-                if req.model is not None:
+                if req.model is not None and (
+                    req.model != template.model or "model" in (template.config or {})
+                ):
                     template.model = req.model
                     if template.config is None:
                         template.config = {}
@@ -4626,9 +4713,11 @@ class EvalTemplateUpdateView(APIView):
                             template.config = {}
                         template.config["choices"] = list(req.choice_scores.keys())
                         template.config["choices_map"] = {
-                            k: "pass"
-                            if v >= 0.7
-                            else ("neutral" if v >= 0.3 else "fail")
+                            k: (
+                                "pass"
+                                if v >= 0.7
+                                else ("neutral" if v >= 0.3 else "fail")
+                            )
                             for k, v in req.choice_scores.items()
                         }
                         template.config["choice_scores"] = req.choice_scores
@@ -4765,11 +4854,6 @@ class EvalTemplateUpdateView(APIView):
                 # the correct evaluator class. Applied last so other config edits
                 # above land in the same save.
                 if req.eval_type is not None:
-                    _EVAL_TYPE_ID_MAP = {
-                        "agent": "AgentEvaluator",
-                        "llm": "CustomPromptEvaluator",
-                        "code": "CustomCodeEval",
-                    }
                     template.eval_type = req.eval_type
                     if template.config is None:
                         template.config = {}
@@ -4784,10 +4868,10 @@ class EvalTemplateUpdateView(APIView):
                         req.error_localizer_enabled
                     )
 
-                # Store template_format in config
-                if template.config is None:
-                    template.config = {}
-                template.config["template_format"] = template_format
+                if req.template_format is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["template_format"] = req.template_format
 
                 from model_hub.utils.jev_templates import (
                     drop_jev_model_from_code_eval,
@@ -4795,21 +4879,26 @@ class EvalTemplateUpdateView(APIView):
                 )
 
                 if "jev_mapping" in request.validated_data:
+                    if template.config is None:
+                        template.config = {}
                     template.config["jev_mapping"] = req.jev_mapping
                 # A code eval runs no model: a Jev model kept from an LLM draft
                 # would route it to Jev, which can't run code, and the picker that
                 # could change it is hidden on the Code tab.
                 drop_jev_model_from_code_eval(template)
                 if req.input_data_types is not None:
+                    if template.config is None:
+                        template.config = {}
                     template.config["input_data_types"] = req.input_data_types
+                jev_config = template.config if template.config is not None else {}
                 jev_error = validate_jev_template_save(
-                    template.config,
-                    model=template.model or template.config.get("model"),
+                    jev_config,
+                    model=template.model or jev_config.get("model"),
                     template=template,
                     previous_model=_original_field_values.get("model")
                     or (_original_field_values.get("config") or {}).get("model"),
                     mapping_provided="jev_mapping" in request.validated_data
-                    and "jev_mapping" in template.config,
+                    and "jev_mapping" in jev_config,
                     choice_scores=template.choice_scores,
                     multi_choice=template.multi_choice,
                 )
@@ -4843,38 +4932,26 @@ class EvalTemplateUpdateView(APIView):
                     for name, orig in _original_field_values.items()
                     if getattr(template, name) != orig
                 ]
+                if _dirty_fields and "updated_at" not in _dirty_fields:
+                    _dirty_fields.append("updated_at")
+
                 if _dirty_fields:
-                    # auto_now=True on updated_at only fires if it's in update_fields.
-                    if "updated_at" not in _dirty_fields:
-                        _dirty_fields.append("updated_at")
                     template.save(update_fields=_dirty_fields)
 
-                # Lazy V1 on first publish (idempotent).
-                if req.publish:
-                    from model_hub.models.evals_metric import EvalTemplateVersion
-
-                    already_has_version = EvalTemplateVersion.objects.filter(
-                        eval_template=template
-                    ).exists()
-                    if not already_has_version:
-                        cfg = template.config or {}
-                        EvalTemplateVersion.objects.create_version(
-                            eval_template=template,
-                            prompt_messages=cfg.get("messages") or [],
-                            config_snapshot=cfg,
-                            criteria=template.criteria or "",
-                            model=template.model or "",
-                            user=request.user,
-                            organization=template.organization,
-                            workspace=getattr(template, "workspace", None),
-                        )
-
-                response = EvalUpdateResponse(
-                    id=str(template.id),
-                    name=template.name,
-                    updated=True,
+                _maybe_save_update_version(
+                    template,
+                    user=request.user,
+                    request_touches_graded_input=request_touches_graded_input,
+                    publish=bool(req.publish),
+                    is_draft=req.is_draft,
                 )
-                return self._gm.success_response(response.model_dump())
+
+            response = EvalUpdateResponse(
+                id=str(template.id),
+                name=template.name,
+                updated=True,
+            )
+            return self._gm.success_response(response.model_dump())
 
         except Exception as exc:
             logger.exception(
@@ -5044,6 +5121,12 @@ class EvalTemplateVersionCreateView(APIView):
                     "jev_mapping" in request.validated_data
                     or "jev_mapping" in supplied_snapshot
                 )
+                if mapping_provided:
+                    effective_config["jev_mapping"] = (
+                        req.jev_mapping
+                        if "jev_mapping" in request.validated_data
+                        else supplied_snapshot["jev_mapping"]
+                    )
                 effective_model = (
                     req.model or template.model or effective_config.get("model") or ""
                 )
@@ -5069,7 +5152,7 @@ class EvalTemplateVersionCreateView(APIView):
                     user=request.user,
                     organization=organization,
                     workspace=getattr(template, "workspace", None),
-                    set_default=True,
+                    make_default=True,
                 )
 
                 update_fields = _apply_version_snapshot_to_template(template, version)
@@ -5543,7 +5626,7 @@ class RestoreVersionView(APIView):
                         ),
                         choices=copy.deepcopy(source_version.choices),
                         multi_choice=source_version.multi_choice,
-                        set_default=True,
+                        make_default=True,
                     )
 
                     EvalTemplateVersion.objects.filter(
@@ -5673,13 +5756,20 @@ def _request_workspace_filter(request, field_name="workspace"):
     if not workspace:
         try:
             from tfc.utils.workspace_scope import empty_workspace_filter
+
+            from tfc.middleware.workspace_context import workspace_scope_is_empty
         except ImportError:
+            from model_hub._compat.ext_symbols import workspace_scope_is_empty
             from model_hub._compat.workspace_scope import empty_workspace_filter
         from tfc.utils.base_viewset import no_workspace_q
 
         # An authenticated empty scope matches nothing; otherwise every
         # workspace for an organization Admin or Owner, else none.
-        return empty_workspace_filter() or no_workspace_q(request)
+        return (
+            empty_workspace_filter()
+            if workspace_scope_is_empty()
+            else no_workspace_q(request)
+        )
 
     if getattr(workspace, "is_default", False):
         return (
@@ -5706,12 +5796,7 @@ def _listed_eval_template_workspace_filter(request, field_name="workspace"):
     """
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        try:
-            from tfc.utils.workspace_scope import empty_workspace_filter
-        except ImportError:
-            from model_hub._compat.workspace_scope import empty_workspace_filter
-
-        return empty_workspace_filter()
+        return _request_workspace_filter(request, field_name=field_name)
 
     return Q(**{field_name: workspace}) | Q(**{f"{field_name}__isnull": True})
 
@@ -5984,7 +6069,7 @@ class CompositeEvalCreateView(APIView):
                     user=request.user,
                     organization=organization,
                     workspace=workspace,
-                    set_default=True,
+                    make_default=True,
                 )
 
             response = CompositeCreateResponse(
@@ -6397,7 +6482,7 @@ class CompositeEvalDetailView(APIView):
                     user=request.user,
                     organization=organization,
                     workspace=workspace,
-                    set_default=True,
+                    make_default=True,
                 )
             child_items = [
                 CompositeChildItem(
@@ -8479,12 +8564,13 @@ class TraceEvalView(APIView):
                         )
                     ),
                 )
-            except Exception as eval_error:
+            except Exception as eval_error:  # noqa: BLE001 - returns a failed trace result; class only
                 from tfc.ee_gates import jev_error_message
 
-                logger.exception(
+                logger.error(
                     "trace_evaluation_execution_failed",
                     error_type=type(eval_error).__name__,
+                    exception_traceback=sanitized_exception_traceback(eval_error),
                 )
                 response = TraceEvalResponse(
                     template_id=str(template_id),
@@ -8498,10 +8584,11 @@ class TraceEvalView(APIView):
 
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            logger.error(
                 "trace_evaluation_request_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request("Trace evaluation could not be completed")
 
@@ -8755,10 +8842,11 @@ class EvalPlayGroundAPIView(APIView):
             )
         except EvalTemplate.DoesNotExist:
             return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            logger.error(
                 "eval_playground_request_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation playground request could not be completed"
@@ -9459,13 +9547,15 @@ class EvalPlayGroundAPIView(APIView):
                 logger.error(
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
+                    exception_traceback=sanitized_exception_traceback(exc),
                 )
                 return self._gm.bad_request(EVALUATION_FAILED_REASON)
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            logger.error(
                 "eval_playground_request_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation playground request could not be completed"
@@ -10059,18 +10149,38 @@ class DuplicateEvalTemplateView(APIView):
                     get_error_message("EVAL_TEMPLATE_ALREADY_EXISTS")
                 )
 
-            fields_to_copy = {
-                field.name: getattr(eval_template, field.name)
-                for field in eval_template._meta.fields
-                if field.name not in ["id", "created_at", "updated_at", "name"]
-            }
-            fields_to_copy["name"] = name
-            fields_to_copy["organization"] = org  # Explicitly set organization
-            fields_to_copy["created_at"] = timezone.now()
-            fields_to_copy["updated_at"] = timezone.now()
+            if eval_template.template_type == COMPOSITE:
+                try:
+                    new_eval_template = composite_versions.duplicate_composite(
+                        eval_template,
+                        name=name,
+                        organization=org,
+                        workspace=(
+                            getattr(request, "workspace", None)
+                            or get_current_workspace()
+                        ),
+                        user_child_scope=_request_workspace_filter(request),
+                        user=request.user,
+                    )
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.not_found(
+                        get_error_message("MISSING_EVAL_TEMPLATE")
+                    )
+                except composite_versions.CompositeVersionNotRestorable as exc:
+                    return self._gm.bad_request(str(exc))
+            else:
+                fields_to_copy = {
+                    field.name: getattr(eval_template, field.name)
+                    for field in eval_template._meta.fields
+                    if field.name not in ["id", "created_at", "updated_at", "name"]
+                }
+                fields_to_copy["name"] = name
+                fields_to_copy["organization"] = org  # Explicitly set organization
+                fields_to_copy["created_at"] = timezone.now()
+                fields_to_copy["updated_at"] = timezone.now()
 
-            # Create the new EvalTemplate instance
-            new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
+                # Create the new EvalTemplate instance
+                new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
 
             return self._gm.success_response(
                 {
@@ -10376,9 +10486,10 @@ class TestEvaluationTemplateAPIView(APIView):
                     reason=endpoint_error.reason,
                 )
                 return self._gm.bad_request(str(endpoint_error))
-            logger.exception(
+            logger.error(
                 "evaluation_template_test_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation template test could not be completed"

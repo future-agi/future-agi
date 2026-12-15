@@ -38,6 +38,17 @@ class PromptRunModelConfigurationSerializer(
                 field.allow_null = True
         return fields
 
+    def to_internal_value(self, data):
+        keep_unset_format = (
+            isinstance(data, dict)
+            and "template_format" in data
+            and data["template_format"] is None
+        )
+        ret = super().to_internal_value(data)
+        if keep_unset_format and "template_format" not in ret:
+            ret["template_format"] = None
+        return ret
+
 
 class PromptRunConfigurationSerializer(serializers.Serializer):
     messages = MessageItemSerializer(many=True, required=False)

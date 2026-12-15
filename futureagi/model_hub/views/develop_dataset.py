@@ -10789,13 +10789,13 @@ class EditAndRunUserEvalView(APIView):
                 if requested_kb_id and not knowledge_base_in_scope(
                     request, requested_kb_id
                 ):
-                    return self._gm.not_found("Knowledge base not found")
+                    return self._gm.bad_request("Knowledge base not found")
 
                 requested_kb_id = request_data.get("kb_id") or eval_metric.kb_id
                 if requested_kb_id and not knowledge_base_in_scope(
                     request, requested_kb_id
                 ):
-                    return self._gm.not_found("Knowledge base not found")
+                    return self._gm.bad_request("Knowledge base not found")
 
                 from model_hub.services.dataset_eval_version_selection import (
                     selected_dataset_eval_version,
@@ -11569,7 +11569,7 @@ class AddUserEvalView(CreateAPIView):
                 )
             kb_id = validated_data.get("kb_id", None)
             if kb_id and not knowledge_base_in_scope(request, kb_id):
-                return self._gm.not_found("Knowledge base not found")
+                return self._gm.bad_request("Knowledge base not found")
             if save_as_template:
                 try:
                     if (
@@ -15830,6 +15830,10 @@ def run_evaluation_task(evaluation_data):
                 # metric FAILED and strand this metric's cells as RUNNING.
                 stamped_version = None
                 try:
+                    from functools import partial
+
+                    lookup_failed: list[bool] = []
+                    stamped_version = None
                     if metric:
                         # Load what completion reporting needs before fan-out,
                         # ahead of the usage-limited early exit. Read after
@@ -15839,17 +15843,15 @@ def run_evaluation_task(evaluation_data):
                         reporting_inputs[str(metric_id)] = (organization, dataset)
                         # Resolve the version once, before the limit check: row
                         # runners execute it, so the check goes by its model.
-                        try:
-                            stamped_version = (
-                                EvalTemplateVersion.objects.resolve_for_metric(metric)
-                            )
-                        except Exception:
-                            logger.warning(
-                                "version_tracking_failed",
-                                path="dataset_batch_eval",
-                                metric_id=str(metric_id),
-                                exc_info=True,
-                            )
+                        stamped_version = resolve_version_for_tracking(
+                            partial(
+                                EvalTemplateVersion.objects.resolve_for_metric, metric
+                            ),
+                            path="views.develop_dataset.run_evaluation_task",
+                            pinned=bool(getattr(metric, "pinned_version_id", None)),
+                            on_failure=partial(lookup_failed.append, True),
+                            metric_id=str(metric_id),
+                        )
                         try:
                             from ee.usage.services.metering import check_usage
                         except ImportError:
@@ -15950,18 +15952,9 @@ def run_evaluation_task(evaluation_data):
                             "dataset_id", str(metric.dataset_id)
                         )
                     runner_source_configs.setdefault("source", "dataset")
-                    # Stamp which eval version will run — pinned wins, else
-                    # the template default (resolve_for_metric).
-                    from functools import partial
-
-                    lookup_failed: list[bool] = []
-                    version = resolve_version_for_tracking(
-                        partial(EvalTemplateVersion.objects.resolve_for_metric, metric),
-                        path="views.develop_dataset.run_evaluation_task",
-                        pinned=bool(getattr(metric, "pinned_version_id", None)),
-                        on_failure=partial(lookup_failed.append, True),
-                        metric_id=str(metric_id),
-                    )
+                    # Reuse the stamped version resolved once above so a version
+                    # switch mid-fanout never reaches queued rows or double-resolves.
+                    version = stamped_version
                     if lookup_failed:
                         # Logged once here; every row retries the lookup.
                         runner_args["log_version_lookup_failure"] = False
@@ -16955,7 +16948,10 @@ class GetBaseColumnsView(APIView):
             ) or request.query_params.getlist("datasetIds", [])
 
             # Authorize the entire selection, not only the datasets returned by a filter.
-            require_comparison_datasets(request, dataset_ids)
+            try:
+                require_comparison_datasets(request, dataset_ids)
+            except Http404:
+                return self._gm.bad_request(get_error_message("INVALID_DATASET_IDS"))
 
             # Get all columns per dataset in a single query
             excluded_sources = [

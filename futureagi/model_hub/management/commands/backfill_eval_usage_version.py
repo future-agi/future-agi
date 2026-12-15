@@ -112,7 +112,7 @@ def _ensure_default_version(template):
             model=template.model or "",
             organization=template.organization,
             workspace=template.workspace,
-            set_default=True,
+            make_default=True,
         )
     except Exception:
         logger.warning(

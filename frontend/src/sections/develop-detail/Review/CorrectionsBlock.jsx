@@ -221,7 +221,8 @@ function CorrectionsContent({ datasetId, queueId }) {
               <>
                 <Button
                   size="small"
-                  variant={picked.has(c.id) ? "contained" : "outlined"}
+                  variant="outlined"
+                  color={picked.has(c.id) ? "primary" : "inherit"}
                   disabled={busy || c.stale}
                   onClick={() => toggle(c)}
                   aria-pressed={picked.has(c.id)}

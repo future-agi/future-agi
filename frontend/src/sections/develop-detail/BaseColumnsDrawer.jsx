@@ -3,12 +3,12 @@ import { flushSync } from "react-dom";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Radio,
   RadioGroup,
   Typography,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { useMutation } from "@tanstack/react-query";
@@ -17,7 +17,6 @@ import CompareDrawerSkeleton from "./Common/CompareDrawerSkeleton";
 import { useNavigate } from "react-router";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import CompareDatasetSummaryIcon from "./DatasetSummaryTab/CompareDatasetSummaryIcon";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { rightDrawerLayer, rightDrawerPaperWidth } from "src/utils/drawerLayer";
 
 const BaseColumnDrawer = ({
@@ -102,33 +101,29 @@ const BaseColumnDrawer = ({
     }
   };
 
-  const covered = useDrawerCovered(baseColumnDrawerVisible);
   const drawerPaddingX = { xs: 2, sm: 1.5 };
   return (
     <>
       {/* The panel used to sit docked in the page, as an empty flex item;
           this keeps that item so the page around it lays out as before. */}
       <Box sx={{ flex: "0 0 auto" }} />
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={baseColumnDrawerVisible}
+        size="md"
         // A dialog of its own, on top of the Compare datasets drawer it is
         // opened from: it takes focus, keeps Tab inside, closes on Escape and
         // gives focus back. Docked in the page it sat inside the part the
         // open Compare datasets drawer hides from assistive technology.
         variant="temporary"
         elevation={0}
-        sx={[
+        sx={{
           // Looks as it did docked: the divider edge, no shadow.
-          {
-            "& .MuiDrawer-paper": {
-              borderLeft: "1px solid",
-              borderColor: "divider",
-              boxShadow: "none",
-            },
+          "& .MuiDrawer-paper": {
+            borderLeft: "1px solid",
+            borderColor: "divider",
+            boxShadow: "none",
           },
-          coveredDrawerSx(covered) ?? {},
-        ]}
+        }}
         onClose={(_, reason) => {
           // Escape dismisses only the active dialog and returns to its Open button.
           if (reason === "escapeKeyDown") handleBack();
@@ -413,7 +408,7 @@ const BaseColumnDrawer = ({
             </Box>
           </>
         )}
-      </Drawer>
+      </SideDrawer>
     </>
   );
 };

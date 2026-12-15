@@ -1,12 +1,12 @@
 import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import SideDrawer from "src/components/side-drawer";
 import {
   Box,
   Button,
   DialogActions,
   DialogContent,
-  Drawer,
   FormControlLabel,
   IconButton,
   MenuItem,
@@ -37,7 +37,11 @@ import {
   inferPaths,
   kindsMixText,
 } from "src/sections/common/Values/inferSchema";
-import { SCHEMA_PRESETS, presetById, schemaFromInferred } from "src/sections/common/Values/presets";
+import {
+  SCHEMA_PRESETS,
+  presetById,
+  schemaFromInferred,
+} from "src/sections/common/Values/presets";
 import {
   enforceModeOf,
   groupIssues,
@@ -153,7 +157,11 @@ const InferredRow = ({ entry, depth = 0, expandable, open, onToggle }) => (
         <Box sx={{ width: 14, flexShrink: 0, display: "flex" }}>
           {expandable && (
             <Iconify
-              icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+              icon={
+                open
+                  ? "solar:alt-arrow-down-linear"
+                  : "solar:alt-arrow-right-linear"
+              }
               width={14}
             />
           )}
@@ -467,9 +475,9 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
       : `sampled ${rows.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} rows`;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open
+      size="md"
       onClose={onClose}
       PaperProps={{
         sx: {
@@ -545,9 +553,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
           value={tab}
           disabled={!data}
           onChange={(_, v) => v && setTab(v)}
-          sx={{
-            
-          }}
+          sx={{}}
         >
           <ToggleButton value="inferred">Inferred</ToggleButton>
           <ToggleButton value="declared">Declared</ToggleButton>
@@ -727,7 +733,12 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 size="small"
                 variant="text"
                 color="inherit"
-                startIcon={<Iconify icon="solar:download-minimalistic-linear" width={16} />}
+                startIcon={
+                  <Iconify
+                    icon="solar:download-minimalistic-linear"
+                    width={16}
+                  />
+                }
                 onClick={() =>
                   downloadJson(`${name}-schema.json`, {
                     $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -776,16 +787,9 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 aria-label="Schema enforcement"
                 sx={{ flexWrap: "wrap" }}
               >
-                <ToggleButton value="off">
-                  Off
-                </ToggleButton>
-                <ToggleButton value="check">
-                  Preview mismatches
-                </ToggleButton>
-                <ToggleButton
-                  value="reject"
-                  
-                >
+                <ToggleButton value="off">Off</ToggleButton>
+                <ToggleButton value="check">Preview mismatches</ToggleButton>
+                <ToggleButton value="reject">
                   Reject edits and imports that don&apos;t match
                 </ToggleButton>
               </ToggleButtonGroup>
@@ -812,7 +816,9 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                         : "solar:check-circle-linear"
                     }
                     width={16}
-                    sx={{ color: failing.length ? "warning.main" : "success.main" }}
+                    sx={{
+                      color: failing.length ? "warning.main" : "success.main",
+                    }}
                   />
                   <Typography
                     typography="s2"
@@ -987,7 +993,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
           </Button>
         </DialogActions>
       </ClosableDialog>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -218,15 +218,3 @@ export const useRemoveSharedLinkAccess = () => {
     },
   });
 };
-
-export const useReissueSharedLink = () => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id) =>
-      axios.post(`${endpoints.sharedLinks.update(id)}reissue/`, {}),
-    meta: { errorHandled: true },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [SHARED_LINKS_KEY] });
-    },
-  });
-};

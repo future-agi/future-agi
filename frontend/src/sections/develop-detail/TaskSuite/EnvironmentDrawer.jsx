@@ -6,7 +6,6 @@ import {
   CircularProgress,
   Collapse,
   ButtonBase,
-  Drawer,
   IconButton,
   Stack,
   TextField,
@@ -24,6 +23,7 @@ import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import ValueViewer from "src/sections/common/ValueViewer/ValueViewer";
 import { useChangeSet } from "../DataTab/Versions/changeSetStore";
 import { environmentChangeText } from "../DataTab/Versions/versionText";
+import SideDrawer from "src/components/side-drawer";
 import { useDatasetEnvironment } from "../DataTab/DatapointDrawerV2/itemHooks";
 
 const MONO = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
@@ -192,14 +192,13 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
   };
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={Boolean(open)}
       onClose={onClose}
+      size="md"
       PaperProps={{
         sx: {
           width: 560,
-          maxWidth: "100vw",
           display: "flex",
           flexDirection: "column",
         },
@@ -281,12 +280,8 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                 disabled={readOnly}
                 onChange={(_, v) => v && setForm((f) => ({ ...f, mcpMode: v }))}
               >
-                <ToggleButton value="url">
-                  Server URL
-                </ToggleButton>
-                <ToggleButton value="command">
-                  Command
-                </ToggleButton>
+                <ToggleButton value="url">Server URL</ToggleButton>
+                <ToggleButton value="command">Command</ToggleButton>
               </ToggleButtonGroup>
             }
           >
@@ -375,7 +370,11 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
               </Box>
             )}
             {test.state === "error" && (
-              <Typography typography="s2" color="status.danger.fg" sx={{ mt: 1 }}>
+              <Typography
+                typography="s2"
+                color="status.danger.fg"
+                sx={{ mt: 1 }}
+              >
                 {test.address
                   ? `No MCP server answered at ${test.address}.`
                   : "Enter the server's URL or command first."}
@@ -442,7 +441,11 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
               }}
             >
               <Iconify
-                icon={schemaOpen ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+                icon={
+                  schemaOpen
+                    ? "solar:alt-arrow-down-linear"
+                    : "solar:alt-arrow-right-linear"
+                }
                 width={14}
               />
               JSON schema
@@ -624,7 +627,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
           </CustomTooltip>
         )}
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

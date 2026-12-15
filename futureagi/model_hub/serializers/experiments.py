@@ -34,6 +34,7 @@ from model_hub.serializers.experiment_run_scope import (
     RunMetadataField,
 )
 from model_hub.serializers.results_runs import CanonicalRunSerializer
+from model_hub.serializers.run_prompt import validate_template_format
 from model_hub.services.experiment_scope_gate import (
     EDITABLE_RUN_SETTINGS,
     SAMPLE_FIXED_MESSAGE,
@@ -240,7 +241,13 @@ class ExperimentsTableSerializer(
         self.fields["user_eval_template_ids"].child_relation.queryset = scoped_metrics
 
     def validate_prompt_config(self, value):
-        # Add any specific validation for prompt_config if needed
+        entries = value if isinstance(value, list) else [value]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            configuration = entry.get("configuration")
+            if isinstance(configuration, dict):
+                validate_template_format(configuration.get("template_format"))
         return value
 
     def to_representation(self, instance):
@@ -798,6 +805,9 @@ class PromptConfigurationSerializer(_ExtraFieldsMixin, serializers.Serializer):
     model_type = serializers.CharField(required=False, allow_blank=True)
     model_detail = JsonValueField(required=False)
     voice_id = serializers.CharField(required=False, allow_blank=True)
+
+    def validate_template_format(self, value):
+        return validate_template_format(value)
 
     class Meta:
         swagger_schema_fields = {"additionalProperties": True}

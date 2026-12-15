@@ -6,11 +6,17 @@ so the view stays thin.
 
 import json
 
+from django.db import transaction
+
 try:
     from evaluations.engine.instance import PIN_SOURCE_AUTO, mark_pin_source
 except ImportError:
     from model_hub._compat.ext_symbols import PIN_SOURCE_AUTO, mark_pin_source
-from model_hub.models.evals_metric import EvalTemplateVersion
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from model_hub.services.eval_template_as_of import (
+    COMPOSITE,
+    save_row_as_first_version,
+)
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.prompt_migration import config_to_prompt_messages
 
@@ -113,17 +119,33 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
         eval_type_id=snap.get("eval_type_id"),
     )
 
-    ver = EvalTemplateVersion.objects.create_version(
-        eval_template=tpl,
-        prompt_messages=prompt_messages,
-        config_snapshot=snap,
-        criteria=criteria,
-        model=resolved_model,
-        user=user,
-        organization=organization,
-        workspace=workspace,
-        set_default=False,
-    )
+    with transaction.atomic():
+        tpl = EvalTemplate.no_workspace_objects.select_for_update().get(pk=tpl.pk)
+        live = EvalTemplateVersion.objects.filter(eval_template=tpl, deleted=False)
+        if live.exists():
+            if not live.filter(is_default=True).exists():
+                current = EvalTemplateVersion.objects.get_default(tpl)
+                EvalTemplateVersion.objects.filter(pk=current.pk).update(
+                    is_default=True
+                )
+            column_is_default = False
+        elif tpl.template_type == COMPOSITE:
+            column_is_default = True
+        else:
+            save_row_as_first_version(tpl, user=user)
+            column_is_default = False
+
+        ver = EvalTemplateVersion.objects.create_version(
+            eval_template=tpl,
+            prompt_messages=prompt_messages,
+            config_snapshot=snap,
+            criteria=criteria,
+            model=resolved_model,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=column_is_default,
+        )
     eval_metric.pinned_version = ver
     eval_metric.config = mark_pin_source(eval_metric.config, PIN_SOURCE_AUTO)
     return ver

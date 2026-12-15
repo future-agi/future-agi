@@ -174,6 +174,12 @@ def test_legacy_runner_retrieves_with_correct_input_keys(
     if dataset_bound:
         runner.user_eval_metric = SimpleNamespace(
             template=template,
+            organization_id="owning-organization",
+            workspace_id="owning-workspace",
+            dataset=SimpleNamespace(
+                organization_id="owning-organization",
+                workspace_id="owning-workspace",
+            ),
             config={"mapping": {"output": "dataset-column-id"}},
         )
     params = runner.map_fields(
@@ -185,12 +191,12 @@ def test_legacy_runner_retrieves_with_correct_input_keys(
         inputs=["current case"],
         input_cols=input_keys,
         organization_id="owning-organization",
-        workspace_id=None,
+        workspace_id="owning-workspace",
     )
     assert manager.process_examples.call_args.kwargs["inputs"] == input_keys
     assert params["few_shots"] == feedback
     assert params["output"] == "current case"
-    manager.close.assert_called_once()
+    manager.db_client.close.assert_called_once()
 
 
 @pytest.mark.parametrize(

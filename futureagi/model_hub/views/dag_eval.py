@@ -146,6 +146,7 @@ class DagCreateView(APIView):
                 user=request.user,
                 organization=org,
                 workspace=workspace,
+                make_default=True,
             )
         return Response(
             {

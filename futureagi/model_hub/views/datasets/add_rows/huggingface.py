@@ -57,6 +57,8 @@ def _request_workspace_filter(request, field_name="workspace"):
     if not workspace:
         try:
             from tfc.utils.workspace_scope import empty_workspace_filter
+
+            from tfc.middleware.workspace_context import workspace_scope_is_empty
         except ImportError:
             from model_hub._compat.ext_symbols import workspace_scope_is_empty
             from model_hub._compat.workspace_scope import empty_workspace_filter

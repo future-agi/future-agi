@@ -218,11 +218,28 @@ def check_and_update_column_status(column_id: uuid.UUID):
 
         # All cells are either PASS or ERROR - column is complete
         # Use optimistic update - only update if status is still what we read
+        eval_result_sources = {
+            SourceChoices.EVALUATION.value,
+            SourceChoices.EXPERIMENT_EVALUATION.value,
+            SourceChoices.OPTIMISATION_EVALUATION.value,
+        }
+        next_status = StatusType.COMPLETED.value
+        if column.source in eval_result_sources:
+            counts = Cell.objects.filter(column_id=column_id, deleted=False).aggregate(
+                total=Count("id"),
+                error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+            )
+            total = counts["total"] or 0
+            error = counts["error"] or 0
+            if total > 0 and error == total:
+                next_status = StatusType.FAILED.value
+            elif total > 0 and error > 0:
+                next_status = StatusType.PARTIAL_COMPLETED.value
         updated = Column.objects.filter(
             id=column_id,
             deleted=False,
             status=current_status,  # Optimistic lock
-        ).update(status=StatusType.COMPLETED.value)
+        ).update(status=next_status)
 
         if updated > 0:
             logger.info(
@@ -1507,6 +1524,10 @@ class ExperimentRunner:
             except ValueError as e:
                 raise e
 
+            row_trace_id, effective_run_prompt_config = _build_row_run_prompt_config(
+                run_prompt_config, self.experiment, row.id, column.id
+            )
+
             run_prompt = RunPrompt(
                 model=model,
                 organization_id=self.experiment.dataset.organization.id,
@@ -1520,7 +1541,7 @@ class ExperimentRunner:
                 tool_choice=model_config.get("tool_choice"),
                 tools=tools_config,
                 output_format=output_format,
-                run_prompt_config=run_prompt_config,
+                run_prompt_config=effective_run_prompt_config,
                 workspace_id=(
                     self.experiment.dataset.workspace.id
                     if self.experiment.dataset.workspace
@@ -1529,7 +1550,7 @@ class ExperimentRunner:
             )
 
             response, value_info = run_prompt.litellm_response()
-            value_info["reason"] = value_info.get("data", {}).get("response")
+            value_info = _attach_linked_trace_id(value_info, row_trace_id)
 
         except Exception as e:
             # Expected, handled validation failure (empty messages) is user
@@ -3492,6 +3513,60 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
     }
 
 
+def _build_row_run_prompt_config(
+    run_prompt_config, experiment, row_id, column_id
+) -> tuple[str, dict]:
+    row_trace_id = str(uuid.uuid4())
+    effective = dict(run_prompt_config) if isinstance(run_prompt_config, dict) else {}
+    effective.setdefault("trace_id", row_trace_id)
+    exp_id = getattr(experiment, "id", None)
+    if exp_id is not None:
+        effective.setdefault("experiment_id", str(exp_id))
+    effective.setdefault("row_id", str(row_id))
+    effective.setdefault("column_id", str(column_id))
+    return row_trace_id, effective
+
+
+def _attach_linked_trace_id(value_info, fallback_trace_id: str) -> dict:
+    info = value_info if isinstance(value_info, dict) else {}
+    info["reason"] = info.get("data", {}).get("response")
+    linked_trace_id = _resolve_row_trace_id(info, fallback_trace_id)
+    info["trace_id"] = linked_trace_id
+    if isinstance(info.get("metadata"), dict):
+        info["metadata"].setdefault("trace_id", linked_trace_id)
+    return info
+
+
+def _resolve_row_trace_id(value_info, fallback_trace_id: str) -> str:
+    """Return canonical dashed trace UUID for an executed experiment row."""
+    candidates = []
+    if isinstance(value_info, dict):
+        candidates.append(value_info.get("trace_id"))
+        data_block = value_info.get("data")
+        if isinstance(data_block, dict):
+            candidates.append(data_block.get("trace_id"))
+            candidates.append(data_block.get("traceId"))
+        meta_block = value_info.get("metadata")
+        if isinstance(meta_block, dict):
+            candidates.append(meta_block.get("trace_id"))
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            text = raw.strip()
+            try:
+                return str(uuid.UUID(text))
+            except ValueError:
+                return text
+    try:
+        from opentelemetry import trace as otel_trace
+
+        span_ctx = otel_trace.get_current_span().get_span_context()
+        if span_ctx and span_ctx.is_valid and span_ctx.trace_id:
+            return str(uuid.UUID(int=span_ctx.trace_id))
+    except (ImportError, AttributeError, ValueError, TypeError) as exc:
+        logger.debug("experiment_row_otel_trace_id_unavailable", error=str(exc))
+    return fallback_trace_id
+
+
 def _process_row_impl(
     row_id: uuid.UUID,
     column_id: uuid.UUID,
@@ -3549,6 +3624,10 @@ def _process_row_impl(
         except ValueError as e:
             raise e
 
+        row_trace_id, effective_run_prompt_config = _build_row_run_prompt_config(
+            run_prompt_config, experiment, row_id, column_id
+        )
+
         run_prompt = RunPrompt(
             model=model,
             organization_id=experiment.dataset.organization.id,
@@ -3562,7 +3641,7 @@ def _process_row_impl(
             tool_choice=model_config.get("tool_choice"),
             tools=tools_config,
             output_format=output_format,
-            run_prompt_config=run_prompt_config,
+            run_prompt_config=effective_run_prompt_config,
             workspace_id=(
                 experiment.dataset.workspace.id
                 if experiment.dataset.workspace
@@ -3578,9 +3657,7 @@ def _process_row_impl(
         response, value_info = prompt_response(
             run_prompt, experiment, row_id, column_id
         )
-        if not isinstance(value_info, dict):
-            value_info = {}
-        value_info["reason"] = value_info.get("data", {}).get("response")
+        value_info = _attach_linked_trace_id(value_info, row_trace_id)
 
     except Exception as e:
         if not context_ready:

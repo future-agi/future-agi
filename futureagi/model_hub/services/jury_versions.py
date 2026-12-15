@@ -26,7 +26,9 @@ def snapshot_jury(template, snapshot, restore=False):
     if restore or template.template_type != "composite":
         return snapshot
     result = deepcopy(snapshot or {})
-    result.setdefault("jury", deepcopy((template.config or {}).get("jury")))
+    jury_cfg = (template.config or {}).get("jury")
+    if jury_cfg is not None:
+        result.setdefault("jury", deepcopy(jury_cfg))
     for key in ("aggregation_enabled", "aggregation_function", "composite_child_axis"):
         result.setdefault(key, getattr(template, key))
     result.setdefault(

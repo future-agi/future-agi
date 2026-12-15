@@ -18,7 +18,10 @@ import {
   traceSummaryLabel,
 } from "../traceChipModel";
 
-const result = (summary) => ({ trace_summary: [summary] });
+const result = (summary) => ({
+  trace_summary: [summary],
+  trace_ids: ["a".repeat(32)],
+});
 
 describe("cellTraceChipProps", () => {
   it("ok: steps and tool calls, one shared tool mode", () => {

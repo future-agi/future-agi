@@ -115,6 +115,10 @@ describe("api surface contract", () => {
       .sort();
     expect(nonAgentcc).toEqual([
       "/accounts/omega/session-exchange/",
+      "/omega-rollout/early-access/",
+      "/tracer/dataset/preview_sources/",
+    ]);
+    for (const contractedV2Path of [
       "/model-hub/dataset-folders/",
       "/model-hub/dataset-folders/move-datasets/",
       "/model-hub/datasets/{dataset_id}/classification/",
@@ -134,9 +138,9 @@ describe("api surface contract", () => {
       "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/",
       "/model-hub/experiments/v2/{experiment_id}/run-control/",
       "/model-hub/r4/endpoints/test/",
-      "/omega-rollout/early-access/",
-      "/tracer/dataset/preview_sources/",
-    ]);
+    ]) {
+      expect(isContractedApiPath(contractedV2Path)).toBe(true);
+    }
     for (const [template, meta] of entries) {
       expect(isContractedApiPath(template)).toBe(false);
       expect(meta.status).toBe("active_uncontracted");

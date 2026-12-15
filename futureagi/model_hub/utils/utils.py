@@ -567,24 +567,17 @@ async def send_message_to_channel_async(
         # raise e
 
 
-def _uuid_group(uuid, organization_id):
-    """The group of stream ``uuid`` in ``organization_id``; None without an
-    organization: a stream message is only ever delivered inside its
-    organization."""
-    if organization_id is None:
-        logger.warning("websocket_uuid_message_without_organization", uuid=str(uuid))
-        return None
-    return f"uuid_org_{organization_id}_{uuid}"
-
-
 async def send_message_to_uuid_async(uuid, message, organization_id=None):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name = _uuid_group(uuid, organization_id)
-    if channel_name is None:
+    if uuid is None:
         return
-    event = {"type": "send_data", "data": message}
+    if organization_id is None:
+        # The legacy unscoped producer does not participate in the v2 protocol.
+        channel_name, event = f"uuid_{uuid}", {"type": "send_data", "data": message}
+    else:
+        channel_name, event = relay_delivery(organization_id, message, uuid)
     channel_layer = get_channel_layer()
     try:
         await channel_layer.group_send(channel_name, event)
@@ -702,25 +695,6 @@ def send_message_to_uuid(uuid, message, organization_id=None):
 
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
-
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(message, dict):
-                logger.exception(f"Message is not a dictionary: {message}")  # noqa: G004
-                return
-            channel_name = _uuid_group(uuid, organization_id)
-            if channel_name is None:
-                return
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                event = {"type": "send_data", "data": message}
-                await channel_layer.group_send(channel_name, event)
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"  # noqa: G004
-                )
-                # raise e
 
         try:
             new_loop.run_until_complete(

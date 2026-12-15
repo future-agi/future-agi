@@ -275,6 +275,7 @@ class PlaygroundEvalResponse(BaseModel):
     log_id: str | None = None
     ground_truth_examples: list | None = None
     warnings: list | None = None
+    ran_working_copy: bool = False
 
 
 # =============================================================================

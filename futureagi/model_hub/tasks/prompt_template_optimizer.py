@@ -99,7 +99,7 @@ def gather_data_for_optimization():
 
             # Every value reaches ClickHouse as a bound parameter; the SQL text
             # only carries placeholders whose names are derived from list indexes.
-            query_params = {  # noqa: F841
+            query_params = {
                 "model_id": str(metric.model.id),
                 "org_id": str(metric.model.organization_id),
                 "status_key": f"optimized_{optimization_obj.id}_{metric.id}_status",
@@ -107,24 +107,20 @@ def gather_data_for_optimization():
                 "end_date": str(end_date),
             }
             dataset_filter_query = []
-            params = {
-                "model_id": str(metric.model.id),
-                "start_date": str(start_date),
-                "end_date": str(end_date),
-                "status_key": f"optimized_{optimization_obj.id}_{metric.id}_status",
-            }
             for index, dataset in enumerate(datasets):
-                params[f"environment_{index}"] = OptimizeDataset.EnvTypes.events_number(
-                    dataset["environment"]
+                if not isinstance(dataset, dict):
+                    continue
+                env_key = f"env_{index}"
+                version_key = f"version_{index}"
+                query_params[env_key] = AIModel.EnvTypes.get_env_num_types(
+                    dataset.get("environment")
                 )
-                params[f"version_{index}"] = str(dataset["model_version"])
+                query_params[version_key] = str(dataset.get("model_version"))
                 dataset_filter_query.append(
-                    f"""
-                    ( Environment = %(environment_{index})s
-                    AND ModelVersion = %(version_{index})s
-                    AND EventDate>=%(start_date)s
-                    AND EventDate<=%(end_date)s)
-                """
+                    f"( Environment = %({env_key})s"
+                    f" AND ModelVersion = %({version_key})s"
+                    " AND EventDate >= %(start_date)s"
+                    " AND EventDate <= %(end_date)s )"
                 )
 
             if not dataset_filter_query:
@@ -139,6 +135,7 @@ def gather_data_for_optimization():
                     SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS FeatureValue, original_uuid
                     FROM events
                     WHERE AIModel = %(model_id)s
+                    AND OrgID = %(org_id)s
                     {dataset_filter_query}
                     AND (
                         NOT has(EvalResults.Key, %(status_key)s)
@@ -154,9 +151,7 @@ def gather_data_for_optimization():
 
                 """
 
-                # print(filter_query)
-
-                clickhouse_data = client.execute_read(filter_query, params)
+                clickhouse_data = client.execute_read(filter_query, query_params)
 
                 node_ids = [d[0] for d in clickhouse_data]
                 uuids = [d[1] for d in clickhouse_data]
@@ -483,6 +478,62 @@ TOPK_PROMPTS_QUERY = """
 """
 
 
+def _environment_code(environment):
+    """Return the numeric ClickHouse environment code, or None if unknown.
+
+    Accepts an environment label ("Training"), its numeric code as a string
+    ("1") or as an int (1).
+    """
+    code = AIModel.EnvTypes.get_env_num_types(environment)
+    if code is not None:
+        return code
+    if isinstance(environment, bool):
+        return None
+    try:
+        code = int(str(environment).strip())
+    except (TypeError, ValueError):
+        return None
+    if AIModel.EnvTypes.get_env_types(code) is None:
+        return None
+    return code
+
+
+def _model_organization_id(model_id):
+    try:
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        return (
+            AIModel.all_objects.filter(id=model_id)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    except (DjangoValidationError, ValueError, TypeError):
+        return None
+
+
+def _mark_optimization_failed(optim_obj_id, message):
+    optim_obj = OptimizeDataset.no_workspace_objects.filter(id=optim_obj_id).first()
+    if optim_obj is not None:
+        optim_obj.mark_as_failed(message)
+
+
+TOPK_PROMPTS_QUERY = """
+    SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS FeatureValue,
+    Tags.Key AS TagKeys,
+    Tags.Value AS TagValues
+    FROM events
+    WHERE AIModel = %(model_id)s
+    AND OrgID = %(org_id)s
+    AND ( Environment = %(environment)s
+        AND ModelVersion = %(version)s
+        AND EventDate >= %(start_date)s
+        AND EventDate <= %(end_date)s )
+    AND has(Features.Key, 'node_id')
+    AND deleted=0
+    ORDER BY EventDateTime ASC
+"""
+
+
 @temporal_activity(time_limit=3600 * 24, queue="default")
 def get_topk_prompts(
     model_name,
@@ -504,15 +555,46 @@ def get_topk_prompts(
     (_fail_run_without_retry); only a transient database error is left to
     retry. The raw error goes to the server log.
     """
-    optimize_dataset = OptimizeDataset.objects.filter(id=optim_obj_id).get()
-    if _stop_a_retry_after_model_calls(optimize_dataset):
+    optimize_dataset = OptimizeDataset.no_workspace_objects.filter(
+        id=optim_obj_id
+    ).first()
+    if optimize_dataset is not None and _stop_a_retry_after_model_calls(
+        optimize_dataset
+    ):
         return
+    # The organization always comes from the model row, so the activity keeps
+    # its seven-argument signature across web/worker rollouts.
+    org_id = _model_organization_id(model_name)
+    if org_id is None:
+        logger.warning(
+            "get_topk_prompts_organization_not_found",
+            optim_obj_id=str(optim_obj_id),
+        )
+        _mark_optimization_failed(optim_obj_id, "Model not found.")
+        return
+
+    environment_code = _environment_code(environment)
+    if environment_code is None:
+        logger.warning(
+            "get_topk_prompts_unknown_environment",
+            optim_obj_id=str(optim_obj_id),
+        )
+        _mark_optimization_failed(optim_obj_id, "Unknown environment.")
+        return
+
     try:
         runner_data, eval_prompts = _runner_inputs(
-            model_name, environment, version, metrics, start_date, end_date
+            model_name,
+            environment_code,
+            version,
+            metrics,
+            start_date,
+            end_date,
+            org_id=org_id,
         )
     except Exception as exc:
-        _fail_run_without_retry(optimize_dataset, None, exc)
+        if optimize_dataset is not None:
+            _fail_run_without_retry(optimize_dataset, None, exc)
         raise
     runner_topk_optimizer(runner_data, eval_prompts, optim_obj_id)
 
@@ -524,48 +606,24 @@ def _runner_inputs(
     metrics,
     start_date,
     end_date,
+    *,
+    org_id,
 ):
     """The runner's rows, from the run's traced conversations (ClickHouse,
     then their nodes), and its metrics' instructions."""
     client = ClickHouseClientSingleton()
-    dataset_filter_query = []
-    dataset_filter_query.append(
-        """
-                    ( Environment = %(environment)s
-                    AND ModelVersion = %(version)s
-                    AND EventDate>=%(start_date)s
-                    AND EventDate<=%(end_date)s)
-
-                """
-    )
-
-    dataset_filter_query = " OR ".join(dataset_filter_query)
-
-    dataset_filter_query = f""" AND ( {dataset_filter_query} )"""
-
-    filter_query = f"""
-                    SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS FeatureValue,
-                    Tags.Key AS TagKeys,
-                    Tags.Value AS TagValues
-                    FROM events
-                    WHERE AIModel = %(model_id)s
-                    {dataset_filter_query}
-                    AND has(Features.Key, 'node_id')
-                    AND deleted=0
-                    ORDER BY EventDateTime ASC
-
-                """
-    # A stored environment is compared as its number, as the result views
-    # do; anything else is NULL and matches no row.
-    params = {
+    # Every value reaches ClickHouse as a bound parameter; the SQL text only
+    # carries placeholders.
+    query_params = {
         "model_id": str(model_name),
-        "environment": OptimizeDataset.EnvTypes.events_number(environment),
-        "version": str(version),
+        "org_id": str(org_id),
+        "environment": environment,
+        "version": "" if version is None else str(version),
         "start_date": str(start_date),
         "end_date": str(end_date),
     }
     data_to_process = []
-    clickhouse_data = client.execute_read(filter_query, params)
+    clickhouse_data = client.execute_read(TOPK_PROMPTS_QUERY, query_params)
 
     node_ids = [d[0] for d in clickhouse_data]
     # clickhouse_data will now return tuples (FeatureValue, TagKeys, TagValues)

@@ -113,12 +113,15 @@ def _takes_own_key(provider):
 
 
 def prompt_response(run_prompt, experiment, row_id, column_id):
-    from model_hub.services.experiment_row_budget import budget_for_prompt
-
     from agentic_eval.core_evals.run_prompt.litellm_response import (
         USE_NEW_RUNPROMPT_HANDLERS,
     )
-    from model_hub.services import credit_ledger_port as credit_ledger
+    from model_hub.services.experiment_row_budget import budget_for_prompt
+
+    try:
+        from model_hub.services import credit_ledger_port as credit_ledger
+    except ImportError:
+        from model_hub._compat import billing_noop as credit_ledger
 
     budget = budget_for_prompt(experiment, row_id, column_id)
     if budget is not None and not USE_NEW_RUNPROMPT_HANDLERS:
@@ -182,15 +185,18 @@ def prompt_response(run_prompt, experiment, row_id, column_id):
 
 
 def run_graph_node(runner, config, inputs, execution_context, graph_execution_id):
+    from agentic_eval.core_evals.run_prompt.litellm_response import (
+        USE_NEW_RUNPROMPT_HANDLERS,
+    )
     from model_hub.services.experiment_row_budget import (
         budget_for_graph,
         check_deadline,
     )
 
-    from agentic_eval.core_evals.run_prompt.litellm_response import (
-        USE_NEW_RUNPROMPT_HANDLERS,
-    )
-    from model_hub.services import credit_ledger_port as credit_ledger
+    try:
+        from model_hub.services import credit_ledger_port as credit_ledger
+    except ImportError:
+        from model_hub._compat import billing_noop as credit_ledger
 
     budget = budget_for_graph(graph_execution_id)
     if budget is not None and not USE_NEW_RUNPROMPT_HANDLERS:

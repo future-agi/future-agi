@@ -96,13 +96,27 @@ export default function CardsView({
         <CustomTooltip describeChild show size="small" title={ctaLabel}>
           <span>
             <Button
-              variant={picked.length >= 2 ? "outlined" : "contained"}
+              variant="contained"
               color="primary"
               size="small"
               onClick={() => onPromote(defaultIds)}
               disabled={defaultIds.length < 2}
               aria-label={ctaLabel}
-              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+              startIcon={
+                <Iconify icon="solar:transfer-horizontal-linear" width={16} />
+              }
+              sx={
+                picked.length >= 2
+                  ? {
+                      bgcolor: "transparent",
+                      color: "primary.main",
+                      border: 1,
+                      borderColor: "primary.main",
+                      boxShadow: "none",
+                      "&:hover": { bgcolor: "action.hover", boxShadow: "none" },
+                    }
+                  : undefined
+              }
             >
               {`Compare the ${defaultIds.length} most different`}
             </Button>

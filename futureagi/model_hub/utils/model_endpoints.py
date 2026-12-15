@@ -855,6 +855,7 @@ def refuse_submitted_config(value, *, provider) -> None:
 
 _AWS_KEYS = (
     "key",
+    "api_key",
     "aws_access_key_id",
     "aws_secret_access_key",
     "aws_region_name",
@@ -864,7 +865,7 @@ _AWS_KEYS = (
 # The keys each provider's stored configuration may keep, as the create and
 # edit forms (and their JSON tabs) send them; "key" is the key-only shape.
 _CONFIG_KEYS = {
-    "openai": ("key", "api_base", "organization"),
+    "openai": ("key", "api_key", "api_base", "organization"),
     "azure": (
         "key",
         "api_base",

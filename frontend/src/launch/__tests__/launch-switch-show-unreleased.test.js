@@ -21,6 +21,7 @@ describe("show-unreleased switch", () => {
     expect(isSurfaceShown("exp.new.kindMenu")).toBe(true);
     expect(isSurfaceShown("evals.agreementTools")).toBe(true);
     expect(hiddenSurfaceIds().sort()).toEqual([
+      "dataset.share.publicLink",
       "errors.requestId",
       "evals.extras",
       "evals.remote",

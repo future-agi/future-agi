@@ -493,6 +493,8 @@ def replace_variables(
     variable_names: dict,
     model_name: str,
     template_format: str = None,
+    *,
+    refuse_unsafe: bool = False,
 ) -> list[dict]:
     """
     Replace variables in message content with their corresponding values.
@@ -533,7 +535,9 @@ def replace_variables(
 
     def _render(text):
         if use_jinja:
-            return render_template(text, jinja_context, TEMPLATE_FORMAT_JINJA2)
+            return render_template(
+                text, jinja_context, TEMPLATE_FORMAT_JINJA2, refuse_unsafe=refuse_unsafe
+            )
         # Default: simple placeholder replacement (original behaviour)
         for var_name, var_value in variable_names.items():
             placeholder = f"{{{{{var_name}}}}}"

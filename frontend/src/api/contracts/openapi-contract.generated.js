@@ -11446,7 +11446,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           409: {
             $ref: "#/definitions/ModelHubErrorResponse",
           },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
           500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ModelHubErrorResponse",
           },
           default: {
@@ -11472,6 +11478,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          429: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           500: {
@@ -11535,6 +11544,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "integer",
               minimum: 1,
+              maximum: 5000,
             },
           },
         },
@@ -11987,9 +11997,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
-          503: {
-            $ref: "#/definitions/ApiTextErrorResponse",
-          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -12400,6 +12407,155 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/annotation-queues/{queue_id}/invites/": {
+      get: {
+        operationId: "model-hub_annotation-queues_invites_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 10000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ReviewInvitesPageResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_annotation-queues_invites_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ResultReviewInviteCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ReviewInvitesCreatedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/annotation-queues/{queue_id}/invites/{invite_id}/": {
+      patch: {
+        operationId: "model-hub_annotation-queues_invites_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/InviteApprove",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ReviewInviteDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_annotation-queues_invites_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyReview",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ReviewInviteRevokedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/annotation-queues/{queue_id}/items/": {
       get: {
         operationId: "model-hub_annotation-queues_items_list",
@@ -12541,6 +12697,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTooLargeError",
           },
           503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/annotation-queues/{queue_id}/items/add-pairs/": {
+      post: {
+        operationId: "model-hub_annotation-queues_items_add_pairs",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AddPairs",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/QueueJsonResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
@@ -12739,6 +12929,57 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/annotation-queues/{queue_id}/items/pairwise-results/": {
+      get: {
+        operationId: "model-hub_annotation-queues_items_pairwise_results",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 2147483647,
+              default: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/QueueJsonResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/annotation-queues/{queue_id}/items/{id}/": {
       get: {
         operationId: "model-hub_annotation-queues_items_read",
@@ -12870,9 +13111,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           500: {
-            $ref: "#/definitions/ApiTextErrorResponse",
-          },
-          503: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
@@ -13238,6 +13476,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/model-hub/annotation-queues/{queue_id}/items/{id}/pairwise/submit/": {
+      post: {
+        operationId:
+          "model-hub_annotation-queues_items_pairwise_submit_pairwise",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SubmitPairwise",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/QueueJsonResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/annotation-queues/{queue_id}/items/{id}/release/": {
       post: {
         operationId: "model-hub_annotation-queues_items_release_reservation",
@@ -14219,6 +14492,92 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/audit/": {
+      get: {
+        operationId: "dataset_audit_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          scope: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 100,
+            },
+          },
+          action: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 2000,
+            },
+          },
+          actor: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+            },
+          },
+          since: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          until: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 8192,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+              default: 50,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetAuditResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/cells/{cell_id}/run-error-localizer/": {
       get: {
         operationId: "model-hub_cells_run-error-localizer_list",
@@ -14944,11 +15303,269 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/custom_models/{id}/prices/": {
+      get: {
+        operationId: "model-hub_custom_models_prices_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CustomAIModelPriceListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_custom_models_prices_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/CustomAIModelPriceRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CustomAIModelPriceResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/dataset-folders/": {
+      get: {
+        operationId: "model-hub_dataset-folders_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_dataset-folders_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FolderPath",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/FolderResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/dataset-folders/move-datasets/": {
+      post: {
+        operationId: "model-hub_dataset-folders_move-datasets_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FolderMoveDatasets",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderMoveResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/dataset-folders/{folder_id}/": {
+      get: {
+        operationId: "model-hub_dataset-folders_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "model-hub_dataset-folders_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FolderPath",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_dataset-folders_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetStarRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DevelopDatasetMessageResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/dataset-optimization/": {
       get: {
         operationId: "model-hub_dataset-optimization_list",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: false,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {
           dataset_id: {
@@ -14984,32 +15601,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "integer",
               minimum: 1,
+              maximum: 5000,
             },
           },
         },
         responses: {
           200: {
-            required: ["count", "results"],
+            required: ["result"],
             type: "object",
             properties: {
-              count: {
-                type: "integer",
+              status: {
+                title: "Status",
+                type: "boolean",
+                default: true,
               },
-              next: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              previous: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              results: {
-                type: "array",
-                items: {
-                  $ref: "#/definitions/DatasetOptimizationList",
-                },
+              result: {
+                $ref: "#/definitions/DatasetOptimizationListResult",
               },
             },
           },
@@ -15281,10 +15888,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/model-hub/dataset/{dataset_id}/eval-stats/": {
       get: {
         operationId: "model-hub_dataset_eval-stats_list",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          split_ids: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          version: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          column_ids: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/DatasetEvalStatsResponse",
@@ -15735,6 +16364,309 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/imports/": {
+      post: {
+        operationId: "dataset_imports_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ImportRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetImportPreviewResponse",
+          },
+          202: {
+            $ref: "#/definitions/DatasetImportJobResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/imports/jobs/{job_id}/": {
+      get: {
+        operationId: "dataset_imports_job",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetImportJobResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/new/rows/from-results/": {
+      post: {
+        operationId: "dataset_new_rows_from_results",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ResultsToDatasetRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ResultsToDatasetResponse",
+          },
+          207: {
+            $ref: "#/definitions/ResultsToDatasetResponse",
+          },
+          400: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          401: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          403: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          404: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          409: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          422: {
+            $ref: "#/definitions/ResultsToDatasetAllFailed",
+          },
+          429: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          503: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/query/": {
+      get: {
+        operationId: "model-hub_datasets_query_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 25,
+            },
+          },
+          search_text: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 65536,
+              default: "",
+            },
+          },
+          group_by: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+              default: "",
+            },
+          },
+          starred_first: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: true,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetQueryResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/access/": {
+      get: {
+        operationId: "model-hub_datasets_access_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetAccessResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_datasets_access_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetAccessRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccessRequestedResponse",
+          },
+          201: {
+            $ref: "#/definitions/AccessRequestedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "model-hub_datasets_access_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetAccessUpdate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetAccessResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/datasets/{dataset_id}/add-api-column/": {
       post: {
         operationId: "model-hub_datasets_add-api-column_create",
@@ -15803,6 +16735,429 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/{dataset_id}/assignments/": {
+      get: {
+        operationId: "dataset_assignments_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          assignee: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "anyone",
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "open",
+            },
+          },
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          timezone: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 100,
+              default: "UTC",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AssignmentListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_assignments_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AssignmentCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/AssignmentCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/assignments/{assignment_id}/": {
+      patch: {
+        operationId: "dataset_assignment_patch",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AssignmentPatch",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AssignmentPatchResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/baseline/": {
+      get: {
+        operationId: "dataset_baseline_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetBaselineResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "dataset_baseline_pin",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetBaselinePinRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetBaselineResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "dataset_baseline_unpin",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetBaselineResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/best-of/": {
+      get: {
+        operationId: "dataset_best_of_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          example_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          runs: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 296,
+            },
+          },
+          row_ids: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 370000,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/BestOfReadResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_best_of_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/BestOfWrite",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/BestOfCreatedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/classification/": {
+      get: {
+        operationId: "dataset_classification_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 296,
+            },
+          },
+          truth_column: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          predicted: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 512,
+              default: "output",
+            },
+          },
+          positive: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 512,
+            },
+          },
+          label_map: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 16384,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ClassificationResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "dataset_classification_replace",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ClassificationSetup",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ClassificationSavedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/datasets/{dataset_id}/classify-column/": {
       post: {
         operationId: "model-hub_datasets_classify-column_create",
@@ -15830,6 +17185,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/comments/": {
+      get: {
+        operationId: "dataset_comments_summary",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 80,
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 20,
+              default: "open",
+            },
+          },
+          mentions: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 80,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/CommentSummaryResponse",
+          },
+          400: {
+            $ref: "#/definitions/CommentErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -16041,6 +17441,183 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/{dataset_id}/corrections/": {
+      get: {
+        operationId: "dataset_corrections_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 10000,
+              default: 0,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 100,
+            },
+          },
+          queue_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["suggested", "applied", "dismissed"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/CorrectionListResponse",
+          },
+          400: {
+            $ref: "#/definitions/CorrectionError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_corrections_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/CorrectionCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/CorrectionResponse",
+          },
+          400: {
+            $ref: "#/definitions/CorrectionError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/corrections/{correction_id}/": {
+      patch: {
+        operationId: "dataset_corrections_decide",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/CorrectionPatch",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CorrectionResponse",
+          },
+          400: {
+            $ref: "#/definitions/CorrectionError",
+          },
+          409: {
+            $ref: "#/definitions/CorrectionError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/derived-metrics/": {
+      get: {
+        operationId: "dataset_derived_metrics_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 2000,
+            },
+          },
+          formula: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 2000,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DerivedMetricsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "dataset_derived_metrics_replace",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DerivedMetricsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DerivedMetricsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/datasets/{dataset_id}/derived-variables/": {
       get: {
         operationId: "model-hub_datasets_derived-variables_list",
@@ -16144,6 +17721,229 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/{dataset_id}/execute-code/": {
+      post: {
+        operationId: "model-hub_datasets_execute-code_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/PythonCodeColumnRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DynamicColumnCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/experiment-runs/": {
+      get: {
+        operationId: "dataset_experiment_runs_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+              default: "",
+            },
+          },
+          dataset_version_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+              default: 50,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetRunsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/experiment-trend/": {
+      get: {
+        operationId: "dataset_experiment_trend",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentTrendResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/external-metrics/": {
+      get: {
+        operationId: "dataset_external_metrics_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          name: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 255,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ExternalMetricListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_external_metrics_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExternalMetricCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExternalMetricCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/datasets/{dataset_id}/extract-entities/": {
       post: {
         operationId: "model-hub_datasets_extract-entities_create",
@@ -16224,6 +18024,2307 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/PreviewDatasetOperationResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/quick-tests/": {
+      post: {
+        operationId: "dataset_quick_test_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/QuickTestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/QuickTestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/result-columns/": {
+      get: {
+        operationId: "dataset_result_columns_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ResultColumnsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "dataset_result_columns_replace",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ResultColumnsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ResultColumnsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/result-columns/values/": {
+      get: {
+        operationId: "dataset_result_column_values",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 296,
+            },
+          },
+          baseline: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 512000,
+              default: "[]",
+            },
+          },
+          filter: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 65536,
+              default: "",
+            },
+          },
+          show: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "all",
+                "errors",
+                "failed",
+                "flaky",
+                "regressed",
+                "improved",
+                "changed",
+              ],
+              default: "all",
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 256,
+              default: "order",
+            },
+          },
+          agg: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "mean",
+                "median",
+                "na_rate",
+                "mode",
+                "max",
+                "pass_at_k",
+                "pass_hat_k",
+                "at_least:1",
+                "at_least:2",
+                "at_least:3",
+                "at_least:4",
+                "at_least:5",
+                "at_least:6",
+                "at_least:7",
+                "at_least:8",
+                "at_least:9",
+                "at_least:10",
+                "at_least:11",
+                "at_least:12",
+                "at_least:13",
+                "at_least:14",
+                "at_least:15",
+                "at_least:16",
+                "at_least:17",
+                "at_least:18",
+                "at_least:19",
+                "at_least:20",
+                "at_least:21",
+                "at_least:22",
+                "at_least:23",
+                "at_least:24",
+                "at_least:25",
+                "at_least:26",
+                "at_least:27",
+                "at_least:28",
+                "at_least:29",
+                "at_least:30",
+                "at_least:31",
+                "at_least:32",
+                "at_least:33",
+                "at_least:34",
+                "at_least:35",
+                "at_least:36",
+                "at_least:37",
+                "at_least:38",
+                "at_least:39",
+                "at_least:40",
+                "at_least:41",
+                "at_least:42",
+                "at_least:43",
+                "at_least:44",
+                "at_least:45",
+                "at_least:46",
+                "at_least:47",
+                "at_least:48",
+                "at_least:49",
+                "at_least:50",
+                "at_least:51",
+                "at_least:52",
+                "at_least:53",
+                "at_least:54",
+                "at_least:55",
+                "at_least:56",
+                "at_least:57",
+                "at_least:58",
+                "at_least:59",
+                "at_least:60",
+                "at_least:61",
+                "at_least:62",
+                "at_least:63",
+                "at_least:64",
+                "at_least:65",
+                "at_least:66",
+                "at_least:67",
+                "at_least:68",
+                "at_least:69",
+                "at_least:70",
+                "at_least:71",
+                "at_least:72",
+                "at_least:73",
+                "at_least:74",
+                "at_least:75",
+                "at_least:76",
+                "at_least:77",
+                "at_least:78",
+                "at_least:79",
+                "at_least:80",
+                "at_least:81",
+                "at_least:82",
+                "at_least:83",
+                "at_least:84",
+                "at_least:85",
+                "at_least:86",
+                "at_least:87",
+                "at_least:88",
+                "at_least:89",
+                "at_least:90",
+                "at_least:91",
+                "at_least:92",
+                "at_least:93",
+                "at_least:94",
+                "at_least:95",
+                "at_least:96",
+                "at_least:97",
+                "at_least:98",
+                "at_least:99",
+                "at_least:100",
+              ],
+              default: "mean",
+            },
+          },
+          mix_versions: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+          columns: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 6500,
+              default: "",
+            },
+          },
+          draft: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 8192,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ResultColumnValuesResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/result-reviews/": {
+      get: {
+        operationId: "model-hub_datasets_result-reviews_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ResultReviewCapabilitiesResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_datasets_result-reviews_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ResultReview",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ResultReviewCreatedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/results/": {
+      get: {
+        operationId: "dataset_results_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 296,
+            },
+          },
+          baseline: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 512000,
+              default: "[]",
+            },
+          },
+          filter: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 65536,
+              default: "",
+            },
+          },
+          show: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "all",
+                "errors",
+                "failed",
+                "flaky",
+                "regressed",
+                "improved",
+                "changed",
+              ],
+              default: "all",
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 256,
+              default: "order",
+            },
+          },
+          agg: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "mean",
+                "median",
+                "na_rate",
+                "mode",
+                "max",
+                "pass_at_k",
+                "pass_hat_k",
+                "at_least:1",
+                "at_least:2",
+                "at_least:3",
+                "at_least:4",
+                "at_least:5",
+                "at_least:6",
+                "at_least:7",
+                "at_least:8",
+                "at_least:9",
+                "at_least:10",
+                "at_least:11",
+                "at_least:12",
+                "at_least:13",
+                "at_least:14",
+                "at_least:15",
+                "at_least:16",
+                "at_least:17",
+                "at_least:18",
+                "at_least:19",
+                "at_least:20",
+                "at_least:21",
+                "at_least:22",
+                "at_least:23",
+                "at_least:24",
+                "at_least:25",
+                "at_least:26",
+                "at_least:27",
+                "at_least:28",
+                "at_least:29",
+                "at_least:30",
+                "at_least:31",
+                "at_least:32",
+                "at_least:33",
+                "at_least:34",
+                "at_least:35",
+                "at_least:36",
+                "at_least:37",
+                "at_least:38",
+                "at_least:39",
+                "at_least:40",
+                "at_least:41",
+                "at_least:42",
+                "at_least:43",
+                "at_least:44",
+                "at_least:45",
+                "at_least:46",
+                "at_least:47",
+                "at_least:48",
+                "at_least:49",
+                "at_least:50",
+                "at_least:51",
+                "at_least:52",
+                "at_least:53",
+                "at_least:54",
+                "at_least:55",
+                "at_least:56",
+                "at_least:57",
+                "at_least:58",
+                "at_least:59",
+                "at_least:60",
+                "at_least:61",
+                "at_least:62",
+                "at_least:63",
+                "at_least:64",
+                "at_least:65",
+                "at_least:66",
+                "at_least:67",
+                "at_least:68",
+                "at_least:69",
+                "at_least:70",
+                "at_least:71",
+                "at_least:72",
+                "at_least:73",
+                "at_least:74",
+                "at_least:75",
+                "at_least:76",
+                "at_least:77",
+                "at_least:78",
+                "at_least:79",
+                "at_least:80",
+                "at_least:81",
+                "at_least:82",
+                "at_least:83",
+                "at_least:84",
+                "at_least:85",
+                "at_least:86",
+                "at_least:87",
+                "at_least:88",
+                "at_least:89",
+                "at_least:90",
+                "at_least:91",
+                "at_least:92",
+                "at_least:93",
+                "at_least:94",
+                "at_least:95",
+                "at_least:96",
+                "at_least:97",
+                "at_least:98",
+                "at_least:99",
+                "at_least:100",
+              ],
+              default: "mean",
+            },
+          },
+          mix_versions: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+          shape: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["grid", "matrix"],
+              default: "grid",
+            },
+          },
+          measure: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+              default: "pass_at_1",
+            },
+          },
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 1000,
+              default: 1000,
+            },
+          },
+          example_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          full: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+          ids_only: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetResultsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/results/analysis/": {
+      get: {
+        operationId: "dataset_results_analysis",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 296,
+            },
+          },
+          baseline: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+            },
+          },
+          cand: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 16384,
+            },
+          },
+          group_by: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "none",
+            },
+          },
+          overlap: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["exact", "shared"],
+              default: "exact",
+            },
+          },
+          bmetric: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 128,
+            },
+          },
+          wmetric: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 128,
+            },
+          },
+          include: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["root_causes"],
+            },
+          },
+          expected_column_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ResultsAnalysisResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/rows/from-results/": {
+      post: {
+        operationId: "dataset_rows_from_results",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ResultsToDatasetRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ResultsToDatasetResponse",
+          },
+          207: {
+            $ref: "#/definitions/ResultsToDatasetResponse",
+          },
+          400: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          401: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          403: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          404: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          409: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          422: {
+            $ref: "#/definitions/ResultsToDatasetAllFailed",
+          },
+          429: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          503: {
+            $ref: "#/definitions/ResultsToDatasetError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/rows/{row_id}/": {
+      get: {
+        operationId: "model-hub_datasets_rows_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetRowReadResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          413: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/rows/{row_id}/activity/": {
+      get: {
+        operationId: "model-hub_datasets_rows_activity_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 2048,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RowActivityResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          405: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/": {
+      get: {
+        operationId: "dataset_row_comments_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 80,
+            },
+          },
+          version: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RowCommentsResponse",
+          },
+          400: {
+            $ref: "#/definitions/CommentErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_row_comments_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/CommentCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/CommentResponse",
+          },
+          400: {
+            $ref: "#/definitions/CommentErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/{comment_id}/": {
+      patch: {
+        operationId: "dataset_row_comments_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/CommentPatch",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CommentResponse",
+          },
+          400: {
+            $ref: "#/definitions/CommentErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "dataset_row_comments_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CommentDeletedResponse",
+          },
+          400: {
+            $ref: "#/definitions/CommentErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/rows/{row_id}/runs/": {
+      get: {
+        operationId: "dataset_row_runs_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          scope: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["all", "current_version", "baseline_latest"],
+              default: "all",
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["newest", "worst", "best"],
+              default: "newest",
+            },
+          },
+          version: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetRowRunsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/runs/": {
+      get: {
+        operationId: "results_runs_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          include: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+              default: "",
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+              default: "",
+            },
+          },
+          baseline: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+            },
+          },
+          dataset_version_id: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+              default: "all",
+            },
+          },
+          same_target_as: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          experiment_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+              default: "",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 500,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ResultsRunsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/schema/": {
+      get: {
+        operationId: "model-hub_datasets_schema_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSchemaResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "model-hub_datasets_schema_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetSchemaWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSchemaResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/sources/": {
+      get: {
+        operationId: "dataset_import_sources_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 25,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetImportSourceListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_import_sources_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SourceCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/DatasetImportSourceResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/sources/{source_id}/": {
+      patch: {
+        operationId: "dataset_import_source_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SourcePatch",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetImportSourceResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "dataset_import_source_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/Empty",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetImportSourceDeleteResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/sources/{source_id}/refresh/": {
+      post: {
+        operationId: "dataset_import_source_refresh",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/Refresh",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/DatasetImportJobResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/splits/": {
+      get: {
+        operationId: "model-hub_datasets_splits_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_datasets_splits_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetSplitWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/splits/export/": {
+      get: {
+        operationId: "model-hub_datasets_splits_export_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          split_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitExportResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/splits/membership/": {
+      get: {
+        operationId: "model-hub_datasets_splits_membership_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          row_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitRowResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_datasets_splits_membership_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetSplitMembership",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitUpdateResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/splits/{split_id}/": {
+      patch: {
+        operationId: "model-hub_datasets_splits_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetSplitPatch",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_datasets_splits_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitDeleteResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/star/": {
+      post: {
+        operationId: "model-hub_datasets_star_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetStarRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetStarResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_datasets_star_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetStarRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetStarResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/task-compare/": {
+      get: {
+        operationId: "dataset_task_compare",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          row: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          runs: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 2111,
+            },
+          },
+          trials: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 2167,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TaskResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/task-compare/review/": {
+      get: {
+        operationId: "dataset_task_review_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          row: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          runs: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 2111,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ReviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_task_review_write",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ReviewWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ReviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/trace-runs/": {
+      post: {
+        operationId: "dataset_trace_run_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TraceRunCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TraceRunResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/transfer/": {
+      post: {
+        operationId: "model-hub_datasets_transfer_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetTransferRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetTransferResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/DatasetLimitCheckFailedError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/translate/": {
+      get: {
+        operationId: "dataset_translate_info",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          include_statistics: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: true,
+            },
+          },
+          row_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          version: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TranslationInfoResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          413: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_translate",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TranslationRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TranslationResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          413: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/versions/": {
+      get: {
+        operationId: "model-hub_datasets_versions_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_versions_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetVersionCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/DatasetVersionCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/versions/resolve/": {
+      get: {
+        operationId: "dataset_versions_resolve",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          tag: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 30,
+            },
+          },
+          as_of: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionResolveResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/versions/{version_id}/": {
+      get: {
+        operationId: "model-hub_datasets_versions_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "dataset_versions_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetVersionUpdate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionUpdateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/versions/{version_id}/changes/": {
+      get: {
+        operationId: "dataset_version_changes",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          against: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+              default: "parent",
+            },
+          },
+          row_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionChangesResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          413: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/versions/{version_id}/table/": {
+      get: {
+        operationId: "dataset_version_table_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 30,
+            },
+          },
+          current_page_index: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+          row_ids: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "[]",
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "[]",
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "{}",
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["since", "in", "none"],
+              default: "since",
+            },
+          },
+          change: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["added", "modified", "deleted"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVersionTableResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -16815,6 +20916,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {
+          folder_path: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 500,
+            },
+          },
+          starred: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
           search_text: {
             required: false,
             schema: {
@@ -17236,6 +21351,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/develops/{dataset_id}/add_expression_column/": {
+      post: {
+        operationId: "model-hub_develops_add_expression_column_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExpressionColumnRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExpressionColumnResponse",
+          },
+          400: {
+            $ref: "#/definitions/ExpressionColumnError",
+          },
+          403: {
+            $ref: "#/definitions/ExpressionColumnError",
+          },
+          404: {
+            $ref: "#/definitions/ExpressionColumnError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/develops/{dataset_id}/add_multiple_static_columns/": {
       post: {
         operationId: "model-hub_develops_add_multiple_static_columns_create",
@@ -17281,7 +21424,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/DevelopDatasetMessageResponse",
+            $ref: "#/definitions/DatasetAddRowsResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -17451,7 +21594,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/DevelopDatasetMessageResponse",
+            $ref: "#/definitions/AddUserEvalResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -17685,6 +21828,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     "/model-hub/develops/{dataset_id}/edit_dataset_behavior/": {
+      get: {
+        operationId: "model-hub_develops_edit_dataset_behavior_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetDetailsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
       put: {
         operationId: "model-hub_develops_edit_dataset_behavior_update",
         runtimeRequestValidation: true,
@@ -18124,7 +22297,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: false,
         runtimeResponseValidation: false,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          generation_mode: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["append"],
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/SyntheticDatasetConfigResponse",
@@ -18264,6 +22445,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/ColumnTypeConversionResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/develops/{dataset_id}/user-evals/{user_eval_id}/status/": {
+      get: {
+        operationId: "model-hub_develops_user-evals_status_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/UserEvalStatusResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -18485,7 +22698,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       get: {
         operationId: "model-hub_eval-groups_list",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: false,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {
           name: {
@@ -18507,33 +22720,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "integer",
               minimum: 1,
+              maximum: 5000,
               default: 10,
             },
           },
         },
         responses: {
           200: {
-            required: ["count", "results"],
+            required: ["result"],
             type: "object",
             properties: {
-              count: {
-                type: "integer",
+              status: {
+                title: "Status",
+                type: "boolean",
+                default: true,
               },
-              next: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              previous: {
-                type: "string",
-                format: "uri",
-                "x-nullable": true,
-              },
-              results: {
-                type: "array",
-                items: {
-                  $ref: "#/definitions/EvalGroup",
-                },
+              result: {
+                $ref: "#/definitions/EvalGroupListResult",
               },
             },
           },
@@ -18602,7 +22805,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       get: {
         operationId: "model-hub_eval-groups_read",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: false,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {
           name: {
@@ -18614,7 +22817,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         responses: {
           200: {
-            $ref: "#/definitions/EvalGroup",
+            required: ["result"],
+            type: "object",
+            properties: {
+              status: {
+                title: "Status",
+                type: "boolean",
+                default: true,
+              },
+              result: {
+                $ref: "#/definitions/EvalGroupDetailResult",
+              },
+            },
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -18662,6 +22876,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-mapping-preview/": {
+      post: {
+        operationId: "model-hub_eval-mapping-preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EvalMappingPreviewRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EvalMappingPreviewResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -19038,6 +23271,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/eval-templates/create-dag/": {
+      post: {
+        operationId: "model-hub_eval-templates_create-dag_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/create-remote/": {
+      post: {
+        operationId: "model-hub_eval-templates_create-remote_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RemoteSave",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RemoteSave",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-templates/create-v2/": {
       post: {
         operationId: "model-hub_eval-templates_create-v2_create",
@@ -19045,6 +23331,108 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeResponseValidation: true,
         requestBody: {
           $ref: "#/definitions/EvalTemplateCreateV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EvalTemplateCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/dag/execute-adhoc/": {
+      post: {
+        operationId: "model-hub_eval-templates_dag_execute-adhoc_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagExecuteRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagExecuteResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/dag/inputs/": {
+      post: {
+        operationId: "model-hub_eval-templates_dag_inputs_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagInputsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagInputsResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/import/": {
+      post: {
+        operationId: "model-hub_eval-templates_import_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EvaluatorDocument",
         },
         queryParameters: {},
         responses: {
@@ -19133,6 +23521,140 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/remote/jobs/{job_id}/": {
+      get: {
+        operationId: "model-hub_eval-templates_remote_jobs_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/remote/test/": {
+      post: {
+        operationId: "model-hub_eval-templates_remote_test_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RemoteTest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RemoteTest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/agreement/": {
+      get: {
+        operationId: "model-hub_eval-templates_agreement_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 100,
+            },
+          },
+          dataset_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          label_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          include: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["pairs", "training"],
+            },
+          },
+          view: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["confidence"],
+            },
+          },
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          compare_judge_model: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 200,
+            },
+          },
+          train_share: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 100,
+            },
+          },
+          validation_share: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 100,
+            },
+          },
+          test_share: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 100,
+            },
+          },
+          seed: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 100,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/EvalAgreementResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -19238,6 +23760,264 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/eval-templates/{template_id}/composite/jury/": {
+      get: {
+        operationId: "model-hub_eval-templates_composite_jury_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          dataset_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/JuryReportResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/composite/jury/config/": {
+      get: {
+        operationId: "model-hub_eval-templates_composite_jury_config_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          version_id: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/JuryDefinitionResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "model-hub_eval-templates_composite_jury_config_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/JuryDefinition",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/JuryDefinitionResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/dag/": {
+      get: {
+        operationId: "model-hub_eval-templates_dag_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "model-hub_eval-templates_dag_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagUpdateResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/dag/paths/": {
+      get: {
+        operationId: "model-hub_eval-templates_dag_paths_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DagPathsResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/dag/runs/": {
+      post: {
+        operationId: "model-hub_eval-templates_dag_runs_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagRunRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagRunResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-templates/{template_id}/detail/": {
       get: {
         operationId: "model-hub_eval-templates_detail_list",
@@ -19248,6 +24028,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/EvalTemplateDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/export/": {
+      get: {
+        operationId: "model-hub_eval-templates_export_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EvaluatorExportResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -19368,6 +24180,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/eval-templates/{template_id}/improve/": {
+      post: {
+        operationId: "model-hub_eval-templates_improve_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EvalImproveRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EvalImproveResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          413: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          504: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-templates/{template_id}/judge-agreement/": {
       get: {
         operationId: "model-hub_eval-templates_judge-agreement_list",
@@ -19424,6 +24285,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/remote/": {
+      get: {
+        operationId: "model-hub_eval-templates_remote_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "model-hub_eval-templates_remote_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RemoteSave",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RemoteSave",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/remote/score-run/": {
+      post: {
+        operationId: "model-hub_eval-templates_remote_score-run_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RemoteScoreRun",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RemoteScoreRun",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -19577,6 +24488,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/eval-templates/{template_id}/versions/compare/": {
+      get: {
+        operationId: "eval_template_versions_compare",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          a: {
+            required: true,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 2147483647,
+            },
+          },
+          b: {
+            required: true,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 2147483647,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/EvalTemplateVersionCompareResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-templates/{template_id}/versions/create/": {
       post: {
         operationId: "model-hub_eval-templates_versions_create_create",
@@ -19680,6 +24640,68 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/model-hub/eval-templates/{template_id}/versions/{version}/preview/": {
+      get: {
+        operationId: "eval_template_version_preview",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          metric_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          sample_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 20,
+            },
+          },
+          run_sample: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/EvalVersionImpactResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-user-template/create/": {
       post: {
         operationId: "model-hub_eval-user-template_create_create",
@@ -19799,6 +24821,293 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 },
               },
             },
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiment-runs/": {
+      post: {
+        operationId: "external_experiment_runs_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExternalRunCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExternalRunCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiment-runs/compare/": {
+      post: {
+        operationId: "experiment_runs_compare",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunComparisonRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RunComparisonResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiment-runs/{run_id}/": {
+      get: {
+        operationId: "experiment_run_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentRunReadResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiment-runs/{run_id}/evaluate/": {
+      post: {
+        operationId: "external_experiment_run_evaluate",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExternalRunEvaluationRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExternalRunCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiment-runs/{run_id}/items/": {
+      get: {
+        operationId: "experiment_run_items_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+              default: "",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+          max_value_bytes: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 262144,
+              default: 4096,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentRunItemsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiment-runs/{run_id}/results/": {
+      post: {
+        operationId: "external_experiment_run_results_ingest",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExternalRunResultsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExternalRunResultsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiment-runs/{run_id}/traces/": {
+      get: {
+        operationId: "experiment_run_traces_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 2147483647,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentRunTracesResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -20066,6 +25375,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/experiments/v2/carry-over-preview/": {
+      post: {
+        operationId: "model-hub_experiments_v2_carry-over-preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExperimentCarryOverPreview",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentCarryOverPreviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/experiments/v2/delete/": {
       delete: {
         operationId: "model-hub_experiments_v2_delete_delete",
@@ -20297,8 +25640,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/model-hub/experiments/v2/{experiment_id}/": {
       get: {
         operationId: "model-hub_experiments_v2_read",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {},
         responses: {
@@ -20335,7 +25678,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/ExperimentV2DetailResponse",
+            $ref: "#/definitions/ExperimentUpdateV2Response",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -20350,6 +25693,225 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ModelHubErrorResponse",
           },
           500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/ci-summary/": {
+      get: {
+        operationId: "experiment_ci_summary",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          max_regressed: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: [
+              "experiment_id",
+              "run_id",
+              "baseline_run_id",
+              "evaluators",
+              "regressed_total",
+              "passed",
+            ],
+            type: "object",
+            properties: {
+              experiment_id: {
+                title: "Experiment id",
+                type: "string",
+                format: "uuid",
+              },
+              run_id: {
+                title: "Run id",
+                type: "string",
+                format: "uuid",
+              },
+              baseline_run_id: {
+                title: "Baseline run id",
+                type: "string",
+                format: "uuid",
+              },
+              evaluators: {
+                title: "Evaluators",
+                type: "object",
+                additionalProperties: {
+                  required: [
+                    "improved",
+                    "regressed",
+                    "unchanged",
+                    "not_comparable",
+                    "mean",
+                    "baseline_mean",
+                  ],
+                  type: "object",
+                  properties: {
+                    improved: {
+                      title: "Improved",
+                      type: "integer",
+                      minimum: 0,
+                    },
+                    regressed: {
+                      title: "Regressed",
+                      type: "integer",
+                      minimum: 0,
+                    },
+                    unchanged: {
+                      title: "Unchanged",
+                      type: "integer",
+                      minimum: 0,
+                    },
+                    not_comparable: {
+                      title: "Not comparable",
+                      type: "integer",
+                      minimum: 0,
+                    },
+                    mean: {
+                      title: "Mean",
+                      type: "number",
+                      "x-nullable": true,
+                    },
+                    baseline_mean: {
+                      title: "Baseline mean",
+                      type: "number",
+                      "x-nullable": true,
+                    },
+                  },
+                },
+              },
+              regressed_total: {
+                title: "Regressed total",
+                type: "integer",
+                minimum: 0,
+              },
+              passed: {
+                title: "Passed",
+                type: "boolean",
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/ci-summary/comment/": {
+      get: {
+        operationId: "experiment_ci_comment",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          max_regressed: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          baseline_run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          top_n: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 20,
+              default: 5,
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: ["body", "passed", "results_path"],
+            type: "object",
+            properties: {
+              body: {
+                title: "Body",
+                type: "string",
+                minLength: 1,
+              },
+              passed: {
+                title: "Passed",
+                type: "boolean",
+              },
+              results_path: {
+                title: "Results path",
+                type: "string",
+                minLength: 1,
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ModelHubErrorResponse",
           },
           default: {
@@ -20656,6 +26218,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/experiments/v2/{experiment_id}/frozen-results/": {
+      get: {
+        operationId: "model-hub_experiments_v2_frozen-results_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_experiments_v2_frozen-results_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ExperimentFrozenResultCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ExperimentFrozenResultCreate",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/": {
+      get: {
+        operationId: "model-hub_experiments_v2_frozen-results_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/experiments/v2/{experiment_id}/json-schema/": {
       get: {
         operationId: "model-hub_experiments_v2_json-schema_list",
@@ -20682,6 +26289,1283 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/ModelHubErrorResponse",
           },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/": {
+      get: {
+        operationId: "model-hub_experiments_v2_pairwise_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_a: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          run_b: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          judge_job: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: [
+              "a_wins",
+              "b_wins",
+              "ties",
+              "rows_reviewed",
+              "rows_total",
+              "mine",
+            ],
+            type: "object",
+            properties: {
+              a_wins: {
+                title: "A wins",
+                type: "integer",
+              },
+              b_wins: {
+                title: "B wins",
+                type: "integer",
+              },
+              ties: {
+                title: "Ties",
+                type: "integer",
+              },
+              rows_reviewed: {
+                title: "Rows reviewed",
+                description: "Distinct reviewed rows.",
+                type: "integer",
+              },
+              rows_total: {
+                title: "Rows total",
+                description: "Rows shared by both versions.",
+                type: "integer",
+              },
+              human: {
+                title: "Human",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              judge: {
+                title: "Judge",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              agreement: {
+                required: ["matches", "compared", "rate"],
+                type: "object",
+                properties: {
+                  matches: {
+                    title: "Matches",
+                    type: "integer",
+                  },
+                  compared: {
+                    title: "Compared",
+                    type: "integer",
+                  },
+                  rate: {
+                    title: "Rate",
+                    type: "number",
+                    "x-nullable": true,
+                  },
+                },
+              },
+              mine: {
+                title: "Mine",
+                type: "object",
+                additionalProperties: {
+                  type: "string",
+                  enum: ["a", "b", "tie"],
+                },
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_experiments_v2_pairwise_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          required: ["run_a", "run_b", "row_id", "winner"],
+          type: "object",
+          properties: {
+            run_a: {
+              title: "Run a",
+              type: "string",
+              format: "uuid",
+            },
+            run_b: {
+              title: "Run b",
+              type: "string",
+              format: "uuid",
+            },
+            row_id: {
+              title: "Row id",
+              description: "Stable dataset-version example_id.",
+              type: "string",
+              format: "uuid",
+            },
+            winner: {
+              title: "Winner",
+              type: "string",
+              enum: ["a", "b", "tie"],
+            },
+            note: {
+              title: "Note",
+              type: "string",
+              default: "",
+              maxLength: 4000,
+            },
+          },
+          additionalProperties: false,
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/": {
+      get: {
+        operationId: "model-hub_experiments_v2_pairwise_judges_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+          run_a: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          run_b: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: ["jobs", "next_offset"],
+            type: "object",
+            properties: {
+              jobs: {
+                type: "array",
+                items: {
+                  required: [
+                    "id",
+                    "dataset_version",
+                    "source",
+                    "run_a",
+                    "run_b",
+                    "judge_version",
+                    "status",
+                    "counts",
+                    "total",
+                    "created_at",
+                    "finished_at",
+                  ],
+                  type: "object",
+                  properties: {
+                    id: {
+                      title: "Id",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    dataset_version: {
+                      title: "Dataset version",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    source: {
+                      title: "Source",
+                      type: "string",
+                      enum: ["judge"],
+                    },
+                    run_a: {
+                      title: "Run a",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    run_b: {
+                      title: "Run b",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    judge_version: {
+                      title: "Judge version",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    status: {
+                      title: "Status",
+                      type: "string",
+                      enum: [
+                        "queued",
+                        "running",
+                        "completed",
+                        "failed",
+                        "cancelled",
+                      ],
+                    },
+                    counts: {
+                      title: "Counts",
+                      type: "object",
+                      additionalProperties: {
+                        type: "integer",
+                      },
+                    },
+                    total: {
+                      title: "Total",
+                      type: "integer",
+                    },
+                    created_at: {
+                      title: "Created at",
+                      type: "string",
+                      format: "date-time",
+                    },
+                    finished_at: {
+                      title: "Finished at",
+                      type: "string",
+                      format: "date-time",
+                      "x-nullable": true,
+                    },
+                    items: {
+                      type: "array",
+                      items: {
+                        required: [
+                          "example_id",
+                          "trial_number",
+                          "status",
+                          "winner",
+                          "reason",
+                          "error",
+                          "log_id",
+                          "presentation_order",
+                          "finished_at",
+                        ],
+                        type: "object",
+                        properties: {
+                          example_id: {
+                            title: "Example id",
+                            type: "string",
+                            format: "uuid",
+                          },
+                          trial_number: {
+                            title: "Trial number",
+                            type: "integer",
+                          },
+                          status: {
+                            title: "Status",
+                            type: "string",
+                            minLength: 1,
+                          },
+                          winner: {
+                            title: "Winner",
+                            type: "string",
+                          },
+                          reason: {
+                            title: "Reason",
+                            type: "string",
+                          },
+                          error: {
+                            title: "Error",
+                            type: "string",
+                          },
+                          log_id: {
+                            title: "Log id",
+                            type: "string",
+                          },
+                          presentation_order: {
+                            title: "Presentation order",
+                            type: "string",
+                            enum: ["ab", "ba"],
+                          },
+                          finished_at: {
+                            title: "Finished at",
+                            type: "string",
+                            format: "date-time",
+                            "x-nullable": true,
+                          },
+                        },
+                      },
+                    },
+                    next_offset: {
+                      title: "Next offset",
+                      type: "integer",
+                      "x-nullable": true,
+                    },
+                  },
+                },
+              },
+              next_offset: {
+                title: "Next offset",
+                type: "integer",
+                "x-nullable": true,
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_experiments_v2_pairwise_judges_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          required: ["run_a", "run_b", "judge_version"],
+          type: "object",
+          properties: {
+            run_a: {
+              title: "Run a",
+              type: "string",
+              format: "uuid",
+            },
+            run_b: {
+              title: "Run b",
+              type: "string",
+              format: "uuid",
+            },
+            judge_version: {
+              title: "Judge version",
+              type: "string",
+              format: "uuid",
+            },
+          },
+          additionalProperties: false,
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            required: [
+              "id",
+              "dataset_version",
+              "source",
+              "run_a",
+              "run_b",
+              "judge_version",
+              "status",
+              "counts",
+              "total",
+              "created_at",
+              "finished_at",
+            ],
+            type: "object",
+            properties: {
+              id: {
+                title: "Id",
+                type: "string",
+                format: "uuid",
+              },
+              dataset_version: {
+                title: "Dataset version",
+                type: "string",
+                format: "uuid",
+              },
+              source: {
+                title: "Source",
+                type: "string",
+                enum: ["judge"],
+              },
+              run_a: {
+                title: "Run a",
+                type: "string",
+                format: "uuid",
+              },
+              run_b: {
+                title: "Run b",
+                type: "string",
+                format: "uuid",
+              },
+              judge_version: {
+                title: "Judge version",
+                type: "string",
+                format: "uuid",
+              },
+              status: {
+                title: "Status",
+                type: "string",
+                enum: ["queued", "running", "completed", "failed", "cancelled"],
+              },
+              counts: {
+                title: "Counts",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              total: {
+                title: "Total",
+                type: "integer",
+              },
+              created_at: {
+                title: "Created at",
+                type: "string",
+                format: "date-time",
+              },
+              finished_at: {
+                title: "Finished at",
+                type: "string",
+                format: "date-time",
+                "x-nullable": true,
+              },
+              items: {
+                type: "array",
+                items: {
+                  required: [
+                    "example_id",
+                    "trial_number",
+                    "status",
+                    "winner",
+                    "reason",
+                    "error",
+                    "log_id",
+                    "presentation_order",
+                    "finished_at",
+                  ],
+                  type: "object",
+                  properties: {
+                    example_id: {
+                      title: "Example id",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    trial_number: {
+                      title: "Trial number",
+                      type: "integer",
+                    },
+                    status: {
+                      title: "Status",
+                      type: "string",
+                      minLength: 1,
+                    },
+                    winner: {
+                      title: "Winner",
+                      type: "string",
+                    },
+                    reason: {
+                      title: "Reason",
+                      type: "string",
+                    },
+                    error: {
+                      title: "Error",
+                      type: "string",
+                    },
+                    log_id: {
+                      title: "Log id",
+                      type: "string",
+                    },
+                    presentation_order: {
+                      title: "Presentation order",
+                      type: "string",
+                      enum: ["ab", "ba"],
+                    },
+                    finished_at: {
+                      title: "Finished at",
+                      type: "string",
+                      format: "date-time",
+                      "x-nullable": true,
+                    },
+                  },
+                },
+              },
+              next_offset: {
+                title: "Next offset",
+                type: "integer",
+                "x-nullable": true,
+              },
+            },
+          },
+          202: {
+            required: [
+              "id",
+              "dataset_version",
+              "source",
+              "run_a",
+              "run_b",
+              "judge_version",
+              "status",
+              "counts",
+              "total",
+              "created_at",
+              "finished_at",
+            ],
+            type: "object",
+            properties: {
+              id: {
+                title: "Id",
+                type: "string",
+                format: "uuid",
+              },
+              dataset_version: {
+                title: "Dataset version",
+                type: "string",
+                format: "uuid",
+              },
+              source: {
+                title: "Source",
+                type: "string",
+                enum: ["judge"],
+              },
+              run_a: {
+                title: "Run a",
+                type: "string",
+                format: "uuid",
+              },
+              run_b: {
+                title: "Run b",
+                type: "string",
+                format: "uuid",
+              },
+              judge_version: {
+                title: "Judge version",
+                type: "string",
+                format: "uuid",
+              },
+              status: {
+                title: "Status",
+                type: "string",
+                enum: ["queued", "running", "completed", "failed", "cancelled"],
+              },
+              counts: {
+                title: "Counts",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              total: {
+                title: "Total",
+                type: "integer",
+              },
+              created_at: {
+                title: "Created at",
+                type: "string",
+                format: "date-time",
+              },
+              finished_at: {
+                title: "Finished at",
+                type: "string",
+                format: "date-time",
+                "x-nullable": true,
+              },
+              items: {
+                type: "array",
+                items: {
+                  required: [
+                    "example_id",
+                    "trial_number",
+                    "status",
+                    "winner",
+                    "reason",
+                    "error",
+                    "log_id",
+                    "presentation_order",
+                    "finished_at",
+                  ],
+                  type: "object",
+                  properties: {
+                    example_id: {
+                      title: "Example id",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    trial_number: {
+                      title: "Trial number",
+                      type: "integer",
+                    },
+                    status: {
+                      title: "Status",
+                      type: "string",
+                      minLength: 1,
+                    },
+                    winner: {
+                      title: "Winner",
+                      type: "string",
+                    },
+                    reason: {
+                      title: "Reason",
+                      type: "string",
+                    },
+                    error: {
+                      title: "Error",
+                      type: "string",
+                    },
+                    log_id: {
+                      title: "Log id",
+                      type: "string",
+                    },
+                    presentation_order: {
+                      title: "Presentation order",
+                      type: "string",
+                      enum: ["ab", "ba"],
+                    },
+                    finished_at: {
+                      title: "Finished at",
+                      type: "string",
+                      format: "date-time",
+                      "x-nullable": true,
+                    },
+                  },
+                },
+              },
+              next_offset: {
+                title: "Next offset",
+                type: "integer",
+                "x-nullable": true,
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/": {
+      get: {
+        operationId: "model-hub_experiments_v2_pairwise_judges_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: [
+              "id",
+              "dataset_version",
+              "source",
+              "run_a",
+              "run_b",
+              "judge_version",
+              "status",
+              "counts",
+              "total",
+              "created_at",
+              "finished_at",
+            ],
+            type: "object",
+            properties: {
+              id: {
+                title: "Id",
+                type: "string",
+                format: "uuid",
+              },
+              dataset_version: {
+                title: "Dataset version",
+                type: "string",
+                format: "uuid",
+              },
+              source: {
+                title: "Source",
+                type: "string",
+                enum: ["judge"],
+              },
+              run_a: {
+                title: "Run a",
+                type: "string",
+                format: "uuid",
+              },
+              run_b: {
+                title: "Run b",
+                type: "string",
+                format: "uuid",
+              },
+              judge_version: {
+                title: "Judge version",
+                type: "string",
+                format: "uuid",
+              },
+              status: {
+                title: "Status",
+                type: "string",
+                enum: ["queued", "running", "completed", "failed", "cancelled"],
+              },
+              counts: {
+                title: "Counts",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              total: {
+                title: "Total",
+                type: "integer",
+              },
+              created_at: {
+                title: "Created at",
+                type: "string",
+                format: "date-time",
+              },
+              finished_at: {
+                title: "Finished at",
+                type: "string",
+                format: "date-time",
+                "x-nullable": true,
+              },
+              items: {
+                type: "array",
+                items: {
+                  required: [
+                    "example_id",
+                    "trial_number",
+                    "status",
+                    "winner",
+                    "reason",
+                    "error",
+                    "log_id",
+                    "presentation_order",
+                    "finished_at",
+                  ],
+                  type: "object",
+                  properties: {
+                    example_id: {
+                      title: "Example id",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    trial_number: {
+                      title: "Trial number",
+                      type: "integer",
+                    },
+                    status: {
+                      title: "Status",
+                      type: "string",
+                      minLength: 1,
+                    },
+                    winner: {
+                      title: "Winner",
+                      type: "string",
+                    },
+                    reason: {
+                      title: "Reason",
+                      type: "string",
+                    },
+                    error: {
+                      title: "Error",
+                      type: "string",
+                    },
+                    log_id: {
+                      title: "Log id",
+                      type: "string",
+                    },
+                    presentation_order: {
+                      title: "Presentation order",
+                      type: "string",
+                      enum: ["ab", "ba"],
+                    },
+                    finished_at: {
+                      title: "Finished at",
+                      type: "string",
+                      format: "date-time",
+                      "x-nullable": true,
+                    },
+                  },
+                },
+              },
+              next_offset: {
+                title: "Next offset",
+                type: "integer",
+                "x-nullable": true,
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/":
+      {
+        post: {
+          operationId: "model-hub_experiments_v2_pairwise_judges_cancel_create",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            type: "object",
+            properties: {},
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              required: [
+                "id",
+                "dataset_version",
+                "source",
+                "run_a",
+                "run_b",
+                "judge_version",
+                "status",
+                "counts",
+                "total",
+                "created_at",
+                "finished_at",
+              ],
+              type: "object",
+              properties: {
+                id: {
+                  title: "Id",
+                  type: "string",
+                  format: "uuid",
+                },
+                dataset_version: {
+                  title: "Dataset version",
+                  type: "string",
+                  format: "uuid",
+                },
+                source: {
+                  title: "Source",
+                  type: "string",
+                  enum: ["judge"],
+                },
+                run_a: {
+                  title: "Run a",
+                  type: "string",
+                  format: "uuid",
+                },
+                run_b: {
+                  title: "Run b",
+                  type: "string",
+                  format: "uuid",
+                },
+                judge_version: {
+                  title: "Judge version",
+                  type: "string",
+                  format: "uuid",
+                },
+                status: {
+                  title: "Status",
+                  type: "string",
+                  enum: [
+                    "queued",
+                    "running",
+                    "completed",
+                    "failed",
+                    "cancelled",
+                  ],
+                },
+                counts: {
+                  title: "Counts",
+                  type: "object",
+                  additionalProperties: {
+                    type: "integer",
+                  },
+                },
+                total: {
+                  title: "Total",
+                  type: "integer",
+                },
+                created_at: {
+                  title: "Created at",
+                  type: "string",
+                  format: "date-time",
+                },
+                finished_at: {
+                  title: "Finished at",
+                  type: "string",
+                  format: "date-time",
+                  "x-nullable": true,
+                },
+                items: {
+                  type: "array",
+                  items: {
+                    required: [
+                      "example_id",
+                      "trial_number",
+                      "status",
+                      "winner",
+                      "reason",
+                      "error",
+                      "log_id",
+                      "presentation_order",
+                      "finished_at",
+                    ],
+                    type: "object",
+                    properties: {
+                      example_id: {
+                        title: "Example id",
+                        type: "string",
+                        format: "uuid",
+                      },
+                      trial_number: {
+                        title: "Trial number",
+                        type: "integer",
+                      },
+                      status: {
+                        title: "Status",
+                        type: "string",
+                        minLength: 1,
+                      },
+                      winner: {
+                        title: "Winner",
+                        type: "string",
+                      },
+                      reason: {
+                        title: "Reason",
+                        type: "string",
+                      },
+                      error: {
+                        title: "Error",
+                        type: "string",
+                      },
+                      log_id: {
+                        title: "Log id",
+                        type: "string",
+                      },
+                      presentation_order: {
+                        title: "Presentation order",
+                        type: "string",
+                        enum: ["ab", "ba"],
+                      },
+                      finished_at: {
+                        title: "Finished at",
+                        type: "string",
+                        format: "date-time",
+                        "x-nullable": true,
+                      },
+                    },
+                  },
+                },
+                next_offset: {
+                  title: "Next offset",
+                  type: "integer",
+                  "x-nullable": true,
+                },
+              },
+            },
+            400: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            401: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            403: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            404: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            409: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            500: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/": {
+      get: {
+        operationId: "model-hub_experiments_v2_pairwise_summary_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_a: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          run_b: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          judge_job: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: [
+              "a_wins",
+              "b_wins",
+              "ties",
+              "rows_reviewed",
+              "rows_total",
+              "mine",
+            ],
+            type: "object",
+            properties: {
+              a_wins: {
+                title: "A wins",
+                type: "integer",
+              },
+              b_wins: {
+                title: "B wins",
+                type: "integer",
+              },
+              ties: {
+                title: "Ties",
+                type: "integer",
+              },
+              rows_reviewed: {
+                title: "Rows reviewed",
+                description: "Distinct reviewed rows.",
+                type: "integer",
+              },
+              rows_total: {
+                title: "Rows total",
+                description: "Rows shared by both versions.",
+                type: "integer",
+              },
+              human: {
+                title: "Human",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              judge: {
+                title: "Judge",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              agreement: {
+                required: ["matches", "compared", "rate"],
+                type: "object",
+                properties: {
+                  matches: {
+                    title: "Matches",
+                    type: "integer",
+                  },
+                  compared: {
+                    title: "Compared",
+                    type: "integer",
+                  },
+                  rate: {
+                    title: "Rate",
+                    type: "number",
+                    "x-nullable": true,
+                  },
+                },
+              },
+              mine: {
+                title: "Mine",
+                type: "object",
+                additionalProperties: {
+                  type: "string",
+                  enum: ["a", "b", "tie"],
+                },
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_experiments_v2_pairwise_summary_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          required: ["run_a", "run_b", "row_id", "winner"],
+          type: "object",
+          properties: {
+            run_a: {
+              title: "Run a",
+              type: "string",
+              format: "uuid",
+            },
+            run_b: {
+              title: "Run b",
+              type: "string",
+              format: "uuid",
+            },
+            row_id: {
+              title: "Row id",
+              description: "Stable dataset-version example_id.",
+              type: "string",
+              format: "uuid",
+            },
+            winner: {
+              title: "Winner",
+              type: "string",
+              enum: ["a", "b", "tie"],
+            },
+            note: {
+              title: "Note",
+              type: "string",
+              default: "",
+              maxLength: 4000,
+            },
+          },
+          additionalProperties: false,
+        },
+        queryParameters: {},
+        responses: {
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -20715,6 +27599,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/resume/": {
+      post: {
+        operationId: "model-hub_experiments_v2_resume_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExperimentRunSelection",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/ExperimentRunControlResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -20884,6 +27787,289 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/experiments/v2/{experiment_id}/run-control/": {
+      get: {
+        operationId: "model-hub_experiments_v2_run-control_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentRunControlResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/runs/": {
+      post: {
+        operationId: "experiment_iterate_run_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/IterateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/IterateResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/record/": {
+      post: {
+        operationId: "model-hub_experiments_v2_runs_record_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RecordRunRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RecordRunResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/session/": {
+      get: {
+        operationId: "experiment_iterate_session_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/IterateSessionResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "experiment_iterate_session_save",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/IterateSessionRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/IterateSessionResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/summary-scores/": {
+      get: {
+        operationId: "experiment_summary_scores_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SummaryScoresResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "experiment_summary_scores_evaluate",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SummaryEvaluate",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/SummaryScoreResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/schedule/": {
+      get: {
+        operationId: "experiment_schedule_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentScheduleResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "experiment_schedule_write",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExperimentScheduleWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentScheduleResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/experiments/v2/{experiment_id}/stats/": {
       get: {
         operationId: "model-hub_experiments_v2_stats_list",
@@ -20922,12 +28108,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/ModelHubEmptyRequest",
+          $ref: "#/definitions/ExperimentRunSelection",
         },
         queryParameters: {},
         responses: {
           200: {
             $ref: "#/definitions/ExperimentStopResponse",
+          },
+          202: {
+            $ref: "#/definitions/ExperimentRunControlResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -20943,6 +28132,95 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/summary-evaluators/": {
+      get: {
+        operationId: "experiment_summary_evaluators_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SummaryBindingsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "experiment_summary_evaluators_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SummaryBindingCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/SummaryBindingResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/tags/": {
+      put: {
+        operationId: "model-hub_experiments_v2_tags_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExperimentTags",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentTagsResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -22892,6 +30170,216 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/leaderboards/": {
+      get: {
+        operationId: "leaderboards_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          snapshot: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "leaderboards_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/BoardWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardResponse",
+          },
+          400: {
+            $ref: "#/definitions/BoardErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/leaderboards/{leaderboard_id}/": {
+      get: {
+        operationId: "leaderboards_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          snapshot: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+              default: 100,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardResponse",
+          },
+          400: {
+            $ref: "#/definitions/BoardErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "leaderboards_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/BoardPatch",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardResponse",
+          },
+          400: {
+            $ref: "#/definitions/BoardErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "leaderboards_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/BoardDeletedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/metrics/by-column/": {
       get: {
         operationId: "model-hub_metrics_by-column_list",
@@ -23275,7 +30763,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           409: {
             $ref: "#/definitions/ModelHubErrorResponse",
           },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
           500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ModelHubErrorResponse",
           },
           default: {
@@ -23312,6 +30806,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "integer",
               minimum: 1,
+              maximum: 5000,
               default: 15,
             },
           },
@@ -23364,7 +30859,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           409: {
             $ref: "#/definitions/ModelHubErrorResponse",
           },
+          429: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
           500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ModelHubErrorResponse",
           },
           default: {
@@ -24246,6 +31747,157 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/projects/{project_id}/automation-rules/": {
+      get: {
+        operationId: "model-hub_projects_automation-rules_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: ["count", "results"],
+            type: "object",
+            properties: {
+              count: {
+                type: "integer",
+              },
+              next: {
+                type: "string",
+                format: "uri",
+                "x-nullable": true,
+              },
+              previous: {
+                type: "string",
+                format: "uri",
+                "x-nullable": true,
+              },
+              results: {
+                type: "array",
+                items: {
+                  $ref: "#/definitions/ProjectAutomationRule",
+                },
+              },
+            },
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_projects_automation-rules_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ProjectAutomationRule",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ProjectAutomationRule",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/projects/{project_id}/automation-rules/{id}/": {
+      get: {
+        operationId: "model-hub_projects_automation-rules_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProjectAutomationRule",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "model-hub_projects_automation-rules_update",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ProjectAutomationRule",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProjectAutomationRule",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "model-hub_projects_automation-rules_partial_update",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ProjectAutomationRule",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProjectAutomationRule",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_projects_automation-rules_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/projects/{project_id}/automation-rules/{id}/evaluate/": {
+      post: {
+        operationId: "model-hub_projects_automation-rules_evaluate",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ProjectAutomationRule",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ProjectAutomationRule",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -26078,6 +33730,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "integer",
               minimum: 1,
+              maximum: 5000,
             },
           },
         },
@@ -26373,6 +34026,376 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/r3/saved-views/": {
+      get: {
+        operationId: "model-hub_r3_saved-views_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          surface: {
+            required: true,
+            schema: {
+              type: "string",
+              enum: ["grid"],
+            },
+          },
+          scope: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 100,
+            },
+          },
+          after: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetViewListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_r3_saved-views_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetViewWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetViewResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r3/saved-views/{view_id}/": {
+      delete: {
+        operationId: "model-hub_r3_saved-views_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetViewDeletedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/connect/machines/": {
+      get: {
+        operationId: "runners_machines_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RunnerMachinesResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/datasets/{dataset_id}/voice-summary/": {
+      get: {
+        operationId: "dataset_voice_summary_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 19000,
+              default: "",
+            },
+          },
+          baseline: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 36,
+              default: "none",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVoiceSummaryResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/endpoints/test/": {
+      post: {
+        operationId: "model-hub_r4_endpoints_test_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HttpEndpointTestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HttpEndpointTestResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/mcp/call/": {
+      post: {
+        operationId: "model-hub_r4_mcp_call_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/McpToolCallRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/McpToolCallResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/mcp/list-tools/": {
+      post: {
+        operationId: "model-hub_r4_mcp_list-tools_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/McpServerSpec",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/McpToolListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/runs/{run_id}/activity/": {
+      get: {
+        operationId: "runners_activity_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RunnerActivityResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/runs/{run_id}/control/": {
+      post: {
+        operationId: "runners_control",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunnerControlRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RunnerActivityResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/runs/{run_id}/paths/": {
+      get: {
+        operationId: "run_paths_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RunPathsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/response_schema/": {
       get: {
         operationId: "model-hub_response_schema_list",
@@ -26499,6 +34522,151 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/results/match/": {
+      get: {
+        operationId: "results_match",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 73,
+            },
+          },
+          match_by: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 255,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MatchResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/review-links/{token}/": {
+      get: {
+        operationId: "model-hub_review-links_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/PublicReviewPageResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/review-links/{token}/items/{item_id}/": {
+      get: {
+        operationId: "model-hub_review-links_items_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/PublicReviewItemResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_review-links_items_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ReviewSubmit",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/PublicReviewSavedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -26706,6 +34874,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/BulkCreateScoresResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/scores/feedback-token/": {
+      post: {
+        operationId: "model-hub_scores_feedback_token",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FeedbackToken",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FeedbackTokenResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/scores/feedback/": {
+      post: {
+        operationId: "model-hub_scores_feedback",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SubmitFeedback",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FeedbackAcceptedResponse",
           },
           400: {
             $ref: "#/definitions/ApiTextErrorResponse",
@@ -37330,6 +45566,82 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/tags/": {
+      get: {
+        operationId: "model-hub_tags_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          include: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["experiments"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TagListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_tags_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TagCreate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TagResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/tags/{tag_id}/": {
+      patch: {
+        operationId: "model-hub_tags_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TagUpdate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TagResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_tags_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TagDeletedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/test-evaluation/": {
       post: {
         operationId: "model-hub_test-evaluation_create",
@@ -37680,6 +45992,256 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/UploadFileResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/version-evaluations/": {
+      post: {
+        operationId: "version_evaluations_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/VersionEvaluationCreate",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/VersionEvaluationCreated",
+          },
+          400: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          403: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          404: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          409: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/version-evaluations/endpoint-origin/": {
+      get: {
+        operationId: "version_evaluations_endpoint_origin_get",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/VersionEvaluationEndpointOrigin",
+          },
+          400: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          403: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          404: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          409: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "version_evaluations_endpoint_origin_put",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/VersionEvaluationEndpointOrigin",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/VersionEvaluationEndpointOrigin",
+          },
+          400: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          403: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          404: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          409: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/version-evaluations/{evaluation_id}/": {
+      get: {
+        operationId: "version_evaluations_get",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/VersionEvaluation",
+          },
+          400: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          403: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          404: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          409: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/version-evaluations/{evaluation_id}/cancel/": {
+      post: {
+        operationId: "version_evaluations_cancel",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/VersionEvaluation",
+          },
+          400: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          403: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          404: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          409: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/version-evaluations/{evaluation_id}/verdicts/": {
+      get: {
+        operationId: "version_evaluations_verdicts",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 20,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/VersionEvaluationVerdictPage",
+          },
+          400: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          403: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          404: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          409: {
+            $ref: "#/definitions/VersionEvaluationError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/workspaces/{workspace_id}/sharing-policy/": {
+      get: {
+        operationId: "model-hub_workspaces_sharing-policy_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SharingPolicyResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "model-hub_workspaces_sharing-policy_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SharingPolicyUpdate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SharingPolicyResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -72199,6 +80761,75 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/usage/v2/retention/": {
+      get: {
+        operationId: "usage_v2_retention_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "usage_v2_retention_partial_update",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/retention/preview/": {
+      post: {
+        operationId: "usage_v2_retention_preview_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/retention/update/": {
+      post: {
+        operationId: "usage_v2_retention_update_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPolicyUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RetentionPolicyUpdateRequest",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/usage/v2/stripe-webhook/": {
       post: {
         operationId: "usage_v2_stripe-webhook_create",
@@ -74315,6 +82946,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AccessRequestedResponse: {
+      required: ["requested", "request_id"],
+      type: "object",
+      properties: {
+        requested: {
+          title: "Requested",
+          type: "boolean",
+        },
+        request_id: {
+          title: "Request id",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     AccountPoolCreateRequest: {
       type: "object",
       properties: {
@@ -75241,6 +83887,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AddPairs: {
+      required: ["pairs"],
+      type: "object",
+      properties: {
+        pairs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/QueuePair",
+          },
+        },
+      },
+    },
     AddRowsFromFileRequest: {
       required: ["dataset_id"],
       type: "object",
@@ -75278,6 +83936,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         config: {
           $ref: "#/definitions/PromptConfig",
+        },
+      },
+    },
+    AddUserEvalResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AddUserEvalResult",
         },
       },
     },
@@ -82334,6 +91005,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["standard", "pairwise"],
+        },
         status: {
           title: "Status",
           type: "string",
@@ -82486,6 +91162,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          readOnly: true,
+        },
         deleted: {
           title: "Deleted",
           type: "boolean",
@@ -82605,7 +91286,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Dataset",
           type: "string",
           format: "uuid",
-          "x-nullable": true,
         },
         summary: {
           title: "Summary",
@@ -83464,6 +92144,105 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AssignmentCreate: {
+      required: ["row_ids", "assignee_id"],
+      type: "object",
+      properties: {
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        assignee_id: {
+          title: "Assignee id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          default: "",
+        },
+        due_at: {
+          title: "Due at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    AssignmentCreateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AssignmentCreateResult",
+        },
+      },
+    },
+    AssignmentListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AssignmentListResult",
+        },
+      },
+    },
+    AssignmentPatch: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["open", "done"],
+        },
+        assignee_id: {
+          title: "Assignee id",
+          type: "string",
+          format: "uuid",
+        },
+        due_at: {
+          title: "Due at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        unassign: {
+          title: "Unassign",
+          type: "boolean",
+        },
+      },
+    },
+    AssignmentPatchResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AssignmentPatchResult",
+        },
+      },
+    },
     AutoReloadSettingsRequest: {
       required: [
         "autoreload_enabled",
@@ -83555,6 +92334,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           readOnly: true,
+          "x-nullable": true,
         },
         source_type: {
           title: "Source type",
@@ -83610,6 +92390,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Trigger count",
           type: "integer",
           readOnly: true,
+        },
+        routed_count: {
+          title: "Routed count",
+          type: "integer",
+          readOnly: true,
+        },
+        destination: {
+          title: "Destination",
+          type: "string",
+          enum: ["queue", "dataset", "webhook", "add_tags"],
+        },
+        dataset: {
+          title: "Dataset",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        project: {
+          title: "Project",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        sampling_rate: {
+          title: "Sampling rate",
+          type: "number",
+          maximum: 100,
+          minimum: 0,
+        },
+        column_span_mapping: {
+          title: "Column span mapping",
+          type: "object",
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 2048,
+        },
+        webhook_secret: {
+          title: "Webhook secret",
+          type: "string",
+          maxLength: 256,
+        },
+        has_webhook_secret: {
+          title: "Has webhook secret",
+          type: "boolean",
+          readOnly: true,
+        },
+        action_config: {
+          title: "Action config",
+          type: "object",
         },
         created_at: {
           title: "Created at",
@@ -83667,6 +92500,71 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    BestOfCreatedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/BestOfCreated",
+        },
+      },
+    },
+    BestOfReadResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    BestOfWrite: {
+      required: ["run_ids", "eval_id"],
+      type: "object",
+      properties: {
+        run_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 8,
+        },
+        eval_id: {
+          title: "Eval id",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["max_score"],
+          default: "max_score",
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 10000,
+        },
+      },
+    },
     BillingPortalResponse: {
       required: ["url"],
       type: "object",
@@ -83676,6 +92574,207 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uri",
           minLength: 1,
+        },
+      },
+    },
+    BoardDeletedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/BoardDeleted",
+        },
+      },
+    },
+    BoardErrorResponse: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error",
+          ],
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          "x-nullable": true,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          "x-nullable": true,
+        },
+        result: {
+          title: "Result",
+          type: "object",
+          "x-nullable": true,
+          "x-string-or-object": true,
+          properties: {
+            message: {
+              type: "string",
+            },
+            errors: {
+              type: "object",
+              additionalProperties: {
+                type: "string",
+              },
+            },
+          },
+          required: ["message", "errors"],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          "x-nullable": true,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+      },
+    },
+    BoardListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/BoardList",
+        },
+      },
+    },
+    BoardPatch: {
+      required: ["name", "dataset_ids", "columns"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardColumn",
+          },
+        },
+        run_filter: {
+          title: "Run filter",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        sort: {
+          $ref: "#/definitions/BoardSort",
+        },
+        updated_at: {
+          title: "Updated at",
+          description:
+            "The updated_at the edit was made from. When it no longer matches, the edit is refused with 409 instead of reverting a newer save.",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    BoardResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/BoardRead",
+        },
+      },
+    },
+    BoardWrite: {
+      required: ["name", "dataset_ids", "columns"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardColumn",
+          },
+        },
+        run_filter: {
+          title: "Run filter",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        sort: {
+          $ref: "#/definitions/BoardSort",
         },
       },
     },
@@ -86322,6 +95421,67 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ClassificationResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ClassificationResult",
+        },
+      },
+    },
+    ClassificationSavedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ClassificationSavedResult",
+        },
+      },
+    },
+    ClassificationSetup: {
+      required: ["truth_column", "predicted"],
+      type: "object",
+      properties: {
+        truth_column: {
+          title: "Truth column",
+          type: "string",
+          format: "uuid",
+        },
+        predicted: {
+          title: "Predicted",
+          type: "string",
+          pattern: "\\Aoutput(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          maxLength: 512,
+          minLength: 1,
+        },
+        positive: {
+          title: "Positive",
+          type: "string",
+          maxLength: 512,
+          "x-nullable": true,
+        },
+        label_map: {
+          title: "Label map",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 512,
+          },
+          default: {},
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     ClassifyColumnRequest: {
       required: ["column_id", "labels"],
       type: "object",
@@ -86591,6 +95751,120 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CommentCreate: {
+      required: ["body"],
+      type: "object",
+      properties: {
+        body: {
+          title: "Body",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        anchor: {
+          title: "Anchor",
+          type: "object",
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        parent_id: {
+          title: "Parent id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    CommentDeletedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/CommentDeletedResult",
+        },
+      },
+    },
+    CommentErrorResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+      },
+    },
+    CommentPatch: {
+      type: "object",
+      properties: {
+        body: {
+          title: "Body",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        resolved: {
+          title: "Resolved",
+          type: "boolean",
+        },
+        react: {
+          title: "React",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    CommentResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/Comment",
+        },
+      },
+    },
+    CommentSummaryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/CommentSummaryResult",
+        },
+      },
+    },
     CompareDataset: {
       required: ["base_column_name", "dataset_ids"],
       type: "object",
@@ -86605,6 +95879,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Page size",
           type: "integer",
           default: 10,
+          maximum: 5000,
         },
         current_page_index: {
           title: "Current page index",
@@ -87586,6 +96861,93 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CorrectionCreate: {
+      required: ["row_id", "column_id", "value", "reason"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 100000,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        source: {
+          $ref: "#/definitions/CorrectionSource",
+        },
+      },
+    },
+    CorrectionError: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+        },
+      },
+    },
+    CorrectionListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/CorrectionListResult",
+        },
+      },
+    },
+    CorrectionPatch: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["applied", "dismissed"],
+        },
+      },
+    },
+    CorrectionResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/Correction",
+        },
+      },
+    },
     CreateDatasetFromExperimentRequest: {
       type: "object",
       properties: {
@@ -87602,6 +96964,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
     CreateDatasetFromLocalFileRequest: {
       type: "object",
       properties: {
+        import_options: {
+          title: "Import options",
+          description:
+            "Optional preview transforms for CSV, JSON and JSONL dialog uploads. Only flatten and parse_json booleans are accepted; both default to false.",
+          type: "object",
+          default: {
+            flatten: false,
+            parse_json: false,
+          },
+          additionalProperties: false,
+          properties: {
+            flatten: {
+              type: "boolean",
+              default: false,
+            },
+            parse_json: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
         file: {
           title: "File",
           type: "string",
@@ -87615,10 +96998,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         model_type: {
           title: "Model type",
           type: "string",
+          default: "GenerativeLLM",
         },
         source: {
           title: "Source",
           type: "string",
+        },
+        column_roles: {
+          title: "Column roles",
+          description:
+            "Optional JSON object mapping file column names to input, expected, metadata, id, tags, split or ignore. At most one ID, Tags and Split column.",
+          type: "object",
         },
       },
     },
@@ -88092,7 +97482,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         score_source: {
           title: "Score source",
           type: "string",
-          enum: ["human", "api", "auto", "imported"],
+          enum: ["human", "api", "auto", "imported", "end_user"],
           default: "human",
         },
         queue_item_id: {
@@ -88174,6 +97564,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 255,
           minLength: 1,
         },
+        match_pattern: {
+          title: "Match pattern",
+          type: "string",
+          pattern: "^[^\\s?\\[\\]]*$",
+          maxLength: 200,
+        },
+        match_priority: {
+          title: "Match priority",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: -2147483648,
+        },
         deleted: {
           title: "Deleted",
           type: "boolean",
@@ -88229,6 +97631,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["model_provider", "model_name"],
       type: "object",
       properties: {
+        match_pattern: {
+          title: "Match pattern",
+          description:
+            "Optional model-name glob; only * is a wildcard (e.g. acme-*).",
+          type: "string",
+          pattern: "^[^\\s?\\[\\]]*$",
+          maxLength: 200,
+        },
+        match_priority: {
+          title: "Match priority",
+          description: "Higher priority patterns win; exact names always win.",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: -2147483648,
+        },
         model_provider: {
           title: "Model provider",
           type: "string",
@@ -88246,6 +97663,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         output_token_cost: {
           title: "Output token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        cache_read_token_cost: {
+          title: "Cache read token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        cache_write_token_cost: {
+          title: "Cache write token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        reasoning_token_cost: {
+          title: "Reasoning token cost",
           type: "number",
           "x-nullable": true,
         },
@@ -88308,6 +97740,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["id"],
       type: "object",
       properties: {
+        match_pattern: {
+          title: "Match pattern",
+          description:
+            "Optional model-name glob; only * is a wildcard (e.g. acme-*).",
+          type: "string",
+          pattern: "^[^\\s?\\[\\]]*$",
+          maxLength: 200,
+        },
+        match_priority: {
+          title: "Match priority",
+          description: "Higher priority patterns win; exact names always win.",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: -2147483648,
+        },
         id: {
           title: "Id",
           type: "string",
@@ -88352,9 +97799,94 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CustomAIModelPriceListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CustomAIModelPrice",
+          },
+        },
+      },
+    },
+    CustomAIModelPriceRequest: {
+      required: ["effective_from", "input_token_cost", "output_token_cost"],
+      type: "object",
+      properties: {
+        effective_from: {
+          title: "Effective from",
+          type: "string",
+          format: "date-time",
+        },
+        input_token_cost: {
+          title: "Input token cost",
+          type: "number",
+        },
+        output_token_cost: {
+          title: "Output token cost",
+          type: "number",
+        },
+        cache_read_token_cost: {
+          title: "Cache read token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        cache_write_token_cost: {
+          title: "Cache write token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        reasoning_token_cost: {
+          title: "Reasoning token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        late_spans_only: {
+          title: "Late spans only",
+          description:
+            "A price dated more than a few minutes in the past is refused unless this is true. A backdated price never changes stored span costs; it only prices spans that arrive late with a start time inside the backdated window.",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    CustomAIModelPriceResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/CustomAIModelPrice",
+        },
+      },
+    },
     CustomAIModelUpdateRequest: {
       type: "object",
       properties: {
+        match_pattern: {
+          title: "Match pattern",
+          description:
+            "Optional model-name glob; only * is a wildcard (e.g. acme-*).",
+          type: "string",
+          pattern: "^[^\\s?\\[\\]]*$",
+          maxLength: 200,
+        },
+        match_priority: {
+          title: "Match priority",
+          description: "Higher priority patterns win; exact names always win.",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: -2147483648,
+        },
         model_name: {
           title: "Model name",
           type: "string",
@@ -88683,6 +98215,258 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/CustomerInvoicesResult",
+        },
+      },
+    },
+    DagCreateRequest: {
+      required: ["name", "dag"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["score", "pass_fail"],
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+          "x-nullable": true,
+        },
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 255,
+        },
+      },
+    },
+    DagCreateResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagCreated",
+        },
+      },
+    },
+    DagDetailResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagDetail",
+        },
+      },
+    },
+    DagErrorResponse: {
+      required: ["errors"],
+      type: "object",
+      properties: {
+        errors: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DagExecuteRequest: {
+      required: ["dag", "output"],
+      type: "object",
+      properties: {
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+        output: {
+          title: "Output",
+          type: "string",
+          maxLength: 20000,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+          "x-nullable": true,
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
+        },
+        values: {
+          title: "Values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 20000,
+          },
+        },
+      },
+    },
+    DagExecuteResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagExecution",
+        },
+      },
+    },
+    DagInputsRequest: {
+      required: ["dag"],
+      type: "object",
+      properties: {
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+      },
+    },
+    DagInputsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagInputs",
+        },
+      },
+    },
+    DagPathsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagPaths",
+        },
+      },
+    },
+    DagRunRequest: {
+      required: ["dataset_id", "mapping"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+          maximum: 20,
+          minimum: 1,
+        },
+      },
+    },
+    DagRunResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagRun",
+        },
+      },
+    },
+    DagUpdateRequest: {
+      type: "object",
+      properties: {
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["score", "pass_fail"],
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+          "x-nullable": true,
+        },
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
+        },
+      },
+    },
+    DagUpdateResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagUpdated",
         },
       },
     },
@@ -89283,6 +99067,115 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetAccessRequest: {
+      required: ["request"],
+      type: "object",
+      properties: {
+        request: {
+          title: "Request",
+          type: "string",
+          enum: ["view", "download", "edit", "run"],
+        },
+      },
+    },
+    DatasetAccessResponse: {
+      required: [
+        "dataset_id",
+        "dataset_name",
+        "workspace",
+        "workspace_level",
+        "levels",
+        "grant_levels",
+        "grants",
+        "requests",
+        "me",
+        "can_manage",
+        "ask",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          "x-nullable": true,
+        },
+        workspace: {
+          $ref: "#/definitions/DatasetSharePerson",
+        },
+        workspace_level: {
+          title: "Workspace level",
+          type: "string",
+          minLength: 1,
+        },
+        levels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetShareLevel",
+          },
+        },
+        grant_levels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetShareLevel",
+          },
+        },
+        grants: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetShareGrant",
+          },
+        },
+        requests: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSharePendingRequest",
+          },
+        },
+        me: {
+          $ref: "#/definitions/DatasetShareMe",
+        },
+        can_manage: {
+          title: "Can manage",
+          type: "boolean",
+        },
+        ask: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSharePerson",
+          },
+        },
+      },
+    },
+    DatasetAccessUpdate: {
+      type: "object",
+      properties: {
+        workspace_level: {
+          title: "Workspace level",
+          type: "string",
+          enum: ["none", "view", "view_download", "edit", "edit_run"],
+        },
+        grants: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetShareGrantInput",
+          },
+        },
+        dismiss_requests: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 100,
+            minLength: 1,
+          },
+          maxItems: 1000,
+        },
+      },
+    },
     DatasetAddColumnsRequest: {
       required: ["new_columns_data"],
       type: "object",
@@ -89346,8 +99239,121 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/DatasetRowRequest",
           },
         },
+        mode: {
+          title: "Mode",
+          description:
+            "insert (the default when omitted) refuses an id that already exists in the dataset with 409. upsert updates the cells sent for an existing id of this dataset, as a manual edit would, and creates a row for a new id.",
+          type: "string",
+          enum: ["insert", "upsert"],
+        },
       },
       additionalProperties: false,
+    },
+    DatasetAddRowsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+        },
+        created: {
+          title: "Created",
+          description: "Rows created. Present for mode=upsert.",
+          type: "integer",
+        },
+        updated: {
+          title: "Updated",
+          description: "Existing rows updated. Present for mode=upsert.",
+          type: "integer",
+        },
+      },
+    },
+    DatasetAuditResponse: {
+      required: [
+        "coverage",
+        "entries",
+        "next_cursor",
+        "total",
+        "page_size",
+        "scope",
+        "groups",
+        "actors",
+      ],
+      type: "object",
+      properties: {
+        coverage: {
+          $ref: "#/definitions/DatasetAuditCoverage",
+        },
+        entries: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAuditEntry",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+          maximum: 200,
+          minimum: 1,
+        },
+        scope: {
+          $ref: "#/definitions/DatasetAuditScope",
+        },
+        groups: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAuditGroup",
+          },
+        },
+        actors: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAuditActor",
+          },
+        },
+      },
+    },
+    DatasetBaselinePinRequest: {
+      required: ["run_id"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+      additionalProperties: false,
+    },
+    DatasetBaselineResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetBaseline",
+        },
+      },
     },
     DatasetBehaviorRequest: {
       type: "object",
@@ -89373,6 +99379,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Dataset config",
           type: "object",
           default: {},
+        },
+        experiment_default_eval_ids: {
+          description:
+            "The dataset evals new experiments preselect: the whole set, [] clears it. Omit to leave the defaults unchanged.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        attach_agent_ids: {
+          description: "Graph ids to attach; attached ids are kept.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+        },
+        detach_agent_ids: {
+          description:
+            "Graph ids to detach; unknown or deleted ids are accepted.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+        },
+        metadata: {
+          title: "Metadata",
+          description:
+            "Merge a flat metadata object. Null values delete keys; omitted or empty metadata preserves existing keys. Top-level null is invalid. At most 30 resulting keys; text up to 200 characters, finite numbers and booleans only.",
+          type: "object",
+          "x-nullable": false,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 500,
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            pattern: "^[a-z0-9][a-z0-9._-]{0,29}$",
+            maxLength: 30,
+            minLength: 1,
+          },
+          maxItems: 20,
         },
       },
     },
@@ -89521,6 +99577,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetDetailsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetDetails",
+        },
+      },
+    },
     DatasetEvalStatsResponse: {
       required: ["status", "result"],
       type: "object",
@@ -89547,6 +99616,71 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/DatasetExplanationSummaryResponseResult",
+        },
+      },
+    },
+    DatasetImportJobResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetImportJobResult",
+        },
+      },
+    },
+    DatasetImportPreviewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetImportPreviewResult",
+        },
+      },
+    },
+    DatasetImportSourceDeleteResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetImportSourceDeleteResult",
+        },
+      },
+    },
+    DatasetImportSourceListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetImportSourceListResult",
+        },
+      },
+    },
+    DatasetImportSourceResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetImportSourceResult",
         },
       },
     },
@@ -89845,92 +99979,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    DatasetOptimizationList: {
-      required: ["optimization_name", "started_at"],
+    DatasetOptimizationListResult: {
+      required: ["metadata", "column_config"],
       type: "object",
       properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          format: "uuid",
+        metadata: {
+          $ref: "#/definitions/DatasetOptimizationListMetadata",
+        },
+        table: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetOptimizationList",
+          },
           readOnly: true,
         },
-        optimization_name: {
-          title: "Optimization name",
-          type: "string",
-          minLength: 1,
+        column_config: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetOptimizationColumnConfigItem",
+          },
         },
-        started_at: {
-          title: "Started at",
-          type: "string",
-          format: "date-time",
-        },
-        trial_count: {
-          title: "Trial count",
-          type: "string",
-          readOnly: true,
-        },
-        optimizer_algorithm: {
-          title: "Optimizer algorithm",
-          type: "string",
-          enum: [
-            "random_search",
-            "bayesian",
-            "metaprompt",
-            "protegi",
-            "promptwizard",
-            "gepa",
-          ],
-          "x-nullable": true,
-        },
-        optimizer_model_id: {
-          title: "Optimizer model id",
-          type: "string",
-          readOnly: true,
-        },
-        model_deprecated: {
-          title: "Model deprecated",
-          type: "boolean",
-          readOnly: true,
-        },
-        column_id: {
-          title: "Column id",
-          type: "string",
-          format: "uuid",
-          readOnly: true,
-        },
+      },
+    },
+    DatasetQueryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
         status: {
           title: "Status",
-          type: "string",
-          enum: [
-            "not_started",
-            "pending",
-            "running",
-            "completed",
-            "failed",
-            "cancelled",
-          ],
+          type: "boolean",
         },
-        error_message: {
-          title: "Error message",
-          type: "string",
-          "x-nullable": true,
+        result: {
+          $ref: "#/definitions/DatasetQueryResult",
         },
-        optimizer_config: {
-          title: "Optimizer config",
-          description: "Optimizer-specific configuration (num_trials, etc.)",
-          type: "object",
-          "x-nullable": true,
+      },
+    },
+    DatasetResultsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
         },
-        best_score: {
-          title: "Best score",
-          type: "number",
-          "x-nullable": true,
-        },
-        baseline_score: {
-          title: "Baseline score",
-          type: "number",
-          "x-nullable": true,
+        result: {
+          $ref: "#/definitions/DatasetResultsResult",
         },
       },
     },
@@ -90009,6 +100102,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        search: {
+          title: "Search",
+          type: "object",
+          default: {},
+          additionalProperties: true,
+        },
         sort: {
           type: "array",
           items: {
@@ -90026,12 +100125,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
             additionalProperties: false,
           },
           default: [],
-          maxItems: 1,
         },
         row_id: {
           title: "Row id",
           type: "string",
           format: "uuid",
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+        },
+        compare: {
+          title: "Compare",
+          type: "string",
+          enum: ["in", "since"],
+        },
+        change: {
+          title: "Change",
+          type: "string",
+          enum: ["added", "modified", "deleted"],
         },
       },
     },
@@ -90082,6 +100195,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
+        },
+      },
+    },
+    DatasetRowReadResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetRowReadResult",
+        },
+      },
+    },
+    DatasetRowRunsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetRowRunsResult",
         },
       },
     },
@@ -90139,6 +100278,61 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Force rescore",
           type: "boolean",
           default: false,
+        },
+      },
+    },
+    DatasetRunsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetRunsResult",
+        },
+      },
+    },
+    DatasetSchemaResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSchemaResult",
+        },
+      },
+    },
+    DatasetSchemaWrite: {
+      required: ["declared", "enforce"],
+      type: "object",
+      properties: {
+        declared: {
+          title: "Declared",
+          type: "object",
+        },
+        enforce: {
+          title: "Enforce",
+          type: "string",
+          enum: ["off", "check", "reject"],
+        },
+        preset: {
+          title: "Preset",
+          type: "string",
+          default: "",
+          maxLength: 100,
+        },
+        transforms: {
+          description:
+            "Transformations run on rows as they are added. Omit to keep the stored list.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSchemaTransform",
+          },
         },
       },
     },
@@ -90240,6 +100434,199 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetSplitDeleteResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitDeleteResult",
+        },
+      },
+    },
+    DatasetSplitExportResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitExportResult",
+        },
+      },
+    },
+    DatasetSplitListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitListResult",
+        },
+      },
+    },
+    DatasetSplitMembership: {
+      required: ["row_ids"],
+      type: "object",
+      properties: {
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 1000,
+          minItems: 1,
+        },
+        add: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 100,
+        },
+        remove: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 100,
+        },
+      },
+    },
+    DatasetSplitPatch: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern: "^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$",
+          maxLength: 30,
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "info",
+            "secondary",
+            "error",
+            "warning",
+            "success",
+            "primary",
+            "grey",
+            "dark",
+          ],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 500,
+        },
+      },
+    },
+    DatasetSplitResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplit",
+        },
+      },
+    },
+    DatasetSplitRowResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitRowResult",
+        },
+      },
+    },
+    DatasetSplitUpdateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitUpdateResult",
+        },
+      },
+    },
+    DatasetSplitWrite: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern: "^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$",
+          maxLength: 30,
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "info",
+            "secondary",
+            "error",
+            "warning",
+            "success",
+            "primary",
+            "grey",
+            "dark",
+          ],
+          default: "info",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 500,
+        },
+      },
+    },
+    DatasetStarRequest: {
+      type: "object",
+      properties: {},
+    },
+    DatasetStarResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetStarResult",
+        },
+      },
+    },
     DatasetStaticColumnRequest: {
       required: ["new_column_name", "column_type"],
       type: "object",
@@ -90258,6 +100645,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Source",
           type: "string",
         },
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["input", "expected", "metadata", "id", "none"],
+          "x-nullable": true,
+        },
       },
     },
     DatasetTableResponse: {
@@ -90270,6 +100663,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/DatasetTableResult",
+        },
+      },
+    },
+    DatasetTransferRequest: {
+      required: ["to_workspace_id", "mode"],
+      type: "object",
+      properties: {
+        to_workspace_id: {
+          title: "To workspace id",
+          type: "string",
+          format: "uuid",
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["copy", "move"],
+        },
+        new_dataset_name: {
+          title: "New dataset name",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    DatasetTransferResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetTransferResult",
         },
       },
     },
@@ -90325,6 +100758,353 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Force update",
           type: "boolean",
           default: false,
+        },
+      },
+    },
+    DatasetVersionChangesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionChangesResult",
+        },
+      },
+    },
+    DatasetVersionCreate: {
+      type: "object",
+      properties: {
+        base_version_id: {
+          title: "Base version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        operations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetVersionOperation",
+          },
+          maxItems: 10000,
+        },
+        restore_from: {
+          title: "Restore from",
+          type: "object",
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        tag: {
+          title: "Tag",
+          type: "string",
+          minLength: 1,
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetVersionItemCreate",
+          },
+          maxItems: 10000,
+        },
+        parent_version_id: {
+          title: "Parent version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        source_revision: {
+          title: "Source revision",
+          type: "string",
+          maxLength: 255,
+        },
+      },
+      additionalProperties: false,
+      "x-oneOf": [
+        {
+          type: "object",
+          required: ["items"],
+          properties: {
+            items: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/DatasetVersionItemCreate",
+              },
+              maxItems: 10000,
+            },
+            parent_version_id: {
+              type: "string",
+              format: "uuid",
+              "x-nullable": true,
+            },
+            description: {
+              type: "string",
+            },
+            metadata: {
+              type: "object",
+              additionalProperties: {
+                "x-json-value": true,
+                "x-nullable": true,
+              },
+            },
+            source_revision: {
+              type: "string",
+              maxLength: 255,
+            },
+          },
+          additionalProperties: false,
+        },
+        {
+          type: "object",
+          required: ["base_version_id", "operations"],
+          properties: {
+            base_version_id: {
+              type: "string",
+              format: "uuid",
+              "x-nullable": true,
+            },
+            description: {
+              type: "string",
+            },
+            tag: {
+              type: "string",
+              minLength: 1,
+              pattern: "^[a-z0-9][a-z0-9._-]{0,29}$",
+            },
+            operations: {
+              type: "array",
+              maxItems: 10000,
+              items: {
+                $ref: "#/definitions/DatasetVersionOperation",
+              },
+            },
+          },
+          additionalProperties: false,
+        },
+        {
+          type: "object",
+          required: ["base_version_id", "restore_from"],
+          properties: {
+            base_version_id: {
+              type: "string",
+              format: "uuid",
+              "x-nullable": true,
+            },
+            description: {
+              type: "string",
+            },
+            tag: {
+              type: "string",
+              minLength: 1,
+              pattern: "^[a-z0-9][a-z0-9._-]{0,29}$",
+            },
+            restore_from: {
+              "x-json-value": true,
+              "x-nullable": false,
+            },
+          },
+          additionalProperties: false,
+        },
+      ],
+    },
+    DatasetVersionCreateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionCreateResult",
+        },
+      },
+    },
+    DatasetVersionDetailResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionDetailResult",
+        },
+      },
+    },
+    DatasetVersionListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionListResult",
+        },
+      },
+    },
+    DatasetVersionResolveResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionResolveResult",
+        },
+      },
+    },
+    DatasetVersionTableResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionTableResult",
+        },
+      },
+    },
+    DatasetVersionUpdate: {
+      type: "object",
+      properties: {
+        tag: {
+          title: "Tag",
+          type: "string",
+          "x-nullable": true,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          maxLength: 200,
+        },
+      },
+      additionalProperties: false,
+    },
+    DatasetVersionUpdateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVersionUpdateResult",
+        },
+      },
+    },
+    DatasetViewDeletedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetViewDeletedResult",
+        },
+      },
+    },
+    DatasetViewListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetViewListResult",
+        },
+      },
+    },
+    DatasetViewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetView",
+        },
+      },
+    },
+    DatasetViewWrite: {
+      required: ["surface", "scope"],
+      type: "object",
+      properties: {
+        surface: {
+          title: "Surface",
+          type: "string",
+          enum: ["grid"],
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          format: "uuid",
+        },
+        restore_id: {
+          title: "Restore id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "object",
+        },
+        shared: {
+          title: "Shared",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    DatasetVoiceSummaryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVoiceSummaryResult",
         },
       },
     },
@@ -91296,6 +102076,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DerivedMetricsRequest: {
+      required: ["metrics"],
+      type: "object",
+      properties: {
+        metrics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ModelHubDerivedMetric",
+          },
+        },
+      },
+    },
+    DerivedMetricsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DerivedMetricsResult",
+        },
+      },
+    },
     DerivedVariableDetailResponse: {
       required: ["status", "result"],
       type: "object",
@@ -91853,6 +102658,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         config: {
           $ref: "#/definitions/PromptConfig",
         },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["all", "changed", "failed"],
+          default: "all",
+        },
       },
     },
     EmailUnsubscribeRequest: {
@@ -91892,10 +102703,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    Empty: {
+      type: "object",
+      properties: {},
+    },
     EmptyRequest: {
       type: "object",
       properties: {},
       additionalProperties: false,
+    },
+    EmptyReview: {
+      type: "object",
+      properties: {},
     },
     EndpointCreateRequest: {
       required: ["name", "url", "subscriptions"],
@@ -92249,6 +103068,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
               minLength: 1,
             },
           },
+        },
+      },
+    },
+    EvalAgreementResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EvalAgreementResult",
         },
       },
     },
@@ -92690,6 +103522,121 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalGroupDetailResult: {
+      required: [
+        "members",
+        "required_keys",
+        "models",
+        "function_params_requirements",
+      ],
+      type: "object",
+      properties: {
+        eval_group: {
+          $ref: "#/definitions/EvalGroup",
+        },
+        members: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalGroupMember",
+          },
+        },
+        required_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        models: {
+          description: "Models every member template supports.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        function_params_requirements: {
+          title: "Function params requirements",
+          description: "Function parameters keyed by name.",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/EvalGroupFunctionParamRequirement",
+          },
+        },
+      },
+    },
+    EvalGroupListResult: {
+      required: ["data", "total_count", "total_pages"],
+      type: "object",
+      properties: {
+        data: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalGroupListItem",
+          },
+        },
+        total_count: {
+          title: "Total count",
+          type: "integer",
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+      },
+    },
+    EvalImproveRequest: {
+      required: ["source_key", "draft_share", "seed"],
+      type: "object",
+      properties: {
+        source_key: {
+          title: "Source key",
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+        source_template_id: {
+          title: "Source template id",
+          type: "string",
+          format: "uuid",
+        },
+        draft_share: {
+          title: "Draft share",
+          type: "number",
+        },
+        seed: {
+          title: "Seed",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        edits: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalImproveEdit",
+          },
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          maxLength: 16000,
+          minLength: 1,
+        },
+      },
+    },
+    EvalImproveResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EvalImproveResult",
+        },
+      },
+    },
     EvalListRequest: {
       type: "object",
       properties: {
@@ -92723,7 +103670,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         sort_by: {
           title: "Sort by",
           type: "string",
-          enum: ["name", "updated_at", "created_at"],
+          enum: ["name", "updated_at", "created_at", "created_by_name"],
           default: "updated_at",
         },
         sort_order: {
@@ -92744,6 +103691,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/EvalListResult",
+        },
+      },
+    },
+    EvalMappingPreviewRequest: {
+      required: ["dataset_id", "template_id", "row_ids"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 10,
+          minItems: 1,
+        },
+        config: {
+          title: "Config",
+          type: "object",
+          default: {},
+        },
+        pinned_version_id: {
+          title: "Pinned version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    EvalMappingPreviewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EvalMappingPreviewResult",
         },
       },
     },
@@ -92845,9 +103841,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     EvalPlayGround: {
-      required: ["template_id"],
       type: "object",
       properties: {
+        experiment_preview: {
+          $ref: "#/definitions/ExperimentPreview",
+        },
         template_id: {
           title: "Template id",
           type: "string",
@@ -94309,6 +105307,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalTemplateVersionCompareResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EvalTemplateVersionCompareResult",
+        },
+      },
+    },
     EvalTemplateVersionCreateRequest: {
       type: "object",
       properties: {
@@ -94417,6 +105428,61 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 100,
           minLength: 1,
+        },
+      },
+    },
+    EvalVersionImpactResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EvalVersionImpactResult",
+        },
+      },
+    },
+    EvaluatorDocument: {
+      required: ["format", "name", "description", "kind", "config"],
+      type: "object",
+      properties: {
+        format: {
+          title: "Format",
+          type: "string",
+          enum: ["futureagi-evaluator/1"],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          "x-nullable": true,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["llm", "code"],
+        },
+        config: {
+          $ref: "#/definitions/EvaluatorDocumentConfig",
+        },
+      },
+    },
+    EvaluatorExportResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/EvaluatorDocument",
         },
       },
     },
@@ -95500,6 +106566,153 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentCarryOverPreview: {
+      required: [
+        "carry_over_from_experiment_id",
+        "dataset_id",
+        "prompt_config",
+        "user_eval_metrics",
+      ],
+      type: "object",
+      properties: {
+        record: {
+          title: "Record",
+          type: "boolean",
+        },
+        start_from_experiment_id: {
+          title: "Start from experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        carry_over_from_experiment_id: {
+          title: "Carry over from experiment id",
+          description:
+            "The earlier experiment on this dataset to carry results over from.",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 4000,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          description:
+            "An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400).",
+          type: "string",
+          format: "uuid",
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        experiment_type: {
+          title: "Experiment type",
+          type: "string",
+          enum: ["llm", "tts", "stt", "image"],
+          default: "llm",
+        },
+        prompt_config: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PromptConfigEntry",
+          },
+        },
+        user_eval_metrics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalMetricEntry",
+          },
+        },
+        row_ids: {
+          description:
+            "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100000,
+        },
+        split_ids: {
+          description:
+            "Union of live dataset splits, intersected with row_ids before sampling.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+        },
+        sample: {
+          $ref: "#/definitions/ExperimentSample",
+        },
+        metadata: {
+          title: "Metadata",
+          description:
+            "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 1000,
+          },
+        },
+        error_policy: {
+          title: "Error policy",
+          description:
+            'How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).',
+          type: "string",
+          enum: ["zero", "exclude"],
+        },
+        limits: {
+          $ref: "#/definitions/ExperimentLimits",
+        },
+        trials: {
+          title: "Trials",
+          description:
+            "Number of attempts to run per row (1 to 10). Omitted, each row runs once.",
+          type: "integer",
+          maximum: 10,
+          minimum: 1,
+        },
+        max_concurrency: {
+          title: "Max concurrency",
+          description:
+            "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
+          type: "integer",
+          maximum: 50,
+          minimum: 1,
+        },
+      },
+    },
+    ExperimentCarryOverPreviewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentCarryOverPreviewResult",
+        },
+      },
+    },
     ExperimentComparisonDetailsResponse: {
       required: ["status", "result"],
       type: "object",
@@ -95535,14 +106748,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["name", "dataset_id", "prompt_config", "user_eval_metrics"],
       type: "object",
       properties: {
+        record: {
+          title: "Record",
+          type: "boolean",
+        },
+        start_from_experiment_id: {
+          title: "Start from experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        carry_over_from_experiment_id: {
+          title: "Carry over from experiment id",
+          description:
+            "An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
         name: {
           title: "Name",
           type: "string",
           maxLength: 255,
           minLength: 1,
         },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 4000,
+        },
         dataset_id: {
           title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          description:
+            "An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400).",
           type: "string",
           format: "uuid",
         },
@@ -95569,6 +106812,65 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/EvalMetricEntry",
           },
+        },
+        row_ids: {
+          description:
+            "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100000,
+        },
+        split_ids: {
+          description:
+            "Union of live dataset splits, intersected with row_ids before sampling.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+        },
+        sample: {
+          $ref: "#/definitions/ExperimentSample",
+        },
+        metadata: {
+          title: "Metadata",
+          description:
+            "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 1000,
+          },
+        },
+        error_policy: {
+          title: "Error policy",
+          description:
+            'How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).',
+          type: "string",
+          enum: ["zero", "exclude"],
+        },
+        limits: {
+          $ref: "#/definitions/ExperimentLimits",
+        },
+        trials: {
+          title: "Trials",
+          description:
+            "Number of attempts to run per row (1 to 10). Omitted, each row runs once.",
+          type: "integer",
+          maximum: 10,
+          minimum: 1,
+        },
+        max_concurrency: {
+          title: "Max concurrency",
+          description:
+            "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
+          type: "integer",
+          maximum: 50,
+          minimum: 1,
         },
       },
     },
@@ -95710,6 +107012,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentFrozenResultCreate: {
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          default: "",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        rows: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        metrics: {
+          title: "Metrics",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
     ExperimentJsonSchemaResponse: {
       required: ["status", "result"],
       type: "object",
@@ -95818,6 +107154,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 255,
           minLength: 1,
         },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 4000,
+        },
         status: {
           title: "Status",
           type: "string",
@@ -95873,6 +107214,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Dataset",
           type: "string",
           format: "uuid",
+        },
+        opens_in_full_results: {
+          title: "Opens in full results",
+          description:
+            "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+          type: "boolean",
+          readOnly: true,
         },
       },
     },
@@ -95941,6 +107289,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        evaluator_version_ids: {
+          title: "Evaluator version ids",
+          description:
+            "Local evaluator UUID to saved version UUID for this scoring run.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        acknowledge_http_side_effects: {
+          title: "Acknowledge http side effects",
+          description:
+            "Required true for HTTP retries: a prior attempt may have had side effects even after a timeout.",
+          type: "boolean",
+        },
         failed_only: {
           title: "Failed only",
           type: "boolean",
@@ -95951,6 +107315,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           default: 10,
           minimum: 1,
+        },
+        dry_run: {
+          title: "Dry run",
+          description:
+            "Validate and return the scores that would change without writing or starting a re-score workflow.",
+          type: "boolean",
+          default: false,
+        },
+        confirm_overwrite: {
+          title: "Confirm overwrite",
+          description:
+            "When false, refuse overwriting existing scores with HTTP 409 so the caller can confirm before overwriting.",
+          type: "boolean",
+          "x-nullable": true,
         },
       },
     },
@@ -96010,6 +107388,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentRunControlResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentRunControlResult",
+        },
+      },
+    },
+    ExperimentRunItemsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentRunItemsResult",
+        },
+      },
+    },
+    ExperimentRunReadResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentRunRead",
+        },
+      },
+    },
+    ExperimentRunSelection: {
+      type: "object",
+      properties: {
+        run_ids: {
+          description:
+            "Variant (experiment dataset) IDs. Omit to select all variants.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 1000,
+        },
+      },
+    },
     ExperimentRunStartResponse: {
       required: ["status", "result"],
       type: "object",
@@ -96020,6 +107452,83 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/ExperimentRunStartResult",
+        },
+      },
+    },
+    ExperimentRunTracesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentRunTracesResult",
+        },
+      },
+    },
+    ExperimentScheduleResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentSchedule",
+        },
+      },
+    },
+    ExperimentScheduleWrite: {
+      required: ["frequency"],
+      type: "object",
+      properties: {
+        frequency: {
+          title: "Frequency",
+          type: "string",
+          enum: ["off", "daily", "weekly"],
+        },
+        time: {
+          title: "Time",
+          type: "string",
+          default: "09:00",
+          minLength: 1,
+        },
+        weekday: {
+          title: "Weekday",
+          type: "integer",
+          default: 0,
+          maximum: 6,
+          minimum: 0,
+        },
+        timezone: {
+          title: "Timezone",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "integer",
+          default: 0,
+          minimum: 0,
+        },
+        notification_emails: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 10,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          "x-nullable": true,
         },
       },
     },
@@ -96077,9 +107586,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentTags: {
+      required: ["tag_ids"],
+      type: "object",
+      properties: {
+        tag_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 50,
+        },
+      },
+    },
+    ExperimentTagsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentTagsResult",
+        },
+      },
+    },
+    ExperimentTrendResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentTrendResult",
+        },
+      },
+    },
     ExperimentUpdateV2: {
       type: "object",
       properties: {
+        record: {
+          title: "Record",
+          type: "boolean",
+        },
+        start_from_experiment_id: {
+          title: "Start from experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 4000,
+        },
         column_id: {
           title: "Column id",
           type: "string",
@@ -96097,6 +107667,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/EvalMetricEntry",
           },
+        },
+        append_only: {
+          title: "Append only",
+          type: "boolean",
+        },
+        http_selection: {
+          $ref: "#/definitions/HttpAppendSelection",
+        },
+        preview: {
+          title: "Preview",
+          description:
+            "With append_only=true and row_ids, return an HTTP add-rows preview without saving or sending requests.",
+          type: "boolean",
+          default: false,
+        },
+        row_ids: {
+          description:
+            "HTTP append only: candidate original source-dataset row IDs. Preview returns the exact new IDs to submit; an empty candidate list is allowed only for preview.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 10000,
+        },
+        metadata: {
+          title: "Metadata",
+          description:
+            "Replaces the experiment's metadata; {} clears it. Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 1000,
+          },
+        },
+        error_policy: {
+          title: "Error policy",
+          description:
+            'How the next run scores a row whose model call failed. null restores the default: the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Finished runs keep the policy they ran with. When a server turns run settings off, an update that sends this field is refused (HTTP 400).',
+          type: "string",
+          enum: ["zero", "exclude"],
+          "x-nullable": true,
+        },
+        limits: {
+          $ref: "#/definitions/ExperimentLimits",
+        },
+      },
+    },
+    ExperimentUpdateV2Response: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentUpdateV2Result",
         },
       },
     },
@@ -96474,6 +108102,289 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExpressionColumnError: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ExpressionColumnRequest: {
+      required: ["expr"],
+      type: "object",
+      properties: {
+        new_column_name: {
+          title: "New column name",
+          type: "string",
+          maxLength: 255,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+        },
+        expr: {
+          title: "Expr",
+          type: "string",
+          maxLength: 2000,
+        },
+        reads: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 1000,
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+          default: false,
+        },
+        first_n_rows: {
+          title: "First n rows",
+          type: "integer",
+          default: 3,
+          maximum: 100,
+          minimum: 1,
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["all", "changed", "failed"],
+          default: "all",
+        },
+      },
+    },
+    ExpressionColumnResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExpressionColumnResult",
+        },
+      },
+    },
+    ExternalMetricCreateRequest: {
+      required: ["name", "output_type", "source_hash"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["pass_fail", "percentage", "numeric"],
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+          default: true,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        source_hash: {
+          title: "Source hash",
+          description:
+            "Lowercase sha256 hex digest of the evaluator source. The source itself is never sent or stored.",
+          type: "string",
+          pattern: "^[0-9a-f]{64}$",
+          minLength: 1,
+        },
+      },
+      additionalProperties: false,
+    },
+    ExternalMetricCreateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExternalMetricCreateResult",
+        },
+      },
+    },
+    ExternalMetricListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExternalMetricListResult",
+        },
+      },
+    },
+    ExternalRunCreateRequest: {
+      required: ["run_id", "dataset_version_id", "expected_items"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        expected_items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalRunIdentity",
+          },
+          maxItems: 10000,
+          minItems: 1,
+        },
+        evaluator_metric_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 100,
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        model_config: {
+          title: "Model config",
+          type: "object",
+          default: {},
+          additionalProperties: {
+            "x-json-value": true,
+          },
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          default: {},
+          additionalProperties: {
+            "x-json-value": true,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    ExternalRunCreateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExternalRunHeader",
+        },
+      },
+    },
+    ExternalRunEvaluationRequest: {
+      required: ["run_id", "evaluator_metric_id"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          description: "New child UUID; reuse on retries.",
+          type: "string",
+          format: "uuid",
+        },
+        evaluator_metric_id: {
+          title: "Evaluator metric id",
+          type: "string",
+          format: "uuid",
+        },
+        evaluator_version_id: {
+          title: "Evaluator version id",
+          type: "string",
+          format: "uuid",
+        },
+        item_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+          minItems: 1,
+        },
+        mapping: {
+          title: "Mapping",
+          description:
+            "Evaluator input names to input/expected/output JSON dot paths.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 512,
+            minLength: 1,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    ExternalRunResultsRequest: {
+      required: ["items"],
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalRunResult",
+          },
+          maxItems: 100,
+          minItems: 1,
+        },
+      },
+      additionalProperties: false,
+    },
+    ExternalRunResultsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExternalRunResultsResult",
+        },
+      },
+    },
     ExtractEntitiesRequest: {
       required: ["column_id", "instruction"],
       type: "object",
@@ -96491,7 +108402,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         language_model_id: {
           title: "Language model id",
           type: "string",
-          default: "gpt-4",
+          default: "gpt-4o",
           minLength: 1,
         },
         concurrency: {
@@ -96920,6 +108831,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    FeedbackAcceptedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/FeedbackAcceptedResult",
+        },
+      },
+    },
     FeedbackDetailsResponse: {
       required: ["status", "result"],
       type: "object",
@@ -96943,6 +108868,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/FeedbackTemplateResult",
+        },
+      },
+    },
+    FeedbackToken: {
+      required: ["source_type", "source_id", "key"],
+      type: "object",
+      properties: {
+        source_type: {
+          title: "Source type",
+          type: "string",
+          enum: ["trace", "span"],
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        expires_in: {
+          title: "Expires in",
+          type: "integer",
+          default: 86400,
+          maximum: 604800,
+          minimum: 1,
+        },
+      },
+    },
+    FeedbackTokenResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/FeedbackTokenResult",
         },
       },
     },
@@ -97379,6 +109348,78 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/FileUploadResult",
+        },
+      },
+    },
+    FolderListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/FolderListResult",
+        },
+      },
+    },
+    FolderMoveDatasets: {
+      required: ["dataset_ids", "folder_id"],
+      type: "object",
+      properties: {
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+          minItems: 1,
+        },
+        folder_id: {
+          title: "Folder id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    FolderMoveResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/FolderMoveResult",
+        },
+      },
+    },
+    FolderPath: {
+      required: ["path"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          maxLength: 500,
+          minLength: 1,
+        },
+      },
+    },
+    FolderResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/FolderItem",
         },
       },
     },
@@ -108624,6 +120665,85 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       additionalProperties: false,
     },
+    HttpEndpointTestRequest: {
+      required: ["prepared_request"],
+      type: "object",
+      properties: {
+        prepared_request: {
+          $ref: "#/definitions/HttpPreparedRequest",
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        method: {
+          title: "Method",
+          type: "string",
+          maxLength: 16,
+          minLength: 1,
+        },
+        headers: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+          maxItems: 64,
+        },
+        body_template: {
+          title: "Body template",
+          type: "string",
+        },
+        output_path: {
+          title: "Output path",
+          type: "string",
+        },
+        transform: {
+          title: "Transform",
+          type: "object",
+          "x-nullable": true,
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        trace_context: {
+          title: "Trace context",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+    },
+    HttpEndpointTestResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/HttpEndpointTestResult",
+        },
+      },
+    },
     HuggingFaceAddRowsRequest: {
       required: [
         "huggingface_dataset_name",
@@ -108652,6 +120772,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        revision: {
+          title: "Revision",
+          type: "string",
+          maxLength: 200,
+        },
       },
     },
     HuggingFaceDatasetConfigRequest: {
@@ -108662,6 +120787,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Dataset path",
           type: "string",
           minLength: 1,
+        },
+        revision: {
+          title: "Revision",
+          type: "string",
+          maxLength: 200,
         },
       },
     },
@@ -108711,6 +120841,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        revision: {
+          title: "Revision",
+          type: "string",
+          maxLength: 200,
+        },
       },
     },
     HuggingFaceDatasetDetailRequest: {
@@ -108749,6 +120884,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Filter params",
           type: "object",
           default: {},
+        },
+        curated_first: {
+          title: "Curated first",
+          description:
+            "Rank benchmark-tagged datasets first within each results page.",
+          type: "boolean",
+          default: false,
         },
       },
     },
@@ -108793,6 +120935,94 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Annotator id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    ImportRequest: {
+      required: ["source", "target"],
+      type: "object",
+      properties: {
+        op: {
+          title: "Op",
+          type: "string",
+          enum: ["preview", "commit"],
+          default: "preview",
+        },
+        source: {
+          $ref: "#/definitions/Source",
+        },
+        target: {
+          $ref: "#/definitions/Target",
+        },
+        estimate_only: {
+          title: "Estimate only",
+          type: "boolean",
+          default: false,
+        },
+        preview_id: {
+          title: "Preview id",
+          type: "string",
+          format: "uuid",
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          format: "uuid",
+        },
+        temp_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 64,
+            minLength: 1,
+          },
+          maxItems: 100,
+        },
+        edits: {
+          title: "Edits",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+            },
+          },
+        },
+        mapping: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/Mapping",
+          },
+        },
+        expected: {
+          title: "Expected",
+          type: "string",
+          enum: ["empty", "production_output"],
+          default: "empty",
+        },
+        shape: {
+          title: "Shape",
+          type: "string",
+          enum: ["row", "rows", "per_trace", "match_rows"],
+        },
+        match: {
+          $ref: "#/definitions/Match",
+        },
+        max_trials: {
+          title: "Max trials",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+        granularity: {
+          title: "Granularity",
+          type: "string",
+          enum: ["per_trace"],
+        },
+        dedupe: {
+          title: "Dedupe",
+          type: "string",
+          enum: ["none"],
         },
       },
     },
@@ -110476,6 +122706,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InviteApprove: {
+      required: ["approve"],
+      type: "object",
+      properties: {
+        approve: {
+          title: "Approve",
+          type: "boolean",
+        },
+      },
+    },
     InviteCancel: {
       required: ["invite_id"],
       type: "object",
@@ -110562,6 +122802,83 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    IterateRequest: {
+      required: [
+        "parent_run_id",
+        "kind",
+        "scope",
+        "trials",
+        "carry_over",
+        "changes",
+      ],
+      type: "object",
+      properties: {
+        parent_run_id: {
+          title: "Parent run id",
+          type: "string",
+          format: "uuid",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["iteration"],
+        },
+        scope: {
+          $ref: "#/definitions/IterateScope",
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          maximum: 3,
+          minimum: 1,
+        },
+        carry_over: {
+          title: "Carry over",
+          type: "boolean",
+        },
+        changes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/IterateChange",
+          },
+        },
+      },
+    },
+    IterateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/IterateResult",
+        },
+      },
+    },
+    IterateSessionRequest: {
+      required: ["draft"],
+      type: "object",
+      properties: {
+        draft: {
+          $ref: "#/definitions/IterateDraft",
+        },
+      },
+    },
+    IterateSessionResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/IterateSessionResult",
+        },
+      },
+    },
     JudgeAgreementResponse: {
       required: ["status", "result"],
       type: "object",
@@ -110572,6 +122889,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/JudgeAgreementResult",
+        },
+      },
+    },
+    JuryDefinition: {
+      required: ["seats"],
+      type: "object",
+      properties: {
+        seats: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JurySeat",
+          },
+        },
+      },
+    },
+    JuryDefinitionResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/JuryDefinition",
+        },
+      },
+    },
+    JuryReportResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/JuryReport",
         },
       },
     },
@@ -110869,6 +123216,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Page size",
           type: "integer",
           default: 10,
+          maximum: 5000,
         },
         current_page_index: {
           title: "Current page index",
@@ -110998,6 +123346,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Page size",
           type: "integer",
           default: 10,
+          maximum: 5000,
         },
       },
     },
@@ -112650,19 +124999,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
         dataset_name: {
           title: "Dataset name",
           type: "string",
+          maxLength: 2000,
           minLength: 1,
         },
         number_of_rows: {
           title: "Number of rows",
           type: "integer",
           default: 1,
-          minimum: 1,
+          maximum: 100,
+          minimum: 0,
         },
         number_of_columns: {
           title: "Number of columns",
           type: "integer",
-          default: 1,
+          maximum: 100,
           minimum: 1,
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ManualDatasetColumn",
+          },
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["rows", "task_suite"],
+        },
+        environment: {
+          title: "Environment",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
         },
       },
     },
@@ -112676,6 +125047,136 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/ManualDatasetCreateResult",
+        },
+      },
+    },
+    MatchResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MatchResult",
+        },
+      },
+    },
+    McpServerSpec: {
+      type: "object",
+      properties: {
+        transport: {
+          title: "Transport",
+          type: "string",
+          default: "http",
+          maxLength: 32,
+          minLength: 1,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          default: "",
+          maxLength: 8192,
+        },
+        command: {
+          title: "Command",
+          type: "string",
+          default: "",
+          maxLength: 1024,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          default: "",
+          maxLength: 256,
+          "x-nullable": true,
+        },
+        known: {
+          title: "Known",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        env_secret: {
+          title: "Env secret",
+          type: "string",
+          default: "",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        headers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HttpEndpointHeader",
+          },
+        },
+      },
+    },
+    McpToolCallRequest: {
+      required: ["server", "tool"],
+      type: "object",
+      properties: {
+        server: {
+          $ref: "#/definitions/McpServerSpec",
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+          maxLength: 256,
+          minLength: 1,
+        },
+        arguments: {
+          title: "Arguments",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
+        },
+        side_effects: {
+          title: "Side effects",
+          type: "string",
+          default: "stubs",
+          maxLength: 32,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+      },
+    },
+    McpToolCallResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/McpToolCallResult",
+        },
+      },
+    },
+    McpToolListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/McpToolListResult",
         },
       },
     },
@@ -115369,10 +127870,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         environment: {
           title: "Environment",
           type: "string",
+          enum: [
+            "Production",
+            "Training",
+            "Validation",
+            "Corpus",
+            "1",
+            "2",
+            "3",
+            "4",
+          ],
         },
         version: {
           title: "Version",
           type: "string",
+          pattern: "^[A-Za-z0-9._-]{1,64}$",
+          minLength: 1,
         },
         metrics: {
           type: "array",
@@ -115404,6 +127917,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Limit",
           type: "integer",
           default: 10,
+          maximum: 5000,
           minimum: 1,
         },
       },
@@ -117603,6 +130117,144 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ProjectAutomationRule: {
+      required: ["name", "source_type"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        queue: {
+          title: "Queue",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        source_type: {
+          title: "Source type",
+          type: "string",
+          enum: [
+            "dataset_row",
+            "trace",
+            "observation_span",
+            "prototype_run",
+            "call_execution",
+            "trace_session",
+          ],
+        },
+        conditions: {
+          $ref: "#/definitions/AutomationRuleConditions",
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        trigger_frequency: {
+          title: "Trigger frequency",
+          type: "string",
+          enum: ["manual", "hourly", "daily", "weekly", "monthly"],
+        },
+        organization: {
+          title: "Organization",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        created_by_name: {
+          title: "Created by name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        last_triggered_at: {
+          title: "Last triggered at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        trigger_count: {
+          title: "Trigger count",
+          type: "integer",
+          readOnly: true,
+        },
+        routed_count: {
+          title: "Routed count",
+          type: "integer",
+          readOnly: true,
+        },
+        destination: {
+          title: "Destination",
+          type: "string",
+          enum: ["queue", "dataset", "webhook", "add_tags"],
+        },
+        dataset: {
+          title: "Dataset",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        project: {
+          title: "Project",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        sampling_rate: {
+          title: "Sampling rate",
+          type: "number",
+          maximum: 100,
+          minimum: 0,
+        },
+        column_span_mapping: {
+          title: "Column span mapping",
+          type: "object",
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 2048,
+        },
+        webhook_secret: {
+          title: "Webhook secret",
+          type: "string",
+          maxLength: 256,
+        },
+        has_webhook_secret: {
+          title: "Has webhook secret",
+          type: "boolean",
+          readOnly: true,
+        },
+        action_config: {
+          title: "Action config",
+          type: "object",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+      },
+    },
     ProjectDetailResponse: {
       required: ["result"],
       type: "object",
@@ -118343,6 +130995,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           readOnly: true,
           "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
         },
         prompt_config_snapshot: {
           title: "Prompt config snapshot",
@@ -118411,8 +131065,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
         },
         labels: {
-          title: "Labels",
-          type: "object",
+          type: "array",
+          items: {
+            $ref: "#/definitions/PromptVersionLabel",
+          },
           readOnly: true,
         },
         placeholders: {
@@ -118679,6 +131335,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Variable names",
           type: "object",
           "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
         },
         organization: {
           title: "Organization",
@@ -118731,6 +131389,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Variable names",
           type: "object",
           "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
         },
         organization: {
           title: "Organization",
@@ -118782,6 +131442,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/PublicConfigResult",
+        },
+      },
+    },
+    PublicReviewItemResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/PublicReviewItem",
+        },
+      },
+    },
+    PublicReviewPageResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/PublicReviewPage",
+        },
+      },
+    },
+    PublicReviewSavedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/PublicReviewSaved",
         },
       },
     },
@@ -118899,6 +131598,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Receipt id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    PythonCodeColumnRequest: {
+      required: ["code"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        new_column_name: {
+          title: "New column name",
+          type: "string",
+        },
+        concurrency: {
+          title: "Concurrency",
+          type: "integer",
+          default: 5,
+        },
+        timeout_s: {
+          title: "Timeout s",
+          type: "integer",
+          maximum: 30,
+          minimum: 1,
         },
       },
     },
@@ -119233,12 +131958,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "prototype_run",
             "call_execution",
             "trace_session",
+            "pairwise",
           ],
         },
         source_id: {
           title: "Source id",
           type: "string",
           minLength: 1,
+        },
+        source_a: {
+          title: "Source a",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        source_b: {
+          title: "Source b",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
         },
         status: {
           title: "Status",
@@ -119400,6 +132138,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Include completed",
           type: "boolean",
           default: false,
+        },
+      },
+    },
+    QueueJsonResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/QueueJsonResult",
         },
       },
     },
@@ -119594,6 +132346,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    QuickTestRequest: {
+      required: ["row_id", "trials", "config"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          maximum: 3,
+          minimum: 1,
+        },
+        config: {
+          $ref: "#/definitions/QuickTestConfig",
+        },
+      },
+    },
+    QuickTestResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/QuickTestResult",
+        },
+      },
+    },
     RBACMessageResponse: {
       required: ["status", "result"],
       type: "object",
@@ -119604,6 +132389,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/RBACMessageResult",
+        },
+      },
+    },
+    RecordRunRequest: {
+      type: "object",
+      properties: {},
+    },
+    RecordRunResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RecordRunResult",
         },
       },
     },
@@ -119677,6 +132479,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         remaining: {
           title: "Remaining",
           type: "integer",
+        },
+      },
+    },
+    Refresh: {
+      required: ["idempotency_key"],
+      type: "object",
+      properties: {
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          format: "uuid",
         },
       },
     },
@@ -119812,6 +132625,123 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/ReliabilityRow",
           },
+        },
+      },
+    },
+    RemoteSave: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        remote: {
+          $ref: "#/definitions/RemoteDefinition",
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        rotate_secret: {
+          title: "Rotate secret",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    RemoteScoreRun: {
+      required: ["run_id"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 1000,
+        },
+      },
+    },
+    RemoteTest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        remote: {
+          $ref: "#/definitions/RemoteDefinition",
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        rotate_secret: {
+          title: "Rotate secret",
+          type: "boolean",
+          default: false,
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        inputs: {
+          title: "Inputs",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 200,
+            minLength: 1,
+          },
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          default: "",
         },
       },
     },
@@ -119991,6 +132921,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Config",
           type: "object",
         },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["all", "changed", "failed"],
+          default: "all",
+        },
       },
     },
     RerunOperationResponse: {
@@ -120078,6 +133014,443 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ResultColumnValuesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ResultColumnValuesResult",
+        },
+      },
+    },
+    ResultColumnsRequest: {
+      required: ["columns"],
+      type: "object",
+      properties: {
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ResultColumn",
+          },
+        },
+      },
+    },
+    ResultColumnsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ResultColumnsResult",
+        },
+      },
+    },
+    ResultReview: {
+      required: ["name", "mode", "run_id", "example_ids", "label_ids"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          default: "",
+          maxLength: 10000,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["rubric", "pairwise"],
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_b_id: {
+          title: "Run b id",
+          type: "string",
+          format: "uuid",
+        },
+        blind: {
+          title: "Blind",
+          type: "boolean",
+          default: true,
+        },
+        example_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 500,
+          minItems: 1,
+        },
+        label_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        queue_id: {
+          title: "Queue id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    ResultReviewCapabilitiesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ResultReviewCapabilities",
+        },
+      },
+    },
+    ResultReviewCreatedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ResultReviewCreated",
+        },
+      },
+    },
+    ResultReviewInviteCreate: {
+      required: ["emails", "sample", "expires_in_days"],
+      type: "object",
+      properties: {
+        emails: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            maxLength: 254,
+            minLength: 1,
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        sample: {
+          $ref: "#/definitions/InviteSample",
+        },
+        expires_in_days: {
+          title: "Expires in days",
+          type: "integer",
+          maximum: 30,
+          minimum: 1,
+        },
+      },
+    },
+    ResultsAnalysisResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ResultsAnalysisResult",
+        },
+      },
+    },
+    ResultsRunsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ResultsRunsResult",
+        },
+      },
+    },
+    ResultsToDatasetAllFailed: {
+      required: [
+        "status",
+        "type",
+        "code",
+        "detail",
+        "message",
+        "error",
+        "result",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        result: {
+          $ref: "#/definitions/ResultsToDatasetResult",
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          minLength: 1,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+      },
+    },
+    ResultsToDatasetError: {
+      required: [
+        "status",
+        "type",
+        "code",
+        "detail",
+        "message",
+        "error",
+        "result",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+        },
+        attr: {
+          title: "Attr",
+          type: "string",
+          minLength: 1,
+        },
+        details: {
+          title: "Details",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+      },
+    },
+    ResultsToDatasetRequest: {
+      required: ["source_dataset_id", "run_id", "example_ids"],
+      type: "object",
+      properties: {
+        source_dataset_id: {
+          title: "Source dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        example_ids: {
+          description:
+            "Distinct canonical example IDs, in the order to append. Not result or row IDs.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 1000,
+          minItems: 1,
+        },
+        trial: {
+          title: "Trial",
+          type: "integer",
+          default: 1,
+          maximum: 10000,
+          minimum: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["copy"],
+          default: "copy",
+        },
+        new_dataset_name: {
+          title: "New dataset name",
+          description:
+            "Required for target new; omitted for an existing dataset.",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        column_map: {
+          title: "Column map",
+          description:
+            "Source selector to existing target column UUID or, for target new, new column name. Selectors: inputs (whole JSON), input:<literal top-level key>, output, expected, score:<metric UUID>, or a source column UUID (native snapshot input.values). Null explicitly skips a source. Destinations must be distinct. Max 100 entries. Required for existing targets. New targets default to inputs/output/expected and score_columns, stored as JSON columns.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 2000,
+            minLength: 1,
+            "x-nullable": true,
+          },
+        },
+        score_columns: {
+          description:
+            "Chosen pinned metrics. With column_map, each must have a non-null score:<UUID> mapping.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 100,
+        },
+        expected_from: {
+          title: "Expected from",
+          type: "string",
+          enum: ["keep", "empty", "output"],
+          default: "keep",
+        },
+        needs_review: {
+          title: "Needs review",
+          type: "boolean",
+          default: false,
+        },
+        expected_source: {
+          title: "Expected source",
+          type: "string",
+          enum: ["production_output"],
+        },
+        version_description: {
+          title: "Version description",
+          description:
+            "Recorded as the import note on copied rows; does not create a dataset version.",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        split_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 0,
+        },
+        new_splits: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          default: [],
+          maxItems: 0,
+        },
+        save_version: {
+          title: "Save version",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    ResultsToDatasetResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ResultsToDatasetResult",
+        },
+      },
+    },
     ResumeRequest: {
       required: ["mode"],
       type: "object",
@@ -120157,6 +133530,58 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ReviewInviteDetailResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ReviewInviteDetail",
+        },
+      },
+    },
+    ReviewInviteRevokedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ReviewInviteRevoked",
+        },
+      },
+    },
+    ReviewInvitesCreatedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ReviewInvitesCreated",
+        },
+      },
+    },
+    ReviewInvitesPageResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ReviewInvitesPage",
+        },
+      },
+    },
     ReviewItemRequest: {
       required: ["action"],
       type: "object",
@@ -120176,6 +133601,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ReviewLabelCommentRequest",
           },
           default: [],
+        },
+      },
+    },
+    ReviewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ReviewResult",
+        },
+      },
+    },
+    ReviewSubmit: {
+      required: ["values"],
+      type: "object",
+      properties: {
+        values: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ReviewValue",
+          },
+        },
+      },
+    },
+    ReviewWrite: {
+      required: ["row_id", "run_ids"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        run_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 263,
+            minLength: 1,
+          },
+          maxItems: 8,
+          minItems: 1,
+        },
+        viewed: {
+          title: "Viewed",
+          type: "boolean",
+        },
+        flagged: {
+          title: "Flagged",
+          type: "boolean",
+        },
+        verdict: {
+          $ref: "#/definitions/Verdict",
+        },
+        note: {
+          $ref: "#/definitions/ReviewNote",
+        },
+        undo: {
+          title: "Undo",
+          type: "string",
+          maxLength: 41,
+          minLength: 1,
         },
       },
     },
@@ -121340,6 +134831,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RowActivityResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RowActivityResult",
+        },
+      },
+    },
+    RowCommentsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RowCommentsResult",
+        },
+      },
+    },
     RunAnalyticsV3Response: {
       required: [
         "dashboard",
@@ -121512,6 +135029,76 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunComparisonRequest: {
+      required: ["baseline_run_id", "candidate_run_id", "metric_id"],
+      type: "object",
+      properties: {
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+        },
+        candidate_run_id: {
+          title: "Candidate run id",
+          type: "string",
+          format: "uuid",
+        },
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        passing_score: {
+          title: "Passing score",
+          type: "number",
+          "x-nullable": true,
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+          default: true,
+        },
+        include_trial_stability: {
+          title: "Include trial stability",
+          type: "boolean",
+          default: false,
+        },
+        release_gate: {
+          $ref: "#/definitions/ReleaseGatePolicy",
+        },
+        diff_case: {
+          $ref: "#/definitions/DiffCaseRequest",
+        },
+        metadata_equals: {
+          title: "Metadata equals",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        split_name: {
+          title: "Split name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    RunComparisonResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RunComparisonResult",
+        },
+      },
+    },
     RunExportV3Request: {
       type: "object",
       properties: {
@@ -121661,6 +135248,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         dispatched: {
           title: "Dispatched",
           type: "boolean",
+        },
+      },
+    },
+    RunPathsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RunPathsResult",
         },
       },
     },
@@ -122545,6 +136145,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/RunTrace",
           },
+        },
+      },
+    },
+    RunnerActivityResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RunnerActivity",
+        },
+      },
+    },
+    RunnerControlRequest: {
+      required: ["action"],
+      type: "object",
+      properties: {
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["stop", "resume"],
+        },
+      },
+    },
+    RunnerMachinesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RunnerMachinePage",
         },
       },
     },
@@ -124550,7 +138187,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         score_source: {
           title: "Score source",
           type: "string",
-          enum: ["human", "api", "auto", "imported"],
+          enum: ["human", "api", "auto", "imported", "end_user"],
           default: "human",
         },
         notes: {
@@ -125360,6 +138997,87 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           "x-nullable": true,
+        },
+      },
+    },
+    SharingPolicyResponse: {
+      required: [
+        "workspace_id",
+        "workspace_name",
+        "public_links",
+        "max_days",
+        "max_days_limit",
+        "expiry_choices",
+        "default_expiry_days",
+        "can_edit",
+        "updated_by",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+        },
+        workspace_name: {
+          title: "Workspace name",
+          type: "string",
+          minLength: 1,
+        },
+        public_links: {
+          title: "Public links",
+          type: "boolean",
+        },
+        max_days: {
+          title: "Max days",
+          type: "integer",
+        },
+        max_days_limit: {
+          title: "Max days limit",
+          type: "integer",
+        },
+        expiry_choices: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+        default_expiry_days: {
+          title: "Default expiry days",
+          type: "integer",
+        },
+        active_links: {
+          title: "Active links",
+          type: "integer",
+        },
+        can_edit: {
+          title: "Can edit",
+          type: "boolean",
+        },
+        updated_by: {
+          $ref: "#/definitions/DatasetSharePerson",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    SharingPolicyUpdate: {
+      type: "object",
+      properties: {
+        public_links: {
+          title: "Public links",
+          type: "boolean",
+        },
+        max_days: {
+          title: "Max days",
+          type: "integer",
+          maximum: 30,
+          minimum: 1,
         },
       },
     },
@@ -130860,6 +144578,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SourceCreate: {
+      required: ["name", "import"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        window: {
+          title: "Window",
+          type: "string",
+          enum: ["7d"],
+          default: "7d",
+        },
+        on_refresh: {
+          title: "On refresh",
+          type: "string",
+          enum: ["append"],
+          default: "append",
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+          default: false,
+        },
+        import: {
+          $ref: "#/definitions/ImportRequest",
+        },
+      },
+    },
+    SourcePatch: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        window: {
+          title: "Window",
+          type: "string",
+          enum: ["7d"],
+        },
+        on_refresh: {
+          title: "On refresh",
+          type: "string",
+          enum: ["append"],
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+      },
+    },
     SourceRepositoriesResponse: {
       required: ["status", "result"],
       type: "object",
@@ -131479,6 +145254,48 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SubmitFeedback: {
+      required: ["token"],
+      type: "object",
+      properties: {
+        token: {
+          title: "Token",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        score: {
+          title: "Score",
+          type: "number",
+        },
+        value: {
+          title: "Value",
+          type: "object",
+        },
+        comment: {
+          title: "Comment",
+          type: "string",
+          maxLength: 10000,
+        },
+      },
+    },
+    SubmitPairwise: {
+      required: ["choice"],
+      type: "object",
+      properties: {
+        choice: {
+          title: "Choice",
+          type: "string",
+          enum: ["A", "B", "tie"],
+        },
+        comment: {
+          title: "Comment",
+          type: "string",
+          default: "",
+          maxLength: 10000,
+        },
+      },
+    },
     SubscriptionPlansResponse: {
       required: ["status", "result"],
       type: "object",
@@ -131502,6 +145319,107 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/SubscriptionStatusResult",
+        },
+      },
+    },
+    SummaryBindingCreate: {
+      required: ["name", "template_id", "version_id"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          default: {
+            rows: "input.rows",
+          },
+        },
+      },
+    },
+    SummaryBindingResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SummaryBinding",
+        },
+      },
+    },
+    SummaryBindingsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SummaryBindings",
+        },
+      },
+    },
+    SummaryEvaluate: {
+      required: ["binding_id"],
+      type: "object",
+      properties: {
+        binding_id: {
+          title: "Binding id",
+          type: "string",
+          format: "uuid",
+        },
+        retry_failed: {
+          title: "Retry failed",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    SummaryScoreResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SummaryScore",
+        },
+      },
+    },
+    SummaryScoresResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SummaryScores",
         },
       },
     },
@@ -131657,6 +145575,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
         },
+        generation_mode: {
+          title: "Generation mode",
+          type: "string",
+          enum: ["append"],
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        reference_row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 50,
+        },
         fill_existing_rows: {
           title: "Fill existing rows",
           type: "boolean",
@@ -131668,6 +145605,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["num_rows", "columns", "dataset"],
       type: "object",
       properties: {
+        generation_mode: {
+          title: "Generation mode",
+          type: "string",
+          enum: ["append", "append_synthetic"],
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        reference_row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 50,
+        },
         num_rows: {
           title: "Num rows",
           type: "integer",
@@ -131885,6 +145841,119 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           readOnly: true,
+        },
+      },
+    },
+    TagCreate: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "blue",
+            "green",
+            "amber",
+            "violet",
+            "red",
+            "teal",
+            "pink",
+            "slate",
+          ],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 500,
+        },
+      },
+    },
+    TagDeletedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/TagDeletedResult",
+        },
+      },
+    },
+    TagListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/TagListResult",
+        },
+      },
+    },
+    TagResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/Tag",
+        },
+      },
+    },
+    TagUpdate: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "blue",
+            "green",
+            "amber",
+            "violet",
+            "red",
+            "teal",
+            "pink",
+            "slate",
+          ],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 500,
+        },
+      },
+    },
+    TaskResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/TaskResult",
         },
       },
     },
@@ -133632,6 +147701,80 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceRunCreateRequest: {
+      required: ["dataset_version_id", "project_id"],
+      type: "object",
+      properties: {
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        match_key: {
+          title: "Match key",
+          type: "string",
+          default: "example_id",
+          maxLength: 255,
+          minLength: 1,
+        },
+        window: {
+          $ref: "#/definitions/TraceRunWindow",
+        },
+        filters: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TraceRunFilter",
+          },
+          default: [],
+          maxItems: 10,
+        },
+        evaluator_metric_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 100,
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        preview: {
+          title: "Preview",
+          type: "boolean",
+          default: false,
+        },
+      },
+      additionalProperties: false,
+    },
+    TraceRunResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/TraceRunResult",
+        },
+      },
+    },
     TraceSession: {
       required: ["project"],
       type: "object",
@@ -134414,6 +148557,61 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TranslationInfoResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TranslationInfo",
+        },
+      },
+    },
+    TranslationRequest: {
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        column_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 16,
+        },
+        target: {
+          title: "Target",
+          type: "string",
+          default: "",
+          maxLength: 32,
+          minLength: 1,
+        },
+      },
+    },
+    TranslationResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/TranslationResult",
+        },
+      },
+    },
     TrendsTabApiResponse: {
       required: ["result"],
       type: "object",
@@ -135002,7 +149200,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         score_source: {
           title: "Score source",
           type: "string",
-          enum: ["human", "api", "auto", "imported"],
+          enum: ["human", "api", "auto", "imported", "end_user"],
         },
       },
     },
@@ -136565,6 +150763,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           "x-nullable": true,
         },
+        pinned_version_id: {
+          title: "Pinned version id",
+          type: "string",
+          maxLength: 36,
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    UserEvalStatusResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/UserEvalStatusResult",
+        },
       },
     },
     UserEvalUpdateRequest: {
@@ -136609,6 +150827,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           default: false,
         },
+        dry_run: {
+          title: "Dry run",
+          description:
+            "Validate and preview the scores that would change without persisting changes or starting a re-score.",
+          type: "boolean",
+          default: false,
+        },
+        confirm_overwrite: {
+          title: "Confirm overwrite",
+          description:
+            "When false, refuse overwriting existing scores with HTTP 409 so the caller can ask the user to confirm first.",
+          type: "boolean",
+          "x-nullable": true,
+        },
         save_as_template: {
           title: "Save as template",
           type: "boolean",
@@ -136627,8 +150859,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         pinned_version_id: {
           title: "Pinned version id",
           type: "string",
-          format: "uuid",
+          maxLength: 36,
+          minLength: 1,
           "x-nullable": true,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          description:
+            "The evaluation's pass threshold (0 to 1). Stored in the evaluation's run settings (config.run_config.pass_threshold), where runs and the evaluation list read it. It replaces any threshold in the config sent with the same request, and it never saves a new version.",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          description:
+            "Score direction for the evaluation (true: higher is better; false: lower is better). Stored in the evaluation's run settings (config.run_config.higher_is_better), where runs, results and the evaluation list read it. It replaces any direction in the config sent with the same request, and it never saves a new version.",
+          type: "boolean",
         },
       },
     },
@@ -137238,6 +151485,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         limit: {
           title: "Limit",
           type: "integer",
+          maximum: 5000,
         },
         index_name: {
           title: "Index name",
@@ -137330,6 +151578,159 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Result",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    VersionEvaluation: {
+      required: [
+        "evaluationId",
+        "status",
+        "target",
+        "dataset",
+        "evaluators",
+        "evaluatorDigest",
+        "counts",
+      ],
+      type: "object",
+      properties: {
+        evaluationId: {
+          title: "Evaluationid",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["queued", "running", "completed", "failed", "cancelled"],
+        },
+        target: {
+          title: "Target",
+          type: "object",
+        },
+        dataset: {
+          title: "Dataset",
+          type: "object",
+        },
+        evaluators: {
+          title: "Evaluators",
+          type: "object",
+        },
+        evaluatorDigest: {
+          title: "Evaluatordigest",
+          type: "string",
+          minLength: 1,
+        },
+        counts: {
+          $ref: "#/definitions/VersionEvaluationCounts",
+        },
+        failureCode: {
+          title: "Failurecode",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    VersionEvaluationCreate: {
+      required: [
+        "evaluationId",
+        "target",
+        "dataset",
+        "evaluators",
+        "endpoint",
+        "runCredential",
+      ],
+      type: "object",
+      properties: {
+        evaluationId: {
+          title: "Evaluationid",
+          type: "string",
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+          maxLength: 128,
+          minLength: 1,
+        },
+        target: {
+          $ref: "#/definitions/VersionEvaluationTarget",
+        },
+        dataset: {
+          $ref: "#/definitions/VersionEvaluationDatasetRef",
+        },
+        evaluators: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VersionEvaluationEvaluatorRef",
+          },
+        },
+        endpoint: {
+          $ref: "#/definitions/VersionEvaluationEndpoint",
+        },
+        runCredential: {
+          $ref: "#/definitions/VersionEvaluationRunCredential",
+        },
+      },
+    },
+    VersionEvaluationCreated: {
+      required: ["evaluationId", "status", "evaluatorDigest"],
+      type: "object",
+      properties: {
+        evaluationId: {
+          title: "Evaluationid",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        evaluatorDigest: {
+          title: "Evaluatordigest",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    VersionEvaluationEndpointOrigin: {
+      required: ["origin"],
+      type: "object",
+      properties: {
+        origin: {
+          title: "Origin",
+          type: "string",
+          maxLength: 300,
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    VersionEvaluationError: {
+      required: ["error"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    VersionEvaluationVerdictPage: {
+      required: ["verdicts", "next"],
+      type: "object",
+      properties: {
+        verdicts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VersionEvaluationVerdict",
+          },
+        },
+        next: {
+          title: "Next",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -139597,6 +153998,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["mode", "source_type", "project_id"],
       type: "object",
       properties: {
+        max_items: {
+          title: "Max items",
+          type: "integer",
+          maximum: 1000,
+          minimum: 1,
+        },
         mode: {
           title: "Mode",
           type: "string",
@@ -139720,6 +154127,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Is voice call",
           type: "boolean",
           default: false,
+        },
+      },
+    },
+    QueuePair: {
+      required: ["source_a", "source_b"],
+      type: "object",
+      properties: {
+        source_a: {
+          $ref: "#/definitions/PairwiseSource",
+        },
+        source_b: {
+          $ref: "#/definitions/PairwiseSource",
         },
       },
     },
@@ -139850,6 +154269,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         tools: null,
         output_format: null,
         concurrency: null,
+      },
+    },
+    AddUserEvalResult: {
+      required: ["id", "column_id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
       },
     },
     AdditionalOrganizationCreateResult: {
@@ -144452,6 +158888,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         header: {
           $ref: "#/definitions/AnnotationSummaryHeader",
         },
+        review: {
+          $ref: "#/definitions/AnnotationSummaryReview",
+        },
+        judge_agreement: {
+          title: "Judge agreement",
+          type: "object",
+          "x-nullable": true,
+        },
       },
     },
     AIModel: {
@@ -144973,6 +159417,105 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AssignmentCreateResult: {
+      required: ["created", "moved", "assignments", "batch_id"],
+      type: "object",
+      properties: {
+        created: {
+          title: "Created",
+          type: "integer",
+        },
+        moved: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AssignmentMoved",
+          },
+        },
+        assignments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/Assignment",
+          },
+        },
+        batch_id: {
+          title: "Batch id",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    AssignmentListResult: {
+      required: [
+        "assignments",
+        "row_ids",
+        "counts",
+        "open_rows",
+        "people",
+        "limits",
+        "members",
+        "me",
+      ],
+      type: "object",
+      properties: {
+        assignments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/Assignment",
+          },
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        counts: {
+          $ref: "#/definitions/AssignmentCounts",
+        },
+        open_rows: {
+          title: "Open rows",
+          type: "integer",
+        },
+        people: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AssignmentPersonCount",
+          },
+        },
+        limits: {
+          $ref: "#/definitions/AssignmentLimits",
+        },
+        members: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AssignmentMember",
+          },
+        },
+        me: {
+          $ref: "#/definitions/AssignmentMe",
+        },
+      },
+    },
+    AssignmentPatchResult: {
+      required: ["assignment"],
+      type: "object",
+      properties: {
+        assignment: {
+          $ref: "#/definitions/Assignment",
+        },
+        reassigned: {
+          $ref: "#/definitions/AssignmentMember",
+        },
+        unassigned: {
+          title: "Unassigned",
+          type: "boolean",
+        },
+        removed: {
+          $ref: "#/definitions/Assignment",
+        },
+      },
+    },
     AutoReloadSettingsData: {
       required: [
         "autoreload_enabled",
@@ -145151,6 +159694,200 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    BestOfCreated: {
+      required: ["id", "status"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["completed"],
+        },
+      },
+    },
+    BoardDeleted: {
+      required: ["deleted"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    BoardList: {
+      required: ["snapshot", "count", "limit", "offset", "next", "results"],
+      type: "object",
+      properties: {
+        snapshot: {
+          title: "Snapshot",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "integer",
+          "x-nullable": true,
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardSummary",
+          },
+        },
+      },
+    },
+    BoardColumn: {
+      required: ["key"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 256,
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          maxLength: 200,
+          "x-nullable": true,
+        },
+      },
+    },
+    BoardSort: {
+      required: ["column", "dir"],
+      type: "object",
+      properties: {
+        column: {
+          title: "Column",
+          type: "string",
+          maxLength: 256,
+          minLength: 1,
+        },
+        dir: {
+          title: "Dir",
+          type: "string",
+          enum: ["asc", "desc"],
+        },
+      },
+      "x-nullable": true,
+    },
+    BoardRead: {
+      required: [
+        "snapshot",
+        "count",
+        "limit",
+        "offset",
+        "next",
+        "definition",
+        "unavailable_dataset_count",
+        "datasets",
+        "columns",
+        "rows",
+        "unranked",
+        "left_out",
+        "matched",
+        "filter_error",
+      ],
+      type: "object",
+      properties: {
+        snapshot: {
+          title: "Snapshot",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "integer",
+          "x-nullable": true,
+        },
+        definition: {
+          $ref: "#/definitions/BoardDefinition",
+        },
+        unavailable_dataset_count: {
+          title: "Unavailable dataset count",
+          description:
+            "Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids.",
+          type: "integer",
+        },
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardDataset",
+          },
+        },
+        columns: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardRow",
+          },
+        },
+        unranked: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardRow",
+          },
+        },
+        left_out: {
+          title: "Left out",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        matched: {
+          title: "Matched",
+          type: "integer",
+        },
+        filter_error: {
+          title: "Filter error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     BulkAnnotationRecordRequest: {
       required: ["observation_span_id"],
       type: "object",
@@ -145254,7 +159991,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         score_source: {
           title: "Score source",
           type: "string",
-          enum: ["human", "api", "auto", "imported"],
+          enum: ["human", "api", "auto", "imported", "end_user"],
           default: "human",
         },
       },
@@ -147217,6 +161954,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ClassificationResult: {
+      required: ["setup", "columns"],
+      type: "object",
+      properties: {
+        setup: {
+          $ref: "#/definitions/ClassificationSetup",
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClassificationColumn",
+          },
+        },
+        runs: {
+          title: "Runs",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/ClassificationRun",
+          },
+        },
+        truth_labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        predicted_labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    ClassificationSavedResult: {
+      required: ["setup"],
+      type: "object",
+      properties: {
+        setup: {
+          $ref: "#/definitions/ClassificationSetup",
+        },
+      },
+    },
     ClientLibraryItem: {
       required: [
         "id",
@@ -147636,6 +162418,167 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             $ref: "#/definitions/ColumnValuesItem",
+          },
+        },
+      },
+    },
+    CommentDeletedResult: {
+      required: ["deleted"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "boolean",
+        },
+      },
+    },
+    Comment: {
+      required: [
+        "id",
+        "dataset_id",
+        "row_id",
+        "run_id",
+        "parent_id",
+        "author",
+        "anchor",
+        "body",
+        "mentions",
+        "reactions",
+        "resolved",
+        "resolved_by",
+        "resolved_at",
+        "created_at",
+        "edited_at",
+        "deleted",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        parent_id: {
+          title: "Parent id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        author: {
+          $ref: "#/definitions/CommentPerson",
+        },
+        anchor: {
+          title: "Anchor",
+          type: "object",
+        },
+        body: {
+          title: "Body",
+          type: "string",
+        },
+        mentions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CommentMention",
+          },
+        },
+        reactions: {
+          title: "Reactions",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        resolved: {
+          title: "Resolved",
+          type: "boolean",
+        },
+        resolved_by: {
+          $ref: "#/definitions/CommentPerson",
+        },
+        resolved_at: {
+          title: "Resolved at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        edited_at: {
+          title: "Edited at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        deleted: {
+          title: "Deleted",
+          type: "boolean",
+        },
+      },
+    },
+    CommentSummaryResult: {
+      required: [
+        "rows",
+        "row_ids",
+        "total_open",
+        "open_rows",
+        "mentions_of_me",
+        "mention_row_ids",
+      ],
+      type: "object",
+      properties: {
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CommentSummaryRow",
+          },
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        total_open: {
+          title: "Total open",
+          type: "integer",
+        },
+        open_rows: {
+          title: "Open rows",
+          type: "integer",
+        },
+        mentions_of_me: {
+          title: "Mentions of me",
+          type: "integer",
+        },
+        mention_row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
           },
         },
       },
@@ -148337,6 +163280,177 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CorrectionSource: {
+      required: ["queue_id"],
+      type: "object",
+      properties: {
+        queue_id: {
+          title: "Queue id",
+          type: "string",
+          format: "uuid",
+        },
+        queue_name: {
+          title: "Queue name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        item_id: {
+          title: "Item id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    CorrectionListResult: {
+      required: [
+        "corrections",
+        "can_apply",
+        "total",
+        "page",
+        "page_size",
+        "has_more",
+      ],
+      type: "object",
+      properties: {
+        corrections: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/Correction",
+          },
+        },
+        can_apply: {
+          title: "Can apply",
+          type: "boolean",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    Correction: {
+      required: [
+        "id",
+        "dataset_id",
+        "row_id",
+        "row_label",
+        "column_id",
+        "column_name",
+        "reviewer",
+        "before",
+        "after",
+        "current",
+        "reason",
+        "source",
+        "status",
+        "stale",
+        "in_dataset",
+        "applied_version",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+        },
+        column_name: {
+          title: "Column name",
+          type: "string",
+          minLength: 1,
+        },
+        reviewer: {
+          $ref: "#/definitions/CorrectionPerson",
+        },
+        before: {
+          title: "Before",
+          type: "string",
+          "x-nullable": true,
+        },
+        after: {
+          title: "After",
+          type: "string",
+          "x-nullable": true,
+        },
+        current: {
+          title: "Current",
+          type: "string",
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "object",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["suggested", "applied", "dismissed"],
+        },
+        stale: {
+          title: "Stale",
+          type: "boolean",
+        },
+        in_dataset: {
+          title: "In dataset",
+          type: "boolean",
+        },
+        applied_version: {
+          title: "Applied version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
     CreateLinearIssueResult: {
       type: "object",
       properties: {
@@ -148605,6 +163719,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["model_name", "model_provider"],
       type: "object",
       properties: {
+        match_pattern: {
+          title: "Match pattern",
+          description:
+            "Optional model-name glob; only * is a wildcard (e.g. acme-*).",
+          type: "string",
+          pattern: "^[^\\s?\\[\\]]*$",
+          maxLength: 200,
+        },
+        match_priority: {
+          title: "Match priority",
+          description: "Higher priority patterns win; exact names always win.",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: -2147483648,
+        },
         model_name: {
           title: "Model name",
           type: "string",
@@ -148632,6 +163761,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
         config_json: {
           title: "Config json",
           type: "object",
+        },
+      },
+    },
+    CustomAIModelPrice: {
+      required: [
+        "id",
+        "effective_from",
+        "input_token_cost",
+        "output_token_cost",
+        "cache_read_token_cost",
+        "cache_write_token_cost",
+        "reasoning_token_cost",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        effective_from: {
+          title: "Effective from",
+          type: "string",
+          format: "date-time",
+        },
+        input_token_cost: {
+          title: "Input token cost",
+          type: "number",
+        },
+        output_token_cost: {
+          title: "Output token cost",
+          type: "number",
+        },
+        cache_read_token_cost: {
+          title: "Cache read token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        cache_write_token_cost: {
+          title: "Cache write token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        reasoning_token_cost: {
+          title: "Reasoning token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
@@ -148720,6 +163902,295 @@ export const OPENAPI_CONTRACT = Object.freeze({
         total: {
           title: "Total",
           type: "integer",
+        },
+      },
+    },
+    DagCreated: {
+      required: ["id", "name", "eval_type", "version"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        eval_type: {
+          title: "Eval type",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DagDetail: {
+      required: [
+        "id",
+        "name",
+        "description",
+        "output_type",
+        "pass_threshold",
+        "dag",
+        "mapping",
+        "instructions",
+        "model",
+        "version",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          minLength: 1,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          "x-nullable": true,
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DagExecution: {
+      required: [
+        "value",
+        "passed",
+        "score",
+        "skipped",
+        "reason",
+        "path",
+        "path_key",
+        "path_label",
+        "leaf",
+        "judge_calls",
+        "judge_cost_usd",
+        "latency_ms",
+      ],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        score: {
+          title: "Score",
+          type: "number",
+          "x-nullable": true,
+        },
+        skipped: {
+          title: "Skipped",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          type: "object",
+        },
+        path_key: {
+          title: "Path key",
+          type: "string",
+          minLength: 1,
+        },
+        path_label: {
+          title: "Path label",
+          type: "string",
+        },
+        leaf: {
+          title: "Leaf",
+          type: "object",
+          "x-nullable": true,
+        },
+        judge_calls: {
+          title: "Judge calls",
+          type: "integer",
+        },
+        judge_cost_usd: {
+          title: "Judge cost usd",
+          type: "number",
+          "x-nullable": true,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+        },
+      },
+    },
+    DagInputs: {
+      required: ["required_keys"],
+      type: "object",
+      properties: {
+        required_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    DagPaths: {
+      required: [
+        "template_id",
+        "name",
+        "runs",
+        "experiment_id",
+        "run_id",
+        "run_label",
+        "dataset_id",
+        "n",
+        "paths",
+      ],
+      type: "object",
+      properties: {
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DagPathRun",
+          },
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        paths: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DagPathGroup",
+          },
+        },
+      },
+    },
+    DagRun: {
+      required: ["run_id", "run_label", "n", "rows"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DagRunRow",
+          },
+        },
+      },
+    },
+    DagUpdated: {
+      required: ["version", "instructions"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -149447,6 +164918,157 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetShareGrant: {
+      required: ["user", "level", "granted_by", "granted_at"],
+      type: "object",
+      properties: {
+        user: {
+          $ref: "#/definitions/DatasetShareMember",
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          minLength: 1,
+        },
+        granted_by: {
+          $ref: "#/definitions/DatasetSharePerson",
+        },
+        granted_at: {
+          title: "Granted at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    DatasetShareLevel: {
+      required: ["key", "label", "perms"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        perms: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    DatasetShareMe: {
+      required: [
+        "user_id",
+        "name",
+        "role",
+        "level",
+        "via",
+        "perms",
+        "requestable",
+      ],
+      type: "object",
+      properties: {
+        user_id: {
+          title: "User id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        role: {
+          title: "Role",
+          type: "string",
+          minLength: 1,
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          minLength: 1,
+        },
+        via: {
+          title: "Via",
+          type: "string",
+          minLength: 1,
+        },
+        perms: {
+          $ref: "#/definitions/DatasetSharePermissions",
+        },
+        requestable: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    DatasetSharePendingRequest: {
+      required: ["id", "user", "perm", "at"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        user: {
+          $ref: "#/definitions/DatasetShareMember",
+        },
+        perm: {
+          title: "Perm",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    DatasetSharePerson: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetShareGrantInput: {
+      required: ["user_id", "level"],
+      type: "object",
+      properties: {
+        user_id: {
+          title: "User id",
+          type: "string",
+          format: "uuid",
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          enum: ["none", "view", "view_download", "edit", "edit_run", "manage"],
+          "x-nullable": true,
+        },
+      },
+    },
     DatasetRowRequest: {
       type: "object",
       properties: {
@@ -149470,6 +165092,197 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       additionalProperties: false,
+    },
+    DatasetAuditActor: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetAuditCoverage: {
+      required: ["complete", "unrecorded_actions", "notice"],
+      type: "object",
+      properties: {
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+        unrecorded_actions: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        notice: {
+          title: "Notice",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DatasetAuditEntry: {
+      required: [
+        "id",
+        "at",
+        "action",
+        "action_label",
+        "actor",
+        "scope",
+        "target",
+        "summary",
+        "changes",
+        "diff",
+        "note",
+        "source",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          minLength: 1,
+        },
+        action_label: {
+          title: "Action label",
+          type: "string",
+          minLength: 1,
+        },
+        actor: {
+          $ref: "#/definitions/DatasetAuditEntryActor",
+        },
+        scope: {
+          $ref: "#/definitions/DatasetAuditScope",
+        },
+        target: {
+          $ref: "#/definitions/DatasetAuditTarget",
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        changes: {
+          title: "Changes",
+          type: "object",
+        },
+        diff: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAuditDiff",
+          },
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["record", "log"],
+        },
+      },
+    },
+    DatasetAuditGroup: {
+      required: ["key", "label", "actions", "count"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        actions: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    DatasetAuditScope: {
+      required: ["kind", "id", "name"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["dataset", "experiment", "workspace", "organization"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetBaseline: {
+      required: ["baseline_run_id", "label", "pinned_by", "pinned_at"],
+      type: "object",
+      properties: {
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        pinned_by: {
+          title: "Pinned by",
+          description: "Name, else email, of who pinned it.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        pinned_at: {
+          title: "Pinned at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
     },
     DatasetCellValue: {
       type: "object",
@@ -149624,6 +165437,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
+        datasetId: {
+          title: "Datasetid",
+          description: "Legacy SDK alias",
+          type: "string",
+          format: "uuid",
+        },
+        datasetName: {
+          title: "Datasetname",
+          description: "Legacy SDK alias",
+          type: "string",
+          minLength: 1,
+        },
+        datasetModelType: {
+          title: "Datasetmodeltype",
+          description: "Legacy SDK alias",
+          type: "string",
+          "x-nullable": true,
+        },
       },
     },
     DatasetCreationProgressResult: {
@@ -149663,6 +165494,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_failed: {
           title: "Is failed",
           type: "boolean",
+        },
+        media_dispatch_status: {
+          title: "Media dispatch status",
+          type: "string",
+          enum: ["pending", "dispatched", "failed"],
+          "x-nullable": true,
+        },
+        media_dispatch_attempts: {
+          title: "Media dispatch attempts",
+          type: "integer",
+          minimum: 0,
+        },
+        media_dispatch_last_error_class: {
+          title: "Media dispatch last error class",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        media_processing_message: {
+          title: "Media processing message",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
         original_filename: {
           title: "Original filename",
@@ -149715,6 +165569,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             $ref: "#/definitions/DerivedVariableDetail",
+          },
+        },
+      },
+    },
+    DatasetDetails: {
+      required: ["id", "name", "description", "tags", "metadata"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "object",
           },
         },
       },
@@ -149802,6 +165690,209 @@ export const OPENAPI_CONTRACT = Object.freeze({
         min_rows_required: {
           title: "Min rows required",
           type: "integer",
+        },
+      },
+    },
+    DatasetImportJobResult: {
+      required: [
+        "job_id",
+        "state",
+        "dataset_id",
+        "done",
+        "total",
+        "result",
+        "error",
+      ],
+      type: "object",
+      properties: {
+        job_id: {
+          title: "Job id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["preview", "queued", "failed", "done"],
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        done: {
+          title: "Done",
+          type: "integer",
+          minimum: 0,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        result: {
+          required: ["dataset_id", "rows_created", "added"],
+          type: "object",
+          properties: {
+            dataset_id: {
+              title: "Dataset id",
+              type: "string",
+              format: "uuid",
+            },
+            rows_created: {
+              title: "Rows created",
+              type: "integer",
+              minimum: 0,
+            },
+            added: {
+              title: "Added",
+              type: "integer",
+              minimum: 0,
+            },
+            dataset_name: {
+              title: "Dataset name",
+              type: "string",
+              minLength: 1,
+            },
+            rows_updated: {
+              title: "Rows updated",
+              type: "integer",
+              minimum: 0,
+            },
+            matched: {
+              title: "Matched",
+              type: "integer",
+              minimum: 0,
+            },
+          },
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetImportPreviewResult: {
+      required: ["columns"],
+      type: "object",
+      properties: {
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetImportColumn",
+          },
+        },
+        preview_id: {
+          title: "Preview id",
+          type: "string",
+          format: "uuid",
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetImportPreviewItem",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        summary: {
+          $ref: "#/definitions/DatasetImportPreviewSummary",
+        },
+        v1: {
+          $ref: "#/definitions/DatasetImportNewDataset",
+        },
+        estimate: {
+          title: "Estimate",
+          type: "string",
+          enum: [null],
+          "x-nullable": true,
+        },
+        supported_basis: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["description", "rows", "all", "kb"],
+          },
+        },
+      },
+      description:
+        "An estimate returns columns, estimate (null), and supported_basis. A preview returns columns, preview_id, items, total, and summary.",
+    },
+    DatasetImportSourceDeleteResult: {
+      required: ["deleted"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetImportSourceListResult: {
+      required: ["sources", "total", "page", "page_size"],
+      type: "object",
+      properties: {
+        sources: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetImportSourceResult",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+          minimum: 0,
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+      },
+    },
+    DatasetImportSourceResult: {
+      required: ["name", "window", "on_refresh", "paused", "id", "import"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        window: {
+          title: "Window",
+          type: "string",
+          enum: ["7d"],
+        },
+        on_refresh: {
+          title: "On refresh",
+          type: "string",
+          enum: ["append"],
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        import: {
+          $ref: "#/definitions/ImportRequest",
         },
       },
     },
@@ -149991,6 +166082,254 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetOptimizationColumnConfigItem: {
+      required: ["id", "name", "is_visible"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        is_visible: {
+          title: "Is visible",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetOptimizationList: {
+      required: ["optimization_name", "started_at"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        optimization_name: {
+          title: "Optimization name",
+          type: "string",
+          minLength: 1,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+        },
+        trial_count: {
+          title: "Trial count",
+          type: "integer",
+          readOnly: true,
+        },
+        optimizer_algorithm: {
+          title: "Optimizer algorithm",
+          type: "string",
+          enum: [
+            "random_search",
+            "bayesian",
+            "metaprompt",
+            "protegi",
+            "promptwizard",
+            "gepa",
+          ],
+          "x-nullable": true,
+        },
+        optimizer_model_id: {
+          title: "Optimizer model id",
+          type: "string",
+          readOnly: true,
+        },
+        model_deprecated: {
+          title: "Model deprecated",
+          type: "boolean",
+          readOnly: true,
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "not_started",
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+          ],
+        },
+        error_message: {
+          title: "Error message",
+          type: "string",
+          "x-nullable": true,
+        },
+        optimizer_config: {
+          title: "Optimizer config",
+          description: "Optimizer-specific configuration (num_trials, etc.)",
+          type: "object",
+          "x-nullable": true,
+        },
+        best_score: {
+          title: "Best score",
+          type: "number",
+          "x-nullable": true,
+        },
+        baseline_score: {
+          title: "Baseline score",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetOptimizationListMetadata: {
+      required: ["total_rows"],
+      type: "object",
+      properties: {
+        total_rows: {
+          title: "Total rows",
+          description: "Runs matching the filters, before pagination.",
+          type: "integer",
+        },
+      },
+    },
+    DatasetQueryResult: {
+      required: [
+        "datasets",
+        "total_pages",
+        "total_count",
+        "groups",
+        "folders",
+        "facets",
+        "metadata_types",
+        "left_out",
+      ],
+      type: "object",
+      properties: {
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetListItem",
+          },
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+          minimum: 0,
+        },
+        total_count: {
+          title: "Total count",
+          type: "integer",
+          minimum: 0,
+        },
+        groups: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryGroup",
+          },
+          "x-nullable": true,
+        },
+        folders: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryFolder",
+          },
+        },
+        facets: {
+          title: "Facets",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        metadata_types: {
+          title: "Metadata types",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        left_out: {
+          title: "Left out",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+      },
+    },
+    DatasetResultsResult: {
+      required: ["total", "summary", "pagination", "scope"],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        rows: {
+          description:
+            "Grid and Matrix rows include captured expected values and metadata, and group_values: the example's public scalar metadata.",
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        example_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        columns: {
+          title: "Columns",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        summary: {
+          title: "Summary",
+          description:
+            "Run, metric and aggregate summary. metadata_keys lists the example metadata keys offered for Group by and filters; metadata_values maps each to its distinct values (at most 50).",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        vs_baseline: {
+          title: "Vs baseline",
+          description:
+            "Evaluator key to run ID to improved/regressed/unchanged/not_comparable counts over shared recorded rows in view, before paging. Null without a baseline.",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        pagination: {
+          $ref: "#/definitions/ResultsPagination",
+        },
+        scope: {
+          $ref: "#/definitions/ResultsScope",
+        },
+      },
+    },
     DatasetRowDataResult: {
       required: ["next", "current"],
       type: "object",
@@ -149999,8 +166338,88 @@ export const OPENAPI_CONTRACT = Object.freeze({
           $ref: "#/definitions/DatasetRowNavigation",
         },
         current: {
-          title: "Current",
+          $ref: "#/definitions/DatasetTableRow",
+        },
+        prev: {
+          $ref: "#/definitions/DatasetRowNavigation",
+        },
+        position: {
+          $ref: "#/definitions/DatasetRowPosition",
+        },
+      },
+    },
+    DatasetRowReadResult: {
+      required: ["row_id", "order", "row_meta", "cells"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        expected_source: {
+          title: "Expected source",
           type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+        content: {
+          title: "Content",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        order: {
+          title: "Order",
+          type: "integer",
+        },
+        row_meta: {
+          $ref: "#/definitions/DatasetRowReadMeta",
+        },
+        cells: {
+          title: "Cells",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/DatasetRowReadCell",
+          },
+        },
+      },
+    },
+    DatasetRowRunsResult: {
+      required: ["summary", "metrics", "runs"],
+      type: "object",
+      properties: {
+        summary: {
+          $ref: "#/definitions/DatasetRowRunsSummary",
+        },
+        metrics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetRowRunsMetric",
+          },
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetRowRunsRun",
+          },
         },
       },
     },
@@ -150055,6 +166474,99 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetRunsResult: {
+      required: [
+        "dataset_id",
+        "baseline",
+        "runs",
+        "total",
+        "limit",
+        "offset",
+        "has_more",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        baseline: {
+          $ref: "#/definitions/DatasetBaseline",
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetRun",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetSchemaResult: {
+      required: ["declared", "enforce", "preset"],
+      type: "object",
+      properties: {
+        declared: {
+          title: "Declared",
+          description: "Empty until a row schema is declared.",
+          type: "object",
+        },
+        enforce: {
+          title: "Enforce",
+          type: "string",
+          enum: ["off", "check", "reject"],
+        },
+        preset: {
+          title: "Preset",
+          type: "string",
+        },
+        transforms: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSchemaTransform",
+          },
+        },
+      },
+    },
+    DatasetSchemaTransform: {
+      required: ["column", "kind"],
+      type: "object",
+      properties: {
+        column: {
+          title: "Column",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "remove_system_messages",
+            "to_openai_messages",
+            "to_openai_tools",
+            "drop_unknown_fields",
+            "trim_whitespace",
+          ],
+        },
+      },
+    },
     DatasetSdkRowsResult: {
       required: ["api_keys", "dataset", "code"],
       type: "object",
@@ -150068,6 +166580,125 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         code: {
           $ref: "#/definitions/DatasetSdkRowsCode",
+        },
+      },
+    },
+    DatasetSplitDeleteResult: {
+      required: ["deleted"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    DatasetSplitExportResult: {
+      required: ["dataset_id", "split", "rows"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        split: {
+          $ref: "#/definitions/DatasetSplit",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSplitExportRow",
+          },
+        },
+      },
+    },
+    DatasetSplitListResult: {
+      required: ["splits", "no_split_count"],
+      type: "object",
+      properties: {
+        splits: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSplit",
+          },
+        },
+        no_split_count: {
+          title: "No split count",
+          type: "integer",
+        },
+      },
+    },
+    DatasetSplit: {
+      required: ["id", "name", "color", "description", "row_count"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        row_count: {
+          title: "Row count",
+          type: "integer",
+        },
+      },
+    },
+    DatasetSplitRowResult: {
+      required: ["row_id", "split_ids"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        split_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
+    DatasetSplitUpdateResult: {
+      required: ["updated"],
+      type: "object",
+      properties: {
+        updated: {
+          title: "Updated",
+          type: "integer",
+        },
+      },
+    },
+    DatasetStarResult: {
+      required: ["dataset_id", "starred"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        starred: {
+          title: "Starred",
+          type: "boolean",
         },
       },
     },
@@ -150110,6 +166741,882 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_processing_data: {
           title: "Is processing data",
           type: "boolean",
+        },
+      },
+    },
+    DatasetTransferResult: {
+      required: [
+        "mode",
+        "dry_run",
+        "source_dataset_id",
+        "dataset_id",
+        "dataset_name",
+        "from_workspace",
+        "to_workspace",
+        "plan",
+      ],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["copy", "move"],
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+        },
+        source_dataset_id: {
+          title: "Source dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          minLength: 1,
+        },
+        from_workspace: {
+          $ref: "#/definitions/DatasetTransferWorkspace",
+        },
+        to_workspace: {
+          $ref: "#/definitions/DatasetTransferWorkspace",
+        },
+        plan: {
+          $ref: "#/definitions/DatasetTransferPlan",
+        },
+      },
+    },
+    DatasetVersionChangesResult: {
+      required: [
+        "to",
+        "counts",
+        "rows",
+        "status_rows",
+        "split_defs",
+        "emptied_by_type_change",
+        "has_more",
+        "from",
+      ],
+      type: "object",
+      properties: {
+        to: {
+          title: "To",
+          type: "integer",
+          minimum: 1,
+        },
+        counts: {
+          $ref: "#/definitions/VersionChangeCounts",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VersionChangeRow",
+          },
+        },
+        status_rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VersionChangeStatus",
+          },
+        },
+        split_defs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VersionChangeSplitDefinition",
+          },
+        },
+        emptied_by_type_change: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 0,
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+        from: {
+          title: "From",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    DatasetVersionItemCreate: {
+      required: ["input"],
+      type: "object",
+      properties: {
+        input: {
+          title: "Input",
+          type: "object",
+          "x-json-value": true,
+          "x-nullable": false,
+          description: "Any non-null JSON value; nested nulls are allowed.",
+        },
+        expected: {
+          title: "Expected",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        external_id: {
+          title: "External id",
+          type: "string",
+          maxLength: 500,
+          "x-nullable": true,
+        },
+        source_trace_id: {
+          title: "Source trace id",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        source_span_id: {
+          title: "Source span id",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        legacy_row_id: {
+          title: "Legacy row id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+      additionalProperties: false,
+    },
+    DatasetVersionOperation: {
+      type: "object",
+      properties: {
+        op: {
+          type: "string",
+          enum: [
+            "add_row",
+            "update_cell",
+            "delete_rows",
+            "restore_rows",
+            "set_row_metadata",
+            "set_splits",
+            "set_tags",
+            "set_status",
+            "set_environment",
+          ],
+        },
+        temp_id: {
+          type: "string",
+        },
+        row_id: {
+          type: "string",
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+        column_id: {
+          type: "string",
+          format: "uuid",
+        },
+        value: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        cells: {
+          type: "object",
+          additionalProperties: {
+            "x-json-value": true,
+            "x-nullable": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        cells_by_column_id: {
+          type: "object",
+          additionalProperties: {
+            "x-json-value": true,
+            "x-nullable": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        metadata: {
+          type: "object",
+          additionalProperties: {
+            "x-json-value": true,
+            "x-nullable": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        split_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        split_names: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+        from_version: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        add: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+        remove: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+        status: {
+          type: "string",
+          enum: ["draft", "needs_review", "approved", "archived"],
+        },
+        reason: {
+          type: "string",
+          "x-nullable": true,
+        },
+        selection: {
+          type: "object",
+          properties: {
+            filters: {
+              type: "array",
+              items: {
+                type: "object",
+              },
+            },
+            exclude_row_ids: {
+              type: "array",
+              items: {
+                type: "string",
+                format: "uuid",
+              },
+            },
+            search: {
+              type: "object",
+            },
+            selected_all_rows: {
+              type: "boolean",
+              enum: [true],
+              default: true,
+              description:
+                "Select every persisted live row matching filters/search, minus exclude_row_ids. Must be literal true when present. Omitted remains supported for legacy selection payloads; false requires explicit row_ids instead of selection.",
+            },
+            mode: {
+              "x-json-value": true,
+              "x-nullable": true,
+              description:
+                "Legacy UI selection hint; does not change the matching-row semantics.",
+            },
+          },
+          additionalProperties: false,
+          description:
+            "Use selection OR row_ids. Resolve filters against the tenant-scoped live readable columns, including evaluation columns, system:row_failed and system:row_failed_in. Hidden/deleted/foreign columns are refused as in live reads. Search uses only readable cells. Predicates resolve persisted rows at the checked base, not newly staged additions or edits. Exclusions are applied after filtering. Evaluation cells are never added to the writable snapshot.",
+        },
+        source: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        kind: {
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status_reason: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        expected_source: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description:
+            "For add_row only: null, a nonempty string kind (at most 64 characters), or an object with that kind and arbitrary JSON context keys. String input is normalized to {kind: value}; live reads return the object at row.expected_source.",
+        },
+        production: {
+          type: "object",
+          additionalProperties: {
+            "x-json-value": true,
+            "x-nullable": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+          description:
+            "Imported failure context, not trusted provenance. When present, outcome, criterion, reason, reply and template_id are text or null; failing_turn is a positive integer or null. Other context keys are preserved.",
+        },
+        content: {
+          type: "object",
+          additionalProperties: {
+            "x-json-value": true,
+            "x-nullable": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+          description:
+            "Imported row content, preserved independently of column values.",
+        },
+        image: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        resources: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        mcp: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        reset_command: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        suite_checks: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        env_vars: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        setup_commands: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        timeout_seconds: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        network: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        description: {
+          "x-json-value": true,
+          "x-nullable": true,
+          description: "Any valid JSON value.",
+        },
+        description_hint: {
+          type: "string",
+          description:
+            "Optional UI description suggestion on any operation. Validated as text, then discarded; only the top-level description is stored.",
+        },
+      },
+      required: ["op"],
+      additionalProperties: false,
+      description:
+        "Each op accepts only its operation-specific fields plus op and optional description_hint. Hints may be mixed with operations without hints.",
+    },
+    DatasetVersionCreateResult: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        dataset: {
+          title: "Dataset",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        parent_version: {
+          title: "Parent version",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        organization: {
+          title: "Organization",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        content_hash: {
+          title: "Content hash",
+          type: "string",
+          readOnly: true,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          readOnly: true,
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          readOnly: true,
+        },
+        source_revision: {
+          title: "Source revision",
+          type: "string",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        item_count: {
+          title: "Item count",
+          type: "integer",
+          readOnly: true,
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        number: {
+          title: "Number",
+          type: "integer",
+          readOnly: true,
+        },
+        is_latest: {
+          title: "Is latest",
+          type: "boolean",
+          readOnly: true,
+        },
+        row_count: {
+          title: "Row count",
+          type: "integer",
+          readOnly: true,
+        },
+        counts: {
+          title: "Counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            "x-nullable": true,
+          },
+          readOnly: true,
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          readOnly: true,
+        },
+        environment_labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+          default: [],
+        },
+        label_moves: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          readOnly: true,
+        },
+        version: {
+          $ref: "#/definitions/DatasetVersionRead",
+        },
+        row_id_map: {
+          title: "Row id map",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            format: "uuid",
+          },
+          readOnly: true,
+        },
+      },
+      "x-oneOf": [
+        {
+          type: "object",
+          required: ["version", "row_id_map"],
+          properties: {
+            version: {
+              $ref: "#/definitions/DatasetVersionRead",
+            },
+            row_id_map: {
+              type: "object",
+              additionalProperties: {
+                type: "string",
+                format: "uuid",
+              },
+            },
+          },
+        },
+        {
+          type: "object",
+          required: ["id", "dataset", "content_hash", "created_at"],
+          properties: {
+            id: {
+              type: "string",
+              format: "uuid",
+            },
+            dataset: {
+              type: "string",
+              format: "uuid",
+            },
+            created_by: {
+              type: "string",
+              format: "uuid",
+              "x-nullable": true,
+            },
+            content_hash: {
+              type: "string",
+            },
+            created_at: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+        },
+      ],
+    },
+    DatasetVersionDetailResult: {
+      required: ["version", "items", "limit", "offset", "has_more"],
+      type: "object",
+      properties: {
+        version: {
+          $ref: "#/definitions/DatasetVersionRead",
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetVersionItemRead",
+          },
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetVersionListResult: {
+      required: ["dataset_id", "versions", "limit", "offset", "has_more"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        versions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetVersionRead",
+          },
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetVersionResolveResult: {
+      required: ["version"],
+      type: "object",
+      properties: {
+        version: {
+          $ref: "#/definitions/DatasetVersionRead",
+        },
+      },
+    },
+    DatasetVersionTableResult: {
+      required: [
+        "metadata",
+        "column_config",
+        "table",
+        "dataset_config",
+        "synthetic_dataset",
+        "is_processing_data",
+      ],
+      type: "object",
+      properties: {
+        metadata: {
+          $ref: "#/definitions/DatasetVersionTableMetadata",
+        },
+        column_config: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        table: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        dataset_config: {
+          title: "Dataset config",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        synthetic_dataset: {
+          title: "Synthetic dataset",
+          type: "boolean",
+        },
+        is_processing_data: {
+          title: "Is processing data",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetVersionUpdateResult: {
+      required: ["version", "tag_moved_from"],
+      type: "object",
+      properties: {
+        version: {
+          $ref: "#/definitions/DatasetVersionRead",
+        },
+        tag_moved_from: {
+          title: "Tag moved from",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetViewDeletedResult: {
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    DatasetViewListResult: {
+      required: ["results", "next"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetView",
+          },
+        },
+        next: {
+          title: "Next",
+          description: "Continuation view ID, or null on the final page.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetView: {
+      required: [
+        "id",
+        "surface",
+        "scope",
+        "name",
+        "state",
+        "shared",
+        "mine",
+        "can_delete",
+        "created_by",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        surface: {
+          title: "Surface",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "object",
+        },
+        shared: {
+          title: "Shared",
+          type: "boolean",
+        },
+        mine: {
+          title: "Mine",
+          type: "boolean",
+        },
+        can_delete: {
+          title: "Can delete",
+          type: "boolean",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    DatasetVoiceSummaryResult: {
+      required: [
+        "dataset_id",
+        "voice",
+        "thresholds",
+        "personas",
+        "runs",
+        "sources",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        voice: {
+          title: "Voice",
+          type: "boolean",
+        },
+        thresholds: {
+          $ref: "#/definitions/VoiceThresholds",
+        },
+        personas: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoicePersona",
+          },
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoiceRun",
+          },
+        },
+        sources: {
+          $ref: "#/definitions/VoiceSources",
         },
       },
     },
@@ -150921,6 +168428,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ModelHubDerivedMetric: {
+      required: ["name", "formula", "format"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,39}$",
+          maxLength: 40,
+          minLength: 1,
+        },
+        formula: {
+          title: "Formula",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        format: {
+          title: "Format",
+          type: "string",
+          enum: ["percent", "number", "usd", "ms"],
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+      },
+    },
+    DerivedMetricsResult: {
+      required: ["metrics"],
+      type: "object",
+      properties: {
+        metrics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ModelHubDerivedMetricResult",
+          },
+        },
+        values: {
+          title: "Values",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            additionalProperties: {
+              $ref: "#/definitions/DerivedMetricValue",
+            },
+          },
+        },
+        errors: {
+          title: "Errors",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
     DerivedVariableDetail: {
       type: "object",
       properties: {
@@ -151729,6 +169300,68 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalAgreementResult: {
+      type: "object",
+      properties: {
+        sources: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalAgreementSource",
+          },
+        },
+        report: {
+          $ref: "#/definitions/EvalAgreementReport",
+        },
+        improvement: {
+          $ref: "#/definitions/EvalAgreementImprovement",
+        },
+        pairs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalAgreementPair",
+          },
+        },
+        training: {
+          title: "Training",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        runs: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        bins: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
     EvalApiLogRowResponseResult: {
       required: [
         "log_id",
@@ -152008,6 +169641,240 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalGroupFunctionParamRequirement: {
+      required: ["schema", "supported_by", "required_for"],
+      type: "object",
+      properties: {
+        schema: {
+          title: "Schema",
+          description: "Any valid JSON value.",
+          type: "object",
+          "x-json-value": true,
+        },
+        supported_by: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalGroupFunctionParamTemplate",
+          },
+        },
+        required_for: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalGroupFunctionParamTemplate",
+          },
+        },
+      },
+    },
+    EvalGroupMember: {
+      required: [
+        "eval_template_id",
+        "name",
+        "description",
+        "added_on",
+        "added_by",
+        "tags",
+        "required_keys",
+        "optional_keys",
+        "models",
+      ],
+      type: "object",
+      properties: {
+        eval_template_id: {
+          title: "Eval template id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          "x-nullable": true,
+        },
+        added_on: {
+          title: "Added on",
+          type: "string",
+          format: "date-time",
+        },
+        added_by: {
+          title: "Added by",
+          type: "string",
+          minLength: 1,
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        required_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        optional_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        apply_model: {
+          title: "Apply model",
+          type: "string",
+          "x-nullable": true,
+        },
+        apply_refusal: {
+          title: "Apply refusal",
+          type: "string",
+          "x-nullable": true,
+        },
+        apply_refusal_code: {
+          title: "Apply refusal code",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    EvalGroupListItem: {
+      required: [
+        "id",
+        "name",
+        "description",
+        "created_at",
+        "required_keys",
+        "evals_count",
+        "is_sample",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        required_keys: {
+          description: "Union of the member templates' required mapping keys.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        evals_count: {
+          title: "Evals count",
+          type: "integer",
+        },
+        is_sample: {
+          title: "Is sample",
+          type: "boolean",
+        },
+      },
+    },
+    EvalImproveEdit: {
+      required: ["kind", "clause"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["add", "remove"],
+        },
+        clause: {
+          title: "Clause",
+          type: "string",
+          maxLength: 4000,
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          maxLength: 40,
+          minLength: 1,
+        },
+        from: {
+          title: "From",
+          type: "object",
+        },
+      },
+    },
+    EvalImproveResult: {
+      required: ["current", "split", "draft_notes", "before"],
+      type: "object",
+      properties: {
+        current: {
+          $ref: "#/definitions/EvalImproveCurrent",
+        },
+        split: {
+          $ref: "#/definitions/EvalImproveSplit",
+        },
+        draft_notes: {
+          title: "Draft notes",
+          type: "integer",
+        },
+        before: {
+          $ref: "#/definitions/EvalImproveAgreement",
+        },
+        candidates: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalImproveCandidate",
+          },
+        },
+        draft: {
+          $ref: "#/definitions/EvalImproveDraft",
+        },
+        after: {
+          $ref: "#/definitions/EvalImproveAgreement",
+        },
+        verdicts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalImproveVerdict",
+          },
+        },
+        flips: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalImproveFlip",
+          },
+        },
+        disagreements: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalImprovePair",
+          },
+        },
+      },
+    },
     EvalListFilters: {
       type: "object",
       properties: {
@@ -152015,14 +169882,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            enum: ["llm", "code", "agent"],
+            enum: ["llm", "code", "agent", "dag", "remote"],
           },
         },
         eval_type_not: {
           type: "array",
           items: {
             type: "string",
-            enum: ["llm", "code", "agent"],
+            enum: ["llm", "code", "agent", "dag", "remote"],
           },
         },
         output_type: {
@@ -152117,6 +169984,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalMappingPreviewResult: {
+      required: ["version_number", "rows"],
+      type: "object",
+      properties: {
+        version_number: {
+          title: "Version number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalMappingPreviewRow",
+          },
+        },
+      },
+    },
     EvalMetricResponseResult: {
       required: [
         "base_eval_template_id",
@@ -152144,6 +170028,79 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         metadata: {
           $ref: "#/definitions/EvalMetricMetadata",
+        },
+      },
+    },
+    ExperimentPreview: {
+      required: [
+        "dataset_id",
+        "dataset_version_id",
+        "version_item_id",
+        "evaluator",
+        "output",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        version_item_id: {
+          title: "Version item id",
+          type: "string",
+          format: "uuid",
+        },
+        evaluator: {
+          $ref: "#/definitions/EvalMetricEntry",
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          "x-nullable": true,
+        },
+        output_name: {
+          title: "Output name",
+          type: "string",
+          default: "Output",
+          maxLength: 255,
+          minLength: 1,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: [
+            "text",
+            "boolean",
+            "integer",
+            "float",
+            "json",
+            "array",
+            "image",
+            "images",
+            "datetime",
+            "audio",
+            "document",
+            "others",
+            "persona",
+          ],
+          default: "text",
+        },
+        messages: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          "x-nullable": true,
         },
       },
     },
@@ -153141,6 +171098,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalTemplateVersionCompareResult: {
+      required: ["template_id", "version_a", "version_b", "diffs"],
+      type: "object",
+      properties: {
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        version_a: {
+          title: "Version a",
+          type: "integer",
+        },
+        version_b: {
+          title: "Version b",
+          type: "integer",
+        },
+        diffs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalTemplateVersionDiff",
+          },
+        },
+      },
+    },
     EvalTemplateVersionListResponseResult: {
       required: ["template_id", "versions", "total"],
       type: "object",
@@ -153283,6 +171265,241 @@ export const OPENAPI_CONTRACT = Object.freeze({
         query_refreshing: {
           title: "Query refreshing",
           type: "boolean",
+        },
+      },
+    },
+    EvalVersionImpactResult: {
+      required: [
+        "version_action",
+        "template_id",
+        "eval_key",
+        "eval_name",
+        "version",
+        "run_id",
+        "run_label",
+        "run_version",
+        "changes",
+        "would_flip",
+        "would_flip_rows",
+        "fail_to_pass",
+        "pass_to_fail",
+        "cells",
+        "kept",
+        "judge_calls",
+        "by_model",
+        "estimate_usd",
+        "preview_complete",
+        "definition_complete",
+        "uncomputed_cells",
+        "unassessed_cells",
+        "preview_message",
+      ],
+      type: "object",
+      properties: {
+        version_action: {
+          $ref: "#/definitions/EvalVersionAction",
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        eval_key: {
+          title: "Eval key",
+          type: "string",
+          format: "uuid",
+        },
+        eval_name: {
+          title: "Eval name",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+        run_version: {
+          title: "Run version",
+          type: "string",
+          minLength: 1,
+        },
+        changes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalVersionImpactChange",
+          },
+        },
+        would_flip: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        would_flip_rows: {
+          type: "array",
+          items: {
+            type: "integer",
+            minimum: 1,
+          },
+        },
+        fail_to_pass: {
+          title: "Fail to pass",
+          type: "integer",
+          minimum: 0,
+        },
+        pass_to_fail: {
+          title: "Pass to fail",
+          type: "integer",
+          minimum: 0,
+        },
+        cells: {
+          title: "Cells",
+          type: "integer",
+          minimum: 0,
+        },
+        kept: {
+          title: "Kept",
+          type: "integer",
+          minimum: 0,
+        },
+        judge_calls: {
+          title: "Judge calls",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        by_model: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalVersionImpactModel",
+          },
+        },
+        estimate_usd: {
+          title: "Estimate usd",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        preview_complete: {
+          title: "Preview complete",
+          type: "boolean",
+        },
+        definition_complete: {
+          title: "Definition complete",
+          type: "boolean",
+        },
+        uncomputed_cells: {
+          title: "Uncomputed cells",
+          type: "integer",
+          minimum: 0,
+        },
+        unassessed_cells: {
+          title: "Unassessed cells",
+          type: "integer",
+          minimum: 0,
+        },
+        preview_message: {
+          title: "Preview message",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        sampled_cells: {
+          title: "Sampled cells",
+          type: "integer",
+          maximum: 20,
+          minimum: 0,
+        },
+        sample_limit: {
+          title: "Sample limit",
+          type: "integer",
+          maximum: 20,
+          minimum: 1,
+        },
+        sampled_scores: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalVersionImpactSampledScore",
+          },
+        },
+      },
+    },
+    EvaluatorDocumentConfig: {
+      type: "object",
+      properties: {
+        instructions: {
+          title: "Instructions",
+          type: "string",
+        },
+        messages: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          "x-nullable": true,
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["pass_fail", "percentage", "deterministic"],
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+          "x-nullable": true,
+        },
+        choice_scores: {
+          title: "Choice scores",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        multi_choice: {
+          title: "Multi choice",
+          type: "boolean",
+        },
+        template_format: {
+          title: "Template format",
+          type: "string",
+          enum: ["mustache", "jinja"],
+        },
+        check_internet: {
+          title: "Check internet",
+          type: "boolean",
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        code_language: {
+          title: "Code language",
+          type: "string",
+          enum: ["python", "javascript"],
         },
       },
     },
@@ -153889,6 +172106,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["mode", "source_type", "project_id"],
       type: "object",
       properties: {
+        max_items: {
+          title: "Max items",
+          type: "integer",
+          maximum: 1000,
+          minimum: 1,
+        },
         mode: {
           title: "Mode",
           type: "string",
@@ -154463,27 +172686,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    ExperimentComparisonDetailsResult: {
-      required: ["experiment_id", "total_comparisons", "comparisons"],
-      type: "object",
-      properties: {
-        experiment_id: {
-          title: "Experiment id",
-          type: "string",
-          format: "uuid",
-        },
-        total_comparisons: {
-          title: "Total comparisons",
-          type: "integer",
-        },
-        comparisons: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/ExperimentComparisonDetail",
-          },
-        },
-      },
-    },
     EvalMetricEntry: {
       required: ["template_id", "name", "config"],
       type: "object",
@@ -154531,6 +172733,71 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           "x-nullable": true,
         },
+        pinned_version_id: {
+          title: "Pinned version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    ExperimentLimits: {
+      description:
+        "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+      type: "object",
+      properties: {
+        tokens: {
+          title: "Tokens",
+          type: "integer",
+          maximum: 10000000,
+          minimum: 1,
+        },
+        messages: {
+          title: "Messages",
+          type: "integer",
+          maximum: 100000,
+          minimum: 1,
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+          maximum: 100000,
+          minimum: 0.000001,
+        },
+        max_cost_usd: {
+          title: "Max cost usd",
+          description:
+            "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+          type: "number",
+          maximum: 100000,
+          minimum: 0.000001,
+        },
+        timeout_s: {
+          title: "Timeout s",
+          type: "integer",
+          maximum: 43200,
+          minimum: 1,
+        },
+      },
+    },
+    ExperimentSample: {
+      description:
+        "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+      required: ["size", "seed"],
+      type: "object",
+      properties: {
+        size: {
+          title: "Size",
+          type: "integer",
+          maximum: 100000,
+          minimum: 1,
+        },
+        seed: {
+          title: "Seed",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 0,
+        },
       },
     },
     PromptConfigEntry: {
@@ -154546,6 +172813,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
         },
+        target_type: {
+          title: "Target type",
+          type: "string",
+          enum: ["prompt", "agent", "http", "a2a", "mcp_tool", "harness"],
+        },
+        harness_config: {
+          $ref: "#/definitions/HarnessConfig",
+        },
+        http: {
+          $ref: "#/definitions/HttpExperimentSettings",
+        },
+        variable_mapping: {
+          title: "Variable mapping",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        a2a: {
+          $ref: "#/definitions/A2aExperimentSettings",
+        },
+        mcp_tool: {
+          $ref: "#/definitions/McpToolExperimentSettings",
+        },
         prompt_id: {
           title: "Prompt id",
           type: "string",
@@ -154557,6 +172850,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+        copy_of: {
+          $ref: "#/definitions/PromptCopyOf",
         },
         agent_id: {
           title: "Agent id",
@@ -154599,6 +172895,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    ExperimentCarryOverPreviewResult: {
+      required: ["carry_over"],
+      type: "object",
+      properties: {
+        carry_over: {
+          $ref: "#/definitions/ExperimentCarryOver",
+        },
+      },
+    },
+    ExperimentComparisonDetailsResult: {
+      required: ["experiment_id", "total_comparisons", "comparisons"],
+      type: "object",
+      properties: {
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        total_comparisons: {
+          title: "Total comparisons",
+          type: "integer",
+        },
+        comparisons: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentComparisonDetail",
+          },
         },
       },
     },
@@ -154911,7 +173237,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     RerunCellEntry: {
-      required: ["column_id", "row_id"],
+      required: ["column_id"],
       type: "object",
       properties: {
         column_id: {
@@ -154921,6 +173247,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         row_id: {
           title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        example_id: {
+          title: "Example id",
           type: "string",
           format: "uuid",
         },
@@ -154996,6 +173332,217 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentRunControlResult: {
+      required: ["experiment_id", "runs"],
+      type: "object",
+      properties: {
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentRunControlItem",
+          },
+        },
+      },
+    },
+    ExperimentRunItemsResult: {
+      required: [
+        "run_id",
+        "run_status",
+        "items",
+        "total",
+        "limit",
+        "offset",
+        "has_more",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_status: {
+          title: "Run status",
+          type: "string",
+          minLength: 1,
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentRunItemRead",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    ExperimentRunRead: {
+      required: [
+        "id",
+        "ordinal",
+        "label",
+        "app_url",
+        "dataset_id",
+        "dataset_version_id",
+        "experiment_id",
+        "task_kind",
+        "status",
+        "expected_items",
+        "evaluator_bindings",
+        "model_config",
+        "metadata",
+        "started_at",
+        "completed_at",
+        "created_at",
+        "updated_at",
+        "plan_size",
+        "item_counts",
+        "summary",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        ordinal: {
+          title: "Ordinal",
+          description:
+            "1, 2, 3 ... per dataset in creation order; never reused.",
+          type: "integer",
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          description: '"#" + ordinal.',
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        app_url: {
+          title: "App url",
+          description:
+            "Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          description:
+            "The dataset of the pinned version, so a client needs no second read.",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        task_kind: {
+          title: "Task kind",
+          type: "string",
+          enum: ["prompt", "graph", "external"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "draft",
+            "queued",
+            "running",
+            "partial",
+            "completed",
+            "failed",
+            "cancelled",
+          ],
+        },
+        expected_items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalRunIdentity",
+          },
+        },
+        evaluator_bindings: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalRunBinding",
+          },
+        },
+        model_config: {
+          title: "Model config",
+          type: "object",
+          additionalProperties: {
+            "x-json-value": true,
+          },
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            "x-json-value": true,
+          },
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        plan_size: {
+          title: "Plan size",
+          type: "integer",
+        },
+        item_counts: {
+          $ref: "#/definitions/ExperimentRunItemCounts",
+        },
+        summary: {
+          $ref: "#/definitions/ExperimentRunResultSummary",
+        },
+      },
+    },
     ExperimentRunStartResult: {
       required: ["experiment_id", "run_id", "status", "message"],
       type: "object",
@@ -155019,6 +173566,121 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Message",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    ExperimentRunTracesResult: {
+      required: [
+        "run_id",
+        "traces",
+        "not_joined",
+        "items_with_trace",
+        "limit",
+        "offset",
+        "has_more",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        traces: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentRunTrace",
+          },
+        },
+        not_joined: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentRunTraceNotJoined",
+          },
+        },
+        items_with_trace: {
+          title: "Items with trace",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    ExperimentSchedule: {
+      required: [
+        "frequency",
+        "time",
+        "weekday",
+        "timezone",
+        "threshold",
+        "notification_emails",
+        "webhook_url",
+        "next_run_at",
+        "last_run_at",
+      ],
+      type: "object",
+      properties: {
+        frequency: {
+          title: "Frequency",
+          type: "string",
+          enum: ["off", "daily", "weekly"],
+        },
+        time: {
+          title: "Time",
+          type: "string",
+          minLength: 1,
+        },
+        weekday: {
+          title: "Weekday",
+          type: "integer",
+          maximum: 6,
+          minimum: 0,
+        },
+        timezone: {
+          title: "Timezone",
+          type: "string",
+          minLength: 1,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "integer",
+          minimum: 0,
+        },
+        notification_emails: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "email",
+            minLength: 1,
+          },
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        next_run_at: {
+          title: "Next run at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        last_run_at: {
+          title: "Last run at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
     },
@@ -155060,6 +173722,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         workflows_cancelled: {
           $ref: "#/definitions/ExperimentStopWorkflowsCancelled",
         },
+        rows_in_flight: {
+          title: "Rows in flight",
+          description:
+            "Rows whose call was sent before the stop and whose result is not in yet. They finish, and their results are saved and counted.",
+          type: "integer",
+          minimum: 0,
+        },
       },
     },
     ExperimentTableRowsResult: {
@@ -155098,8 +173767,90 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    ExperimentDetailV2: {
-      required: ["name"],
+    ExperimentTagsResult: {
+      required: ["experiment_id", "tag_ids"],
+      type: "object",
+      properties: {
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        tag_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
+    ExperimentTrendResult: {
+      required: [
+        "dataset_id",
+        "baseline_run_id",
+        "truncated",
+        "runs",
+        "evaluators",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentTrendRun",
+          },
+        },
+        evaluators: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentTrendEvaluator",
+          },
+        },
+      },
+    },
+    HttpAppendSelection: {
+      required: ["parent_run_id", "scope"],
+      type: "object",
+      properties: {
+        parent_run_id: {
+          title: "Parent run id",
+          type: "string",
+          format: "uuid",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["rows", "failed"],
+        },
+        example_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 10000,
+        },
+      },
+    },
+    ExperimentUpdateV2Result: {
+      description:
+        "Experiment detail, or {preview, new_row_ids, request_count, held_count, limit} for an HTTP add-rows preview.",
       type: "object",
       properties: {
         id: {
@@ -155114,6 +173865,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 255,
           minLength: 1,
         },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 4000,
+        },
         dataset_id: {
           title: "Dataset id",
           type: "string",
@@ -155126,6 +173882,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           readOnly: true,
           "x-nullable": true,
+        },
+        source_column_id: {
+          title: "Source column id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        source_column_ids: {
+          title: "Source column ids",
+          description:
+            "Exact snapshot-to-source identities for copied evaluator mappings.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          readOnly: true,
         },
         experiment_type: {
           title: "Experiment type",
@@ -155164,13 +173938,91 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        run_scope: {
+          title: "Run scope",
+          type: "object",
+          readOnly: true,
+        },
+        record: {
+          title: "Record",
+          type: "boolean",
+          readOnly: true,
+        },
+        start_from_experiment_id: {
+          title: "Start from experiment id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          readOnly: true,
+          "x-nullable": true,
+        },
+        sample: {
+          $ref: "#/definitions/ExperimentSample",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 1000,
+          },
+          readOnly: true,
+        },
+        error_policy: {
+          title: "Error policy",
+          type: "string",
+          enum: ["zero", "exclude"],
+          readOnly: true,
+        },
+        limits: {
+          $ref: "#/definitions/ExperimentLimits",
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          readOnly: true,
+        },
+        max_concurrency: {
+          title: "Max concurrency",
+          type: "integer",
+          readOnly: true,
+        },
         prompt_configs: {
           title: "Prompt configs",
           type: "string",
           readOnly: true,
         },
+        inline_prompt_configs: {
+          description:
+            "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/InlinePromptConfigOutput",
+          },
+          readOnly: true,
+        },
         agent_configs: {
           title: "Agent configs",
+          type: "string",
+          readOnly: true,
+        },
+        http_configs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HttpExperimentConfigOutput",
+          },
+          readOnly: true,
+        },
+        harness_configs: {
+          title: "Harness configs",
           type: "string",
           readOnly: true,
         },
@@ -155184,6 +174036,329 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           readOnly: true,
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CanonicalRun",
+          },
+          readOnly: true,
+          "x-nullable": true,
+        },
+        runs_total: {
+          title: "Runs total",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        runs_has_more: {
+          title: "Runs has more",
+          type: "boolean",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        runs_next: {
+          title: "Runs next",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        runs_availability: {
+          title: "Runs availability",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          readOnly: true,
+        },
+        results_availability: {
+          title: "Results availability",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          readOnly: true,
+        },
+        opens_in_full_results: {
+          title: "Opens in full results",
+          description:
+            "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+          type: "boolean",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        preview: {
+          title: "Preview",
+          type: "boolean",
+        },
+        new_row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 10000,
+        },
+        request_count: {
+          title: "Request count",
+          type: "integer",
+          minimum: 0,
+        },
+        held_count: {
+          title: "Held count",
+          type: "integer",
+          maximum: 10000,
+          minimum: 0,
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+          maximum: 10000,
+          minimum: 10000,
+        },
+      },
+    },
+    ExperimentDetailV2: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 4000,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        source_column_id: {
+          title: "Source column id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        source_column_ids: {
+          title: "Source column ids",
+          description:
+            "Exact snapshot-to-source identities for copied evaluator mappings.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          readOnly: true,
+        },
+        experiment_type: {
+          title: "Experiment type",
+          description:
+            "Determines how the experiment executes: llm, tts, stt, or image.",
+          type: "string",
+          enum: ["llm", "tts", "stt", "image"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "NotStarted",
+            "Queued",
+            "Running",
+            "Completed",
+            "Editing",
+            "Inactive",
+            "Failed",
+            "PartialRun",
+            "ExperimentEvaluation",
+            "Uploading",
+            "PartialExtracted",
+            "Processing",
+            "Deleting",
+            "PartialCompleted",
+            "OptimizationEvaluation",
+            "Error",
+            "Cancelled",
+          ],
+        },
+        snapshot_dataset_id: {
+          title: "Snapshot dataset id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        run_scope: {
+          title: "Run scope",
+          type: "object",
+          readOnly: true,
+        },
+        record: {
+          title: "Record",
+          type: "boolean",
+          readOnly: true,
+        },
+        start_from_experiment_id: {
+          title: "Start from experiment id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          readOnly: true,
+          "x-nullable": true,
+        },
+        sample: {
+          $ref: "#/definitions/ExperimentSample",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 1000,
+          },
+          readOnly: true,
+        },
+        error_policy: {
+          title: "Error policy",
+          type: "string",
+          enum: ["zero", "exclude"],
+          readOnly: true,
+        },
+        limits: {
+          $ref: "#/definitions/ExperimentLimits",
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          readOnly: true,
+        },
+        max_concurrency: {
+          title: "Max concurrency",
+          type: "integer",
+          readOnly: true,
+        },
+        prompt_configs: {
+          title: "Prompt configs",
+          type: "string",
+          readOnly: true,
+        },
+        inline_prompt_configs: {
+          description:
+            "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/InlinePromptConfigOutput",
+          },
+          readOnly: true,
+        },
+        agent_configs: {
+          title: "Agent configs",
+          type: "string",
+          readOnly: true,
+        },
+        http_configs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HttpExperimentConfigOutput",
+          },
+          readOnly: true,
+        },
+        harness_configs: {
+          title: "Harness configs",
+          type: "string",
+          readOnly: true,
+        },
+        user_eval_metrics: {
+          title: "User eval metrics",
+          type: "string",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CanonicalRun",
+          },
+          readOnly: true,
+          "x-nullable": true,
+        },
+        runs_total: {
+          title: "Runs total",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        runs_has_more: {
+          title: "Runs has more",
+          type: "boolean",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        runs_next: {
+          title: "Runs next",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        runs_availability: {
+          title: "Runs availability",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          readOnly: true,
+        },
+        results_availability: {
+          title: "Results availability",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          readOnly: true,
+        },
+        opens_in_full_results: {
+          title: "Opens in full results",
+          description:
+            "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+          type: "boolean",
+          readOnly: true,
+          "x-nullable": true,
         },
       },
     },
@@ -155399,6 +174574,412 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Role",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    ExpressionColumnResult: {
+      required: ["data_type"],
+      type: "object",
+      properties: {
+        data_type: {
+          title: "Data type",
+          type: "string",
+          enum: ["text", "integer", "float", "boolean", "json"],
+        },
+        preview_results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExpressionPreviewCell",
+          },
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+        },
+        cells: {
+          title: "Cells",
+          type: "integer",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["all", "changed", "failed"],
+        },
+        rows: {
+          title: "Rows",
+          type: "integer",
+        },
+      },
+    },
+    ExternalMetricCreateResult: {
+      required: [
+        "metric_id",
+        "evaluator_version_id",
+        "template_id",
+        "version_number",
+        "dataset_id",
+        "name",
+        "output_type",
+        "higher_is_better",
+        "pass_threshold",
+        "source_hash",
+        "created_at",
+        "created",
+      ],
+      type: "object",
+      properties: {
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        evaluator_version_id: {
+          title: "Evaluator version id",
+          type: "string",
+          format: "uuid",
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        version_number: {
+          title: "Version number",
+          type: "integer",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["pass_fail", "percentage", "numeric"],
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        source_hash: {
+          title: "Source hash",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        created: {
+          title: "Created",
+          description:
+            "True when this request created the metric; false when it reused one.",
+          type: "boolean",
+        },
+      },
+    },
+    ExternalMetricListResult: {
+      required: ["dataset_id", "metrics", "limit", "offset", "has_more"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        metrics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalMetric",
+          },
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    ExternalRunIdentity: {
+      required: ["example_id"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          default: 1,
+          maximum: 2147483647,
+          minimum: 1,
+        },
+      },
+      additionalProperties: false,
+    },
+    ExternalRunHeader: {
+      required: [
+        "id",
+        "ordinal",
+        "label",
+        "app_url",
+        "dataset_id",
+        "dataset_version_id",
+        "experiment_id",
+        "task_kind",
+        "status",
+        "expected_items",
+        "evaluator_bindings",
+        "model_config",
+        "metadata",
+        "started_at",
+        "completed_at",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        ordinal: {
+          title: "Ordinal",
+          description:
+            "1, 2, 3 ... per dataset in creation order; never reused.",
+          type: "integer",
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          description: '"#" + ordinal.',
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        app_url: {
+          title: "App url",
+          description:
+            "Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          description:
+            "The dataset of the pinned version, so a client needs no second read.",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        task_kind: {
+          title: "Task kind",
+          type: "string",
+          enum: ["external"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "draft",
+            "queued",
+            "running",
+            "partial",
+            "completed",
+            "failed",
+            "cancelled",
+          ],
+        },
+        expected_items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalRunIdentity",
+          },
+        },
+        evaluator_bindings: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalRunBinding",
+          },
+        },
+        model_config: {
+          title: "Model config",
+          type: "object",
+          additionalProperties: {
+            "x-json-value": true,
+          },
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            "x-json-value": true,
+          },
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    ExternalRunResult: {
+      required: ["example_id", "receipt_key", "status"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          default: 1,
+          maximum: 2147483647,
+          minimum: 1,
+        },
+        receipt_key: {
+          title: "Receipt key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["completed", "failed", "skipped"],
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        error: {
+          title: "Error",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        root_span_id: {
+          title: "Root span id",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        token_usage: {
+          title: "Token usage",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        cost: {
+          title: "Cost",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        score_refs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalRunScore",
+          },
+          default: [],
+          maxItems: 100,
+        },
+      },
+      additionalProperties: false,
+    },
+    ExternalRunResultsResult: {
+      required: ["run", "items"],
+      type: "object",
+      properties: {
+        run: {
+          $ref: "#/definitions/ExternalRunHeader",
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalRunItemReceipt",
+          },
         },
       },
     },
@@ -155821,6 +175402,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    FeedbackAcceptedResult: {
+      required: ["accepted"],
+      type: "object",
+      properties: {
+        accepted: {
+          title: "Accepted",
+          type: "boolean",
+        },
+      },
+    },
     FeedbackDetailsResult: {
       required: ["feedback", "total_count"],
       type: "object",
@@ -155882,6 +175473,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    FeedbackTokenResult: {
+      required: ["token", "url_path", "expires_at"],
+      type: "object",
+      properties: {
+        token: {
+          title: "Token",
+          type: "string",
+          minLength: 1,
+        },
+        url_path: {
+          title: "Url path",
+          type: "string",
+          minLength: 1,
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
     FileUploadResult: {
       required: ["id", "name", "size", "content_type", "url"],
       type: "object",
@@ -155910,6 +175522,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uri",
           minLength: 1,
+        },
+      },
+    },
+    FolderListResult: {
+      required: ["folders", "all_count", "no_folder_count", "starred_count"],
+      type: "object",
+      properties: {
+        folders: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FolderItem",
+          },
+        },
+        all_count: {
+          title: "All count",
+          type: "integer",
+        },
+        no_folder_count: {
+          title: "No folder count",
+          type: "integer",
+        },
+        starred_count: {
+          title: "Starred count",
+          type: "integer",
+        },
+      },
+    },
+    FolderMoveResult: {
+      required: ["dataset_ids", "folder_id"],
+      type: "object",
+      properties: {
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        folder_id: {
+          title: "Folder id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    FolderItem: {
+      required: ["id", "path", "count", "total"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
         },
       },
     },
@@ -166848,6 +186527,106 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HttpPreparedRequest: {
+      description:
+        "URL, method, header references and exact body bytes from requestModel.buildRequest.",
+      required: ["url", "method", "headers", "body"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        method: {
+          title: "Method",
+          type: "string",
+          enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+        },
+        headers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HttpEndpointHeader",
+          },
+        },
+        body: {
+          title: "Body",
+          type: "string",
+          maxLength: 2097152,
+        },
+      },
+    },
+    HttpEndpointTestResult: {
+      required: [
+        "simulated",
+        "provenance",
+        "host",
+        "status",
+        "latency_ms",
+        "request",
+        "traceparent",
+        "echoed",
+        "response",
+        "response_is_json",
+        "error",
+      ],
+      type: "object",
+      properties: {
+        simulated: {
+          title: "Simulated",
+          type: "boolean",
+        },
+        provenance: {
+          title: "Provenance",
+          type: "string",
+          enum: ["upstream"],
+        },
+        host: {
+          title: "Host",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "integer",
+          "x-nullable": true,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "number",
+        },
+        request: {
+          $ref: "#/definitions/HttpEndpointDisplayedRequest",
+        },
+        traceparent: {
+          title: "Traceparent",
+          type: "string",
+          "x-nullable": true,
+        },
+        echoed: {
+          title: "Echoed",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        response: {
+          title: "Response",
+          type: "object",
+          "x-nullable": true,
+        },
+        response_is_json: {
+          title: "Response is json",
+          type: "boolean",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     HuggingFaceDatasetConfigResult: {
       required: ["message", "dataset_info"],
       type: "object",
@@ -166930,6 +186709,169 @@ export const OPENAPI_CONTRACT = Object.freeze({
         score_source: {
           title: "Score source",
           type: "string",
+        },
+      },
+    },
+    Mapping: {
+      required: ["target", "from"],
+      type: "object",
+      properties: {
+        target: {
+          title: "Target",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        from: {
+          $ref: "#/definitions/MappingFrom",
+        },
+      },
+    },
+    Match: {
+      required: ["by"],
+      type: "object",
+      properties: {
+        by: {
+          title: "By",
+          type: "string",
+          enum: ["metadata", "input", "session"],
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        column: {
+          title: "Column",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+      },
+    },
+    Source: {
+      required: ["kind"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["dataset", "traces", "sessions", "generate"],
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        trace_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 50,
+        },
+        session_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        basis: {
+          title: "Basis",
+          type: "string",
+          enum: ["description", "rows", "all", "kb"],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 12000,
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          maxLength: 12000,
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 255,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+        kb_id: {
+          title: "Kb id",
+          type: "string",
+          format: "uuid",
+        },
+        keep: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 0,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["kb_refresh"],
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          enum: ["latest"],
+        },
+        column_map: {
+          title: "Column map",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 200,
+            minLength: 1,
+          },
+        },
+        project_version: {
+          title: "Project version",
+          type: "string",
+          format: "uuid",
+        },
+        filters: {
+          $ref: "#/definitions/TraceFilters",
+        },
+      },
+    },
+    Target: {
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        new: {
+          $ref: "#/definitions/NewTarget",
         },
       },
     },
@@ -168074,6 +188016,124 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    IterateChange: {
+      required: ["axis", "field", "value"],
+      type: "object",
+      properties: {
+        axis: {
+          title: "Axis",
+          type: "string",
+          enum: ["prompt", "model", "params"],
+        },
+        field: {
+          title: "Field",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "object",
+        },
+      },
+    },
+    IterateScope: {
+      required: ["type"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["all", "rows", "failed"],
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
+    IterateResult: {
+      required: ["experiment_id", "run_id"],
+      type: "object",
+      properties: {
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    IterateDraft: {
+      type: "object",
+      properties: {
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["all", "rows", "failed"],
+        },
+        rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        messages: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+        model: {
+          $ref: "#/definitions/IterateModel",
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          maximum: 3,
+          minimum: 1,
+        },
+        carryOver: {
+          title: "Carryover",
+          type: "boolean",
+        },
+        quickTest: {
+          title: "Quicktest",
+          type: "boolean",
+        },
+        tab: {
+          title: "Tab",
+          type: "string",
+          enum: ["prompt", "model", "agent", "code"],
+        },
+      },
+    },
+    IterateSessionResult: {
+      required: ["experiment_id", "run_id", "draft"],
+      type: "object",
+      properties: {
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        draft: {
+          $ref: "#/definitions/IterateDraft",
+        },
+      },
+    },
     JudgeAgreementResult: {
       required: [
         "template_id",
@@ -168129,6 +188189,154 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         slices: {
           $ref: "#/definitions/JudgeAgreementSlices",
+        },
+      },
+    },
+    JurySeat: {
+      required: ["id", "kind"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          pattern: "^[a-zA-Z0-9_-]{1,64}$",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["eval", "check"],
+        },
+        child_id: {
+          title: "Child id",
+          type: "string",
+          format: "uuid",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 200,
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          enum: ["row", "step"],
+        },
+        step_kind: {
+          title: "Step kind",
+          type: "string",
+          enum: ["llm", "tool"],
+        },
+        reduce: {
+          title: "Reduce",
+          type: "string",
+          enum: ["all_pass", "mean", "min"],
+        },
+        check_key: {
+          title: "Check key",
+          type: "string",
+          pattern: "^[a-zA-Z0-9_.-]{1,128}$",
+          minLength: 1,
+        },
+        weight: {
+          title: "Weight",
+          type: "number",
+          default: 1,
+          maximum: 10,
+          minimum: 0.001,
+        },
+      },
+    },
+    JuryReport: {
+      required: ["runs"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryReportRun",
+          },
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        seats: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryReportSeat",
+          },
+        },
+        aggregate_score: {
+          title: "Aggregate score",
+          type: "number",
+          "x-nullable": true,
+        },
+        aggregate_pass: {
+          title: "Aggregate pass",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        disagreement: {
+          title: "Disagreement",
+          type: "boolean",
+        },
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["dataset"],
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryDatasetRow",
+          },
+        },
+        children: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JurySeatSummary",
+          },
+        },
+        pairs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryPair",
+          },
+        },
+        split_rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
         },
       },
     },
@@ -168435,6 +188643,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     LegacyKnowledgeBaseFilesResult: {
       required: [
         "table_data",
+        "matching_file_ids",
         "last_updated",
         "status",
         "status_count",
@@ -168446,6 +188655,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/LegacyKnowledgeBaseFileRow",
+          },
+        },
+        matching_file_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
           },
         },
         last_updated: {
@@ -168708,6 +188924,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         dataset_model_type: {
           title: "Dataset model type",
+          type: "string",
+          "x-nullable": true,
+        },
+        datasetId: {
+          title: "Datasetid",
+          description: "Legacy SDK alias",
+          type: "string",
+          format: "uuid",
+        },
+        datasetName: {
+          title: "Datasetname",
+          description: "Legacy SDK alias",
+          type: "string",
+          minLength: 1,
+        },
+        datasetModelType: {
+          title: "Datasetmodeltype",
+          description: "Legacy SDK alias",
           type: "string",
           "x-nullable": true,
         },
@@ -169405,6 +189639,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ManualDatasetColumn: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "text",
+            "integer",
+            "float",
+            "boolean",
+            "json",
+            "array",
+            "datetime",
+          ],
+          default: "text",
+        },
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["input", "expected", "metadata"],
+          default: "metadata",
+        },
+      },
+    },
     ManualDatasetCreateResult: {
       required: ["message", "dataset_id", "rows_created", "columns_created"],
       type: "object",
@@ -169426,6 +189692,173 @@ export const OPENAPI_CONTRACT = Object.freeze({
         columns_created: {
           title: "Columns created",
           type: "integer",
+        },
+      },
+    },
+    MatchResult: {
+      type: "object",
+      properties: {
+        targets: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        options: {
+          title: "Options",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        match_by: {
+          title: "Match by",
+          type: "string",
+          minLength: 1,
+        },
+        a: {
+          title: "A",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        b: {
+          title: "B",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        matched: {
+          title: "Matched",
+          type: "integer",
+        },
+        only_a: {
+          title: "Only a",
+          type: "integer",
+        },
+        only_b: {
+          title: "Only b",
+          type: "integer",
+        },
+        duplicates_a: {
+          title: "Duplicates a",
+          type: "integer",
+        },
+        duplicates_b: {
+          title: "Duplicates b",
+          type: "integer",
+        },
+        no_key_a: {
+          title: "No key a",
+          type: "integer",
+        },
+        no_key_b: {
+          title: "No key b",
+          type: "integer",
+        },
+        metrics: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        rows: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    HttpEndpointHeader: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern: "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+          maxLength: 256,
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          default: "",
+          maxLength: 16384,
+        },
+        secret_ref: {
+          title: "Secret ref",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        scheme: {
+          title: "Scheme",
+          description:
+            "bearer sends the secret's value as 'Bearer <value>'. Needs secret_ref.",
+          type: "string",
+          enum: ["bearer"],
+        },
+      },
+    },
+    McpToolCallResult: {
+      type: "object",
+      properties: {
+        content: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        is_error: {
+          title: "Is error",
+          type: "boolean",
+        },
+        output: {
+          title: "Output",
+          type: "object",
+        },
+      },
+    },
+    McpToolListResult: {
+      type: "object",
+      properties: {
+        tools: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        server: {
+          title: "Server",
+          type: "string",
         },
       },
     },
@@ -172776,6 +193209,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PromptVersionLabel: {
+      required: ["id", "name", "type"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     PromptMetricsEmptyScreenResult: {
       required: ["python", "typescript"],
       type: "object",
@@ -172945,6 +193399,114 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/PublicRegionConfig",
           },
+        },
+      },
+    },
+    PublicReviewItem: {
+      required: ["item_id", "index", "total", "content", "labels", "my_answer"],
+      type: "object",
+      properties: {
+        item_id: {
+          title: "Item id",
+          type: "string",
+          format: "uuid",
+        },
+        index: {
+          title: "Index",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        content: {
+          $ref: "#/definitions/PublicReviewContent",
+        },
+        labels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PublicReviewLabel",
+          },
+        },
+        my_answer: {
+          required: ["values"],
+          type: "object",
+          properties: {
+            values: {
+              type: "array",
+              items: {
+                $ref: "#/definitions/ReviewValue",
+              },
+            },
+          },
+          "x-nullable": true,
+        },
+      },
+    },
+    PublicReviewPage: {
+      required: [
+        "org_name",
+        "dataset_name",
+        "expires_at",
+        "progress",
+        "item_ids",
+        "next_item_id",
+        "queue",
+      ],
+      type: "object",
+      properties: {
+        org_name: {
+          title: "Org name",
+          type: "string",
+          minLength: 1,
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          minLength: 1,
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+        },
+        progress: {
+          $ref: "#/definitions/ResultReviewProgress",
+        },
+        item_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        next_item_id: {
+          title: "Next item id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        queue: {
+          $ref: "#/definitions/PublicReviewQueue",
+        },
+      },
+    },
+    PublicReviewSaved: {
+      required: ["saved", "progress", "next_item_id"],
+      type: "object",
+      properties: {
+        saved: {
+          title: "Saved",
+          type: "boolean",
+        },
+        progress: {
+          $ref: "#/definitions/ResultReviewProgress",
+        },
+        next_item_id: {
+          title: "Next item id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
       },
     },
@@ -173266,6 +193828,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        pairwise_annotation: {
+          title: "Pairwise annotation",
+          type: "object",
+          "x-nullable": true,
+        },
+        pairwise_annotations: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
         item: {
           title: "Item",
           type: "object",
@@ -173633,6 +194206,57 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    QueueJsonResult: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        created: {
+          title: "Created",
+          type: "integer",
+        },
+        updated: {
+          title: "Updated",
+          type: "integer",
+        },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        pairs: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        results: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
     QueueNavigationResult: {
       required: ["next_item"],
       type: "object",
@@ -173802,6 +194426,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    QuickTestConfig: {
+      required: ["kind"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["prompt", "agent", "http"],
+        },
+      },
+    },
+    QuickTestResult: {
+      required: ["run_id", "experiment_id"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     RBACMessageResult: {
       required: ["message"],
       type: "object",
@@ -173810,6 +194461,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Message",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    RecordRunResult: {
+      required: ["run_id", "label", "recorded", "listed"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        recorded: {
+          title: "Recorded",
+          type: "boolean",
+        },
+        listed: {
+          title: "Listed",
+          type: "boolean",
         },
       },
     },
@@ -174021,6 +194697,69 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RemoteDefinition: {
+      required: ["url"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        auth: {
+          $ref: "#/definitions/RemoteAuth",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 200,
+            minLength: 1,
+          },
+          default: {},
+        },
+        output: {
+          $ref: "#/definitions/RemoteOutput",
+        },
+        timeout_ms: {
+          title: "Timeout ms",
+          type: "integer",
+          default: 15000,
+          maximum: 30000,
+          minimum: 5000,
+        },
+        retries: {
+          title: "Retries",
+          type: "integer",
+          default: 0,
+          maximum: 3,
+          minimum: 0,
+        },
+        retry_on: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["429", "5xx", "timeout"],
+          },
+          default: [],
+        },
+        calls_at_a_time: {
+          title: "Calls at a time",
+          type: "integer",
+          default: 1,
+          maximum: 8,
+          minimum: 1,
+        },
+        send: {
+          title: "Send",
+          type: "string",
+          enum: ["row", "trace"],
+          default: "row",
+        },
+      },
+    },
     AgentDefinitionNested: {
       required: ["agent_name", "description"],
       type: "object",
@@ -174220,6 +194959,637 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    ResultColumnValuesResult: {
+      required: [
+        "columns",
+        "example_ids",
+        "row_orders",
+        "values",
+        "cell_errors",
+        "errors",
+      ],
+      type: "object",
+      properties: {
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ResultColumn",
+          },
+        },
+        example_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        row_orders: {
+          title: "Row orders",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        values: {
+          title: "Values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        cell_errors: {
+          title: "Cell errors",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        errors: {
+          title: "Errors",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    ResultColumn: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["path", "expression"],
+          default: "expression",
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          maxLength: 2048,
+        },
+        expr: {
+          title: "Expr",
+          type: "string",
+          maxLength: 2048,
+        },
+        applies_to: {
+          title: "Applies to",
+          type: "string",
+          enum: ["row", "run"],
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["number", "text", "boolean"],
+          default: "text",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    ResultColumnsResult: {
+      required: ["columns"],
+      type: "object",
+      properties: {
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ResultColumn",
+          },
+        },
+      },
+    },
+    ResultReviewCapabilities: {
+      required: ["modes", "max_items", "outside_reviews", "corrections"],
+      type: "object",
+      properties: {
+        modes: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["rubric", "pairwise"],
+          },
+        },
+        max_items: {
+          title: "Max items",
+          type: "integer",
+        },
+        outside_reviews: {
+          title: "Outside reviews",
+          type: "boolean",
+        },
+        corrections: {
+          title: "Corrections",
+          type: "boolean",
+        },
+      },
+    },
+    ResultReviewCreated: {
+      required: ["queue_id", "name", "added", "item_ids"],
+      type: "object",
+      properties: {
+        queue_id: {
+          title: "Queue id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        added: {
+          title: "Added",
+          type: "integer",
+        },
+        item_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
+    InviteSample: {
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["all", "count", "percent"],
+          default: "all",
+        },
+        value: {
+          title: "Value",
+          type: "integer",
+          maximum: 500,
+          minimum: 1,
+          "x-nullable": true,
+        },
+        seed: {
+          title: "Seed",
+          type: "integer",
+          default: 0,
+        },
+        filter: {
+          $ref: "#/definitions/InviteFilter",
+        },
+        split: {
+          title: "Split",
+          type: "string",
+          enum: ["same", "split"],
+          default: "same",
+        },
+      },
+    },
+    ResultsAnalysisResult: {
+      required: [
+        "dataset_id",
+        "running",
+        "runs",
+        "metrics",
+        "verdicts",
+        "baseline_run_id",
+        "baseline_label",
+        "candidate_run_id",
+        "examples_in_view",
+        "examples_total",
+        "scope",
+        "default_evals",
+        "preference",
+        "human",
+        "agent",
+        "worklist",
+        "breakdown",
+        "breakdown_options",
+        "pattern",
+        "root_causes",
+        "observed_failures",
+        "availability",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        running: {
+          title: "Running",
+          type: "boolean",
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AnalysisRun",
+          },
+        },
+        metrics: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AnalysisMetric",
+          },
+        },
+        unshared_evaluators: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/UnsharedEvaluator",
+          },
+        },
+        verdicts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AnalysisVerdict",
+          },
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        baseline_label: {
+          title: "Baseline label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        candidate_run_id: {
+          title: "Candidate run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        examples_in_view: {
+          title: "Examples in view",
+          type: "integer",
+          minimum: 0,
+        },
+        examples_total: {
+          title: "Examples total",
+          type: "integer",
+          minimum: 0,
+        },
+        scope: {
+          $ref: "#/definitions/AnalysisScope",
+        },
+        default_evals: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        preference: {
+          title: "Preference",
+          type: "string",
+          "x-nullable": true,
+        },
+        human: {
+          title: "Human",
+          type: "string",
+          "x-nullable": true,
+        },
+        agent: {
+          title: "Agent",
+          type: "string",
+          "x-nullable": true,
+        },
+        worklist: {
+          title: "Worklist",
+          type: "string",
+          "x-nullable": true,
+        },
+        breakdown: {
+          $ref: "#/definitions/Breakdown",
+        },
+        breakdown_options: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        pattern: {
+          title: "Pattern",
+          type: "string",
+          "x-nullable": true,
+        },
+        root_causes: {
+          title: "Root causes",
+          type: "string",
+          "x-nullable": true,
+        },
+        ops: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OpsMetric",
+          },
+          "x-nullable": true,
+        },
+        observed_failures: {
+          $ref: "#/definitions/ObservedFailures",
+        },
+        availability: {
+          title: "Availability",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/Availability",
+          },
+        },
+      },
+    },
+    ResultsRunsResult: {
+      required: [
+        "count",
+        "pinned_run_id",
+        "baseline_run_id",
+        "baseline",
+        "baseline_run",
+        "metric_defs",
+        "results",
+        "limit",
+        "offset",
+        "has_more",
+        "next",
+        "scope",
+      ],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        pinned_run_id: {
+          title: "Pinned run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        baseline: {
+          title: "Baseline",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        baseline_run: {
+          $ref: "#/definitions/CanonicalRun",
+        },
+        metric_defs: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CanonicalRun",
+          },
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+        next: {
+          title: "Next",
+          type: "integer",
+          "x-nullable": true,
+        },
+        scope: {
+          $ref: "#/definitions/ResultsRunsScope",
+        },
+      },
+    },
+    ResultsToDatasetResult: {
+      required: [
+        "dataset_id",
+        "dataset_name",
+        "dataset_url",
+        "created",
+        "outcome",
+        "rows_requested",
+        "rows_added",
+        "rows_failed",
+        "trial",
+        "column_map",
+        "skipped_columns",
+        "rows",
+        "failures",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        dataset_url: {
+          title: "Dataset url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created: {
+          title: "Created",
+          type: "boolean",
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          enum: ["completed", "partial", "failed"],
+        },
+        rows_requested: {
+          title: "Rows requested",
+          type: "integer",
+          minimum: 1,
+        },
+        rows_added: {
+          title: "Rows added",
+          type: "integer",
+          minimum: 0,
+        },
+        rows_failed: {
+          title: "Rows failed",
+          type: "integer",
+          minimum: 0,
+        },
+        trial: {
+          title: "Trial",
+          type: "integer",
+          minimum: 1,
+        },
+        column_map: {
+          title: "Column map",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        skipped_columns: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ResultImportRow",
+          },
+        },
+        failures: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ResultImportFailure",
+          },
+        },
+      },
+    },
+    ReviewInviteDetail: {
+      required: ["invite"],
+      type: "object",
+      properties: {
+        invite: {
+          $ref: "#/definitions/ResultReviewInvite",
+        },
+      },
+    },
+    ReviewInviteRevoked: {
+      required: ["revoked"],
+      type: "object",
+      properties: {
+        revoked: {
+          title: "Revoked",
+          type: "boolean",
+        },
+      },
+    },
+    ReviewInvitesCreated: {
+      required: ["invites", "pending_approval"],
+      type: "object",
+      properties: {
+        invites: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ResultReviewInvite",
+          },
+        },
+        pending_approval: {
+          title: "Pending approval",
+          type: "boolean",
+        },
+      },
+    },
+    ReviewInvitesPage: {
+      required: [
+        "invites",
+        "total",
+        "offset",
+        "limit",
+        "pending_approval",
+        "policy",
+        "sampling",
+        "can_invite",
+        "can_approve",
+      ],
+      type: "object",
+      properties: {
+        invites: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ResultReviewInvite",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        pending_approval: {
+          title: "Pending approval",
+          type: "boolean",
+        },
+        policy: {
+          $ref: "#/definitions/ReviewInvitePolicy",
+        },
+        sampling: {
+          $ref: "#/definitions/ReviewInviteSampling",
+        },
+        can_invite: {
+          title: "Can invite",
+          type: "boolean",
+        },
+        can_approve: {
+          title: "Can approve",
+          type: "boolean",
+        },
+      },
+    },
     ReviewLabelCommentRequest: {
       type: "object",
       properties: {
@@ -174239,6 +195609,133 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       default: {},
+    },
+    ReviewResult: {
+      required: ["viewed", "flagged", "verdicts", "notes", "progress", "rows"],
+      type: "object",
+      properties: {
+        viewed: {
+          title: "Viewed",
+          type: "boolean",
+        },
+        flagged: {
+          title: "Flagged",
+          type: "boolean",
+        },
+        verdicts: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        notes: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        progress: {
+          title: "Progress",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        rows: {
+          title: "Rows",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    ReviewValue: {
+      required: ["label_id", "value"],
+      type: "object",
+      properties: {
+        label_id: {
+          title: "Label id",
+          type: "string",
+          format: "uuid",
+        },
+        value: {
+          title: "Value",
+          type: "object",
+        },
+        notes: {
+          title: "Notes",
+          type: "string",
+          maxLength: 2000,
+        },
+      },
+    },
+    ReviewNote: {
+      required: ["text"],
+      type: "object",
+      properties: {
+        text: {
+          title: "Text",
+          type: "string",
+          maxLength: 8000,
+          minLength: 1,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          maxLength: 263,
+          minLength: 1,
+        },
+        step_n: {
+          title: "Step n",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
+    Verdict: {
+      type: "object",
+      properties: {
+        left_run_id: {
+          title: "Left run id",
+          type: "string",
+          maxLength: 263,
+          minLength: 1,
+        },
+        right_run_id: {
+          title: "Right run id",
+          type: "string",
+          maxLength: 263,
+          minLength: 1,
+        },
+        choice: {
+          title: "Choice",
+          type: "string",
+          enum: ["left", "right", "tie", "both_bad"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 4000,
+          minLength: 1,
+        },
+        blind: {
+          title: "Blind",
+          type: "boolean",
+        },
+      },
     },
     RlAccessLock: {
       required: [
@@ -175461,6 +196958,81 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         run: {
           $ref: "#/definitions/RlUiRunRow",
+        },
+      },
+    },
+    RowActivityResult: {
+      required: ["events", "next_cursor", "has_more"],
+      type: "object",
+      properties: {
+        events: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RowActivityEvent",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    RowCommentsResult: {
+      required: [
+        "threads",
+        "open",
+        "limits",
+        "access",
+        "me",
+        "run_id",
+        "run_label",
+      ],
+      type: "object",
+      properties: {
+        threads: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CommentThread",
+          },
+        },
+        open: {
+          title: "Open",
+          type: "integer",
+        },
+        limits: {
+          $ref: "#/definitions/CommentLimits",
+        },
+        access: {
+          title: "Access",
+          type: "object",
+          additionalProperties: {
+            type: "boolean",
+          },
+        },
+        me: {
+          $ref: "#/definitions/CommentMe",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          "x-nullable": true,
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        read_only: {
+          title: "Read only",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -176919,6 +198491,177 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DiffCaseRequest: {
+      required: ["example_id", "trial_number"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+        },
+      },
+      additionalProperties: false,
+    },
+    ReleaseGatePolicy: {
+      type: "object",
+      properties: {
+        max_regressions: {
+          title: "Max regressions",
+          type: "integer",
+          default: 0,
+          minimum: 0,
+        },
+        critical_cases: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ReleaseGateCase",
+          },
+          default: [],
+          maxItems: 10000,
+        },
+      },
+      additionalProperties: false,
+    },
+    RunComparisonResult: {
+      required: [
+        "baseline_run_id",
+        "candidate_run_id",
+        "dataset_version_id",
+        "metric_id",
+        "evaluator_version_id",
+        "comparison",
+        "baseline_counts",
+        "candidate_counts",
+        "missing_by_side",
+        "trace_refs",
+      ],
+      type: "object",
+      properties: {
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+        },
+        candidate_run_id: {
+          title: "Candidate run id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        evaluator_version_id: {
+          title: "Evaluator version id",
+          type: "string",
+          format: "uuid",
+        },
+        comparison: {
+          $ref: "#/definitions/RunComparisonSummary",
+        },
+        baseline_counts: {
+          $ref: "#/definitions/RunCounts",
+        },
+        candidate_counts: {
+          $ref: "#/definitions/RunCounts",
+        },
+        missing_by_side: {
+          $ref: "#/definitions/MissingRunItems",
+        },
+        trace_refs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunCaseTraceReferences",
+          },
+        },
+        release_gate: {
+          $ref: "#/definitions/ReleaseGateReport",
+        },
+        trial_stability: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TrialStability",
+          },
+        },
+        case_diff: {
+          $ref: "#/definitions/CaseOutputDiff",
+        },
+        selection: {
+          $ref: "#/definitions/ComparisonSelection",
+        },
+      },
+    },
+    RunPathsResult: {
+      required: [
+        "run_id",
+        "label",
+        "scored",
+        "attempts",
+        "failed",
+        "node_source",
+        "paths",
+        "graph",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        scored: {
+          title: "Scored",
+          type: "integer",
+          minimum: 0,
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        node_source: {
+          title: "Node source",
+          type: "string",
+          enum: ["graph_nodes", "span_names"],
+        },
+        paths: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExecutionPath",
+          },
+        },
+        graph: {
+          $ref: "#/definitions/PathGraph",
+        },
+        compare: {
+          $ref: "#/definitions/PathAggregate",
+        },
+      },
+    },
     RunPromptColumnConfigResult: {
       required: ["config"],
       type: "object",
@@ -177488,6 +199231,137 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    RunnerActivity: {
+      required: [
+        "run_id",
+        "run_label",
+        "state",
+        "machine",
+        "cooperative",
+        "total",
+        "done",
+        "left",
+        "running",
+        "failed",
+        "slots",
+        "sha",
+        "slot_rows",
+        "lines",
+        "count",
+        "limit",
+        "offset",
+        "has_more",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        machine: {
+          $ref: "#/definitions/RunnerMachine",
+        },
+        cooperative: {
+          title: "Cooperative",
+          type: "boolean",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        left: {
+          title: "Left",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        slots: {
+          title: "Slots",
+          type: "integer",
+        },
+        sha: {
+          title: "Sha",
+          type: "string",
+        },
+        slot_rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunnerLine",
+          },
+        },
+        lines: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunnerLine",
+          },
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    RunnerMachinePage: {
+      required: ["results", "count", "limit", "offset", "has_more"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunnerMachine",
+          },
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
         },
       },
     },
@@ -188608,6 +210482,177 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SummaryBinding: {
+      required: ["template_id", "version_number"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        version_number: {
+          title: "Version number",
+          type: "integer",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+      },
+    },
+    SummaryBindings: {
+      required: ["bindings"],
+      type: "object",
+      properties: {
+        bindings: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SummaryBinding",
+          },
+        },
+      },
+    },
+    SummaryScore: {
+      required: ["version_number", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        binding_id: {
+          title: "Binding id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        version_number: {
+          title: "Version number",
+          type: "integer",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "running", "completed", "failed"],
+          readOnly: true,
+        },
+        score: {
+          title: "Score",
+          type: "number",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          readOnly: true,
+        },
+        error_code: {
+          title: "Error code",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        attempt: {
+          title: "Attempt",
+          type: "integer",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        interrupted: {
+          title: "Interrupted",
+          type: "boolean",
+          readOnly: true,
+        },
+        publication_pending: {
+          title: "Publication pending",
+          type: "boolean",
+          readOnly: true,
+        },
+      },
+    },
+    SummaryScores: {
+      required: ["scores"],
+      type: "object",
+      properties: {
+        scores: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SummaryScore",
+          },
+        },
+      },
+    },
     SwitchWorkspaceResult: {
       required: [
         "message",
@@ -188751,6 +210796,122 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         data: {
           $ref: "#/definitions/SyntheticDatasetUpdateData",
+        },
+      },
+    },
+    TagDeletedResult: {
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    TagListResult: {
+      required: ["results"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/Tag",
+          },
+        },
+        experiments: {
+          title: "Experiments",
+          description:
+            "With include=experiments: experiment id to its tag ids.",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+      },
+    },
+    Tag: {
+      required: [
+        "id",
+        "name",
+        "color",
+        "description",
+        "used_on",
+        "created_by",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "blue",
+            "green",
+            "amber",
+            "violet",
+            "red",
+            "teal",
+            "pink",
+            "slate",
+          ],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        used_on: {
+          $ref: "#/definitions/TagUsedOn",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    TaskResult: {
+      required: ["row", "lanes"],
+      type: "object",
+      properties: {
+        row: {
+          title: "Row",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        lanes: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
         },
       },
     },
@@ -189917,6 +212078,94 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceRunFilter: {
+      required: ["column", "value"],
+      type: "object",
+      properties: {
+        column: {
+          title: "Column",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        op: {
+          title: "Op",
+          type: "string",
+          enum: ["eq"],
+          default: "eq",
+        },
+        value: {
+          title: "Value",
+          type: "object",
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+      additionalProperties: false,
+    },
+    TraceRunWindow: {
+      type: "object",
+      properties: {
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+      additionalProperties: false,
+    },
+    TraceRunResult: {
+      required: [
+        "matched",
+        "unmatched",
+        "unmatched_span_ids",
+        "spans_read",
+        "duplicates",
+      ],
+      type: "object",
+      properties: {
+        matched: {
+          title: "Matched",
+          type: "integer",
+        },
+        unmatched: {
+          title: "Unmatched",
+          type: "integer",
+        },
+        unmatched_span_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        spans_read: {
+          title: "Spans read",
+          type: "integer",
+        },
+        duplicates: {
+          title: "Duplicates",
+          type: "integer",
+        },
+        run: {
+          $ref: "#/definitions/ExternalRunHeader",
+        },
+        scoring: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TraceRunScoring",
+          },
+        },
+      },
+    },
     TraceSessionDetailResult: {
       required: ["session_metadata", "response", "next"],
       type: "object",
@@ -190560,6 +212809,104 @@ export const OPENAPI_CONTRACT = Object.freeze({
         total: {
           title: "Total",
           type: "integer",
+        },
+      },
+    },
+    TranslationInfo: {
+      required: [
+        "statistics_included",
+        "limits",
+        "dataset_language",
+        "dataset_language_name",
+        "other_language_rows",
+        "languages",
+        "model",
+        "fields",
+      ],
+      type: "object",
+      properties: {
+        statistics_included: {
+          title: "Statistics included",
+          type: "boolean",
+        },
+        limits: {
+          $ref: "#/definitions/TranslationLimits",
+        },
+        dataset_language: {
+          title: "Dataset language",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        dataset_language_name: {
+          title: "Dataset language name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        other_language_rows: {
+          $ref: "#/definitions/TranslationOtherRows",
+        },
+        languages: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TranslationLanguage",
+          },
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        fields: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TranslationField",
+          },
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        read_only: {
+          title: "Read only",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TranslationResult: {
+      required: ["target", "target_name", "model", "translations", "cost_usd"],
+      type: "object",
+      properties: {
+        target: {
+          title: "Target",
+          type: "string",
+          minLength: 1,
+        },
+        target_name: {
+          title: "Target name",
+          type: "string",
+          minLength: 1,
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+        },
+        translations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TranslationItem",
+          },
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+          minimum: 0,
+          "x-nullable": true,
         },
       },
     },
@@ -191399,6 +213746,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    UserEvalStatusResult: {
+      required: ["status", "cells", "updated_at"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        cells: {
+          $ref: "#/definitions/UserEvalStatusCells",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
     UserInfoOrganization: {
       required: ["id", "name", "display_name"],
       type: "object",
@@ -191685,6 +214052,143 @@ export const OPENAPI_CONTRACT = Object.freeze({
         error: {
           title: "Error",
           type: "string",
+        },
+      },
+    },
+    VersionEvaluationCounts: {
+      required: ["cases", "pass_", "fail", "error"],
+      type: "object",
+      properties: {
+        cases: {
+          title: "Cases",
+          type: "integer",
+        },
+        pass_: {
+          title: "Pass ",
+          type: "integer",
+        },
+        fail: {
+          title: "Fail",
+          type: "integer",
+        },
+        error: {
+          title: "Error",
+          type: "integer",
+        },
+      },
+    },
+    VersionEvaluationDatasetRef: {
+      required: ["source", "datasetId", "datasetVersion"],
+      type: "object",
+      properties: {
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["dsx"],
+        },
+        datasetId: {
+          title: "Datasetid",
+          type: "string",
+          format: "uuid",
+        },
+        datasetVersion: {
+          title: "Datasetversion",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    VersionEvaluationEndpoint: {
+      required: ["protocol", "url"],
+      type: "object",
+      properties: {
+        protocol: {
+          title: "Protocol",
+          type: "string",
+          enum: ["a2a"],
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+      },
+    },
+    VersionEvaluationEvaluatorRef: {
+      required: ["templateId", "version"],
+      type: "object",
+      properties: {
+        templateId: {
+          title: "Templateid",
+          type: "string",
+          format: "uuid",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
+    VersionEvaluationRunCredential: {
+      required: ["token", "expiresAt"],
+      type: "object",
+      properties: {
+        token: {
+          title: "Token",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        expiresAt: {
+          title: "Expiresat",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    VersionEvaluationTarget: {
+      required: ["agentId", "version", "definitionDigest"],
+      type: "object",
+      properties: {
+        agentId: {
+          title: "Agentid",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        definitionDigest: {
+          title: "Definitiondigest",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+      },
+    },
+    VersionEvaluationVerdict: {
+      required: ["caseId", "verdict"],
+      type: "object",
+      properties: {
+        caseId: {
+          title: "Caseid",
+          type: "string",
+          format: "uuid",
+        },
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          enum: ["pass", "fail", "error"],
+        },
+        score: {
+          title: "Score",
+          type: "number",
         },
       },
     },
@@ -192934,6 +215438,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PairwiseSource: {
+      required: ["source_type", "source_id"],
+      type: "object",
+      properties: {
+        source_type: {
+          title: "Source type",
+          type: "string",
+          enum: [
+            "dataset_row",
+            "trace",
+            "observation_span",
+            "prototype_run",
+            "call_execution",
+            "trace_session",
+          ],
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     OrganizationSummary: {
       required: ["id", "name", "display_name"],
       type: "object",
@@ -193904,6 +216437,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AnnotationSummaryReview: {
+      required: ["total_rows", "reviewed_rows", "annotators"],
+      type: "object",
+      properties: {
+        total_rows: {
+          title: "Total rows",
+          type: "integer",
+          minimum: 0,
+        },
+        reviewed_rows: {
+          title: "Reviewed rows",
+          type: "integer",
+          minimum: 0,
+        },
+        annotators: {
+          title: "Annotators",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     Monitor: {
       required: [
         "name",
@@ -194136,6 +216690,213 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    Assignment: {
+      required: [
+        "id",
+        "dataset_id",
+        "row_id",
+        "example_id",
+        "run_id",
+        "assignee",
+        "assigned_by",
+        "note",
+        "due_at",
+        "status",
+        "batch_id",
+        "created_at",
+        "updated_at",
+        "done_at",
+        "done_by",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        assignee: {
+          $ref: "#/definitions/AssignmentPerson",
+        },
+        assigned_by: {
+          $ref: "#/definitions/AssignmentPerson",
+        },
+        note: {
+          title: "Note",
+          type: "string",
+        },
+        due_at: {
+          title: "Due at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["open", "done"],
+        },
+        batch_id: {
+          title: "Batch id",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        done_at: {
+          title: "Done at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        done_by: {
+          $ref: "#/definitions/AssignmentPerson",
+        },
+      },
+    },
+    AssignmentMoved: {
+      required: ["row_id", "from"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        from: {
+          $ref: "#/definitions/AssignmentPerson",
+        },
+      },
+    },
+    AssignmentCounts: {
+      required: ["open", "overdue", "done", "unassigned"],
+      type: "object",
+      properties: {
+        open: {
+          title: "Open",
+          type: "integer",
+        },
+        overdue: {
+          title: "Overdue",
+          type: "integer",
+        },
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        unassigned: {
+          title: "Unassigned",
+          type: "integer",
+        },
+      },
+    },
+    AssignmentLimits: {
+      required: ["max_rows"],
+      type: "object",
+      properties: {
+        max_rows: {
+          title: "Max rows",
+          type: "integer",
+        },
+      },
+    },
+    AssignmentMe: {
+      required: ["id", "name", "perms"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        perms: {
+          $ref: "#/definitions/AssignmentPermissions",
+        },
+      },
+    },
+    AssignmentMember: {
+      required: ["id", "name", "email", "can_view"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        email: {
+          title: "Email",
+          type: "string",
+          format: "email",
+          minLength: 1,
+        },
+        can_view: {
+          title: "Can view",
+          type: "boolean",
+        },
+      },
+    },
+    AssignmentPersonCount: {
+      required: ["id", "name", "open", "rows"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        open: {
+          title: "Open",
+          type: "integer",
+        },
+        rows: {
+          title: "Rows",
+          type: "integer",
+        },
+      },
+    },
     AutomationRuleScope: {
       type: "object",
       properties: {
@@ -194156,6 +216917,276 @@ export const OPENAPI_CONTRACT = Object.freeze({
         remove_simulation_calls: {
           title: "Remove simulation calls",
           type: "boolean",
+        },
+      },
+    },
+    BoardSummary: {
+      required: [
+        "name",
+        "dataset_ids",
+        "columns",
+        "id",
+        "created_by",
+        "created_at",
+        "updated_at",
+        "unavailable_dataset_count",
+        "datasets",
+        "row_count",
+        "read_error",
+      ],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardColumn",
+          },
+        },
+        run_filter: {
+          title: "Run filter",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        sort: {
+          $ref: "#/definitions/BoardSort",
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        unavailable_dataset_count: {
+          title: "Unavailable dataset count",
+          description:
+            "Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids.",
+          type: "integer",
+        },
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardDataset",
+          },
+        },
+        row_count: {
+          title: "Row count",
+          description:
+            "Ranked rows; null when the board's runs could not be read.",
+          type: "integer",
+          "x-nullable": true,
+        },
+        read_error: {
+          title: "Read error",
+          description:
+            "Why the board's runs could not be read; null when they were.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    BoardDataset: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    BoardDefinition: {
+      required: [
+        "name",
+        "dataset_ids",
+        "columns",
+        "id",
+        "created_by",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 20,
+          minItems: 1,
+        },
+        columns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BoardColumn",
+          },
+        },
+        run_filter: {
+          title: "Run filter",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        sort: {
+          $ref: "#/definitions/BoardSort",
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    BoardRow: {
+      required: [
+        "rank",
+        "run_id",
+        "label",
+        "name",
+        "experiment_id",
+        "experiment_name",
+        "dataset_id",
+        "dataset",
+        "tags",
+        "status",
+        "created_at",
+        "values",
+        "n",
+      ],
+      type: "object",
+      properties: {
+        rank: {
+          title: "Rank",
+          type: "integer",
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        experiment_name: {
+          title: "Experiment name",
+          type: "string",
+          "x-nullable": true,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset: {
+          title: "Dataset",
+          type: "string",
+          minLength: 1,
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        values: {
+          title: "Values",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+            "x-nullable": true,
+          },
+        },
+        n: {
+          title: "N",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            "x-nullable": true,
+          },
         },
       },
     },
@@ -195082,6 +218113,78 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ClassificationColumn: {
+      required: ["id", "name", "data_type"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        data_type: {
+          title: "Data type",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    ClassificationRun: {
+      required: [
+        "n",
+        "unparsed",
+        "correct",
+        "accuracy",
+        "macro_f1",
+        "classes",
+        "positive",
+        "matrix",
+      ],
+      type: "object",
+      properties: {
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        unparsed: {
+          title: "Unparsed",
+          type: "integer",
+          minimum: 0,
+        },
+        correct: {
+          title: "Correct",
+          type: "integer",
+          minimum: 0,
+        },
+        accuracy: {
+          $ref: "#/definitions/ClassificationAccuracy",
+        },
+        macro_f1: {
+          title: "Macro f1",
+          type: "number",
+          "x-nullable": true,
+        },
+        classes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClassificationClass",
+          },
+        },
+        positive: {
+          $ref: "#/definitions/ClassificationPositive",
+        },
+        matrix: {
+          $ref: "#/definitions/ClassificationMatrix",
+        },
+      },
+    },
     ClientReplacement: {
       required: ["id", "name", "package"],
       type: "object",
@@ -195144,6 +218247,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "string",
           },
+        },
+      },
+    },
+    CommentMention: {
+      required: ["id", "name", "can_view"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        can_view: {
+          title: "Can view",
+          type: "boolean",
+        },
+      },
+    },
+    CommentPerson: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+    },
+    CommentSummaryRow: {
+      required: ["row_id", "n", "open", "resolved", "total", "latest_at"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        open: {
+          title: "Open",
+          type: "integer",
+        },
+        resolved: {
+          title: "Resolved",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        latest_at: {
+          title: "Latest at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
     },
@@ -195426,6 +218596,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CorrectionPerson: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     Message: {
       description: "Array of message objects with id, role, and content array",
       required: ["id", "role", "content"],
@@ -195491,6 +218678,103 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Payment type",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    DagPathGroup: {
+      required: ["path_key", "label", "rows", "n", "share", "mean"],
+      type: "object",
+      properties: {
+        path_key: {
+          title: "Path key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        share: {
+          title: "Share",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        mean: {
+          title: "Mean",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    DagPathRun: {
+      required: ["run_id", "run_label"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DagRunRow: {
+      required: [
+        "row_id",
+        "value",
+        "passed",
+        "skipped",
+        "path_key",
+        "path_label",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        skipped: {
+          title: "Skipped",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        path_key: {
+          title: "Path key",
+          type: "string",
+          minLength: 1,
+        },
+        path_label: {
+          title: "Path label",
+          type: "string",
         },
       },
     },
@@ -195928,6 +219212,54 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetShareMember: {
+      required: ["id", "name", "email"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        email: {
+          title: "Email",
+          type: "string",
+          format: "email",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetSharePermissions: {
+      required: ["view", "download", "edit", "run", "manage"],
+      type: "object",
+      properties: {
+        view: {
+          title: "View",
+          type: "boolean",
+        },
+        download: {
+          title: "Download",
+          type: "boolean",
+        },
+        edit: {
+          title: "Edit",
+          type: "boolean",
+        },
+        run: {
+          title: "Run",
+          type: "boolean",
+        },
+        manage: {
+          title: "Manage",
+          type: "boolean",
+        },
+      },
+    },
     DatasetRowCellRequest: {
       required: ["column_name"],
       type: "object",
@@ -195946,6 +219278,69 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       additionalProperties: false,
+    },
+    DatasetAuditDiff: {
+      required: ["field", "before", "after"],
+      type: "object",
+      properties: {
+        field: {
+          title: "Field",
+          type: "string",
+          minLength: 1,
+        },
+        before: {
+          title: "Before",
+          type: "string",
+        },
+        after: {
+          title: "After",
+          type: "string",
+        },
+      },
+    },
+    DatasetAuditEntryActor: {
+      required: ["id", "name", "kind"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    DatasetAuditTarget: {
+      required: ["kind", "id", "label"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
     },
     DatasetCellMetadata: {
       type: "object",
@@ -196158,17 +219553,176 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetImportColumn: {
+      required: ["name", "data_type"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        data_type: {
+          title: "Data type",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DatasetImportNewDataset: {
+      required: ["name", "rows", "columns", "note"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        rows: {
+          title: "Rows",
+          type: "integer",
+          minimum: 0,
+        },
+        columns: {
+          title: "Columns",
+          type: "integer",
+          minimum: 0,
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DatasetImportPreviewItem: {
+      required: ["temp_id", "status", "cells"],
+      type: "object",
+      properties: {
+        temp_id: {
+          title: "Temp id",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["new", "match"],
+        },
+        cells: {
+          title: "Cells",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        traces: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetImportTraceLink",
+          },
+        },
+      },
+    },
+    DatasetImportPreviewSummary: {
+      required: ["add", "skip_duplicates", "needs_review", "rejected"],
+      type: "object",
+      properties: {
+        add: {
+          title: "Add",
+          type: "integer",
+          minimum: 0,
+        },
+        skip_duplicates: {
+          title: "Skip duplicates",
+          type: "integer",
+          minimum: 0,
+        },
+        needs_review: {
+          title: "Needs review",
+          type: "integer",
+          minimum: 0,
+        },
+        rejected: {
+          title: "Rejected",
+          type: "integer",
+          minimum: 0,
+        },
+        matched: {
+          title: "Matched",
+          type: "integer",
+          minimum: 0,
+        },
+        unmatched_rows: {
+          title: "Unmatched rows",
+          type: "integer",
+          minimum: 0,
+        },
+        unmatched_row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        unmatched_row_labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        unmatched_items: {
+          $ref: "#/definitions/DatasetImportUnmatchedItems",
+        },
+        rows_with_more_than_trials: {
+          title: "Rows with more than trials",
+          type: "integer",
+          minimum: 0,
+        },
+        superseded_traces: {
+          title: "Superseded traces",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     DatasetListItem: {
       required: [
         "id",
         "name",
+        "description",
+        "tags",
+        "metadata",
+        "agent_ids",
+        "agents",
+        "folder",
+        "folder_id",
+        "starred",
         "number_of_datapoints",
         "number_of_experiments",
         "number_of_optimisations",
         "derived_datasets",
         "created_at",
         "dataset_type",
-        "source",
         "updated_at",
       ],
       type: "object",
@@ -196180,6 +219734,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         name: {
           title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+          },
+        },
+        agent_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        agents: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAgent",
+          },
+        },
+        folder: {
+          title: "Folder",
+          type: "string",
+        },
+        folder_id: {
+          title: "Folder id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        starred: {
+          title: "Starred",
+          type: "boolean",
+        },
+        kind: {
+          title: "Kind",
           type: "string",
           minLength: 1,
         },
@@ -196199,6 +219803,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Derived datasets",
           type: "integer",
         },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        created_by_name: {
+          title: "Created by name",
+          type: "string",
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -196206,13 +219826,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         dataset_type: {
           title: "Dataset type",
-          type: "string",
-          minLength: 1,
-        },
-        source: {
-          title: "Source",
-          description:
-            "Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.",
           type: "string",
           minLength: 1,
         },
@@ -196241,25 +219854,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Model type",
           type: "string",
         },
-      },
-    },
-    DatasetOptimizationColumnConfigItem: {
-      required: ["id", "name", "is_visible"],
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
+        row_count: {
+          title: "Row count",
+          type: "integer",
+        },
+        kind: {
+          title: "Kind",
           type: "string",
           minLength: 1,
         },
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
+        environment: {
+          title: "Environment",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
         },
-        is_visible: {
-          title: "Is visible",
-          type: "boolean",
+        datasetId: {
+          title: "Datasetid",
+          description: "Legacy SDK alias",
+          type: "string",
+          format: "uuid",
+        },
+        modelType: {
+          title: "Modeltype",
+          description: "Legacy SDK alias",
+          type: "string",
         },
       },
     },
@@ -196350,6 +219974,111 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetQueryFolder: {
+      required: ["path", "count", "total"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    DatasetQueryGroup: {
+      required: ["key", "label", "count", "below_baseline", "datasets"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        below_baseline: {
+          title: "Below baseline",
+          type: "integer",
+          minimum: 0,
+        },
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetListItem",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    ResultsPagination: {
+      required: ["page", "page_size", "total", "has_more", "next"],
+      type: "object",
+      properties: {
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+        next: {
+          title: "Next",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    ResultsScope: {
+      required: ["population", "complete", "selection_id"],
+      type: "object",
+      properties: {
+        population: {
+          title: "Population",
+          type: "integer",
+        },
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        selection_id: {
+          title: "Selection id",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     DatasetRowNavigation: {
       type: "object",
       properties: {
@@ -196359,6 +220088,374 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
+        },
+      },
+    },
+    DatasetRowPosition: {
+      required: ["index", "total"],
+      type: "object",
+      properties: {
+        index: {
+          title: "Index",
+          type: "integer",
+          minimum: 0,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    DatasetTableRow: {
+      required: ["row_id"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        expected_source: {
+          title: "Expected source",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+        content: {
+          title: "Content",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        order: {
+          title: "Order",
+          type: "integer",
+        },
+        row_meta: {
+          $ref: "#/definitions/DatasetRowReadMeta",
+        },
+      },
+      additionalProperties: true,
+    },
+    DatasetRowReadCell: {
+      required: [
+        "cell_id",
+        "cell_value",
+        "metadata",
+        "status",
+        "value_infos",
+        "feedback_info",
+      ],
+      type: "object",
+      properties: {
+        cell_id: {
+          title: "Cell id",
+          type: "string",
+          format: "uuid",
+        },
+        cell_value: {
+          title: "Cell value",
+          type: "string",
+          "x-nullable": true,
+        },
+        metadata: {
+          $ref: "#/definitions/DatasetRowReadCellMetadata",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+        },
+        value_infos: {
+          title: "Value infos",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        feedback_info: {
+          title: "Feedback info",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
+    DatasetRowReadMeta: {
+      type: "object",
+      properties: {
+        production: {
+          title: "Production",
+          description:
+            "Imported failure context; not trusted source provenance.",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+        source: {
+          $ref: "#/definitions/DatasetRowReadSource",
+        },
+        metadata: {
+          title: "Metadata",
+          description:
+            "User metadata, including tags; never trusted provenance.",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["draft", "needs_review", "approved", "archived"],
+        },
+        status_reason: {
+          title: "Status reason",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetRowRunsMetric: {
+      required: [
+        "key",
+        "name",
+        "output_type",
+        "higher_is_better",
+        "pass_threshold",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetRowRunsRun: {
+      required: [
+        "run_id",
+        "example_id",
+        "label",
+        "name",
+        "experiment_id",
+        "experiment_name",
+        "status",
+        "output",
+        "error",
+        "trials",
+        "evals",
+        "latency_ms",
+        "cost",
+        "ran_at",
+        "dataset_version",
+        "is_dataset_baseline",
+        "row_changed_after",
+        "target_type",
+        "trace_id",
+        "trials_detail",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        experiment_name: {
+          title: "Experiment name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+        },
+        evals: {
+          title: "Evals",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/DatasetRowRunsEval",
+          },
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        cost: {
+          title: "Cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        ran_at: {
+          title: "Ran at",
+          type: "string",
+          format: "date-time",
+        },
+        dataset_version: {
+          title: "Dataset version",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        is_dataset_baseline: {
+          title: "Is dataset baseline",
+          type: "boolean",
+        },
+        row_changed_after: {
+          title: "Row changed after",
+          type: "boolean",
+        },
+        target_type: {
+          title: "Target type",
+          type: "string",
+          minLength: 1,
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        trials_detail: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetRowRunsTrial",
+          },
+        },
+      },
+    },
+    DatasetRowRunsSummary: {
+      required: [
+        "runs",
+        "experiments",
+        "primary_metric_name",
+        "primary_scored",
+        "primary_pass",
+        "classic_experiments",
+        "flags",
+      ],
+      type: "object",
+      properties: {
+        runs: {
+          title: "Runs",
+          type: "integer",
+        },
+        experiments: {
+          title: "Experiments",
+          type: "integer",
+        },
+        primary_metric_name: {
+          title: "Primary metric name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        primary_scored: {
+          title: "Primary scored",
+          type: "integer",
+        },
+        primary_pass: {
+          title: "Primary pass",
+          type: "integer",
+        },
+        classic_experiments: {
+          title: "Classic experiments",
+          type: "integer",
+        },
+        flags: {
+          $ref: "#/definitions/DatasetRowRunsFlags",
         },
       },
     },
@@ -196387,6 +220484,132 @@ export const OPENAPI_CONTRACT = Object.freeze({
         total_token: {
           title: "Total token",
           type: "number",
+        },
+      },
+    },
+    DatasetRun: {
+      required: [
+        "id",
+        "ordinal",
+        "label",
+        "name",
+        "status",
+        "task_kind",
+        "dataset_version_id",
+        "experiment_id",
+        "final",
+        "is_baseline",
+        "plan_size",
+        "item_counts",
+        "started_at",
+        "completed_at",
+        "created_at",
+        "updated_at",
+        "app_url",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        ordinal: {
+          title: "Ordinal",
+          description:
+            "1, 2, 3 ... per dataset in creation order; never reused.",
+          type: "integer",
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          description: '"#" + ordinal.',
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          description:
+            "metadata.name as the caller sent it (the SDK sends one).",
+          type: "string",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "draft",
+            "queued",
+            "running",
+            "partial",
+            "completed",
+            "failed",
+            "cancelled",
+          ],
+        },
+        task_kind: {
+          title: "Task kind",
+          type: "string",
+          enum: ["prompt", "graph", "external"],
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        final: {
+          title: "Final",
+          description:
+            "False when the caller marked the run non_final (a sample).",
+          type: "boolean",
+        },
+        is_baseline: {
+          title: "Is baseline",
+          type: "boolean",
+        },
+        plan_size: {
+          title: "Plan size",
+          type: "integer",
+        },
+        item_counts: {
+          $ref: "#/definitions/ExperimentRunItemCounts",
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        app_url: {
+          title: "App url",
+          description:
+            "Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -196495,6 +220718,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetSplitExportRow: {
+      required: ["row_id", "fields"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        fields: {
+          title: "Fields",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
     DatasetTableColumn: {
       required: [
         "id",
@@ -196600,6 +220842,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Choices map",
           type: "object",
         },
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["input", "expected", "metadata", "id"],
+          "x-nullable": true,
+        },
       },
     },
     DatasetTableMetadata: {
@@ -196682,16 +220930,671 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           "x-nullable": true,
         },
+        counts: {
+          title: "Counts",
+          type: "object",
+        },
       },
     },
-    DatasetTableRow: {
-      required: ["row_id"],
+    DatasetTransferPlan: {
+      required: ["rows", "columns", "columns_left_out", "leaves_folder"],
+      type: "object",
+      properties: {
+        rows: {
+          title: "Rows",
+          type: "integer",
+        },
+        columns: {
+          title: "Columns",
+          type: "integer",
+        },
+        columns_left_out: {
+          title: "Columns left out",
+          type: "integer",
+        },
+        leaves_folder: {
+          title: "Leaves folder",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetTransferWorkspace: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    VersionChangeCounts: {
+      required: [
+        "added",
+        "modified",
+        "deleted",
+        "split_changes",
+        "status_changes",
+      ],
+      type: "object",
+      properties: {
+        added: {
+          title: "Added",
+          type: "integer",
+          minimum: 0,
+        },
+        modified: {
+          title: "Modified",
+          type: "integer",
+          minimum: 0,
+        },
+        deleted: {
+          title: "Deleted",
+          type: "integer",
+          minimum: 0,
+        },
+        split_changes: {
+          title: "Split changes",
+          type: "integer",
+          minimum: 0,
+        },
+        status_changes: {
+          title: "Status changes",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    VersionChangeRow: {
+      required: [
+        "row_id",
+        "order",
+        "row_label",
+        "kind",
+        "version",
+        "cells",
+        "splits",
+        "preview",
+      ],
       type: "object",
       properties: {
         row_id: {
           title: "Row id",
           type: "string",
           format: "uuid",
+        },
+        order: {
+          title: "Order",
+          type: "integer",
+          "x-nullable": true,
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["added", "modified", "deleted", "splits"],
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+          minimum: 1,
+        },
+        cells: {
+          title: "Cells",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/VersionChangeCell",
+          },
+        },
+        splits: {
+          $ref: "#/definitions/VersionChangeSplits",
+        },
+        preview: {
+          $ref: "#/definitions/VersionChangePreview",
+        },
+      },
+    },
+    VersionChangeSplitDefinition: {
+      required: ["id", "name", "color"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    VersionChangeStatus: {
+      required: ["row_id", "order", "row_label", "before", "after"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        order: {
+          title: "Order",
+          type: "integer",
+          "x-nullable": true,
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        before: {
+          title: "Before",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        after: {
+          title: "After",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
+    DatasetVersionRead: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        dataset: {
+          title: "Dataset",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        parent_version: {
+          title: "Parent version",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        created_by: {
+          title: "Created by",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        organization: {
+          title: "Organization",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        content_hash: {
+          title: "Content hash",
+          type: "string",
+          readOnly: true,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          readOnly: true,
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          readOnly: true,
+        },
+        source_revision: {
+          title: "Source revision",
+          type: "string",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        item_count: {
+          title: "Item count",
+          type: "integer",
+          readOnly: true,
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        number: {
+          title: "Number",
+          type: "integer",
+          readOnly: true,
+        },
+        is_latest: {
+          title: "Is latest",
+          type: "boolean",
+          readOnly: true,
+        },
+        row_count: {
+          title: "Row count",
+          type: "integer",
+          readOnly: true,
+        },
+        counts: {
+          title: "Counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            "x-nullable": true,
+          },
+          readOnly: true,
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          readOnly: true,
+        },
+        environment_labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+          default: [],
+        },
+        label_moves: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          readOnly: true,
+        },
+      },
+    },
+    DatasetVersionItemRead: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        external_id: {
+          title: "External id",
+          type: "string",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        input: {
+          title: "Input",
+          type: "object",
+          readOnly: true,
+          "x-json-value": true,
+          "x-nullable": false,
+          description: "Any non-null JSON value; nested nulls are allowed.",
+        },
+        expected: {
+          title: "Expected",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          readOnly: true,
+        },
+        source_trace_id: {
+          title: "Source trace id",
+          type: "string",
+          readOnly: true,
+        },
+        source_span_id: {
+          title: "Source span id",
+          type: "string",
+          readOnly: true,
+        },
+        content_hash: {
+          title: "Content hash",
+          type: "string",
+          readOnly: true,
+        },
+        legacy_row: {
+          title: "Legacy row",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+      },
+    },
+    DatasetVersionTableMetadata: {
+      required: [
+        "dataset_name",
+        "total_rows",
+        "total_pages",
+        "page_size",
+        "current_page_index",
+        "has_more",
+        "next_page_index",
+        "next_cursor",
+        "is_exact",
+        "snapshot_bound",
+        "error_messages",
+        "status",
+        "as_of",
+        "splits",
+      ],
+      type: "object",
+      properties: {
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          minLength: 1,
+        },
+        total_rows: {
+          title: "Total rows",
+          type: "integer",
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        current_page_index: {
+          title: "Current page index",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+        next_page_index: {
+          title: "Next page index",
+          type: "integer",
+          "x-nullable": true,
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        is_exact: {
+          title: "Is exact",
+          type: "boolean",
+        },
+        snapshot_bound: {
+          title: "Snapshot bound",
+          type: "boolean",
+        },
+        error_messages: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        status: {
+          title: "Status",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        as_of: {
+          title: "As of",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        splits: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    VoicePersona: {
+      required: ["key", "p", "label", "short"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        p: {
+          title: "P",
+          type: "integer",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        short: {
+          title: "Short",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    VoiceRun: {
+      required: ["run_id", "label", "name", "tries", "voice"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        tries: {
+          $ref: "#/definitions/VoiceTries",
+        },
+        voice: {
+          title: "Voice",
+          type: "boolean",
+        },
+        depth: {
+          title: "Depth",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        provider_source: {
+          $ref: "#/definitions/VoiceProviderSource",
+        },
+        task_completion: {
+          $ref: "#/definitions/VoiceCompletion",
+        },
+        latency_ms: {
+          $ref: "#/definitions/VoiceLatency",
+        },
+        latency_source: {
+          title: "Latency source",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        latency_sources: {
+          $ref: "#/definitions/VoiceSources",
+        },
+        stage_p50_ms: {
+          $ref: "#/definitions/VoiceStages",
+        },
+        interruptions: {
+          $ref: "#/definitions/VoiceInterruptions",
+        },
+        wer: {
+          title: "Wer",
+          type: "number",
+          "x-nullable": true,
+        },
+        cost_per_call: {
+          title: "Cost per call",
+          type: "number",
+          "x-nullable": true,
+        },
+        duration_p50_ms: {
+          title: "Duration p50 ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        calls: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoiceCall",
+          },
+        },
+      },
+    },
+    VoiceSources: {
+      required: ["recording", "provider"],
+      type: "object",
+      properties: {
+        recording: {
+          title: "Recording",
+          type: "integer",
+        },
+        provider: {
+          title: "Provider",
+          type: "integer",
+        },
+      },
+    },
+    VoiceThresholds: {
+      required: ["latency_p90_ms", "kept_talking_ms", "wer", "talk_ratio"],
+      type: "object",
+      properties: {
+        latency_p90_ms: {
+          title: "Latency p90 ms",
+          type: "integer",
+        },
+        kept_talking_ms: {
+          title: "Kept talking ms",
+          type: "integer",
+        },
+        wer: {
+          title: "Wer",
+          type: "number",
+        },
+        talk_ratio: {
+          type: "array",
+          items: {
+            type: "number",
+          },
         },
       },
     },
@@ -196931,6 +221834,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DerivedMetricValue: {
+      required: ["value", "parts"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        parts: {
+          title: "Parts",
+          type: "object",
+          additionalProperties: {
+            type: "number",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    ModelHubDerivedMetricResult: {
+      required: ["id", "name", "formula", "format"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,39}$",
+          maxLength: 40,
+          minLength: 1,
+        },
+        formula: {
+          title: "Formula",
+          type: "string",
+        },
+        format: {
+          title: "Format",
+          type: "string",
+          enum: ["percent", "number", "usd", "ms"],
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+      },
+    },
     DesignAgent: {
       required: ["name", "version"],
       type: "object",
@@ -197028,6 +221981,220 @@ export const OPENAPI_CONTRACT = Object.freeze({
           additionalProperties: {
             $ref: "#/definitions/EmbeddingConfigOption",
           },
+        },
+      },
+    },
+    EvalAgreementImprovement: {
+      required: ["from_saved", "version", "judge_model", "mode"],
+      type: "object",
+      properties: {
+        from_saved: {
+          title: "From saved",
+          type: "boolean",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        judge_model: {
+          title: "Judge model",
+          type: "string",
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["improve"],
+        },
+      },
+      "x-nullable": true,
+    },
+    EvalAgreementPair: {
+      required: ["row_id", "human", "judge"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        human: {
+          title: "Human",
+          type: "object",
+        },
+        judge: {
+          title: "Judge",
+          type: "object",
+        },
+      },
+    },
+    EvalAgreementReport: {
+      required: [
+        "key",
+        "dataset_name",
+        "binding_name",
+        "label_name",
+        "n",
+        "binding_id",
+        "dataset_id",
+        "label_id",
+        "label_type",
+        "numeric",
+        "accuracy",
+        "kappa",
+        "mad",
+        "spearman",
+        "labels",
+        "matrix",
+        "per_label",
+        "excluded",
+        "disagreements",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          minLength: 1,
+        },
+        binding_name: {
+          title: "Binding name",
+          type: "string",
+          minLength: 1,
+        },
+        label_name: {
+          title: "Label name",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        binding_id: {
+          title: "Binding id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        label_id: {
+          title: "Label id",
+          type: "string",
+          format: "uuid",
+        },
+        label_type: {
+          title: "Label type",
+          type: "string",
+          minLength: 1,
+        },
+        numeric: {
+          title: "Numeric",
+          type: "boolean",
+        },
+        accuracy: {
+          title: "Accuracy",
+          type: "number",
+          "x-nullable": true,
+        },
+        kappa: {
+          title: "Kappa",
+          type: "number",
+          "x-nullable": true,
+        },
+        mad: {
+          title: "Mad",
+          type: "number",
+          "x-nullable": true,
+        },
+        spearman: {
+          title: "Spearman",
+          type: "number",
+          "x-nullable": true,
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        matrix: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "integer",
+            },
+          },
+        },
+        per_label: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalAgreementLabelStatistics",
+          },
+        },
+        excluded: {
+          title: "Excluded",
+          type: "integer",
+        },
+        disagreements: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalAgreementPair",
+          },
+        },
+        labelled_rows: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        compare: {
+          title: "Compare",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    EvalAgreementSource: {
+      required: ["key", "dataset_name", "binding_name", "label_name"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          minLength: 1,
+        },
+        binding_name: {
+          title: "Binding name",
+          type: "string",
+          minLength: 1,
+        },
+        label_name: {
+          title: "Label name",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -197418,6 +222585,283 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalGroupFunctionParamTemplate: {
+      required: ["eval_template_id", "name"],
+      type: "object",
+      properties: {
+        eval_template_id: {
+          title: "Eval template id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    EvalImproveAgreement: {
+      required: ["draft", "check", "all"],
+      type: "object",
+      properties: {
+        draft: {
+          title: "Draft",
+          type: "number",
+        },
+        check: {
+          title: "Check",
+          type: "number",
+        },
+        all: {
+          title: "All",
+          type: "number",
+        },
+        stored: {
+          title: "Stored",
+          type: "number",
+        },
+      },
+    },
+    EvalImproveCandidate: {
+      required: [
+        "kind",
+        "clause",
+        "instructions",
+        "agreement",
+        "disagreements",
+      ],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["add", "remove"],
+        },
+        clause: {
+          title: "Clause",
+          type: "string",
+          maxLength: 4000,
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          maxLength: 40,
+          minLength: 1,
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          minLength: 1,
+        },
+        agreement: {
+          $ref: "#/definitions/EvalImproveAgreement",
+        },
+        disagreements: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalImprovePair",
+          },
+        },
+        from: {
+          title: "From",
+          type: "object",
+        },
+      },
+    },
+    EvalImproveCurrent: {
+      required: ["from_saved", "version", "judge_model"],
+      type: "object",
+      properties: {
+        from_saved: {
+          title: "From saved",
+          type: "boolean",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+          "x-nullable": true,
+        },
+        judge_model: {
+          title: "Judge model",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    EvalImproveDraft: {
+      required: ["instructions"],
+      type: "object",
+      properties: {
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    EvalImproveFlip: {
+      required: [
+        "row_id",
+        "row_label",
+        "part",
+        "human",
+        "stored",
+        "before",
+        "after",
+        "toward_reviewer",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        part: {
+          title: "Part",
+          type: "string",
+          enum: ["draft", "check"],
+        },
+        human: {
+          title: "Human",
+          type: "object",
+        },
+        stored: {
+          title: "Stored",
+          type: "object",
+        },
+        before: {
+          title: "Before",
+          type: "object",
+        },
+        after: {
+          title: "After",
+          type: "object",
+        },
+        toward_reviewer: {
+          title: "Toward reviewer",
+          type: "boolean",
+        },
+      },
+    },
+    EvalImprovePair: {
+      required: ["row_id", "human", "judge"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        human: {
+          title: "Human",
+          type: "object",
+        },
+        judge: {
+          title: "Judge",
+          type: "object",
+        },
+      },
+    },
+    EvalImproveSplit: {
+      required: ["draft_rows", "check_rows", "seed", "draft_share"],
+      type: "object",
+      properties: {
+        draft_rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        check_rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        seed: {
+          title: "Seed",
+          type: "string",
+          minLength: 1,
+        },
+        draft_share: {
+          title: "Draft share",
+          type: "number",
+        },
+      },
+    },
+    EvalImproveVerdict: {
+      required: [
+        "row_id",
+        "row_label",
+        "part",
+        "human",
+        "stored",
+        "before",
+        "after",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        part: {
+          title: "Part",
+          type: "string",
+          enum: ["draft", "check"],
+        },
+        human: {
+          title: "Human",
+          type: "object",
+        },
+        stored: {
+          title: "Stored",
+          type: "object",
+        },
+        before: {
+          title: "Before",
+          type: "object",
+        },
+        after: {
+          title: "After",
+          type: "object",
+        },
+      },
+    },
+    EvalMappingPreviewRow: {
+      required: ["row_id", "inputs_used"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        inputs_used: {
+          title: "Inputs used",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+          },
+        },
+      },
+    },
     EvalMetricAverage: {
       required: ["average"],
       type: "object",
@@ -197541,6 +222985,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         description: {
           title: "Description",
+          type: "string",
+        },
+        instance_description: {
+          title: "Instance description",
           type: "string",
         },
         eval_tags: {
@@ -198300,6 +223748,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvalTemplateVersionDiff: {
+      required: ["field", "version_a_value", "version_b_value", "changed"],
+      type: "object",
+      properties: {
+        field: {
+          title: "Field",
+          type: "string",
+          minLength: 1,
+        },
+        version_a_value: {
+          title: "Version a value",
+          type: "object",
+          "x-nullable": true,
+        },
+        version_b_value: {
+          title: "Version b value",
+          type: "object",
+          "x-nullable": true,
+        },
+        changed: {
+          title: "Changed",
+          type: "boolean",
+        },
+      },
+    },
     EvalTemplateVersionItem: {
       required: ["id", "version_number", "is_default"],
       type: "object",
@@ -198485,6 +223958,143 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       additionalProperties: true,
+    },
+    EvalVersionAction: {
+      required: ["kind", "metric_id", "experiment_id", "reason"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["experiment", "external"],
+          "x-nullable": true,
+        },
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    EvalVersionImpactChange: {
+      required: ["field", "label", "from", "to"],
+      type: "object",
+      properties: {
+        field: {
+          title: "Field",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        from: {
+          title: "From",
+          type: "string",
+          "x-nullable": true,
+        },
+        to: {
+          title: "To",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    EvalVersionImpactModel: {
+      required: ["model", "calls"],
+      type: "object",
+      properties: {
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        calls: {
+          title: "Calls",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    EvalVersionImpactSampledScore: {
+      required: [
+        "example_id",
+        "trial_number",
+        "row_number",
+        "old_score",
+        "old_passed",
+        "new_score",
+        "new_passed",
+        "flipped",
+        "status",
+      ],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+        row_number: {
+          title: "Row number",
+          type: "integer",
+          minimum: 1,
+        },
+        old_score: {
+          title: "Old score",
+          type: "number",
+          "x-nullable": true,
+        },
+        old_passed: {
+          title: "Old passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        new_score: {
+          title: "New score",
+          type: "number",
+          "x-nullable": true,
+        },
+        new_passed: {
+          title: "New passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        flipped: {
+          title: "Flipped",
+          type: "boolean",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["assessed", "not_assessed", "error"],
+        },
+        explanation: {
+          title: "Explanation",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
     },
     EvidenceRedactionFinding: {
       required: [
@@ -198764,39 +224374,256 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    ExperimentComparisonDetail: {
-      required: ["metrics", "weights"],
+    A2aExperimentSettings: {
+      required: ["card", "text_column"],
       type: "object",
       properties: {
-        scores_weight: {
-          title: "Scores weight",
-          type: "object",
+        card_url: {
+          title: "Card url",
+          type: "string",
+          maxLength: 4096,
         },
-        experiment_dataset_id: {
-          title: "Experiment dataset id",
+        card: {
+          title: "Card",
+          description:
+            "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        skill_id: {
+          title: "Skill id",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        text_column: {
+          title: "Text column",
+          type: "string",
+          format: "uuid",
+        },
+        data_columns: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 64,
+        },
+        context_column: {
+          title: "Context column",
           type: "string",
           format: "uuid",
           "x-nullable": true,
         },
-        rank: {
-          title: "Rank",
-          type: "integer",
+        auth: {
+          title: "Auth",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
           "x-nullable": true,
         },
-        rank_suffix: {
-          title: "Rank suffix",
+      },
+    },
+    HarnessConfig: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
           type: "string",
+          maxLength: 200,
         },
-        metrics: {
-          $ref: "#/definitions/ExperimentComparisonMetrics",
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 200,
         },
-        weights: {
-          $ref: "#/definitions/ExperimentComparisonWeights",
-        },
-        overall_rating: {
-          title: "Overall rating",
-          type: "number",
+        sandbox: {
+          title: "Sandbox",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
           "x-nullable": true,
+        },
+        mcp_servers: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
+          },
+          maxItems: 64,
+        },
+        user_sim: {
+          title: "User sim",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+        limits: {
+          $ref: "#/definitions/HarnessLimits",
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          maxLength: 200000,
+        },
+        secrets: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
+          },
+          maxItems: 64,
+        },
+      },
+    },
+    HttpExperimentSettings: {
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        method: {
+          title: "Method",
+          type: "string",
+          enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+          default: "POST",
+        },
+        headers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HttpExperimentHeader",
+          },
+          default: [],
+        },
+        body_template: {
+          title: "Body template",
+          type: "string",
+          default: "",
+          maxLength: 2097152,
+        },
+        output_path: {
+          title: "Output path",
+          type: "string",
+          default: "$.reply",
+        },
+        streaming: {
+          title: "Streaming",
+          type: "boolean",
+          default: false,
+        },
+        audio: {
+          title: "Audio",
+          type: "string",
+          enum: ["text"],
+          default: "text",
+        },
+        timeout_seconds: {
+          title: "Timeout seconds",
+          type: "integer",
+          maximum: 30,
+          minimum: 1,
+        },
+        protocol: {
+          title: "Protocol",
+          description:
+            "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+          type: "string",
+          enum: ["a2a", "voice", "mcp_tool"],
+        },
+        mcp_tool: {
+          title: "Mcp tool",
+          description:
+            "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        agent_definition_id: {
+          title: "Agent definition id",
+          description:
+            "voice only: the voice agent definition each row's call goes to.",
+          type: "string",
+          format: "uuid",
+        },
+        scenario_id: {
+          title: "Scenario id",
+          description: "voice only: the scenario the simulated caller follows.",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    McpToolExperimentSettings: {
+      required: ["server", "tool"],
+      type: "object",
+      properties: {
+        server: {
+          $ref: "#/definitions/McpToolServer",
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+          maxLength: 255,
+        },
+        arguments: {
+          title: "Arguments",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          default: {},
+        },
+        side_effects: {
+          title: "Side effects",
+          type: "string",
+          enum: ["real", "stubs", "dry_run"],
+        },
+        auth: {
+          title: "Auth",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+        headers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HttpExperimentHeader",
+          },
+          default: [],
         },
       },
     },
@@ -198880,6 +224707,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
       default: {},
       additionalProperties: true,
     },
+    PromptCopyOf: {
+      required: ["experiment_id", "prompt_index"],
+      type: "object",
+      properties: {
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        prompt_index: {
+          title: "Prompt index",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     PromptModelParams: {
       type: "object",
       properties: {
@@ -198912,6 +224755,62 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       default: {},
       additionalProperties: true,
+    },
+    ExperimentCarryOver: {
+      required: ["carried", "to_run", "variants"],
+      type: "object",
+      properties: {
+        carried: {
+          title: "Carried",
+          type: "integer",
+        },
+        to_run: {
+          title: "To run",
+          type: "integer",
+        },
+        variants: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentCarryOverVariant",
+          },
+        },
+      },
+    },
+    ExperimentComparisonDetail: {
+      required: ["metrics", "weights"],
+      type: "object",
+      properties: {
+        scores_weight: {
+          title: "Scores weight",
+          type: "object",
+        },
+        experiment_dataset_id: {
+          title: "Experiment dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        rank: {
+          title: "Rank",
+          type: "integer",
+          "x-nullable": true,
+        },
+        rank_suffix: {
+          title: "Rank suffix",
+          type: "string",
+        },
+        metrics: {
+          $ref: "#/definitions/ExperimentComparisonMetrics",
+        },
+        weights: {
+          $ref: "#/definitions/ExperimentComparisonWeights",
+        },
+        overall_rating: {
+          title: "Overall rating",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
     },
     ExperimentComparisonDatasetMetric: {
       required: ["dataset_id"],
@@ -199074,6 +224973,444 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentRunControlItem: {
+      required: ["run_id", "name", "status"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ExperimentRunItemRead: {
+      required: [
+        "id",
+        "example_id",
+        "trial_number",
+        "status",
+        "receipt_key",
+        "trace_id",
+        "root_span_id",
+        "latency_ms",
+        "cost",
+        "token_usage",
+        "score_refs",
+        "output",
+        "output_truncated",
+        "output_bytes",
+        "error",
+        "error_truncated",
+        "error_bytes",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "running", "completed", "failed", "skipped"],
+        },
+        receipt_key: {
+          title: "Receipt key",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          "x-nullable": true,
+        },
+        root_span_id: {
+          title: "Root span id",
+          type: "string",
+          "x-nullable": true,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        cost: {
+          title: "Cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        token_usage: {
+          title: "Token usage",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        score_refs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentRunScoreRead",
+          },
+        },
+        output: {
+          title: "Output",
+          description: "Any valid JSON value.",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+        },
+        output_truncated: {
+          title: "Output truncated",
+          type: "boolean",
+        },
+        output_bytes: {
+          title: "Output bytes",
+          type: "integer",
+        },
+        error: {
+          title: "Error",
+          description: "Any valid JSON value.",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+        },
+        error_truncated: {
+          title: "Error truncated",
+          type: "boolean",
+        },
+        error_bytes: {
+          title: "Error bytes",
+          type: "integer",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    ExperimentRunItemCounts: {
+      required: [
+        "pending",
+        "running",
+        "completed",
+        "failed",
+        "skipped",
+        "not_started",
+      ],
+      type: "object",
+      properties: {
+        pending: {
+          title: "Pending",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+        },
+        completed: {
+          title: "Completed",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        skipped: {
+          title: "Skipped",
+          type: "integer",
+        },
+        not_started: {
+          title: "Not started",
+          description: "Planned identities with no recorded item yet.",
+          type: "integer",
+        },
+      },
+    },
+    ExperimentRunResultSummary: {
+      required: ["passed", "total", "pass_rate", "median_latency_ms"],
+      type: "object",
+      properties: {
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        median_latency_ms: {
+          title: "Median latency ms",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    ExternalRunBinding: {
+      required: [
+        "metric_id",
+        "evaluator_version_id",
+        "template_id",
+        "version_number",
+        "binding_config",
+        "binding_model",
+        "prompt_messages",
+        "config_snapshot",
+        "criteria",
+        "model",
+        "output_type_normalized",
+        "pass_threshold",
+        "choice_scores",
+      ],
+      type: "object",
+      properties: {
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        evaluator_version_id: {
+          title: "Evaluator version id",
+          type: "string",
+          format: "uuid",
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        version_number: {
+          title: "Version number",
+          type: "integer",
+        },
+        binding_config: {
+          title: "Binding config",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        binding_model: {
+          title: "Binding model",
+          type: "string",
+          "x-nullable": true,
+        },
+        prompt_messages: {
+          title: "Prompt messages",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        config_snapshot: {
+          title: "Config snapshot",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        criteria: {
+          title: "Criteria",
+          type: "string",
+          "x-nullable": true,
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          "x-nullable": true,
+        },
+        output_type_normalized: {
+          title: "Output type normalized",
+          type: "string",
+          "x-nullable": true,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        choice_scores: {
+          title: "Choice scores",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
+    ExperimentRunTrace: {
+      required: [
+        "trace_id",
+        "root_span_id",
+        "example_id",
+        "trial_number",
+        "item_status",
+        "trace_run_id",
+        "project_id",
+        "root_span_name",
+        "start_time",
+        "span_count",
+        "trace_example_id",
+        "trace_trial",
+      ],
+      type: "object",
+      properties: {
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+        },
+        root_span_id: {
+          title: "Root span id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+        },
+        item_status: {
+          title: "Item status",
+          type: "string",
+          minLength: 1,
+        },
+        trace_run_id: {
+          title: "Trace run id",
+          description:
+            "The run id the trace's root span carries (fi.experiment.run_id).",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        root_span_name: {
+          title: "Root span name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        start_time: {
+          title: "Start time",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        span_count: {
+          title: "Span count",
+          type: "integer",
+        },
+        trace_example_id: {
+          title: "Trace example id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        trace_trial: {
+          title: "Trace trial",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    ExperimentRunTraceNotJoined: {
+      required: [
+        "trace_id",
+        "root_span_id",
+        "example_id",
+        "trial_number",
+        "item_status",
+        "trace_run_id",
+        "reason",
+      ],
+      type: "object",
+      properties: {
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+        },
+        root_span_id: {
+          title: "Root span id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+        },
+        item_status: {
+          title: "Item status",
+          type: "string",
+          minLength: 1,
+        },
+        trace_run_id: {
+          title: "Trace run id",
+          description:
+            "The run id the trace's root span carries (fi.experiment.run_id).",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          description:
+            "not_found: the span store has no such trace in the caller's projects (yet); other_run: its root span names another run; no_run_id: its root span names no run.",
+          type: "string",
+          enum: ["not_found", "other_run", "no_run_id"],
+        },
+      },
+    },
     ExperimentStatsColumnConfig: {
       required: ["name"],
       type: "object",
@@ -199123,7 +225460,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         reruns: {
           title: "Reruns",
-          type: "boolean",
+          description: "Number of rerun workflows this stop cancelled.",
+          type: "integer",
         },
       },
     },
@@ -199208,6 +225546,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Is final",
           type: "boolean",
         },
+        scored_before_edit: {
+          title: "Scored before edit",
+          type: "boolean",
+        },
       },
     },
     ExperimentTableRowsMetadata: {
@@ -199242,6 +225584,687 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    },
+    ExperimentTrendEvaluator: {
+      required: [
+        "key",
+        "name",
+        "kind",
+        "output_type",
+        "higher_is_better",
+        "points",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["mean", "pass_rate"],
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        points: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExperimentTrendPoint",
+          },
+        },
+      },
+    },
+    ExperimentTrendRun: {
+      required: [
+        "run_id",
+        "label",
+        "name",
+        "experiment_id",
+        "experiment_name",
+        "completed_at",
+        "is_baseline",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        experiment_name: {
+          title: "Experiment name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        is_baseline: {
+          title: "Is baseline",
+          type: "boolean",
+        },
+      },
+    },
+    CanonicalRun: {
+      required: [
+        "run_id",
+        "dataset_id",
+        "experiment_id",
+        "experiment_name",
+        "experiment_description",
+        "dataset_version_id",
+        "dataset_version",
+        "task_kind",
+        "ordinal",
+        "label",
+        "name",
+        "status",
+        "final",
+        "listed",
+        "recorded",
+        "expires_at",
+        "start_from_experiment_id",
+        "kind",
+        "trials",
+        "concurrency",
+        "trial_reducer",
+        "error_policy",
+        "requested_settings",
+        "effective_settings",
+        "availability",
+        "counts",
+        "progress",
+        "metrics",
+        "eval_versions",
+        "started_at",
+        "completed_at",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        experiment_name: {
+          title: "Experiment name",
+          type: "string",
+          "x-nullable": true,
+        },
+        experiment_description: {
+          title: "Experiment description",
+          type: "string",
+          "x-nullable": true,
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        comparison_group: {
+          title: "Comparison group",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        dataset_version: {
+          title: "Dataset version",
+          type: "object",
+        },
+        task_kind: {
+          title: "Task kind",
+          type: "string",
+          minLength: 1,
+        },
+        ordinal: {
+          title: "Ordinal",
+          type: "integer",
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        final: {
+          title: "Final",
+          type: "boolean",
+        },
+        listed: {
+          title: "Listed",
+          type: "boolean",
+        },
+        recorded: {
+          title: "Recorded",
+          type: "boolean",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        start_from_experiment_id: {
+          title: "Start from experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          "x-nullable": true,
+        },
+        concurrency: {
+          title: "Concurrency",
+          type: "integer",
+          "x-nullable": true,
+        },
+        trial_reducer: {
+          title: "Trial reducer",
+          type: "object",
+          "x-nullable": true,
+        },
+        error_policy: {
+          title: "Error policy",
+          type: "object",
+          "x-nullable": true,
+        },
+        requested_settings: {
+          title: "Requested settings",
+          type: "object",
+          "x-nullable": true,
+        },
+        effective_settings: {
+          title: "Effective settings",
+          type: "object",
+          "x-nullable": true,
+        },
+        availability: {
+          title: "Availability",
+          type: "object",
+        },
+        counts: {
+          title: "Counts",
+          type: "object",
+        },
+        progress: {
+          title: "Progress",
+          type: "object",
+        },
+        first_error: {
+          title: "First error",
+          type: "string",
+          "x-nullable": true,
+        },
+        success_rate: {
+          title: "Success rate",
+          type: "object",
+          "x-nullable": true,
+        },
+        latency_p50_ms: {
+          title: "Latency p50 ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        metrics: {
+          title: "Metrics",
+          type: "object",
+        },
+        eval_versions: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        config: {
+          title: "Config",
+          type: "object",
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          type: "object",
+          "x-nullable": true,
+        },
+        output_column_id: {
+          title: "Output column id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        prompt_config_id: {
+          title: "Prompt config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        agent_config_id: {
+          title: "Agent config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        splits: {
+          title: "Splits",
+          type: "object",
+          "x-nullable": true,
+        },
+        sample: {
+          title: "Sample",
+          type: "object",
+          "x-nullable": true,
+        },
+        parent_run_id: {
+          title: "Parent run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        iteration: {
+          title: "Iteration",
+          type: "object",
+          "x-nullable": true,
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+      "x-nullable": true,
+    },
+    HttpExperimentConfigOutput: {
+      required: ["target_type", "http"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 2000,
+        },
+        target_type: {
+          title: "Target type",
+          type: "string",
+          enum: ["http"],
+        },
+        http: {
+          $ref: "#/definitions/HttpExperimentSettings",
+        },
+        variable_mapping: {
+          title: "Variable mapping",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          default: {},
+        },
+        order: {
+          title: "Order",
+          type: "integer",
+          readOnly: true,
+        },
+      },
+    },
+    InlinePromptConfigOutput: {
+      required: [
+        "name",
+        "prompt_index",
+        "model",
+        "model_display_name",
+        "model_params",
+        "configuration",
+        "output_format",
+        "messages",
+      ],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        prompt_index: {
+          title: "Prompt index",
+          type: "integer",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+        },
+        model_display_name: {
+          title: "Model display name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        model_params: {
+          title: "Model params",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        configuration: {
+          title: "Configuration",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        output_format: {
+          title: "Output format",
+          type: "string",
+          minLength: 1,
+        },
+        messages: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    ExpressionPreviewCell: {
+      required: ["row_id", "row_number", "output", "status", "error"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_number: {
+          title: "Row number",
+          type: "integer",
+        },
+        output: {
+          title: "Output",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pass", "error"],
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    ExternalMetric: {
+      required: [
+        "metric_id",
+        "evaluator_version_id",
+        "template_id",
+        "version_number",
+        "dataset_id",
+        "name",
+        "output_type",
+        "higher_is_better",
+        "pass_threshold",
+        "source_hash",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        evaluator_version_id: {
+          title: "Evaluator version id",
+          type: "string",
+          format: "uuid",
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        version_number: {
+          title: "Version number",
+          type: "integer",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["pass_fail", "percentage", "numeric"],
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        source_hash: {
+          title: "Source hash",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    ExternalRunScore: {
+      required: ["metric_id", "evaluator_version_id", "status"],
+      type: "object",
+      properties: {
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        evaluator_version_id: {
+          title: "Evaluator version id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["assessed", "error", "unknown", "not_assessed", "unsupported"],
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        explanation: {
+          title: "Explanation",
+          type: "string",
+          maxLength: 16384,
+          "x-nullable": true,
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        span_id: {
+          title: "Span id",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+      },
+      additionalProperties: false,
+    },
+    ExternalRunItemReceipt: {
+      required: [
+        "example_id",
+        "id",
+        "receipt_key",
+        "status",
+        "trace_id",
+        "root_span_id",
+        "score_refs",
+      ],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          default: 1,
+          maximum: 2147483647,
+          minimum: 1,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        receipt_key: {
+          title: "Receipt key",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["completed", "failed", "skipped"],
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          "x-nullable": true,
+        },
+        root_span_id: {
+          title: "Root span id",
+          type: "string",
+          "x-nullable": true,
+        },
+        score_refs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExternalRunScore",
+          },
+        },
+      },
+      additionalProperties: false,
     },
     FailingCaseContext: {
       required: [
@@ -205029,6 +232052,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HttpEndpointDisplayedRequest: {
+      required: ["url", "method", "headers", "body"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+        method: {
+          title: "Method",
+          type: "string",
+          minLength: 1,
+        },
+        headers: {
+          title: "Headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+        },
+        body: {
+          title: "Body",
+          type: "string",
+        },
+      },
+    },
     HuggingFaceDatasetDetail: {
       required: ["id", "name", "description", "downloads", "likes", "tags"],
       type: "object",
@@ -205071,7 +232121,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HuggingFaceDatasetListItem: {
-      required: ["id", "name", "downloads", "likes"],
+      required: ["id", "name", "downloads", "likes", "curated", "license"],
       type: "object",
       properties: {
         id: {
@@ -205094,6 +232144,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         author: {
           title: "Author",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        curated: {
+          title: "Curated",
+          type: "boolean",
+        },
+        license: {
+          title: "License",
           type: "string",
           minLength: 1,
           "x-nullable": true,
@@ -205129,6 +232189,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error",
           type: "string",
           "x-nullable": true,
+        },
+      },
+    },
+    MappingFrom: {
+      type: "object",
+      properties: {
+        field: {
+          title: "Field",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        empty: {
+          title: "Empty",
+          type: "boolean",
+        },
+      },
+    },
+    TraceFilters: {
+      type: "object",
+      properties: {
+        window: {
+          title: "Window",
+          type: "string",
+          enum: ["24h", "7d", "30d"],
+        },
+        conditions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/TraceCondition",
+          },
+        },
+      },
+    },
+    NewTarget: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
         },
       },
     },
@@ -205908,6 +233011,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    IterateModel: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        temperature: {
+          title: "Temperature",
+          type: "number",
+          maximum: 2,
+          minimum: 0,
+        },
+        maxTokens: {
+          title: "Maxtokens",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
     JudgeAgreementOverall: {
       required: ["n", "accuracy", "cohens_kappa", "categories", "confusion"],
       type: "object",
@@ -205988,6 +233113,242 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/JudgeAgreementSlice",
           },
+        },
+      },
+    },
+    JuryDatasetRow: {
+      required: [
+        "row_id",
+        "row_number",
+        "evaluation_id",
+        "seats",
+        "complete",
+        "disagreement",
+        "aggregate_score",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_number: {
+          title: "Row number",
+          type: "integer",
+        },
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        seats: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryReportSeat",
+          },
+        },
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+        disagreement: {
+          title: "Disagreement",
+          type: "boolean",
+        },
+        aggregate_score: {
+          title: "Aggregate score",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    JuryPair: {
+      required: ["a", "b", "n", "agreement", "ci", "kappa", "low_sample"],
+      type: "object",
+      properties: {
+        a: {
+          title: "A",
+          type: "string",
+          minLength: 1,
+        },
+        b: {
+          title: "B",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        agreement: {
+          title: "Agreement",
+          type: "number",
+          "x-nullable": true,
+        },
+        ci: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        kappa: {
+          title: "Kappa",
+          type: "number",
+          "x-nullable": true,
+        },
+        low_sample: {
+          title: "Low sample",
+          type: "boolean",
+        },
+      },
+    },
+    JuryReportRun: {
+      required: ["run_id", "run_label"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    JuryReportSeat: {
+      required: [
+        "id",
+        "kind",
+        "weight",
+        "child_name",
+        "score",
+        "passed",
+        "threshold",
+        "status",
+        "reason",
+        "error",
+        "steps",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["eval", "check"],
+        },
+        child_id: {
+          title: "Child id",
+          type: "string",
+          format: "uuid",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          enum: ["row", "step"],
+        },
+        step_kind: {
+          title: "Step kind",
+          type: "string",
+          enum: ["llm", "tool"],
+        },
+        reduce: {
+          title: "Reduce",
+          type: "string",
+          enum: ["all_pass", "mean", "min"],
+        },
+        check_key: {
+          title: "Check key",
+          type: "string",
+          minLength: 1,
+        },
+        weight: {
+          title: "Weight",
+          type: "number",
+        },
+        child_name: {
+          title: "Child name",
+          type: "string",
+          minLength: 1,
+        },
+        score: {
+          title: "Score",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "number",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CompositeChildResult",
+          },
+        },
+      },
+    },
+    JurySeatSummary: {
+      required: ["id", "name", "judge_model", "n", "pass_rate"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        judge_model: {
+          title: "Judge model",
+          type: "string",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },
@@ -208008,6 +235369,103 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PublicReviewContent: {
+      required: ["input", "expected", "mode", "candidates"],
+      type: "object",
+      properties: {
+        input: {
+          title: "Input",
+          type: "object",
+          "x-json-value": true,
+          "x-nullable": false,
+          description: "Any non-null JSON value; nested nulls are allowed.",
+        },
+        expected: {
+          title: "Expected",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["rubric", "pairwise"],
+        },
+        candidates: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PublicReviewCandidate",
+          },
+        },
+      },
+    },
+    PublicReviewLabel: {
+      required: ["id", "name", "type", "allow_notes", "settings"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        allow_notes: {
+          title: "Allow notes",
+          type: "boolean",
+        },
+        settings: {
+          $ref: "#/definitions/PublicReviewLabelSettings",
+        },
+      },
+    },
+    PublicReviewQueue: {
+      required: ["instructions", "labels"],
+      type: "object",
+      properties: {
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          "x-nullable": true,
+        },
+        labels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PublicReviewLabel",
+          },
+        },
+      },
+    },
+    ResultReviewProgress: {
+      required: ["done", "total"],
+      type: "object",
+      properties: {
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+      },
+    },
     GatewayAccounting: {
       required: ["model_used", "cost"],
       type: "object",
@@ -208902,6 +236360,647 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RemoteAuth: {
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["none", "hmac", "bearer", "oauth", "header"],
+          default: "hmac",
+        },
+        token: {
+          title: "Token",
+          type: "string",
+          maxLength: 8192,
+          minLength: 16,
+        },
+        header_name: {
+          title: "Header name",
+          type: "string",
+          pattern: "^[A-Za-z0-9-]+$",
+          maxLength: 100,
+          minLength: 1,
+        },
+        oauth: {
+          title: "Oauth",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+      default: {
+        kind: "hmac",
+      },
+    },
+    RemoteOutput: {
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["score", "pass_fail", "choice"],
+          default: "score",
+        },
+        score_field: {
+          title: "Score field",
+          type: "string",
+          default: "score",
+          maxLength: 200,
+          minLength: 1,
+        },
+        reason_field: {
+          title: "Reason field",
+          type: "string",
+          default: "reason",
+          maxLength: 200,
+        },
+        choices: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          maxItems: 100,
+        },
+      },
+      default: {
+        type: "score",
+        score_field: "score",
+        reason_field: "reason",
+      },
+    },
+    InviteFilter: {
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          enum: ["all"],
+          default: "all",
+        },
+        metric: {
+          title: "Metric",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    AnalysisMetric: {
+      required: [
+        "key",
+        "name",
+        "family",
+        "aggregation",
+        "denominator_unit",
+        "higher_is_better",
+        "pass_threshold",
+        "per_run",
+        "vs_baseline",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        family: {
+          title: "Family",
+          type: "string",
+          enum: ["eval"],
+        },
+        aggregation: {
+          title: "Aggregation",
+          type: "string",
+          enum: ["assessed_trial_mean"],
+        },
+        denominator_unit: {
+          title: "Denominator unit",
+          type: "string",
+          enum: ["example_trial"],
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        per_run: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AnalysisValue",
+          },
+        },
+        vs_baseline: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AnalysisComparison",
+          },
+        },
+      },
+    },
+    AnalysisRun: {
+      required: [
+        "run_id",
+        "dataset_id",
+        "experiment_id",
+        "dataset_version_id",
+        "task_kind",
+        "label",
+        "name",
+        "status",
+        "planned_trials",
+        "recorded_trials",
+        "missing_trials",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+        },
+        task_kind: {
+          title: "Task kind",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        planned_trials: {
+          title: "Planned trials",
+          type: "integer",
+          minimum: 0,
+        },
+        recorded_trials: {
+          title: "Recorded trials",
+          type: "integer",
+          minimum: 0,
+        },
+        missing_trials: {
+          title: "Missing trials",
+          type: "integer",
+          minimum: 0,
+        },
+        cost_total: {
+          title: "Cost total",
+          description:
+            "Sum of the stored per-row price figure; null unless every recorded trial in view has one (see cost_n and cost_expected_n).",
+          type: "number",
+          "x-nullable": true,
+        },
+        cost_n: {
+          title: "Cost n",
+          description: "Recorded trials in view with a stored price figure.",
+          type: "integer",
+          minimum: 0,
+        },
+        cost_expected_n: {
+          title: "Cost expected n",
+          description: "Recorded trials in view (what cost_n is out of).",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    AnalysisScope: {
+      required: ["population", "complete"],
+      type: "object",
+      properties: {
+        population: {
+          title: "Population",
+          type: "string",
+          enum: ["full_filtered_plan"],
+        },
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+      },
+    },
+    AnalysisVerdict: {
+      required: [
+        "run_id",
+        "baseline_run_id",
+        "metric",
+        "status",
+        "delta",
+        "n",
+        "reason",
+        "significant",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          title: "Metric",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["observed_difference", "unavailable"],
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+        },
+        significant: {
+          title: "Significant",
+          type: "boolean",
+          "x-nullable": true,
+        },
+      },
+    },
+    Availability: {
+      required: ["state", "reason"],
+      type: "object",
+      properties: {
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["available", "unavailable", "incompatible"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    Breakdown: {
+      required: [
+        "group_by",
+        "metric",
+        "groups",
+        "groups_total",
+        "truncated",
+        "membership",
+        "description",
+      ],
+      type: "object",
+      properties: {
+        group_by: {
+          title: "Group by",
+          description: "split, or meta:<key>.",
+          type: "string",
+          minLength: 1,
+        },
+        metric: {
+          title: "Metric",
+          type: "string",
+          minLength: 1,
+        },
+        groups: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BreakdownGroup",
+          },
+        },
+        groups_total: {
+          title: "Groups total",
+          description: "Number of groups before the 50-group cap.",
+          type: "integer",
+          minimum: 0,
+        },
+        truncated: {
+          title: "Truncated",
+          description: "True when groups were cut to the cap.",
+          type: "boolean",
+        },
+        membership: {
+          title: "Membership",
+          description:
+            "baseline: an example's splits are the baseline run's; own: each run's.",
+          type: "string",
+          enum: ["baseline", "own"],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    ObservedFailures: {
+      required: ["groups", "total", "has_more", "availability"],
+      type: "object",
+      properties: {
+        groups: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ObservedFailure",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+        availability: {
+          $ref: "#/definitions/Availability",
+        },
+      },
+      "x-nullable": true,
+    },
+    OpsMetric: {
+      required: [
+        "key",
+        "name",
+        "family",
+        "higher_is_better",
+        "per_run",
+        "vs_baseline",
+      ],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          enum: ["ops:latency", "ops:tokens", "ops:cost"],
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        family: {
+          title: "Family",
+          type: "string",
+          enum: ["ops"],
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+        per_run: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OpsPerRun",
+          },
+        },
+        vs_baseline: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OpsComparison",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    UnsharedEvaluator: {
+      required: ["key", "name", "scored_run_ids", "missing_run_ids"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        scored_run_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        missing_run_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
+    ResultsRunsScope: {
+      required: ["population", "complete"],
+      type: "object",
+      properties: {
+        population: {
+          title: "Population",
+          type: "integer",
+        },
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+      },
+    },
+    ResultImportFailure: {
+      required: ["example_id", "code", "message"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          enum: [
+            "example_unavailable",
+            "result_unavailable",
+            "output_unavailable",
+            "score_unavailable",
+            "input_unavailable",
+            "invalid_result",
+            "invalid_value",
+          ],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ResultImportRow: {
+      required: ["example_id", "result_id", "row_id"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        result_id: {
+          title: "Result id",
+          type: "string",
+          format: "uuid",
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    ResultReviewInvite: {
+      required: [
+        "id",
+        "email",
+        "status",
+        "progress",
+        "expires_at",
+        "last_seen_at",
+        "url_path",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        email: {
+          title: "Email",
+          type: "string",
+          format: "email",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["active", "done", "expired", "revoked"],
+        },
+        progress: {
+          $ref: "#/definitions/ResultReviewProgress",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+        },
+        last_seen_at: {
+          title: "Last seen at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        url_path: {
+          title: "Url path",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    ReviewInvitePolicy: {
+      required: ["org_name", "expiry_days", "defaults", "requires_approval"],
+      type: "object",
+      properties: {
+        org_name: {
+          title: "Org name",
+          type: "string",
+          minLength: 1,
+        },
+        expiry_days: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+        defaults: {
+          $ref: "#/definitions/ReviewInviteDefaults",
+        },
+        requires_approval: {
+          title: "Requires approval",
+          type: "boolean",
+        },
+      },
+    },
+    ReviewInviteSampling: {
+      required: ["filters"],
+      type: "object",
+      properties: {
+        filters: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ReviewInviteSamplingFilter",
+          },
+        },
+      },
+    },
     RlReleaseRef: {
       required: ["name", "digest"],
       type: "object",
@@ -209158,6 +237257,193 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/RlUiUnservedScenarioItem",
           },
+        },
+      },
+    },
+    RowActivityEvent: {
+      required: [
+        "id",
+        "type",
+        "subject",
+        "action",
+        "at",
+        "actor_id",
+        "actor",
+        "origin",
+        "cell_id",
+        "column_id",
+        "column",
+        "before",
+        "after",
+        "before_truncated",
+        "after_truncated",
+        "text",
+        "source",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["created", "edit", "deleted", "restored"],
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          enum: ["row", "cell"],
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["create", "edit", "delete", "restore"],
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        actor_id: {
+          title: "Actor id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        actor: {
+          title: "Actor",
+          type: "string",
+          minLength: 1,
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+          enum: ["write", "import"],
+        },
+        cell_id: {
+          title: "Cell id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        column: {
+          title: "Column",
+          type: "string",
+          "x-nullable": true,
+        },
+        before: {
+          title: "Before",
+          type: "string",
+          "x-nullable": true,
+        },
+        after: {
+          title: "After",
+          type: "string",
+          "x-nullable": true,
+        },
+        before_truncated: {
+          title: "Before truncated",
+          type: "boolean",
+        },
+        after_truncated: {
+          title: "After truncated",
+          type: "boolean",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        source: {
+          $ref: "#/definitions/RowActivitySource",
+        },
+      },
+    },
+    CommentLimits: {
+      required: ["body_max", "warn_from", "reactions", "excerpt"],
+      type: "object",
+      properties: {
+        body_max: {
+          title: "Body max",
+          type: "integer",
+        },
+        warn_from: {
+          title: "Warn from",
+          type: "integer",
+        },
+        reactions: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        excerpt: {
+          title: "Excerpt",
+          type: "integer",
+        },
+      },
+    },
+    CommentMe: {
+      required: ["id", "name", "is_admin", "perms"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        is_admin: {
+          title: "Is admin",
+          type: "boolean",
+        },
+        perms: {
+          $ref: "#/definitions/CommentPermissions",
+        },
+      },
+    },
+    CommentThread: {
+      required: ["root", "replies", "can_resolve", "mention_ids", "run_label"],
+      type: "object",
+      properties: {
+        root: {
+          $ref: "#/definitions/Comment",
+        },
+        replies: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/Comment",
+          },
+        },
+        can_resolve: {
+          title: "Can resolve",
+          type: "boolean",
+        },
+        mention_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -210610,6 +238896,451 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ReleaseGateCase: {
+      required: ["example_id", "trial_number"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          maximum: 2147483647,
+          minimum: 1,
+        },
+      },
+      additionalProperties: false,
+    },
+    CaseOutputDiff: {
+      required: [
+        "example_id",
+        "trial_number",
+        "baseline",
+        "candidate",
+        "output_comparison",
+      ],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+        baseline: {
+          $ref: "#/definitions/OutputDiffSide",
+        },
+        candidate: {
+          $ref: "#/definitions/OutputDiffSide",
+        },
+        output_comparison: {
+          $ref: "#/definitions/OutputDiffComparison",
+        },
+      },
+    },
+    ComparisonSelection: {
+      required: [
+        "total_plan_count",
+        "selected_count",
+        "metadata_equals",
+        "split_name",
+      ],
+      type: "object",
+      properties: {
+        total_plan_count: {
+          title: "Total plan count",
+          type: "integer",
+          minimum: 0,
+        },
+        selected_count: {
+          title: "Selected count",
+          type: "integer",
+          minimum: 0,
+        },
+        metadata_equals: {
+          title: "Metadata equals",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        split_name: {
+          title: "Split name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    MissingRunItems: {
+      required: ["baseline", "candidate"],
+      type: "object",
+      properties: {
+        baseline: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunItemIdentity",
+          },
+        },
+        candidate: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunItemIdentity",
+          },
+        },
+      },
+    },
+    ReleaseGateReport: {
+      required: [
+        "verdict",
+        "expected_count",
+        "comparable_count",
+        "regression_count",
+        "policy",
+        "passing_score",
+        "higher_is_better",
+        "blockers",
+      ],
+      type: "object",
+      properties: {
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          enum: ["pass", "fail"],
+        },
+        expected_count: {
+          title: "Expected count",
+          type: "integer",
+          minimum: 0,
+        },
+        comparable_count: {
+          title: "Comparable count",
+          type: "integer",
+          minimum: 0,
+        },
+        regression_count: {
+          title: "Regression count",
+          type: "integer",
+          minimum: 0,
+        },
+        policy: {
+          $ref: "#/definitions/ReleaseGatePolicy",
+        },
+        passing_score: {
+          title: "Passing score",
+          type: "number",
+          "x-nullable": true,
+        },
+        higher_is_better: {
+          title: "Higher is better",
+          type: "boolean",
+        },
+        blockers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ReleaseGateBlocker",
+          },
+        },
+      },
+    },
+    RunCaseTraceReferences: {
+      required: ["example_id", "trial_number", "baseline", "candidate"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+        baseline: {
+          $ref: "#/definitions/RunTraceReference",
+        },
+        candidate: {
+          $ref: "#/definitions/RunTraceReference",
+        },
+      },
+    },
+    RunComparisonSummary: {
+      required: [
+        "baseline",
+        "candidate",
+        "cases",
+        "status_counts",
+        "comparable_count",
+      ],
+      type: "object",
+      properties: {
+        baseline: {
+          $ref: "#/definitions/RunAggregate",
+        },
+        candidate: {
+          $ref: "#/definitions/RunAggregate",
+        },
+        cases: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunCaseComparison",
+          },
+        },
+        status_counts: {
+          title: "Status counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+        comparable_count: {
+          title: "Comparable count",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    RunCounts: {
+      required: [
+        "expected",
+        "recorded",
+        "missing",
+        "completed",
+        "failed",
+        "assessed",
+      ],
+      type: "object",
+      properties: {
+        expected: {
+          title: "Expected",
+          type: "integer",
+          minimum: 0,
+        },
+        recorded: {
+          title: "Recorded",
+          type: "integer",
+          minimum: 0,
+        },
+        missing: {
+          title: "Missing",
+          type: "integer",
+          minimum: 0,
+        },
+        completed: {
+          title: "Completed",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        assessed: {
+          title: "Assessed",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    TrialStability: {
+      required: [
+        "example_id",
+        "expected_trial_count",
+        "baseline",
+        "candidate",
+        "paired",
+      ],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        expected_trial_count: {
+          title: "Expected trial count",
+          type: "integer",
+          minimum: 1,
+        },
+        baseline: {
+          $ref: "#/definitions/TrialAggregate",
+        },
+        candidate: {
+          $ref: "#/definitions/TrialAggregate",
+        },
+        paired: {
+          $ref: "#/definitions/TrialDeltaAggregate",
+        },
+      },
+    },
+    ExecutionPath: {
+      required: [
+        "id",
+        "key",
+        "steps",
+        "attempts",
+        "failed",
+        "share",
+        "fail_share",
+        "example_rows",
+        "example_labels",
+        "example_count",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PathStep",
+          },
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        share: {
+          title: "Share",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        fail_share: {
+          title: "Fail share",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        example_rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 6,
+        },
+        example_labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+            "x-nullable": true,
+          },
+          maxItems: 6,
+        },
+        example_count: {
+          title: "Example count",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    PathAggregate: {
+      required: [
+        "run_id",
+        "label",
+        "scored",
+        "attempts",
+        "failed",
+        "node_source",
+        "paths",
+        "graph",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        scored: {
+          title: "Scored",
+          type: "integer",
+          minimum: 0,
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        node_source: {
+          title: "Node source",
+          type: "string",
+          enum: ["graph_nodes", "span_names"],
+        },
+        paths: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExecutionPath",
+          },
+        },
+        graph: {
+          $ref: "#/definitions/PathGraph",
+        },
+      },
+    },
+    PathGraph: {
+      required: ["nodes", "edges", "path_edges"],
+      type: "object",
+      properties: {
+        nodes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PathNode",
+          },
+        },
+        edges: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PathEdge",
+          },
+        },
+        path_edges: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PathEdge",
+          },
+        },
+      },
+    },
     RunPromptChoiceOption: {
       required: ["value", "label"],
       type: "object",
@@ -210729,6 +239460,122 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    RunnerLine: {
+      required: [
+        "row_id",
+        "row_label",
+        "trial",
+        "at",
+        "code_sha",
+        "status",
+        "passed",
+        "stopped",
+        "duration_ms",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        trial: {
+          title: "Trial",
+          type: "integer",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        code_sha: {
+          title: "Code sha",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        stopped: {
+          title: "Stopped",
+          type: "boolean",
+        },
+        duration_ms: {
+          title: "Duration ms",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    RunnerMachine: {
+      required: [
+        "id",
+        "name",
+        "status",
+        "last_seen_at",
+        "owner",
+        "you",
+        "may_use",
+        "agents",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["online", "stale", "offline"],
+        },
+        last_seen_at: {
+          title: "Last seen at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        owner: {
+          $ref: "#/definitions/RunnerOwner",
+        },
+        you: {
+          title: "You",
+          type: "boolean",
+        },
+        may_use: {
+          title: "May use",
+          type: "boolean",
+        },
+        agents: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
     },
     SAML: {
       type: "object",
@@ -217403,6 +246250,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
     SyntheticDatasetConfigPayload: {
       type: "object",
       properties: {
+        reference_row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        generation_mode: {
+          title: "Generation mode",
+          type: "string",
+          enum: ["append"],
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+        },
         num_rows: {
           title: "Num rows",
           type: "integer",
@@ -217445,6 +246309,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         num_columns: {
           title: "Num columns",
+          type: "integer",
+        },
+      },
+    },
+    TagUsedOn: {
+      required: ["experiments", "datasets", "rows"],
+      type: "object",
+      properties: {
+        experiments: {
+          title: "Experiments",
+          type: "integer",
+        },
+        datasets: {
+          title: "Datasets",
+          type: "integer",
+        },
+        rows: {
+          title: "Rows",
           type: "integer",
         },
       },
@@ -218133,6 +247015,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceRunScoring: {
+      required: ["metric_id"],
+      type: "object",
+      properties: {
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     TraceSessionListMetadata: {
       required: ["total_rows"],
       type: "object",
@@ -218523,6 +247426,142 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Turns",
           type: "integer",
           "x-nullable": true,
+        },
+      },
+    },
+    TranslationField: {
+      required: [
+        "column_id",
+        "name",
+        "role",
+        "character_count",
+        "language",
+        "language_name",
+        "available",
+      ],
+      type: "object",
+      properties: {
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        role: {
+          title: "Role",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        character_count: {
+          title: "Character count",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        language: {
+          title: "Language",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        language_name: {
+          title: "Language name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        available: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    TranslationLanguage: {
+      required: ["code", "name"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    TranslationLimits: {
+      required: ["max_fields", "max_characters"],
+      type: "object",
+      properties: {
+        max_fields: {
+          title: "Max fields",
+          type: "integer",
+          minimum: 1,
+        },
+        max_characters: {
+          title: "Max characters",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
+    TranslationOtherRows: {
+      required: ["count", "row_ids"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
+    TranslationItem: {
+      required: ["column_id", "name", "source_language", "text", "cached"],
+      type: "object",
+      properties: {
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        source_language: {
+          title: "Source language",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        cached: {
+          title: "Cached",
+          type: "boolean",
         },
       },
     },
@@ -219346,6 +248385,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         total_pages: {
           title: "Total pages",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    UserEvalStatusCells: {
+      required: ["total", "error", "running", "pass"],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        error: {
+          title: "Error",
+          type: "integer",
+          minimum: 0,
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+          minimum: 0,
+        },
+        pass: {
+          title: "Pass",
           type: "integer",
           minimum: 0,
         },
@@ -220534,6 +249599,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AssignmentPerson: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+    },
+    AssignmentPermissions: {
+      required: ["view", "edit"],
+      type: "object",
+      properties: {
+        view: {
+          title: "View",
+          type: "boolean",
+        },
+        edit: {
+          title: "Edit",
+          type: "boolean",
+        },
+      },
+    },
     ApprovalDecision: {
       required: ["by", "verdict", "name", "action", "outcome", "at"],
       type: "object",
@@ -220789,6 +249883,101 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    ClassificationAccuracy: {
+      required: ["value", "ci"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        ci: {
+          $ref: "#/definitions/ClassificationInterval",
+        },
+      },
+    },
+    ClassificationClass: {
+      required: ["label", "precision", "recall", "f1", "support", "predicted"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        precision: {
+          title: "Precision",
+          type: "number",
+        },
+        recall: {
+          title: "Recall",
+          type: "number",
+        },
+        f1: {
+          title: "F1",
+          type: "number",
+        },
+        support: {
+          title: "Support",
+          type: "integer",
+          minimum: 0,
+        },
+        predicted: {
+          title: "Predicted",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    ClassificationMatrix: {
+      required: ["labels", "cells"],
+      type: "object",
+      properties: {
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        cells: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ClassificationCell",
+          },
+        },
+      },
+    },
+    ClassificationPositive: {
+      required: ["label", "precision", "recall", "f1", "support"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        precision: {
+          title: "Precision",
+          type: "number",
+        },
+        recall: {
+          title: "Recall",
+          type: "number",
+        },
+        f1: {
+          title: "F1",
+          type: "number",
+        },
+        support: {
+          title: "Support",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
     },
     ConversationAnalysis: {
       required: ["summary", "successful", "in_voicemail", "sentiment", "flags"],
@@ -221154,6 +250343,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetImportTraceLink: {
+      required: ["trace_id", "span_id", "project_id", "start_time"],
+      type: "object",
+      properties: {
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+        },
+        span_id: {
+          title: "Span id",
+          type: "string",
+          minLength: 1,
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        start_time: {
+          title: "Start time",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DatasetImportUnmatchedItems: {
+      required: ["count", "listed"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        listed: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    DatasetAgent: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     DatasetOptimizationTrialEvalScore: {
       type: "object",
       properties: {
@@ -221166,6 +250415,502 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Percentage change",
           type: "number",
           "x-nullable": true,
+        },
+      },
+    },
+    DatasetRowReadCellMetadata: {
+      required: ["response_time_ms", "token_count", "annotation"],
+      type: "object",
+      properties: {
+        response_time_ms: {
+          title: "Response time ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        token_count: {
+          title: "Token count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        annotation: {
+          title: "Annotation",
+          type: "string",
+          enum: ["auto", "verified", "human"],
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetRowReadSource: {
+      required: ["type", "label"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: [
+            "trace",
+            "span",
+            "session",
+            "file",
+            "huggingface",
+            "generated",
+            "copied",
+          ],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+        },
+        span_id: {
+          title: "Span id",
+          type: "string",
+          minLength: 1,
+        },
+        session_id: {
+          title: "Session id",
+          type: "string",
+          minLength: 1,
+        },
+        file_name: {
+          title: "File name",
+          type: "string",
+          minLength: 1,
+        },
+        expired: {
+          title: "Expired",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetRowRunsEval: {
+      required: ["value", "passed", "n", "status", "std", "flaky"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        std: {
+          title: "Std",
+          type: "number",
+        },
+        flaky: {
+          title: "Flaky",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetRowRunsTrial: {
+      required: [
+        "trial_number",
+        "status",
+        "trace_id",
+        "output",
+        "error",
+        "scores",
+      ],
+      type: "object",
+      properties: {
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "object",
+          "x-nullable": true,
+        },
+        scores: {
+          title: "Scores",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+          },
+        },
+      },
+    },
+    DatasetRowRunsFlags: {
+      required: [
+        "hard_case",
+        "fails_of_runs",
+        "flaky",
+        "expected_changed_after_runs",
+      ],
+      type: "object",
+      properties: {
+        hard_case: {
+          title: "Hard case",
+          type: "boolean",
+        },
+        fails_of_runs: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+          maxItems: 2,
+          minItems: 2,
+          "x-nullable": true,
+        },
+        flaky: {
+          title: "Flaky",
+          type: "boolean",
+        },
+        expected_changed_after_runs: {
+          title: "Expected changed after runs",
+          type: "integer",
+        },
+      },
+    },
+    VersionChangeCell: {
+      required: ["column_name", "before", "after"],
+      type: "object",
+      properties: {
+        column_name: {
+          title: "Column name",
+          type: "string",
+        },
+        before: {
+          title: "Before",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        after: {
+          title: "After",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
+    VersionChangePreview: {
+      required: ["column_id", "column_name", "value"],
+      type: "object",
+      properties: {
+        column_id: {
+          title: "Column id",
+          type: "string",
+          minLength: 1,
+        },
+        column_name: {
+          title: "Column name",
+          type: "string",
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    VersionChangeSplits: {
+      required: ["before", "after"],
+      type: "object",
+      properties: {
+        before: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        after: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    VoiceCall: {
+      required: [
+        "row_id",
+        "row_no",
+        "trial",
+        "scenario",
+        "persona",
+        "call_id",
+        "depth",
+        "acoustic_available",
+        "trials",
+        "gaps",
+        "barge_in_stops_ms",
+        "wer_words",
+        "wer_edits",
+        "cost_usd",
+        "duration_ms",
+        "talk_agent",
+        "ended_reason",
+        "recording_status",
+        "latency_source",
+        "failed_tool",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_no: {
+          title: "Row no",
+          type: "integer",
+        },
+        trial: {
+          title: "Trial",
+          type: "integer",
+        },
+        scenario: {
+          title: "Scenario",
+          type: "object",
+          "x-nullable": true,
+        },
+        persona: {
+          title: "Persona",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        call_id: {
+          title: "Call id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        depth: {
+          title: "Depth",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        acoustic_available: {
+          title: "Acoustic available",
+          type: "boolean",
+        },
+        trials: {
+          type: "array",
+          items: {
+            type: "object",
+            "x-nullable": true,
+          },
+        },
+        gaps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoiceGap",
+          },
+        },
+        barge_in_stops_ms: {
+          type: "array",
+          items: {
+            type: "number",
+            "x-nullable": true,
+          },
+        },
+        wer_words: {
+          title: "Wer words",
+          type: "integer",
+          "x-nullable": true,
+        },
+        wer_edits: {
+          title: "Wer edits",
+          type: "integer",
+          "x-nullable": true,
+        },
+        cost_usd: {
+          $ref: "#/definitions/VoiceCost",
+        },
+        duration_ms: {
+          title: "Duration ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        talk_agent: {
+          title: "Talk agent",
+          type: "number",
+          "x-nullable": true,
+        },
+        ended_reason: {
+          title: "Ended reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        recording_status: {
+          title: "Recording status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        latency_source: {
+          title: "Latency source",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        failed_tool: {
+          title: "Failed tool",
+          type: "boolean",
+        },
+      },
+    },
+    VoiceCompletion: {
+      required: ["k", "n"],
+      type: "object",
+      properties: {
+        k: {
+          title: "K",
+          type: "integer",
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+      },
+    },
+    VoiceInterruptions: {
+      required: ["caller_barge_ins", "agent_kept_talking", "avg_stop_ms"],
+      type: "object",
+      properties: {
+        caller_barge_ins: {
+          title: "Caller barge ins",
+          type: "integer",
+        },
+        agent_kept_talking: {
+          title: "Agent kept talking",
+          type: "integer",
+        },
+        avg_stop_ms: {
+          title: "Avg stop ms",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    VoiceLatency: {
+      required: ["p50", "p90", "p99", "n"],
+      type: "object",
+      properties: {
+        p50: {
+          title: "P50",
+          type: "number",
+          "x-nullable": true,
+        },
+        p90: {
+          title: "P90",
+          type: "number",
+          "x-nullable": true,
+        },
+        p99: {
+          title: "P99",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
+    },
+    VoiceProviderSource: {
+      required: ["text", "preview"],
+      type: "object",
+      properties: {
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        preview: {
+          title: "Preview",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
+    },
+    VoiceStages: {
+      required: ["stt", "llm", "tts"],
+      type: "object",
+      properties: {
+        stt: {
+          title: "Stt",
+          type: "number",
+          "x-nullable": true,
+        },
+        llm: {
+          title: "Llm",
+          type: "number",
+          "x-nullable": true,
+        },
+        tts: {
+          title: "Tts",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    VoiceTries: {
+      required: ["total", "by_sha"],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        by_sha: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoiceSha",
+          },
         },
       },
     },
@@ -221190,6 +250935,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         default: {
           title: "Default",
           type: "string",
+        },
+      },
+    },
+    EvalAgreementLabelStatistics: {
+      required: ["label", "precision", "recall", "f1", "support"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        precision: {
+          title: "Precision",
+          type: "number",
+          "x-nullable": true,
+        },
+        recall: {
+          title: "Recall",
+          type: "number",
+          "x-nullable": true,
+        },
+        f1: {
+          title: "F1",
+          type: "number",
+        },
+        support: {
+          title: "Support",
+          type: "integer",
         },
       },
     },
@@ -221540,6 +251314,141 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessLimits: {
+      type: "object",
+      properties: {
+        max_turns: {
+          title: "Max turns",
+          type: "integer",
+          maximum: 10000,
+          minimum: 1,
+        },
+        timeout_s: {
+          title: "Timeout s",
+          type: "integer",
+          maximum: 86400,
+          minimum: 1,
+        },
+        max_cost_usd: {
+          title: "Max cost usd",
+          type: "number",
+          maximum: 100000,
+          minimum: 0,
+        },
+      },
+    },
+    HttpExperimentHeader: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern: "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+          maxLength: 255,
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 16384,
+        },
+        secret: {
+          title: "Secret",
+          type: "string",
+          maxLength: 255,
+        },
+        secret_ref: {
+          title: "Secret ref",
+          type: "string",
+          maxLength: 255,
+        },
+        scheme: {
+          title: "Scheme",
+          description:
+            "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+          type: "string",
+          enum: ["bearer"],
+        },
+      },
+    },
+    McpToolServer: {
+      type: "object",
+      properties: {
+        transport: {
+          title: "Transport",
+          type: "string",
+          enum: ["http", "stdio"],
+          default: "http",
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          default: "",
+          maxLength: 4096,
+        },
+        command: {
+          title: "Command",
+          type: "string",
+          default: "",
+          maxLength: 4096,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        known: {
+          title: "Known",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        env_secret: {
+          title: "Env secret",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        env: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
+          },
+          maxItems: 64,
+        },
+      },
+    },
+    ExperimentCarryOverVariant: {
+      required: ["variant_id", "carried", "to_run", "reason"],
+      type: "object",
+      properties: {
+        variant_id: {
+          title: "Variant id",
+          type: "string",
+          format: "uuid",
+        },
+        carried: {
+          title: "Carried",
+          type: "integer",
+        },
+        to_run: {
+          title: "To run",
+          type: "integer",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     ExperimentComparisonMetrics: {
       required: ["raw", "normalized"],
       type: "object",
@@ -221659,6 +251568,76 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Selected input key",
           type: "string",
           "x-nullable": true,
+        },
+      },
+    },
+    ExperimentRunScoreRead: {
+      required: [
+        "metric_id",
+        "evaluator_version_id",
+        "status",
+        "value",
+        "explanation",
+        "trace_id",
+        "span_id",
+      ],
+      type: "object",
+      properties: {
+        metric_id: {
+          title: "Metric id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        evaluator_version_id: {
+          title: "Evaluator version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        explanation: {
+          title: "Explanation",
+          type: "string",
+          "x-nullable": true,
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          "x-nullable": true,
+        },
+        span_id: {
+          title: "Span id",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    ExperimentTrendPoint: {
+      required: ["run_id", "value", "n"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+        },
+        n: {
+          title: "N",
+          type: "integer",
         },
       },
     },
@@ -223025,6 +253004,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceCondition: {
+      required: ["key", "op"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        op: {
+          title: "Op",
+          type: "string",
+          enum: ["=", "≠", "contains"],
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 1000,
+        },
+      },
+    },
     InsightAskEvidence: {
       required: ["unit_id", "quote"],
       type: "object",
@@ -223374,6 +253375,92 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PublicReviewCandidate: {
+      required: ["slot", "status", "output"],
+      type: "object",
+      properties: {
+        slot: {
+          title: "Slot",
+          type: "integer",
+        },
+        side: {
+          title: "Side",
+          type: "string",
+          enum: ["A", "B"],
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["completed"],
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
+    PublicReviewLabelSettings: {
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        options: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-nullable": true,
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
+          },
+        },
+        multi_choice: {
+          title: "Multi choice",
+          type: "boolean",
+        },
+        min: {
+          title: "Min",
+          type: "number",
+        },
+        max: {
+          title: "Max",
+          type: "number",
+        },
+        step_size: {
+          title: "Step size",
+          type: "number",
+        },
+        display_type: {
+          title: "Display type",
+          type: "string",
+          minLength: 1,
+        },
+        no_of_stars: {
+          title: "No of stars",
+          type: "integer",
+        },
+        min_length: {
+          title: "Min length",
+          type: "integer",
+        },
+        max_length: {
+          title: "Max length",
+          type: "integer",
+        },
+        placeholder: {
+          title: "Placeholder",
+          type: "string",
+        },
+      },
+    },
     FindingAttribution: {
       required: ["origin", "decisive", "symptom"],
       type: "object",
@@ -223542,6 +253629,373 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AnalysisComparison: {
+      required: [
+        "run_id",
+        "baseline_run_id",
+        "delta",
+        "n",
+        "expected_n",
+        "ci95",
+        "p_value",
+        "significant",
+        "availability",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        expected_n: {
+          title: "Expected n",
+          type: "integer",
+          minimum: 0,
+        },
+        ci95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          maxItems: 2,
+          minItems: 2,
+          "x-nullable": true,
+        },
+        p_value: {
+          title: "P value",
+          type: "number",
+          "x-nullable": true,
+        },
+        significant: {
+          title: "Significant",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        availability: {
+          $ref: "#/definitions/Availability",
+        },
+        overlap: {
+          $ref: "#/definitions/Overlap",
+        },
+      },
+    },
+    AnalysisValue: {
+      required: [
+        "run_id",
+        "value",
+        "n",
+        "expected_n",
+        "missing_n",
+        "evaluator_version_id",
+        "unavailable_reason",
+        "ci95",
+        "score_status_counts",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        expected_n: {
+          title: "Expected n",
+          type: "integer",
+          minimum: 0,
+        },
+        missing_n: {
+          title: "Missing n",
+          type: "integer",
+          minimum: 0,
+        },
+        evaluator_version_id: {
+          title: "Evaluator version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        unavailable_reason: {
+          title: "Unavailable reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        ci95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          maxItems: 2,
+          minItems: 2,
+          "x-nullable": true,
+        },
+        score_status_counts: {
+          title: "Score status counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+        classification_summary: {
+          title: "Classification summary",
+          description:
+            "Binary classification over full filtered example/trials: expected_column_id, tp, fp, tn, fn, n_used, n_skipped, precision, recall, f1, accuracy. Undefined ratios are null; pass/true/1 is positive.",
+          type: "object",
+          readOnly: true,
+        },
+      },
+    },
+    BreakdownGroup: {
+      required: ["label", "no_split", "per_run", "vs_baseline"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          description: "Split name; null for the examples with no split.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        no_split: {
+          title: "No split",
+          description:
+            "True for the group of examples that belong to no split.",
+          type: "boolean",
+        },
+        per_run: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BreakdownValue",
+          },
+        },
+        vs_baseline: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/BreakdownComparison",
+          },
+        },
+      },
+    },
+    ObservedFailure: {
+      required: [
+        "run_id",
+        "metric",
+        "failed_trials",
+        "assessed_trials",
+        "example_ids",
+        "examples_total",
+        "examples_has_more",
+        "causal",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          title: "Metric",
+          type: "string",
+          minLength: 1,
+        },
+        failed_trials: {
+          title: "Failed trials",
+          type: "integer",
+          minimum: 0,
+        },
+        assessed_trials: {
+          title: "Assessed trials",
+          type: "integer",
+          minimum: 0,
+        },
+        example_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 50,
+        },
+        examples_total: {
+          title: "Examples total",
+          type: "integer",
+          minimum: 0,
+        },
+        examples_has_more: {
+          title: "Examples has more",
+          type: "boolean",
+        },
+        causal: {
+          title: "Causal",
+          type: "boolean",
+        },
+      },
+    },
+    OpsComparison: {
+      required: [
+        "run_id",
+        "baseline_run_id",
+        "delta",
+        "n",
+        "n_shared",
+        "ci95",
+        "p_value",
+        "significant",
+        "availability",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        n_shared: {
+          title: "N shared",
+          type: "integer",
+          minimum: 0,
+        },
+        ci95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          maxItems: 2,
+          minItems: 2,
+          "x-nullable": true,
+        },
+        p_value: {
+          title: "P value",
+          type: "number",
+          "x-nullable": true,
+        },
+        significant: {
+          title: "Significant",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        availability: {
+          $ref: "#/definitions/Availability",
+        },
+      },
+    },
+    OpsPerRun: {
+      required: ["run_id", "value", "n", "expected_n"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        expected_n: {
+          title: "Expected n",
+          type: "integer",
+          minimum: 0,
+        },
+        p50: {
+          title: "P50",
+          type: "number",
+          "x-nullable": true,
+        },
+        p99: {
+          title: "P99",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    ReviewInviteDefaults: {
+      required: ["expires_in_days", "seed", "percent"],
+      type: "object",
+      properties: {
+        expires_in_days: {
+          title: "Expires in days",
+          type: "integer",
+        },
+        seed: {
+          title: "Seed",
+          type: "integer",
+        },
+        percent: {
+          title: "Percent",
+          type: "integer",
+        },
+      },
+    },
+    ReviewInviteSamplingFilter: {
+      required: ["key", "label", "count"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+      },
+    },
     RlObservations: {
       required: ["sub_goals"],
       type: "object",
@@ -223592,6 +254046,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    RowActivitySource: {
+      required: ["type"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["upload"],
+        },
+      },
+      "x-nullable": true,
+    },
+    CommentPermissions: {
+      required: ["view", "edit"],
+      type: "object",
+      properties: {
+        view: {
+          title: "View",
+          type: "boolean",
+        },
+        edit: {
+          title: "Edit",
+          type: "boolean",
         },
       },
     },
@@ -223891,6 +254371,558 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    OutputDiffComparison: {
+      required: [
+        "status",
+        "missing_side",
+        "changed_paths",
+        "changed_path_count",
+        "truncated",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["unchanged", "changed", "not_comparable"],
+        },
+        missing_side: {
+          title: "Missing side",
+          type: "string",
+          enum: ["baseline", "candidate", "both"],
+          "x-nullable": true,
+        },
+        changed_paths: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 100,
+        },
+        changed_path_count: {
+          title: "Changed path count",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+      },
+    },
+    OutputDiffSide: {
+      required: [
+        "item_id",
+        "status",
+        "output_state",
+        "output_digest",
+        "output_bytes",
+        "output_preview",
+        "preview_omitted",
+      ],
+      type: "object",
+      properties: {
+        item_id: {
+          title: "Item id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        output_state: {
+          title: "Output state",
+          type: "string",
+          enum: [
+            "missing",
+            "unavailable",
+            "over_limit",
+            "invalid",
+            "available",
+          ],
+        },
+        output_digest: {
+          title: "Output digest",
+          type: "string",
+          "x-nullable": true,
+        },
+        output_bytes: {
+          title: "Output bytes",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        output_preview: {
+          title: "Output preview",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        preview_omitted: {
+          title: "Preview omitted",
+          type: "boolean",
+        },
+      },
+    },
+    RunItemIdentity: {
+      required: ["example_id", "trial_number"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
+    ReleaseGateBlocker: {
+      required: ["example_id", "trial_number", "reason"],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: [
+            "missing",
+            "duplicate",
+            "invalid",
+            "error",
+            "unknown",
+            "unsupported",
+            "not_assessed",
+            "critical_regression",
+            "critical_threshold",
+            "regression_limit_exceeded",
+            "empty_plan",
+          ],
+        },
+      },
+    },
+    RunTraceReference: {
+      required: ["run_item_id", "trace_id", "root_span_id"],
+      type: "object",
+      properties: {
+        run_item_id: {
+          title: "Run item id",
+          type: "string",
+          format: "uuid",
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          "x-nullable": true,
+        },
+        root_span_id: {
+          title: "Root span id",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    RunAggregate: {
+      required: [
+        "item_count",
+        "completed_count",
+        "failed_count",
+        "score_count",
+        "score_average",
+        "score_min",
+        "score_max",
+        "pass_count",
+        "pass_rate",
+        "status_counts",
+        "score_status_counts",
+      ],
+      type: "object",
+      properties: {
+        item_count: {
+          title: "Item count",
+          type: "integer",
+          minimum: 0,
+        },
+        completed_count: {
+          title: "Completed count",
+          type: "integer",
+          minimum: 0,
+        },
+        failed_count: {
+          title: "Failed count",
+          type: "integer",
+          minimum: 0,
+        },
+        score_count: {
+          title: "Score count",
+          type: "integer",
+          minimum: 0,
+        },
+        score_average: {
+          title: "Score average",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_min: {
+          title: "Score min",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_max: {
+          title: "Score max",
+          type: "number",
+          "x-nullable": true,
+        },
+        pass_count: {
+          title: "Pass count",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        status_counts: {
+          title: "Status counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+        score_status_counts: {
+          title: "Score status counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+      },
+    },
+    RunCaseComparison: {
+      required: [
+        "example_id",
+        "trial_number",
+        "status",
+        "baseline_status",
+        "candidate_status",
+        "baseline_score",
+        "candidate_score",
+        "score_delta",
+        "missing_side",
+      ],
+      type: "object",
+      properties: {
+        example_id: {
+          title: "Example id",
+          type: "string",
+          format: "uuid",
+        },
+        trial_number: {
+          title: "Trial number",
+          type: "integer",
+          minimum: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "improved",
+            "regressed",
+            "tie",
+            "missing",
+            "duplicate",
+            "invalid",
+            "error",
+            "unknown",
+            "unsupported",
+            "not_assessed",
+          ],
+        },
+        baseline_status: {
+          title: "Baseline status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        candidate_status: {
+          title: "Candidate status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        baseline_score: {
+          title: "Baseline score",
+          type: "number",
+          "x-nullable": true,
+        },
+        candidate_score: {
+          title: "Candidate score",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_delta: {
+          title: "Score delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        missing_side: {
+          title: "Missing side",
+          type: "string",
+          enum: ["baseline", "candidate"],
+          "x-nullable": true,
+        },
+      },
+    },
+    TrialAggregate: {
+      required: [
+        "recorded_trial_count",
+        "missing_trial_count",
+        "assessed_trial_count",
+        "score_average",
+        "score_min",
+        "score_max",
+        "score_stddev",
+      ],
+      type: "object",
+      properties: {
+        recorded_trial_count: {
+          title: "Recorded trial count",
+          type: "integer",
+          minimum: 0,
+        },
+        missing_trial_count: {
+          title: "Missing trial count",
+          type: "integer",
+          minimum: 0,
+        },
+        assessed_trial_count: {
+          title: "Assessed trial count",
+          type: "integer",
+          minimum: 0,
+        },
+        score_average: {
+          title: "Score average",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_min: {
+          title: "Score min",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_max: {
+          title: "Score max",
+          type: "number",
+          "x-nullable": true,
+        },
+        score_stddev: {
+          title: "Score stddev",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    TrialDeltaAggregate: {
+      required: ["paired_trial_count", "delta_average", "delta_stddev"],
+      type: "object",
+      properties: {
+        paired_trial_count: {
+          title: "Paired trial count",
+          type: "integer",
+          minimum: 0,
+        },
+        delta_average: {
+          title: "Delta average",
+          type: "number",
+          "x-nullable": true,
+        },
+        delta_stddev: {
+          title: "Delta stddev",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    PathStep: {
+      required: ["name", "repeat"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        repeat: {
+          title: "Repeat",
+          type: "integer",
+          minimum: 1,
+        },
+        failing_checks: {
+          title: "Failing checks",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+      },
+    },
+    PathEdge: {
+      required: [
+        "source",
+        "target",
+        "transition_count",
+        "avg_latency_ms",
+        "total_tokens",
+        "total_cost",
+        "error_count",
+        "trace_count",
+        "is_self_loop",
+      ],
+      type: "object",
+      properties: {
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        target: {
+          title: "Target",
+          type: "string",
+          minLength: 1,
+        },
+        transition_count: {
+          title: "Transition count",
+          type: "integer",
+          minimum: 0,
+        },
+        avg_latency_ms: {
+          title: "Avg latency ms",
+          type: "number",
+          minimum: 0,
+        },
+        total_tokens: {
+          title: "Total tokens",
+          type: "number",
+          minimum: 0,
+        },
+        total_cost: {
+          title: "Total cost",
+          type: "number",
+          minimum: 0,
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+          minimum: 0,
+        },
+        trace_count: {
+          title: "Trace count",
+          type: "integer",
+          minimum: 0,
+        },
+        is_self_loop: {
+          title: "Is self loop",
+          type: "boolean",
+        },
+      },
+    },
+    PathNode: {
+      required: [
+        "id",
+        "name",
+        "type",
+        "span_count",
+        "avg_latency_ms",
+        "total_tokens",
+        "total_cost",
+        "error_count",
+        "trace_count",
+        "failing_checks",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        span_count: {
+          title: "Span count",
+          type: "integer",
+          minimum: 0,
+        },
+        avg_latency_ms: {
+          title: "Avg latency ms",
+          type: "number",
+          minimum: 0,
+        },
+        total_tokens: {
+          title: "Total tokens",
+          type: "number",
+          minimum: 0,
+        },
+        total_cost: {
+          title: "Total cost",
+          type: "number",
+          minimum: 0,
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+          minimum: 0,
+        },
+        trace_count: {
+          title: "Trace count",
+          type: "integer",
+          minimum: 0,
+        },
+        failing_checks: {
+          title: "Failing checks",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+      },
+    },
     RunUnfinishedReason: {
       type: "object",
       properties: {
@@ -223913,6 +254945,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
           minimum: 1,
+        },
+      },
+    },
+    RunnerOwner: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -225771,6 +256820,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ClassificationInterval: {
+      required: ["low", "high"],
+      type: "object",
+      properties: {
+        low: {
+          title: "Low",
+          type: "number",
+        },
+        high: {
+          title: "High",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
+    ClassificationCell: {
+      required: ["truth", "predicted", "count", "row_ids"],
+      type: "object",
+      properties: {
+        truth: {
+          title: "Truth",
+          type: "string",
+          minLength: 1,
+        },
+        predicted: {
+          title: "Predicted",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
     ConversationCallAgent: {
       required: ["id", "version", "name"],
       type: "object",
@@ -225884,6 +256976,85 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["queued", "running", "complete", "failed"],
           readOnly: true,
+        },
+      },
+    },
+    VoiceCost: {
+      required: ["stt", "llm", "tts", "total", "telephony"],
+      type: "object",
+      properties: {
+        stt: {
+          title: "Stt",
+          type: "number",
+          "x-nullable": true,
+        },
+        llm: {
+          title: "Llm",
+          type: "number",
+          "x-nullable": true,
+        },
+        tts: {
+          title: "Tts",
+          type: "number",
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          type: "number",
+        },
+        telephony: {
+          title: "Telephony",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    VoiceGap: {
+      required: ["stt", "llm", "tts", "ms", "tool", "turn"],
+      type: "object",
+      properties: {
+        stt: {
+          title: "Stt",
+          type: "number",
+          "x-nullable": true,
+        },
+        llm: {
+          title: "Llm",
+          type: "number",
+          "x-nullable": true,
+        },
+        tts: {
+          title: "Tts",
+          type: "number",
+          "x-nullable": true,
+        },
+        ms: {
+          title: "Ms",
+          type: "number",
+        },
+        tool: {
+          title: "Tool",
+          type: "boolean",
+        },
+        turn: {
+          title: "Turn",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    VoiceSha: {
+      required: ["sha", "n"],
+      type: "object",
+      properties: {
+        sha: {
+          title: "Sha",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
         },
       },
     },
@@ -226332,6 +257503,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Explanation",
           type: "string",
           maxLength: 600,
+        },
+      },
+    },
+    Overlap: {
+      required: ["n_shared", "excluded_candidate", "excluded_baseline"],
+      type: "object",
+      properties: {
+        n_shared: {
+          title: "N shared",
+          type: "integer",
+          minimum: 0,
+        },
+        excluded_candidate: {
+          title: "Excluded candidate",
+          type: "integer",
+          minimum: 0,
+        },
+        excluded_baseline: {
+          title: "Excluded baseline",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    BreakdownComparison: {
+      required: ["run_id", "baseline_run_id", "delta", "n"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    BreakdownValue: {
+      required: ["run_id", "value", "n"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
         },
       },
     },

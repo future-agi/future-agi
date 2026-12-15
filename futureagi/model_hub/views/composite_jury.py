@@ -106,6 +106,7 @@ class CompositeJuryConfigView(APIView):
                 organization=org,
                 workspace=workspace,
                 criteria=parent.description or "",
+                make_default=True,
             )
         return Response({"result": definition})
 

@@ -168,6 +168,7 @@ class Command(BaseCommand):
                             user=default_version.created_by,
                             organization=default_version.organization,
                             workspace=default_version.workspace,
+                            make_default=True,
                         )
             return len(batch_rows)
 
