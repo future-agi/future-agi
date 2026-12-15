@@ -808,6 +808,9 @@ const ConditionalNode = () => {
       variant="persistent"
       PaperProps={{
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 2,

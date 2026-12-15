@@ -64,7 +64,7 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-describe("OME-1490 migrated ClosableDialog popups", () => {
+describe("Datasets popups migrated to ClosableDialog", () => {
   it.each([
     [
       "DuplicateDataset",
@@ -115,7 +115,7 @@ describe("OME-1490 migrated ClosableDialog popups", () => {
   });
 });
 
-describe.each(["light", "dark"])("OME-1490 AC4 drawer status token contrast (%s)", (mode) => {
+describe.each(["light", "dark"])("Drawer status token contrast (%s)", (mode) => {
   const theme = createTheme({ palette: palette(mode) });
 
   it.each(["danger", "warning", "success", "info"])(
