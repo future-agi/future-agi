@@ -550,10 +550,16 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
             return
 
-        # Load attached file contents — kept separate from visible message
+        # Load attached file contents — kept separate from visible message.
+        # Include previously attached files from this authorized conversation
+        # (rechecking current file access) so follow-up turns do not lose
+        # attachment content when the composer clears staged uploads.
         file_context = ""
         file_images = []
         files_metadata = []
+        prior_file_ids = await self._load_conversation_prior_file_ids(
+            conversation_id, exclude_ids=file_ids
+        )
         if file_ids:
             file_data = await self._load_file_contents(file_ids)
             file_context = (
@@ -563,6 +569,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 file_data.get("images", []) if isinstance(file_data, dict) else []
             )
             files_metadata = await self._get_files_metadata(file_ids)
+        if prior_file_ids:
+            prior_file_data = await self._load_file_contents(
+                prior_file_ids, include_images=False, prior=True
+            )
+            prior_text = (
+                prior_file_data.get("text", "")
+                if isinstance(prior_file_data, dict)
+                else prior_file_data
+            )
+            if prior_text:
+                file_context = "\n\n".join(filter(None, [prior_text, file_context]))
 
         # Fetch URLs from message
         url_context = ""
@@ -1955,15 +1972,63 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
     @staticmethod
     def _conversation_and_recent_messages(conversation):
-        # Get recent messages for context (last 30), include tool_calls
-        # so the agent remembers what tools it used in previous turns
+        # Get recent messages for context (last 30), include tool_calls and
+        # attachment metadata so the agent remembers prior tools and files.
         messages = list(
             conversation.messages.order_by("-created_at").values(
-                "role", "content", "tool_calls"
+                "role", "content", "tool_calls", "files"
             )[:30]
         )
         messages.reverse()  # Present the recent window in chronological order.
         return conversation, messages
+
+    def _authorized_falcon_files(self, file_ids):
+        """Return FalconFile rows the current user may access in this org/workspace."""
+        from django.db.models import Q
+
+        from ee.falcon_ai.models import FalconFile
+
+        if not file_ids or self.organization_id is None:
+            return FalconFile.objects.none()
+
+        qs = FalconFile.objects.select_related("workspace").filter(
+            id__in=file_ids,
+            user=self.user,
+            organization_id=self.organization_id,
+        )
+        if self.workspace_id is not None:
+            qs = qs.filter(
+                Q(workspace_id=self.workspace_id) | Q(workspace__isnull=True)
+            )
+        else:
+            qs = qs.filter(workspace__isnull=True)
+        return qs
+
+    @database_sync_to_async
+    def _load_conversation_prior_file_ids(self, conversation_id, exclude_ids=None):
+        """Collect file IDs referenced by earlier messages in this authorized conversation."""
+        if not conversation_id:
+            return []
+        conversation = self._get_chat_conversation(conversation_id)
+        if conversation is None:
+            return []
+        excluded = {str(fid) for fid in (exclude_ids or [])}
+        seen = set()
+        ordered_ids = []
+        recent_files = (
+            conversation.messages.filter(role="user")
+            .order_by("-created_at")
+            .values_list("files", flat=True)[:30]
+        )
+        for files_list in recent_files:
+            if not isinstance(files_list, list):
+                continue
+            for entry in files_list:
+                fid = entry.get("id") if isinstance(entry, dict) else None
+                if fid and str(fid) not in excluded and str(fid) not in seen:
+                    seen.add(str(fid))
+                    ordered_ids.append(str(fid))
+        return ordered_ids
 
     @database_sync_to_async
     def _update_conversation_tokens(self, conversation_id, turn_tokens):
@@ -1978,14 +2043,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     @database_sync_to_async
     def _get_files_metadata(self, file_ids):
         """Get file metadata for storing on messages (not content, just display info)."""
-        from ee.falcon_ai.models import FalconFile
-
-        file_filters = {"id__in": file_ids, "user": self.user}
-        if self.organization_id:
-            file_filters["organization_id"] = self.organization_id
-        if self.workspace is not None:
-            file_filters["workspace"] = self.workspace
-        files = FalconFile.objects.filter(**file_filters)
+        files = self._authorized_falcon_files(file_ids)
         return [
             {
                 "id": str(f.id),
@@ -1998,40 +2056,44 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         ]
 
     @database_sync_to_async
-    def _load_file_contents(self, file_ids):
+    def _load_file_contents(self, file_ids, include_images=True, prior=False):
         """Load attached file contents for inclusion in LLM context.
 
         Returns a dict with 'text' (str) and 'images' (list of image content blocks).
         """
         import base64
 
-        from ee.falcon_ai.models import FalconFile
         from tfc.settings.settings import UPLOAD_BUCKET_NAME
         from tfc.utils import storage_client
 
         if not file_ids:
             return {"text": "", "images": []}
 
-        file_filters = {
-            "id__in": file_ids,
-            "user": self.user,
-        }
-        if self.organization_id:
-            file_filters["organization_id"] = self.organization_id
-        if self.workspace is not None:
-            file_filters["workspace"] = self.workspace
-        files = FalconFile.objects.filter(**file_filters)
+        files = list(self._authorized_falcon_files(file_ids))
 
         text_parts = []
         images = []
+        label = (
+            "Previously attached file in this conversation"
+            if prior
+            else "Attached file"
+        )
 
         for f in files:
+            if f.workspace is not None and not self.user.can_access_workspace(
+                f.workspace
+            ):
+                continue
             if f.text_content:
                 text_parts.append(
-                    f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)]\n"
+                    f"[{label}: {f.name} ({f.content_type}, {f.size} bytes)]\n"
                     f"```\n{f.text_content[:20000]}\n```"
                 )
-            elif f.content_type and f.content_type.startswith("image/"):
+            elif (
+                include_images
+                and f.content_type
+                and f.content_type.startswith("image/")
+            ):
                 # Read private image via the backend storage client and encode for vision
                 storage_resp = None
                 try:

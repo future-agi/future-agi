@@ -96495,6 +96495,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         value: {
           title: "Value",
           type: "string",
+          maxLength: 4000,
           minLength: 1,
         },
       },

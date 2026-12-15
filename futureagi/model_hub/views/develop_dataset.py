@@ -5810,6 +5810,29 @@ class AddDataRowsView(APIView):
                         f"{', '.join(unknown)}. Create the columns before adding rows."
                     )
 
+            # Support idempotent retries when callers supply stable row IDs.
+            # Only rows already present in this exact dataset are skipped;
+            # identical cell values without matching IDs still create new rows.
+            provided_ids = [row_data["id"] for row_data in rows if row_data.get("id")]
+            existing_in_dataset = (
+                set(
+                    Row.objects.filter(
+                        dataset=dataset, id__in=provided_ids, deleted=False
+                    ).values_list("id", flat=True)
+                )
+                if provided_ids
+                else set()
+            )
+            rows_to_insert = [
+                row_data
+                for row_data in rows
+                if not (row_data.get("id") and row_data["id"] in existing_in_dataset)
+            ]
+            if not rows_to_insert:
+                return self._gm.success_response(
+                    {"message": get_error_message("ROW_ADDED_SUCCESSFULLY")}
+                )
+
             # Validate row limit
             organization = (
                 getattr(request, "organization", None) or request.user.organization
@@ -5817,7 +5840,7 @@ class AddDataRowsView(APIView):
             existing_rows_count = Row.objects.filter(
                 dataset=dataset, deleted=False
             ).count()
-            new_rows_count = len(rows)
+            new_rows_count = len(rows_to_insert)
             prospective_total = existing_rows_count + new_rows_count
 
             if log_and_deduct_cost_for_resource_request is not None:
@@ -5844,8 +5867,21 @@ class AddDataRowsView(APIView):
                 max_order = -1
             # A failed batch must not leave earlier rows behind for a retry.
             with transaction.atomic():
+                # Re-check inside the transaction in case a timed-out first
+                # attempt committed concurrently with this retry.
+                if provided_ids:
+                    committed_ids = set(
+                        Row.objects.filter(
+                            dataset=dataset, id__in=provided_ids, deleted=False
+                        ).values_list("id", flat=True)
+                    )
+                    rows_to_insert = [
+                        row_data
+                        for row_data in rows_to_insert
+                        if not (row_data.get("id") and row_data["id"] in committed_ids)
+                    ]
                 # Create rows and cells
-                for index, row_data in enumerate(rows):
+                for index, row_data in enumerate(rows_to_insert):
                     new_row = Row.objects.create(
                         id=row_data.get("id", str(uuid.uuid4())),
                         dataset=dataset,
