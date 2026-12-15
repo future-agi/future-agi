@@ -1,3 +1,4 @@
+import ast
 import base64
 import json
 import re
@@ -872,6 +873,23 @@ def render_template(
         )
 
 
+def _is_list_literal(value: str) -> bool:
+    """True when ``value`` is written as a JSON or Python list.
+
+    Text that only the tolerant JSON repair turns into a list, such as
+    "{{ 7*7 }}", is not a list literal.
+    """
+    text = value.strip()
+    try:
+        return isinstance(json.loads(text), list)
+    except (TypeError, ValueError, RecursionError):
+        pass
+    try:
+        return isinstance(ast.literal_eval(text), list)
+    except (TypeError, ValueError, SyntaxError, MemoryError, RecursionError):
+        return False
+
+
 def populate_placeholders(
     messages: list[dict], dataset_id, row_id, col_id, model_name, template_format=None
 ):
@@ -921,9 +939,12 @@ def populate_placeholders(
                             is_valid
                             and isinstance(parsed_json, list)
                             and template_format in ("jinja", "jinja2")
+                            and _is_list_literal(cell_value)
                         ):
                             # Only parse lists for Jinja mode ({% for %} iteration).
                             # Mustache/default mode keeps the raw JSON string.
+                            # Only text written as a list becomes one: repaired
+                            # text such as "{{ 7*7 }}" stays as the user wrote it.
                             cell_value = parsed_json
 
                     # Create nested objects

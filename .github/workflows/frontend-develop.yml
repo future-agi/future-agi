@@ -298,6 +298,19 @@ jobs:
       - name: Test contract code generation
         run: yarn test:contracts-codegen
 
+      - name: Audit runtime dependencies (no high/critical)
+        shell: bash
+        run: |
+          set +e
+          yarn audit --groups dependencies --level high
+          rc=$?
+          set -e
+          # Yarn v1 audit exit code bitmask: 1=info, 2=low, 4=moderate, 8=high, 16=critical.
+          if (( (rc & 24) != 0 )); then
+            echo "::error::High or critical runtime dependency vulnerability found (yarn audit exit $rc)"
+            exit 1
+          fi
+
       # Run the real compiler, but keep existing contract-schema diagnostics
       # advisory until the schema defaults and index-signature debt are resolved.
       - name: Type check (advisory)

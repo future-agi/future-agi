@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,7 +12,7 @@ import httpx
 import pytest
 
 from ee.licensing import activation_client, heartbeat
-from ee.licensing.validator import derive_activation_proof, hash_key
+from ee.licensing.validator import hash_key
 
 
 @pytest.fixture(autouse=True)
@@ -33,14 +34,20 @@ def test_activation_proves_key_possession_and_hides_heartbeat_secret():
     state = SimpleNamespace(instance_id=instance_id)
 
     def _fake_post(url, *, json, headers=None, timeout):
-        assert "license_key" not in json
-        assert json["license_key_hash"] == hash_key(raw_key)
-        assert isinstance(headers, dict)
-        ts = headers["X-FutureAGI-Activation-Timestamp"]
-        assert isinstance(ts, str) and ts.isdigit()
-        expected_proof = derive_activation_proof(raw_key, instance_id, ts)
-        assert headers["X-FutureAGI-Activation-Proof"] == expected_proof
-        assert headers["X-FutureAGI-Activation-Proof"] != hash_key(raw_key)
+        # The control plane refuses the stored hash; it checks the raw key and
+        # a fresh body proof (ee control_plane.activation._valid_activation_proof).
+        assert "license_key_hash" not in json
+        assert not headers
+        assert json["license_key"] == raw_key
+        ts = json["activation_timestamp"]
+        assert isinstance(ts, int) and abs(time.time() - ts) < 300
+        expected_proof = hmac.new(
+            raw_key.encode(),
+            f"futureagi-activation-v2:{instance_id}:{ts}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        assert json["activation_proof"] == expected_proof
+        assert json["activation_proof"] != hash_key(raw_key)
         return httpx.Response(
             200,
             json={
