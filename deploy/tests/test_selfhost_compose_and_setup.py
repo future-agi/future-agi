@@ -127,7 +127,9 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             "PEERDB_UI_PASSWORD",
             "PEERDB_UI_NEXTAUTH_SECRET",
         )
-        match = re.search(r"^SECRET_NAMES=\(([^)]*)\)", setup_text, re.MULTILINE)
+        match = re.search(
+            r"^INITIAL_SECRET_NAMES=\(([^)]*)\)", setup_text, re.MULTILINE
+        )
         self.assertIsNotNone(match)
         secret_names = set(match.group(1).split())
 

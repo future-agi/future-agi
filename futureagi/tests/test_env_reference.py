@@ -214,13 +214,23 @@ def test_every_compose_variable_is_documented() -> None:
     )
 
 
+def test_optional_admin_token_documents_its_deployment_modes() -> None:
+    [row] = [
+        row
+        for row in env_reference.rows(reference())
+        if "AGENTCC_ADMIN_TOKEN_PREVIOUS" in row["keys"]
+    ]
+    assert row["default"] == "empty"
+    assert set(row["setups"]) == {"S", "D", "H"}
+
+
 def test_admin_token_reference_covers_configuration_and_retirement() -> None:
     row = next(
         row
         for row in env_reference.rows(reference())
         if "AGENTCC_ADMIN_TOKEN_PREVIOUS" in row["keys"]
     )
-    assert set(row["setups"]) == {"S", "D"}
+    assert set(row["setups"]) == {"S", "D", "H"}
     row_text = row["text"]
     for token in (
         "`admin.token`",
@@ -246,6 +256,9 @@ def test_admin_token_reference_covers_configuration_and_retirement() -> None:
         "`AGENTCC_ADMIN_TOKEN_PREVIOUS`",
         "`AGENTCC_ADMIN_TOKEN_PREVIOUS=`",
         "docker compose",
+        # The production overlay takes both tokens from its env file through the helper.
+        "python3 -I deploy/update/production_compose.py docker compose "
+        "--env-file deploy/.env.production",
         "GET /-/config",
         "GET /agentcc/api-keys/bulk/",
         "`X-Agentcc-Batch-Owner`",
