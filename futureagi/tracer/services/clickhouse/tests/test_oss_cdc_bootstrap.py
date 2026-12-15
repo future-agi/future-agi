@@ -2063,3 +2063,175 @@ def test_incompatible_agent_source_type_blocks_all_writes(field):
         run_source(client)
     assert client.writes == []
     assert (client.columns, client.versions) == before
+
+
+CALL_TABLE = "simulate_call_execution"
+CALL_STATUS = "surface_measurement_status"
+MISSING_CALL_STATUS = (
+    r"simulate_call_execution: missing/unexpected columns "
+    r"\['surface_measurement_status'\]"
+)
+
+
+def _pre_cdc004_call_ddl(ddl):
+    """The landing CREATE as shipped before the call status field existed."""
+    line = "\n    surface_measurement_status Nullable(String),"
+    assert ddl.count(line) == 1
+    return ddl.replace(line, "")
+
+
+def _cdc004_statement():
+    [statement] = apply_schema.split_statements(
+        upgrade.migration_file(MIGRATION_NAMES[3]).path.read_text()
+    )
+    return statement
+
+
+def _check_call_table(client, ddl, **kwargs):
+    core._check_table(
+        CALL_TABLE,
+        client.tables[CALL_TABLE],
+        client.columns[CALL_TABLE],
+        client.indexes[CALL_TABLE],
+        ddl,
+        database=DATABASE,
+        **kwargs,
+    )
+
+
+def test_cdc004_is_one_add_matching_the_fresh_call_table():
+    tokens = core._tokens(_cdc004_statement())
+    assert tokens[:9] == (
+        "ALTER",
+        "TABLE",
+        CALL_TABLE,
+        "ADD",
+        "COLUMN",
+        "IF",
+        "NOT",
+        "EXISTS",
+        CALL_STATUS,
+    )
+    expected, _, _ = core._table(core.LANDING[CALL_TABLE])
+    assert core._column(tokens[9:]) == expected[CALL_STATUS]
+    assert upgrade.MIGRATIONS[MIGRATION_NAMES[3]] == CALL_EXECUTION_FIELDS
+
+
+def test_pre_cdc004_call_table_passes_the_landing_check_only_after_cdc004():
+    client = MemoryClient(complete=True, ledger=True)
+    current = client.create[CALL_TABLE]
+    client.install(CALL_TABLE, _pre_cdc004_call_ddl(current))
+    assert CALL_STATUS not in client.columns[CALL_TABLE]
+    with pytest.raises(core.BootstrapError, match=MISSING_CALL_STATUS):
+        _check_call_table(client, current)
+    # Eligible only as the named packaged addition, never as an arbitrary gap.
+    with pytest.raises(core.BootstrapError, match=MISSING_CALL_STATUS):
+        _check_call_table(
+            client,
+            current,
+            allow_additions=True,
+            additions=core._ADDITIONS - set(CALL_EXECUTION_FIELDS),
+        )
+    _check_call_table(client, current, allow_additions=True)
+    client.command(_cdc004_statement())
+    assert (
+        client.columns[CALL_TABLE][CALL_STATUS]
+        == CALL_EXECUTION_FIELDS[CALL_TABLE, CALL_STATUS]
+    )
+    _check_call_table(client, current)
+
+
+def test_retained_pre_cdc004_call_table_gets_only_the_cdc004_add_then_noop():
+    # The release before cdc_004 recorded cdc_001..cdc_003 only. cdc_005 is
+    # pending too, but it adds to tracer_eval_logger, never to the call table.
+    client = MemoryClient(complete=True, ledger=True)
+    client.install(CALL_TABLE, _pre_cdc004_call_ddl(client.create[CALL_TABLE]))
+    for table, column in EVAL_LOGGER_FIELDS:
+        del client.columns[table][column]
+    del client.versions[MIGRATION_NAMES[3]]
+    del client.versions[MIGRATION_NAMES[4]]
+    tables = copy.deepcopy(client.tables)
+    assert run(client) == core.BootstrapResult((), True)
+    assert [w for w in client.writes if w[1] == CALL_TABLE] == [
+        ("ADD", CALL_TABLE, CALL_STATUS)
+    ]
+    assert client.writes == [
+        ("ADD", CALL_TABLE, CALL_STATUS),
+        ("RECORD", MIGRATION_NAMES[3]),
+        *[("ADD", t, c) for t, c in EVAL_LOGGER_FIELDS],
+        ("RECORD", MIGRATION_NAMES[4]),
+    ]
+    assert client.tables == tables
+    writes = list(client.writes)
+    assert run(client) == core.BootstrapResult((), False)
+    assert client.writes == writes
+
+
+def test_source_owned_call_table_without_the_pg_status_column_needs_cdc004():
+    client = source_client()
+    del client.columns[CALL_TABLE][CALL_STATUS]
+    ddl = core._source_definitions(client.inspect_source())[CALL_TABLE]
+    # PostgreSQL has the column; the PeerDB table created before it does not.
+    with pytest.raises(core.BootstrapError, match=MISSING_CALL_STATUS):
+        _check_call_table(client, ddl, source_owned=True)
+    with pytest.raises(core.BootstrapError, match=MISSING_CALL_STATUS):
+        _check_call_table(
+            client,
+            ddl,
+            allow_additions=True,
+            additions=core._ADDITIONS - set(CALL_EXECUTION_FIELDS),
+            source_owned=True,
+        )
+    _check_call_table(client, ddl, allow_additions=True, source_owned=True)
+    client.command(_cdc004_statement())
+    _check_call_table(client, ddl, source_owned=True)
+
+
+def test_source_owned_call_table_predating_the_status_gets_cdc004_then_noop():
+    client = source_client()
+    del client.columns[CALL_TABLE][CALL_STATUS]
+    assert run_source(client) == core.BootstrapResult(tuple(DEPENDENT_NAMES), True)
+    assert (
+        client.columns[CALL_TABLE][CALL_STATUS]
+        == CALL_EXECUTION_FIELDS[CALL_TABLE, CALL_STATUS]
+    )
+    # The other pending migrations apply too; the call table gets only cdc_004.
+    assert [w for w in client.writes if w[0] == "ADD" and w[1] == CALL_TABLE] == [
+        ("ADD", CALL_TABLE, CALL_STATUS)
+    ]
+    assert ("RECORD", MIGRATION_NAMES[3]) in client.writes
+    writes = list(client.writes)
+    assert run_source(client) == core.BootstrapResult((), False)
+    assert client.writes == writes
+
+
+def test_recorded_cdc004_does_not_mask_a_missing_source_owned_status_column():
+    client = source_client()
+    client.install("schema_versions", core._LEDGER_DDL)
+    client.versions[MIGRATION_NAMES[3]] = upgrade.migration_file(
+        MIGRATION_NAMES[3]
+    ).sha256
+    del client.columns[CALL_TABLE][CALL_STATUS]
+    with pytest.raises(core.BootstrapError, match=MISSING_CALL_STATUS):
+        run_source(client)
+    assert client.writes == []
+
+
+@pytest.mark.parametrize(("name", "field"), list(CALL_EXECUTION_FIELDS))
+def test_incompatible_call_status_source_type_blocks_all_writes(name, field):
+    client = source_client()
+    snapshot = client.inspect_source()
+    table = snapshot.tables[name]
+    snapshot.tables[name] = core.SourceTable(
+        tuple((c, "String" if c == field else t) for c, t in table.columns),
+        table.primary_key,
+    )
+    del client.columns[name][field]
+    client.inspect_source = lambda: snapshot
+    before = copy.deepcopy((client.columns, client.versions))
+    with pytest.raises(
+        core.BootstrapError, match=f"{name}.{field}: expected PostgreSQL mapping"
+    ):
+        run_source(client)
+    assert client.writes == []
+    assert (client.columns, client.versions) == before
