@@ -924,8 +924,10 @@ def _renewal_actor(principal: SkillPrincipal, request: HubSkillReleaseRequest) -
             "Only an assigned independent reviewer can renew this review.",
             403,
         )
-    if request.status == "released":
-        raise _error("review_conflict", "This request was already executed.")
+    if request.status not in {"pending", "approved"}:
+        raise _error(
+            "review_conflict", "Only pending or approved requests can be renewed."
+        )
 
 
 def _renewed_packet(
