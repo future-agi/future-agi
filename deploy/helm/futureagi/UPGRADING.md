@@ -45,6 +45,12 @@ public upload bucket. Before upgrading an install with
 External S3 and external MinIO installs without `objectStorage.privateBucket`
 continue to render and fall back to `objectStorage.bucket` for one release with
 an error log on startup; bundled MinIO automatically creates `futureagi-private`.
+On external AWS S3 installs with dual-read fallback enabled
+(`PRIVATE_STORAGE_LEGACY_FALLBACK=true`), grant the app IAM principal
+`s3:ListBucket` on both `objectStorage.privateBucket` and `objectStorage.bucket`
+alongside `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject`; without
+`s3:ListBucket`, S3 returns `403 AccessDenied` instead of `NoSuchKey` for
+missing objects and breaks legacy fallback reads.
 
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 

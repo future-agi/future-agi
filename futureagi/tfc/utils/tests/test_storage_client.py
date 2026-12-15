@@ -567,6 +567,7 @@ ADDED_PRIVATE_PREFIXES = (
     "harness-suites/",
     "harness-diagnostics/",
     "harness-build-checkpoints/",
+    "harness-customizations/",
     "environment-source-imports/",
     "environment-source-snapshots/",
     "harness-design-documents/",

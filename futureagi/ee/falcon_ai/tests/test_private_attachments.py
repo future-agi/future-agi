@@ -346,6 +346,7 @@ class TestPrivateFalconAttachments:
         consumer.organization = user.organization
         consumer.organization_id = str(user.organization_id)
         consumer.workspace = workspace
+        consumer.workspace_id = str(workspace.id)
 
         loaded = await consumer._load_file_contents([str(falcon_file.id)])
         assert len(loaded["images"]) == 1

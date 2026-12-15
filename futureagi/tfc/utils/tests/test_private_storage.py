@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import gzip
 import importlib
 import io
 import json
 import sys
+import tarfile
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -258,6 +261,41 @@ class TestDualReadWriteDeleteList:
             assert call.kwargs["prefix"] == "knowledge-base/"
             assert call.kwargs["bucket"] == "uploads"
 
+    def test_genuine_misses_do_not_log_legacy_fallback(self, settings, monkeypatch):
+        settings.UPLOAD_BUCKET_NAME = "uploads"
+        settings.PRIVATE_STORAGE_BUCKET = "uploads-private"
+        settings.PRIVATE_STORAGE_LEGACY_FALLBACK = True
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "s3")
+
+        key = "knowledge-base/kb-1/missing.pdf"
+        client = MagicMock()
+        client.get_object.side_effect = _s3_error("NoSuchKey", key)
+        client.stat_object.side_effect = _s3_error("NoSuchKey", key)
+        client.fget_object.side_effect = _s3_error("NoSuchKey", key)
+        presigner = MagicMock(return_value="https://signed.example/missing")
+
+        with patch.object(private_storage.logger, "warning") as log_warn:
+            with pytest.raises(S3Error):
+                private_storage.get_private_object(key, client=client)
+            with pytest.raises(S3Error):
+                private_storage.stat_private_object(key, client=client)
+            with pytest.raises(S3Error):
+                private_storage.fget_private_object(
+                    key, "/tmp/missing.pdf", client=client
+                )
+            url = private_storage.presign_private_object(
+                key,
+                expires=timedelta(hours=1),
+                client=client,
+                presigner=presigner,
+            )
+
+        assert url == "https://signed.example/missing"
+        presigner.assert_called_once_with(
+            "uploads-private", key, expires=timedelta(hours=1)
+        )
+        log_warn.assert_not_called()
+
     def test_get_does_not_fall_back_when_legacy_fallback_disabled(
         self, settings, monkeypatch
     ):
@@ -389,7 +427,10 @@ class TestBucketedPresignedUrls:
 
         key = "knowledge-base/kb-1/doc.pdf"
         client = MagicMock()
-        client.stat_object.side_effect = _s3_error("NoSuchKey", key)
+        client.stat_object.side_effect = [
+            _s3_error("NoSuchKey", key),
+            SimpleNamespace(size=42),
+        ]
         presigner = MagicMock(return_value="https://signed.example/doc")
 
         with patch.object(private_storage.logger, "warning") as log_warn:
@@ -401,9 +442,13 @@ class TestBucketedPresignedUrls:
             )
 
         assert url == "https://signed.example/doc"
-        client.stat_object.assert_called_once_with("uploads-private", key)
+        assert [c.args for c in client.stat_object.call_args_list] == [
+            ("uploads-private", key),
+            ("uploads", key),
+        ]
         presigner.assert_called_once_with("uploads", key, expires=timedelta(hours=1))
         log_warn.assert_called_once()
+        assert log_warn.call_args.args[0] == "private_storage_legacy_fallback"
 
 
 class TestAuditFixesAndOssBoundary:
@@ -551,6 +596,72 @@ class TestAuditFixesAndOssBoundary:
         assert object_key.startswith("harness-build-checkpoints/org-1/job-1/")
         assert client.put_object.call_args.kwargs["bucket_name"] == "uploads-private"
         assert client.put_object.call_args.kwargs["object_name"] == object_key
+
+    def test_park_customization_stores_under_private_prefix(
+        self, settings, monkeypatch
+    ):
+        from simulate.models import HostedHarnessConversation, HostedHarnessJob
+        from simulate.services import harness_releases
+
+        settings.UPLOAD_BUCKET_NAME = "uploads"
+        settings.PRIVATE_STORAGE_BUCKET = "uploads-private"
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "s3")
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
+
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as tar:
+            info = tarfile.TarInfo("README.md")
+            content = b"parked workspace\n"
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+        checkpoint = gzip.compress(raw.getvalue(), mtime=0)
+
+        client = MagicMock()
+        client.bucket_exists.return_value = True
+        monkeypatch.setattr(harness_releases, "get_storage_client", lambda: client)
+        monkeypatch.setattr(
+            harness_releases,
+            "transaction",
+            SimpleNamespace(atomic=lambda: nullcontext()),
+        )
+        monkeypatch.setattr(
+            harness_releases, "_settled_before_parking", lambda _job: False
+        )
+
+        saved_fields: list[list[str]] = []
+        locked = SimpleNamespace(
+            id="job-42",
+            organization_id="org-7",
+            payload={"metadata": {}},
+            current_attempt_number=1,
+            state=None,
+            current_stage=None,
+            failure="prior",
+            content_updated_at=None,
+            save=lambda *, update_fields: saved_fields.append(list(update_fields)),
+        )
+        manager = MagicMock()
+        manager.select_for_update.return_value.get.return_value = locked
+        monkeypatch.setattr(
+            harness_releases,
+            "HostedHarnessJob",
+            SimpleNamespace(State=HostedHarnessJob.State, _base_manager=manager),
+        )
+
+        with patch.object(
+            HostedHarnessConversation.no_workspace_objects,
+            "filter",
+            return_value=MagicMock(),
+        ):
+            parked = harness_releases.park_customization(locked, checkpoint)  # type: ignore[arg-type]
+
+        assert parked is locked
+        assert locked.state == HostedHarnessJob.State.PARKED
+        object_key = locked.payload["metadata"]["customization_parked"]["object_key"]
+        assert object_key.startswith("harness-customizations/org-7/job-42/")
+        assert client.put_object.call_args.kwargs["bucket_name"] == "uploads-private"
+        assert client.put_object.call_args.kwargs["object_name"] == object_key
+        assert saved_fields
 
     def test_ensure_bucket_tolerates_access_denied_and_minimal_fakes(self, monkeypatch):
         monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "s3")

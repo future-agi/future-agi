@@ -233,8 +233,9 @@ def get_private_object(key: str, *, client: Minio | None = None) -> BaseHTTPResp
             _is_missing_object_error(exc) and _should_fallback(bucket, upload_bucket)
         ):
             raise
+        response = storage.get_object(upload_bucket, key)
         _log_legacy_fallback("get_object", key, upload_bucket)
-        return storage.get_object(upload_bucket, key)
+        return response
 
 
 def stat_private_object(key: str, *, client: Minio | None = None) -> Object:
@@ -249,8 +250,9 @@ def stat_private_object(key: str, *, client: Minio | None = None) -> Object:
             _is_missing_object_error(exc) and _should_fallback(bucket, upload_bucket)
         ):
             raise
+        stat = storage.stat_object(upload_bucket, key)
         _log_legacy_fallback("stat_object", key, upload_bucket)
-        return storage.stat_object(upload_bucket, key)
+        return stat
 
 
 def fget_private_object(
@@ -267,8 +269,8 @@ def fget_private_object(
             _is_missing_object_error(exc) and _should_fallback(bucket, upload_bucket)
         ):
             raise
-        _log_legacy_fallback("fget_object", key, upload_bucket)
         storage.fget_object(upload_bucket, key, file_path)
+        _log_legacy_fallback("fget_object", key, upload_bucket)
 
 
 def remove_private_object(key: str, *, client: Minio | None = None) -> None:
@@ -382,10 +384,16 @@ def resolve_private_bucket_for_read(
         storage.stat_object(bucket, key)
         return bucket
     except S3Error as exc:
+        if not _is_missing_object_error(exc):
+            raise
+    try:
+        storage.stat_object(upload_bucket, key)
+    except S3Error as exc:
         if _is_missing_object_error(exc):
-            _log_legacy_fallback(op, key, upload_bucket)
-            return upload_bucket
+            return bucket
         raise
+    _log_legacy_fallback(op, key, upload_bucket)
+    return upload_bucket
 
 
 def presign_private_object(
