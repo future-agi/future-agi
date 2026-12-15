@@ -12,11 +12,19 @@ from rest_framework import status
 from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.agent_version_steps import fail
 from simulate.services.harness_build_retry import retry_failed_build, retryable
+from simulate.services.harness_design_review import (
+    AWAITING_APPROVAL,
+    AWAITING_STAGE,
+    READING,
+    READING_STAGE,
+    REVIEW_KEY,
+)
 from simulate.services.harness_held_builds import (
     HOLD_DEADLINE,
     HOLD_KEY,
     HOLD_STAGE,
     NOT_HELD,
+    STARTED,
     release_held_build,
     release_held_builds,
     sweep_held_builds,
@@ -44,6 +52,7 @@ from simulate.tests.test_harness_agent_creation import (
 )
 from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_harness_connected_versions import _connect
+from simulate.tests.test_harness_design_review import CONTRACT
 
 pytestmark = pytest.mark.django_db
 
@@ -51,12 +60,25 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 
 AUTHORING = "simulate.services.harness_usage.require_harness_authoring"
 CANCEL = "simulate.temporal.client.cancel_hosted_harness_gateway_workflow"
+READ_CONTRACT = "simulate.services.agent_contracts.stored_read_contract"
+KEEP_CONTRACT = "simulate.services.agent_contracts.store_environment_contract"
+SCHEDULE_READING = "simulate.tasks.harness_agent_versions.schedule_design_reading"
 
 
 @pytest.fixture
 def pending(agent, production):  # noqa: F811
     with patch(NUDGE):
         return _connect(agent, parent=production, commit="b")
+
+
+@pytest.fixture
+def review_on(settings, pending):
+    settings.HARNESS_DESIGN_REVIEW_ENABLED = True
+    settings.HARNESS_SEED_CONTRACT_ENABLED = True
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    settings.HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = False
+    with patch(READ_CONTRACT, return_value=None) as contract:
+        yield contract
 
 
 def _hold_requested(agent, version):  # noqa: F811
@@ -319,6 +341,137 @@ def test_the_sweep_starts_a_held_build_whose_settle_was_missed(
     assert counts["started"] == 1
     assert job.state == HostedHarnessJob.State.QUEUED
     gates.start.assert_called_once()
+
+
+def test_a_reviewed_code_agent_build_is_held_without_beginning_its_review(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    agent,  # noqa: F811
+    pending,
+    review_on,
+):
+    job = _held_build(client, workspace, agent, pending)
+
+    assert job.agent_version_id == pending.id
+    assert job.payload["metadata"][HOLD_KEY]["agent_version_id"] == str(pending.id)
+    assert REVIEW_KEY not in job.payload["metadata"]
+    gates.start.assert_not_called()
+
+
+def test_a_held_reviewed_build_opens_its_design_review_when_its_check_passes(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    agent,  # noqa: F811
+    pending,
+    review_on,
+):
+    job = _held_build(client, workspace, agent, pending)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=pending
+    ).update(preflight_status=Status.PASSED)
+    review_on.return_value = CONTRACT
+
+    with patch(KEEP_CONTRACT, return_value="kept.json"):
+        assert release_held_build(job.id) == STARTED
+
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.RECEIVED
+    assert job.current_stage == AWAITING_STAGE
+    assert HOLD_KEY not in job.payload["metadata"]
+    review = job.payload["metadata"][REVIEW_KEY]
+    assert review["status"] == AWAITING_APPROVAL
+    assert review["agent_version_id"] == str(pending.id)
+    gates.start.assert_not_called()
+
+    assert release_held_build(job.id) == NOT_HELD
+    gates.start.assert_not_called()
+
+
+def test_a_held_reviewed_build_reads_its_design_once_when_none_is_stored(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    agent,  # noqa: F811
+    pending,
+    review_on,
+    django_capture_on_commit_callbacks,
+):
+    job = _held_build(client, workspace, agent, pending)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=pending
+    ).update(preflight_status=Status.PASSED)
+
+    with (
+        patch(SCHEDULE_READING) as schedule,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        release_held_builds(pending.id)
+        release_held_builds(pending.id)
+
+    schedule.assert_called_once_with(str(job.id))
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.RECEIVED
+    assert job.current_stage == READING_STAGE
+    assert HOLD_KEY not in job.payload["metadata"]
+    review = job.payload["metadata"][REVIEW_KEY]
+    assert review["status"] == READING
+    assert review["agent_version_id"] == str(pending.id)
+    gates.start.assert_not_called()
+
+
+def test_a_held_reviewed_build_whose_check_fails_ends_with_the_checks_reason(
+    client,  # noqa: F811
+    user,
+    workspace,
+    gates,  # noqa: F811
+    agent,  # noqa: F811
+    pending,
+    review_on,
+    django_capture_on_commit_callbacks,
+):
+    job = _held_build(client, workspace, agent, pending)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        fail(
+            pending.id,
+            code="credentials_rejected",
+            message="Rejected by the provider: ANTHROPIC_API_KEY",
+            retryable=False,
+        )
+
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.FAILED
+    assert job.failure["stage"] == HOLD_STAGE
+    assert job.failure["code"] == "credentials_rejected"
+    assert "Rejected by the provider: ANTHROPIC_API_KEY" in job.failure["message"]
+    assert HOLD_KEY not in job.payload["metadata"]
+    assert REVIEW_KEY not in job.payload["metadata"]
+    _refuses_retry(job, user)
+    gates.start.assert_not_called()
+
+
+def test_a_reviewed_code_agent_build_of_a_pending_version_without_a_hold_is_refused(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    agent,  # noqa: F811
+    pending,
+    review_on,
+):
+    jobs = HostedHarnessJob.no_workspace_objects.count()
+
+    refused = _post(
+        client, workspace, _creation(agent, agent_version_id=str(pending.id))
+    )
+
+    assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
+    body = refused.json()
+    assert body["error"] == "version_not_ready"
+    assert body["preflight_status"] == Status.PENDING
+    assert HostedHarnessJob.no_workspace_objects.count() == jobs
+    gates.start.assert_not_called()
 
 
 def test_the_held_build_sweep_runs_every_five_minutes_as_a_registered_activity():
