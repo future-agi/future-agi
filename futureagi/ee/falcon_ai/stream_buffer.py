@@ -80,7 +80,8 @@ class StreamBuffer:
     def append_event(self, event_data) -> int:
         """Append an event to the stream buffer and return its 1-based sequence."""
         try:
-            seq = int(self._redis.rpush(self.stream_key, json.dumps(event_data)))
+            raw_seq = self._redis.rpush(self.stream_key, json.dumps(event_data))
+            seq = int(raw_seq) if raw_seq is not None else 0
             # Refresh TTL on each append to keep the list alive during streaming
             self._redis.expire(self.stream_key, STREAM_TTL)
             # Keep an active turn reading as running; terminal statuses keep
