@@ -1019,6 +1019,16 @@ class MCPOAuthTokenView(APIView):
             api_key_id=active_api_key_id,
             db_backed=True,
         )
+        new_refresh_token = generate_refresh_token(
+            user_id=user_id,
+            org_id=org_id,
+            client_id=client_id,
+            scope=scope,
+            session_hash=connection.user.get_session_auth_hash(),
+            connection_id=connection.pk,
+            connection_generation=active_generation,
+            api_key_id=active_api_key_id,
+        )
 
         with transaction.atomic():
             locked = (
@@ -1092,6 +1102,7 @@ class MCPOAuthTokenView(APIView):
             ).update(
                 oauth_token_encrypted=access_token,
                 oauth_token_expires_at=expires_at,
+                oauth_refresh_token_encrypted=new_refresh_token,
                 updated_at=timezone.now(),
             )
             if not updated:
@@ -1120,6 +1131,7 @@ class MCPOAuthTokenView(APIView):
         return Response(
             {
                 "access_token": access_token,
+                "refresh_token": new_refresh_token,
                 "token_type": "Bearer",
                 "expires_in": 3600,
                 "scope": ",".join(scope),

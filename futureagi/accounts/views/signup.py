@@ -286,14 +286,41 @@ SIGNUP_CAP_MESSAGES = {
 }
 
 
+SIGNUP_UNCONFIRMED_WINDOW_SECONDS = 3600
+SIGNUP_PENDING_CONFIRM_PREFIX = "signup_pending_domain_confirm:"
+
+
+def _signup_domain_limit(domain: str) -> int:
+    return (
+        settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
+        if classify_email_domain(domain) is EmailDomainKind.SHARED_PROVIDER
+        else getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5)
+    )
+
+
+def _unconfirmed_domain_limit(domain_limit: int) -> int:
+    if domain_limit <= 0:
+        return 0
+    return getattr(
+        settings,
+        "SIGNUP_UNCONFIRMED_MAX_PER_EMAIL_DOMAIN",
+        max(domain_limit * 5, 25),
+    )
+
+
 def _take_signup_slot(key):
     """Atomically count one signup against ``key``; returns the new count."""
-    cache.add(key, 0, SIGNUP_RATE_LIMIT_WINDOW_SECONDS)
+    timeout = (
+        SIGNUP_UNCONFIRMED_WINDOW_SECONDS
+        if key.startswith("signup_unconfirmed_domain_")
+        else SIGNUP_RATE_LIMIT_WINDOW_SECONDS
+    )
+    cache.add(key, 0, timeout)
     try:
         return cache.incr(key)
     except ValueError:
         # The window expired between add and incr: start a new one.
-        cache.add(key, 0, SIGNUP_RATE_LIMIT_WINDOW_SECONDS)
+        cache.add(key, 0, timeout)
         return cache.incr(key)
 
 
@@ -342,27 +369,38 @@ def _signup_email_domain(email: str) -> str:
     return normalize_email_domain(email.rsplit("@", 1)[-1])
 
 
-def _reserve_signup_slots(request, email, *, recaptcha_verified: bool):
-    """Count this signup against the caps on its client IP and email domain.
+def _domain_rate_limited_response():
+    return _gm.custom_error_response(
+        status.HTTP_403_FORBIDDEN,
+        {
+            "error": SIGNUP_CAP_MESSAGES["SIGNUP_DOMAIN_RATE_LIMITED"],
+            "error_code": "SIGNUP_DOMAIN_RATE_LIMITED",
+        },
+    )
 
-    Returns ``(refusal, reserved_keys)``. ``refusal`` is the response to send
-    when a cap is already reached, and then nothing stays reserved. Otherwise
-    it is None, and the caller refunds ``reserved_keys`` if no account is
-    created, so only successful signups use up the caps.
 
-    Without the cache the caps cannot be enforced, so signup answers 503, as
-    the sign-up limit in ``AuthMonitoringMiddleware`` does.
+def _reserve_signup_slots(
+    request,
+    email,
+    *,
+    recaptcha_verified: bool,
+    count_confirmed_domain: bool = False,
+):
+    """Count this signup against the client IP cap and email domain caps.
+
+    The confirmed per-domain bucket (``signup_created_domain_<domain>``) is only
+    incremented when an account confirms control of its address (or on an
+    immediately activated self-hosted owner signup). Unconfirmed signups still
+    check whether the confirmed cap is already exhausted, and count against a
+    separate higher, shorter-lived unconfirmed bucket so unverified requests
+    cannot lock out a domain for 24 hours.
     """
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
     if recaptcha_verified and ip_limit > 0:
         ip_limit = settings.SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY
-    domain_limit = (
-        settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
-        if classify_email_domain(domain) is EmailDomainKind.SHARED_PROVIDER
-        else getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5)
-    )
+    domain_limit = _signup_domain_limit(domain)
     # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
     # back to when it ends on a proxy inside the deployment, such as the
     # ingress pod. Counting it would put every sign-up in one bucket.
@@ -377,43 +415,72 @@ def _reserve_signup_slots(request, email, *, recaptcha_verified: bool):
             reason = "unreadable_client_ip"
         logger.warning("signup_ip_cap_skipped", reason=reason, domain=domain)
         ip_limit = 0
-    caps = (
-        (
-            "ip",
-            f"signup_created_ip_{ip_bucket}",
-            ip_limit,
-            "SIGNUP_IP_RATE_LIMITED",
-        ),
-        (
-            "domain",
-            f"signup_created_domain_{domain}",
-            domain_limit,
-            "SIGNUP_DOMAIN_RATE_LIMITED",
-        ),
-    )
+
+    confirmed_domain_key = f"signup_created_domain_{domain}"
     reserved = []
     try:
-        for reason, key, limit, error_code in caps:
-            if limit <= 0:
-                continue
-            count = _take_signup_slot(key)
-            reserved.append(key)
-            if count > limit:
-                # Hand the keys over first so the handler below never gives
-                # them back a second time.
+        if ip_limit > 0:
+            ip_key = f"signup_created_ip_{ip_bucket}"
+            ip_count = _take_signup_slot(ip_key)
+            reserved.append(ip_key)
+            if ip_count > ip_limit:
                 taken, reserved = reserved, []
                 _refund_signup_slots(taken)
                 logger.warning(
-                    "signup_rate_limited", reason=reason, domain=domain, ip=client_ip
+                    "signup_rate_limited", reason="ip", domain=domain, ip=client_ip
                 )
-                message = SIGNUP_CAP_MESSAGES[error_code]
                 return (
                     _gm.custom_error_response(
                         status.HTTP_403_FORBIDDEN,
-                        {"error": message, "error_code": error_code},
+                        {
+                            "error": SIGNUP_CAP_MESSAGES["SIGNUP_IP_RATE_LIMITED"],
+                            "error_code": "SIGNUP_IP_RATE_LIMITED",
+                        },
                     ),
                     [],
                 )
+
+        if domain_limit > 0:
+            if count_confirmed_domain:
+                domain_count = _take_signup_slot(confirmed_domain_key)
+                reserved.append(confirmed_domain_key)
+                if domain_count > domain_limit:
+                    taken, reserved = reserved, []
+                    _refund_signup_slots(taken)
+                    logger.warning(
+                        "signup_rate_limited",
+                        reason="domain",
+                        domain=domain,
+                        ip=client_ip,
+                    )
+                    return _domain_rate_limited_response(), []
+            else:
+                confirmed_count = cache.get(confirmed_domain_key)
+                if isinstance(confirmed_count, int) and confirmed_count >= domain_limit:
+                    taken, reserved = reserved, []
+                    _refund_signup_slots(taken)
+                    logger.warning(
+                        "signup_rate_limited",
+                        reason="domain",
+                        domain=domain,
+                        ip=client_ip,
+                    )
+                    return _domain_rate_limited_response(), []
+                unconfirmed_limit = _unconfirmed_domain_limit(domain_limit)
+                if unconfirmed_limit > 0:
+                    unconfirmed_key = f"signup_unconfirmed_domain_{domain}"
+                    unconfirmed_count = _take_signup_slot(unconfirmed_key)
+                    reserved.append(unconfirmed_key)
+                    if unconfirmed_count > unconfirmed_limit:
+                        taken, reserved = reserved, []
+                        _refund_signup_slots(taken)
+                        logger.warning(
+                            "signup_rate_limited",
+                            reason="domain_unconfirmed",
+                            domain=domain,
+                            ip=client_ip,
+                        )
+                        return _domain_rate_limited_response(), []
     except _CACHE_UNAVAILABLE_ERRORS as exc:
         if _cache_transport_category(exc) is None:
             # No account is created on this path either.
@@ -434,6 +501,34 @@ def _reserve_signup_slots(request, email, *, recaptcha_verified: bool):
             [],
         )
     return None, reserved
+
+
+def record_confirmed_signup_domain(user) -> None:
+    """Move a newly confirmed self-serve signup into the per-domain confirmed bucket."""
+    if (
+        user is None
+        or not getattr(user, "pk", None)
+        or not getattr(user, "email", None)
+    ):
+        return
+    pending_key = f"{SIGNUP_PENDING_CONFIRM_PREFIX}{user.pk}"
+    try:
+        domain = cache.get(pending_key)
+        if not domain:
+            return
+        if not cache.delete(pending_key):
+            return
+        if _signup_rate_limit_enabled() and _signup_domain_limit(domain) > 0:
+            _take_signup_slot(f"signup_created_domain_{domain}")
+    except _CACHE_UNAVAILABLE_ERRORS as exc:
+        if _cache_transport_category(exc) is None:
+            raise
+        logger.warning(
+            "auth_rate_limit_cache_unavailable",
+            component="signup_rate_limit",
+            fallback="confirm_skipped",
+            **_cache_unavailable_metadata(exc),
+        )
 
 
 def _login_payload(user):
@@ -539,6 +634,9 @@ def user_signup(request):
         )
 
         email = data.get("email", "")
+        local_part, sep, _domain = email.partition("@")
+        if not sep or not local_part or not local_part.isascii():
+            return _gm.bad_request("Please enter a valid email address.")
         email = email.lower()
 
         # Log and reject deprecated account-update parameters (security hardening)
@@ -582,11 +680,15 @@ def user_signup(request):
             )
 
         reserved_slots = []
+        count_confirmed_domain = bool(
+            oss_mode and not (oss_open_mode and any_user_exists)
+        )
         if _signup_rate_limit_enabled():
             refused, reserved_slots = _reserve_signup_slots(
                 request,
                 email,
                 recaptcha_verified=recaptcha_verified,
+                count_confirmed_domain=count_confirmed_domain,
             )
             if refused is not None:
                 return refused
@@ -627,6 +729,23 @@ def user_signup(request):
             # No account was created, so this signup does not count.
             _refund_signup_slots(reserved_slots)
             raise
+
+        if not count_confirmed_domain and _signup_rate_limit_enabled():
+            try:
+                cache.set(
+                    f"{SIGNUP_PENDING_CONFIRM_PREFIX}{user.pk}",
+                    _signup_email_domain(user.email),
+                    SIGNUP_RATE_LIMIT_WINDOW_SECONDS,
+                )
+            except _CACHE_UNAVAILABLE_ERRORS as exc:
+                if _cache_transport_category(exc) is None:
+                    raise
+                logger.warning(
+                    "auth_rate_limit_cache_unavailable",
+                    component="signup_rate_limit",
+                    fallback="pending_marker_skipped",
+                    **_cache_unavailable_metadata(exc),
+                )
 
         if oss_mode:
             if oss_open_mode and any_user_exists:
@@ -871,6 +990,23 @@ def activate_account(request, uidb64, token):
                 user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
                 if user.is_active or user.ever_activated:
                     return _gm.bad_request("Activation link is invalid or has expired.")
+
+                if _signup_rate_limit_enabled():
+                    act_domain = _signup_email_domain(user.email)
+                    act_limit = _signup_domain_limit(act_domain)
+                    if act_limit > 0:
+                        act_key = f"signup_created_domain_{act_domain}"
+                        act_count = _take_signup_slot(act_key)
+                        if act_count > act_limit:
+                            _refund_signup_slots([act_key])
+                            logger.warning(
+                                "signup_rate_limited",
+                                reason="domain",
+                                domain=act_domain,
+                                ip=get_client_ip(request)[0],
+                            )
+                            return _domain_rate_limited_response()
+                        cache.delete(f"{SIGNUP_PENDING_CONFIRM_PREFIX}{user.pk}")
 
                 # Activate the user and save the new status
                 user.is_active = True

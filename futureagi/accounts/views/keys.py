@@ -135,7 +135,7 @@ class GetKeysView(APIView):
 
         try:
             org_api_key = OrgApiKey.no_workspace_objects.filter(
-                organization=user_organization, type="system", enabled=True
+                organization=user_organization, type="system", deleted=False
             ).first()
             if org_api_key is None:
                 try:
@@ -145,10 +145,12 @@ class GetKeysView(APIView):
                         )
                 except IntegrityError:
                     org_api_key = OrgApiKey.no_workspace_objects.filter(
-                        organization=user_organization, type="system", enabled=True
+                        organization=user_organization, type="system", deleted=False
                     ).first()
                     if org_api_key is None:
                         raise
+            if not org_api_key.enabled:
+                return self._gm.forbidden_response("System API key is disabled.")
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
             return Response({"status": "success", "data": serialized_keys.data})

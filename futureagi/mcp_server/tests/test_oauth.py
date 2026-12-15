@@ -103,21 +103,29 @@ class TestExpiredToken:
         payload = decrypt_oauth_token(token)
         assert payload is None
 
-    def test_refresh_token_does_not_expire(self):
+    def test_refresh_token_expires_after_ttl(self):
         with patch("mcp_server.oauth_utils.datetime") as mock_dt:
             mock_dt.now.return_value = datetime(2020, 1, 1, tzinfo=UTC)
             mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
-            token = generate_refresh_token(
+            expired_token = generate_refresh_token(
                 user_id="u1",
                 org_id="o1",
                 client_id="c1",
                 scope=[],
             )
 
-        # Refresh tokens have no expiry check
-        payload = decrypt_oauth_token(token)
+        assert decrypt_oauth_token(expired_token) is None
+
+        fresh_token = generate_refresh_token(
+            user_id="u1",
+            org_id="o1",
+            client_id="c1",
+            scope=[],
+        )
+        payload = decrypt_oauth_token(fresh_token)
         assert payload is not None
         assert payload["type"] == "mcp_refresh_scoped"
+        assert "expires_at" in payload
 
 
 class TestInvalidToken:

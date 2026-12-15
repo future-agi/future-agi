@@ -74,6 +74,7 @@ describe("BYOK presets against the gateway's presets.go", () => {
 
   it("offers a registry host only when it claims an endpoint", () => {
     for (const id of [
+      "api-route",
       "azure",
       "cerebras",
       "deepinfra",
@@ -82,6 +83,7 @@ describe("BYOK presets against the gateway's presets.go", () => {
       "huggingface",
       "mistral",
       "openrouter",
+      "telnyx",
       "together",
       "vercel-ai-gateway",
       "xai",
@@ -114,6 +116,28 @@ describe("BYOK presets against the gateway's presets.go", () => {
       baseUrl: "https://api.groq.com/openai",
       apiPathPrefix: "/v1",
       keyPlaceholder: "gsk_...",
+    });
+  });
+
+  it("sends Telnyx and API Route the base URL and path prefix presets.go uses", () => {
+    const known = gatewayPresets();
+    for (const id of ["telnyx", "api-route"]) {
+      expect(PROVIDER_PRESETS[id], id).toMatchObject({
+        baseUrl: known[id].baseUrl,
+        apiPathPrefix: known[id].pathPrefix,
+        apiFormat: known[id].apiFormat,
+        source: "registry",
+      });
+    }
+  });
+
+  it("offers the native Deepgram adapter", () => {
+    expect(PROVIDER_PRESETS.deepgram).toMatchObject({
+      label: "Deepgram",
+      baseUrl: "https://api.deepgram.com",
+      apiFormat: "deepgram",
+      supportedFormats: ["deepgram"],
+      source: "native",
     });
   });
 

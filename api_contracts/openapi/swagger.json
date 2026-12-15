@@ -5758,7 +5758,8 @@
                             "enum": [
                                 "Active",
                                 "Pending",
-                                "Expired"
+                                "Expired",
+                                "Deactivated"
                             ]
                         },
                         "default": []
