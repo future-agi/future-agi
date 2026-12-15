@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "viator-mcp"
+version: "1.0.0"
+name: "Viator Experiences MCP"
+description: "Search 300,000+ global guided tours, museum skip-the-line tickets, and bookings via Viator MCP."
+vendor:
+  name: "Tripadvisor Viator"
+  domains:
+    - "viator.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "travel"
+  - "tours"
+  - "experiences"
+tags:
+  - "viator"
+  - "activities"
+  - "bookings"
+  - "mcp"
+docsUrl: "https://docs.viator.com/partner-api/technical/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.viator.com/partner-api/technical/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

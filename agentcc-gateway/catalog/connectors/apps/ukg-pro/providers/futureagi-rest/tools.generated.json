@@ -1,0 +1,641 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.ukg.com",
+    "sha256": "a9a8b349994653780e9a5db131816639776d9dac3245668a4b9294bf779085b7"
+  },
+  "tools": [
+    {
+      "name": "list_ukg_personnel",
+      "title": "List UKG Pro ukg personnel",
+      "description": "Retrieve a paginated list of ukg personnel from UKG Pro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/personnel/v1/employee-employment-details"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ukg personnel per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ukg_person",
+      "title": "Get UKG Pro ukg person",
+      "description": "Fetch full details for one UKG Pro ukg person by ukg_person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/personnel/v1/employee-employment-details/{ukg_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ukg_person_id": {
+            "type": "string",
+            "description": "UKG Pro ukg person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "ukg_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ukg_person",
+      "title": "Create UKG Pro ukg person",
+      "description": "Create a new ukg person record in UKG Pro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/personnel/v1/employee-employment-details"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "UKG employee ID"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Company code"
+          },
+          "job_code": {
+            "type": "string",
+            "description": "Job code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "employee_id",
+          "company_id",
+          "job_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ukg_person",
+      "title": "Update UKG Pro ukg person",
+      "description": "Update fields on an existing UKG Pro ukg person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/personnel/v1/employee-employment-details/{ukg_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ukg_person_id": {
+            "type": "string",
+            "description": "UKG Pro ukg person identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "UKG employee ID"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Company code"
+          },
+          "job_code": {
+            "type": "string",
+            "description": "Job code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "ukg_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_earnings_history",
+      "title": "List UKG Pro earnings history",
+      "description": "Retrieve a paginated list of earnings history from UKG Pro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payroll/v1/earnings-history-base-elements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum earnings history per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_earning_record",
+      "title": "Get UKG Pro earning record",
+      "description": "Fetch full details for one UKG Pro earning record by earning_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payroll/v1/earnings-history-base-elements/{earning_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company code"
+          },
+          "earning_record_id": {
+            "type": "string",
+            "description": "UKG Pro earning record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "earning_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_earnings_history",
+      "title": "Search UKG Pro earnings history",
+      "description": "Search and filter UKG Pro earnings history by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payroll/v1/earnings-history-base-elements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for earnings history"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pto_plans",
+      "title": "List UKG Pro pto plans",
+      "description": "Retrieve a paginated list of pto plans from UKG Pro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/personnel/v1/pto-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pto plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pto_plan",
+      "title": "Get UKG Pro pto plan",
+      "description": "Fetch full details for one UKG Pro pto plan by pto_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/personnel/v1/pto-plans/{pto_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pto_plan_id": {
+            "type": "string",
+            "description": "UKG Pro pto plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "pto_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pto_plan",
+      "title": "Create UKG Pro pto plan",
+      "description": "Create a new pto plan record in UKG Pro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/personnel/v1/pto-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "pto_plan_code": {
+            "type": "string",
+            "description": "Accrual plan code"
+          },
+          "taken": {
+            "type": "number",
+            "description": "Hours taken"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "employee_id",
+          "pto_plan_code",
+          "taken"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pto_plan",
+      "title": "Update UKG Pro pto plan",
+      "description": "Update fields on an existing UKG Pro pto plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/personnel/v1/pto-plans/{pto_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pto_plan_id": {
+            "type": "string",
+            "description": "UKG Pro pto plan identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "pto_plan_code": {
+            "type": "string",
+            "description": "Accrual plan code"
+          },
+          "taken": {
+            "type": "number",
+            "description": "Hours taken"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "pto_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pto_plan",
+      "title": "Delete UKG Pro pto plan",
+      "description": "Permanently delete a pto plan from UKG Pro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/personnel/v1/pto-plans/{pto_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pto_plan_id": {
+            "type": "string",
+            "description": "UKG Pro pto plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "pto_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ukg_job_groups",
+      "title": "List UKG Pro ukg job groups",
+      "description": "Retrieve a paginated list of ukg job groups from UKG Pro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/configuration/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ukg job groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ukg_job_group",
+      "title": "Get UKG Pro ukg job group",
+      "description": "Fetch full details for one UKG Pro ukg job group by ukg_job_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/configuration/v1/jobs/{ukg_job_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ukg_job_group_id": {
+            "type": "string",
+            "description": "UKG Pro ukg job group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "ukg_job_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ukg_job_group",
+      "title": "Create UKG Pro ukg job group",
+      "description": "Create a new ukg job group record in UKG Pro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/configuration/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_code": {
+            "type": "string",
+            "description": "Job code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "job_code",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_ukg_bi_report",
+      "title": "Execute UKG Business Intelligence report",
+      "description": "Run a saved UKG Pro Cognos BI report and stream XML/JSON rows.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/bi/v1/reports/{report_path}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_path": {
+            "type": "string",
+            "description": "BI report path"
+          },
+          "filters": {
+            "type": "object",
+            "description": "Report filter values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "report_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_ukg_time_punch",
+      "title": "Submit UKG workforce clock punch",
+      "description": "Record an employee shift clock-in or clock-out event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/time/v1/punches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "punch_time": {
+            "type": "string",
+            "description": "ISO-8601 timestamp"
+          },
+          "punch_type": {
+            "type": "string",
+            "description": "IN or OUT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://service5.ultipro.com",
+        "required": [
+          "employee_id",
+          "punch_time",
+          "punch_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

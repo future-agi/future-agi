@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "speedcurve"
+version: "1.0.0"
+name: "SpeedCurve"
+description: "Track SpeedCurve Core Web Vitals, synthetic Lighthouse tests, deploy benchmarks, and perf budgets."
+vendor:
+  name: "SpeedCurve"
+  domains:
+    - "speedcurve.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "web-performance"
+  - "synthetic-monitoring"
+  - "rum"
+tags:
+  - "speedcurve"
+  - "cwv"
+  - "lighthouse"
+  - "budgets"
+docsUrl: "https://api.speedcurve.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.speedcurve.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

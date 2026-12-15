@@ -1,0 +1,622 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://creatomate.com/docs/api/introduction",
+    "sha256": "55a469f02f5113cdf7abb98a51940ba375e96806e5142527e46b9e1acc706a0c"
+  },
+  "tools": [
+    {
+      "name": "list_cm_renders",
+      "title": "List Creatomate cm renders",
+      "description": "Retrieve a paginated list of cm renders from Creatomate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/renders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm renders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_render",
+      "title": "Get Creatomate cm render",
+      "description": "Fetch full details for one Creatomate cm render by render_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/renders/{render_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Creatomate cm render identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "render_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_render",
+      "title": "Create Creatomate cm render",
+      "description": "Create a new cm render record in Creatomate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/renders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Creatomate template UUID"
+          },
+          "modifications": {
+            "type": "object",
+            "description": "Dynamic text and media overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_render",
+      "title": "Delete Creatomate cm render",
+      "description": "Permanently delete a cm render from Creatomate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/renders/{render_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Creatomate cm render identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "render_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_templates",
+      "title": "List Creatomate cm templates",
+      "description": "Retrieve a paginated list of cm templates from Creatomate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_template",
+      "title": "Get Creatomate cm template",
+      "description": "Fetch full details for one Creatomate cm template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Creatomate cm template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_template",
+      "title": "Create Creatomate cm template",
+      "description": "Create a new cm template record in Creatomate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dynamic video template title"
+          },
+          "source": {
+            "type": "object",
+            "description": "Creatomate RenderScript JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "name",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cm_template",
+      "title": "Update Creatomate cm template",
+      "description": "Update fields on an existing Creatomate cm template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Creatomate cm template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dynamic video template title"
+          },
+          "source": {
+            "type": "object",
+            "description": "Creatomate RenderScript JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_template",
+      "title": "Delete Creatomate cm template",
+      "description": "Permanently delete a cm template from Creatomate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Creatomate cm template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_brand_fonts",
+      "title": "List Creatomate brand fonts",
+      "description": "Retrieve a paginated list of brand fonts from Creatomate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fonts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum brand fonts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brand_font",
+      "title": "Get Creatomate brand font",
+      "description": "Fetch full details for one Creatomate brand font by font_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fonts/{font_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "font_id": {
+            "type": "string",
+            "description": "Creatomate brand font identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "font_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_brand_font",
+      "title": "Create Creatomate brand font",
+      "description": "Create a new brand font record in Creatomate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/fonts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "family": {
+            "type": "string",
+            "description": "Custom font family name"
+          },
+          "font_url": {
+            "type": "string",
+            "description": "WOFF2 or TTF file URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "family",
+          "font_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_brand_font",
+      "title": "Delete Creatomate brand font",
+      "description": "Permanently delete a brand font from Creatomate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/fonts/{font_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "font_id": {
+            "type": "string",
+            "description": "Creatomate brand font identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "font_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_direct_exports",
+      "title": "List Creatomate direct exports",
+      "description": "Retrieve a paginated list of direct exports from Creatomate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum direct exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_direct_export",
+      "title": "Get Creatomate direct export",
+      "description": "Fetch full details for one Creatomate direct export by export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exports/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "description": "Creatomate direct export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_direct_export",
+      "title": "Create Creatomate direct export",
+      "description": "Create a new direct export record in Creatomate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "render_id": {
+            "type": "string",
+            "description": "Completed render ID"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Target cloud storage destination"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "render_id",
+          "destination"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "preview_cm_frame",
+      "title": "Render Creatomate still preview",
+      "description": "Generate a fast PNG frame preview of a parameterized template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/renders/preview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Template UUID"
+          },
+          "modifications": {
+            "type": "object",
+            "description": "Preview field overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cm_usage",
+      "title": "Check Creatomate render credits",
+      "description": "Read monthly credit consumption and remaining render minutes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account/usage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.creatomate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

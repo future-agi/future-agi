@@ -22,14 +22,14 @@ vi.mock("./hooks/useSessions", () => ({
 
 describe("SessionExplorer", () => {
   it.each([
-    ["priced", "0.5", { cost_source: "catalog" }, "$0.5000"],
-    ["free", 0, { cost_source: "org_custom" }, "$0.00"],
-    ["unpriced", 0, { cost_source: "unpriced" }, "Unpriced"],
-    ["empty unpriced", null, { cost_source: "unpriced" }, "Unpriced"],
-    ["unknown source", 0, {}, "$0.00"],
+    ["priced", "0.5", { cost_source: "catalog" }, "$0.50", null],
+    ["free", 0, { cost_source: "org_custom" }, "$0.00", null],
+    ["unpriced", 0, { cost_source: "unpriced" }, "—", "No price found"],
+    ["empty unpriced", null, { cost_source: "unpriced" }, "—", "No price found"],
+    ["unknown source", 0, {}, "—", "No charge computed"],
   ])(
     "matches the drawer for a %s request",
-    async (_, cost, metadata, expected) => {
+    async (_, cost, metadata, expected, expectedTitle) => {
       const log = {
         id: "cost-log",
         model: "test-model",
@@ -51,13 +51,19 @@ describe("SessionExplorer", () => {
         screen.getByRole("button", { name: /cost-session/ }),
       );
       const row = await screen.findByRole("row", { name: /test-model/ });
-      const rowCost = within(row).getByText(expected).textContent;
+      const costEl = expectedTitle
+        ? within(row).getByTitle(expectedTitle)
+        : within(row).getByText(expected);
+      expect(costEl).toHaveTextContent(expected);
       view.unmount();
       vi.mocked(useRequestDetail).mockReturnValue({ data: { result: log } });
       render(<RequestDetailDrawer open logId={log.id} onClose={vi.fn()} />);
-      expect(
-        within(screen.getByText("Cost").parentElement).getByText(rowCost),
-      ).toBeInTheDocument();
+      const costRow = screen.getByText("Cost").parentElement;
+      if (expectedTitle) {
+        expect(within(costRow).getByText(expectedTitle)).toBeInTheDocument();
+      } else {
+        expect(within(costRow).getByText(expected)).toBeInTheDocument();
+      }
     },
   );
 

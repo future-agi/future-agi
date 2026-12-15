@@ -27,7 +27,8 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
-      # No service account token and no platform secrets: eval code runs here.
+      # No service account token and no platform secrets (only its own bearer
+      # token, which the server takes out of its environment): eval code runs here.
       serviceAccountName: {{ include "futureagi.serviceAccountName" . }}
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -44,6 +45,10 @@ spec:
           env:
             - name: CODE_EXECUTOR_ALLOW_NETWORK
               value: {{ ternary "true" "false" $e.allowInternetEgress | quote }}
+            {{- /* The bearer token every run must carry: the only secret here. */}}
+            {{- if not (hasKey ($e.extraEnv | default dict) "CODE_EXECUTOR_API_TOKEN") }}
+            {{- include "futureagi.secretEnv" (include "futureagi.codeExecutorTokenRef" . | fromJson) | nindent 12 }}
+            {{- end }}
             {{- with $e.extraEnv }}
             {{- include "futureagi.envMap" . | nindent 12 }}
             {{- end }}

@@ -1,0 +1,710 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.concur.com/api-reference/",
+    "sha256": "cc3cd3068ad62c2a38bb9ce0007679cdafa349b2c4b3593797cab7899637cab4"
+  },
+  "tools": [
+    {
+      "name": "list_concur_reports",
+      "title": "List SAP Concur concur reports",
+      "description": "Retrieve a paginated list of concur reports from SAP Concur.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/expensereports/v4/users/{user_id}/context/TRAVELER/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "SAP Concur user id parameter"
+          },
+          "approval_status": {
+            "type": "string",
+            "description": "A_NOTF/A_PEND/A_APPR"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum concur reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_concur_report",
+      "title": "Get SAP Concur concur report",
+      "description": "Fetch full details for one SAP Concur concur report by concur_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/expensereports/v4/users/{user_id}/context/TRAVELER/reports/{concur_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "SAP Concur user id parameter"
+          },
+          "approval_status": {
+            "type": "string",
+            "description": "A_NOTF/A_PEND/A_APPR"
+          },
+          "concur_report_id": {
+            "type": "string",
+            "description": "SAP Concur concur report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "user_id",
+          "concur_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_concur_report",
+      "title": "Create SAP Concur concur report",
+      "description": "Create a new concur report record in SAP Concur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/expensereports/v4/users/{user_id}/context/TRAVELER/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "SAP Concur user id parameter"
+          },
+          "approval_status": {
+            "type": "string",
+            "description": "A_NOTF/A_PEND/A_APPR"
+          },
+          "name": {
+            "type": "string",
+            "description": "Expense report name"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "Report ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "user_id",
+          "name",
+          "currency_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_concur_report",
+      "title": "Update SAP Concur concur report",
+      "description": "Update fields on an existing SAP Concur concur report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/expensereports/v4/users/{user_id}/context/TRAVELER/reports/{concur_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "SAP Concur user id parameter"
+          },
+          "approval_status": {
+            "type": "string",
+            "description": "A_NOTF/A_PEND/A_APPR"
+          },
+          "concur_report_id": {
+            "type": "string",
+            "description": "SAP Concur concur report identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Expense report name"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "Report ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "user_id",
+          "concur_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_concur_expenses",
+      "title": "List SAP Concur concur expenses",
+      "description": "Retrieve a paginated list of concur expenses from SAP Concur.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/expensereports/v4/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum concur expenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_concur_expense",
+      "title": "Get SAP Concur concur expense",
+      "description": "Fetch full details for one SAP Concur concur expense by concur_expense_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/expensereports/v4/expenses/{concur_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concur_expense_id": {
+            "type": "string",
+            "description": "SAP Concur concur expense identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "concur_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_concur_expense",
+      "title": "Create SAP Concur concur expense",
+      "description": "Create a new concur expense record in SAP Concur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/expensereports/v4/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Parent report ID"
+          },
+          "expense_type_id": {
+            "type": "string",
+            "description": "T&E category code"
+          },
+          "transaction_amount": {
+            "type": "number",
+            "description": "Receipt amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "report_id",
+          "expense_type_id",
+          "transaction_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_concur_expense",
+      "title": "Delete SAP Concur concur expense",
+      "description": "Permanently delete a concur expense from SAP Concur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/expensereports/v4/expenses/{concur_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concur_expense_id": {
+            "type": "string",
+            "description": "SAP Concur concur expense identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "concur_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_concur_requests",
+      "title": "List SAP Concur concur requests",
+      "description": "Retrieve a paginated list of concur requests from SAP Concur.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/expensereports/v4/travelrequest/v4/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/APPROVED/CANCELLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum concur requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_concur_request",
+      "title": "Get SAP Concur concur request",
+      "description": "Fetch full details for one SAP Concur concur request by concur_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/expensereports/v4/travelrequest/v4/requests/{concur_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/APPROVED/CANCELLED"
+          },
+          "concur_request_id": {
+            "type": "string",
+            "description": "SAP Concur concur request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "concur_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_concur_request",
+      "title": "Create SAP Concur concur request",
+      "description": "Create a new concur request record in SAP Concur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/expensereports/v4/travelrequest/v4/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/APPROVED/CANCELLED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pre-trip request title"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Trip start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Trip end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "name",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_concur_request",
+      "title": "Update SAP Concur concur request",
+      "description": "Update fields on an existing SAP Concur concur request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/expensereports/v4/travelrequest/v4/requests/{concur_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SUBMITTED/APPROVED/CANCELLED"
+          },
+          "concur_request_id": {
+            "type": "string",
+            "description": "SAP Concur concur request identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pre-trip request title"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Trip start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Trip end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "concur_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_concur_list_items",
+      "title": "List SAP Concur concur list items",
+      "description": "Retrieve a paginated list of concur list items from SAP Concur.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/expensereports/v4/list/v4/listitems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum concur list items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_concur_list_item",
+      "title": "Get SAP Concur concur list item",
+      "description": "Fetch full details for one SAP Concur concur list item by concur_list_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/expensereports/v4/list/v4/listitems/{concur_list_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concur_list_item_id": {
+            "type": "string",
+            "description": "SAP Concur concur list item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "concur_list_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_concur_list_item",
+      "title": "Create SAP Concur concur list item",
+      "description": "Create a new concur list item record in SAP Concur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/expensereports/v4/list/v4/listitems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Cost center list UUID"
+          },
+          "short_code": {
+            "type": "string",
+            "description": "GL dimension code"
+          },
+          "value": {
+            "type": "string",
+            "description": "Display label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "list_id",
+          "short_code",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_concur_list_item",
+      "title": "Delete SAP Concur concur list item",
+      "description": "Permanently delete a concur list item from SAP Concur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/expensereports/v4/list/v4/listitems/{concur_list_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concur_list_item_id": {
+            "type": "string",
+            "description": "SAP Concur concur list item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "concur_list_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_concur_report",
+      "title": "Submit Concur Expense Report",
+      "description": "Submit a completed employee expense report into manager approval.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/expensereports/v4/users/{user_id}/context/TRAVELER/reports/{report_id}/submit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Traveler UUID"
+          },
+          "report_id": {
+            "type": "string",
+            "description": "Report UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com",
+        "required": [
+          "user_id",
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_concur_fin_extract",
+      "title": "Fetch Concur Financial Posting",
+      "description": "Download approved expense financial posting batch for ERP import.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/expensereports/v4/financialintegration/fi/v4/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING or ACKNOWLEDGED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us2.api.concursolutions.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
