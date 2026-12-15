@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership

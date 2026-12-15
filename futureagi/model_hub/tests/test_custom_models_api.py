@@ -19,7 +19,7 @@ from unittest.mock import patch
 import pytest
 import requests
 from rest_framework import status
-from rest_framework.test import APIClient, APITestCase
+from rest_framework.test import APITestCase
 from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization

@@ -1128,7 +1128,6 @@ def test_task_status_writes_survive_version_outage_when_off_pinned(monkeypatch, 
 @pytest.mark.django_db(transaction=True)
 def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch):
     from conftest import WorkspaceAwareAPIClient
-
     from model_hub.models.choices import CellStatus, SourceChoices, StatusType
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
     from model_hub.models.evals_metric import UserEvalMetric

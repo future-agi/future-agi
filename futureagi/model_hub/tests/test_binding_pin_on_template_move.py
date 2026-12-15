@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace

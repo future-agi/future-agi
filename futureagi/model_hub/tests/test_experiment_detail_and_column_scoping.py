@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIClient, APIRequestFactory
+from rest_framework.test import APIRequestFactory
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership

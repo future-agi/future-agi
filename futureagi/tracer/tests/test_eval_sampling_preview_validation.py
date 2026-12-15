@@ -6,11 +6,11 @@ from datetime import timedelta
 import pytest
 from django.core.cache import cache
 from django.utils import timezone
-from conftest import WorkspaceAwareAPIClient
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from conftest import WorkspaceAwareAPIClient
 from tracer.models.project import Project
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
