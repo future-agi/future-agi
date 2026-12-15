@@ -11,7 +11,7 @@ import Iconify from "src/components/iconify";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { fDateTime, relativeTime } from "src/utils/format-time";
 import { usePreviewState } from "src/sections/skills/components/SkillsStatePreview";
-import { isSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { HOW_IT_WENT, consequenceText, rollBackTo } from "src/sections/skills/runtime/runtimeCopy";
 import RollbackDialog from "src/sections/skills/runtime/RollbackDialog";
 import { labelRollbackAvailable } from "src/api/skills/endpoints";
@@ -57,7 +57,8 @@ function HistoryEvents({ skillId, label }) {
   const loading = preview === "loading" || (!preview && history.isPending);
   const error = preview === "error" || (!preview && history.isError);
   const empty = preview === "empty" || !events.length;
-  const runtimeLinks = isSkillTracesEnabled();
+  // A hook, so the links follow the flag as PostHog answers or vetoes it.
+  const howItWentLinks = useSkillTracesEnabled();
   // The move whose rollback is open, copied when opened so a refetch never retargets it.
   const [rollbackMove, setRollbackMove] = useState(null);
   const rollbackable = !preview && labelRollbackAvailable() ? rollbackRows(events, page) : new Set();
@@ -129,7 +130,7 @@ function HistoryEvents({ skillId, label }) {
                       {consequenceText(event.consequence)}
                     </Typography>
                   )}
-                  {runtimeLinks && howItWentHref(skillId, event) && (
+                  {howItWentLinks && howItWentHref(skillId, event) && (
                     <Link component={RouterLink} to={howItWentHref(skillId, event)} variant="s3" underline="hover" sx={{ alignSelf: "flex-start" }}>
                       {HOW_IT_WENT}
                     </Link>

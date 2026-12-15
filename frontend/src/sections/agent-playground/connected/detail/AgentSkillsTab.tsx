@@ -5,6 +5,7 @@ import { enqueueSnackbar } from "notistack";
 import { useAgentVersion, useChangeVersion } from "src/api/agents/agentDetail";
 import { useProjectRuntimeSkills } from "src/api/skills/runtime";
 import { useAuthContext } from "src/auth/hooks";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
@@ -26,6 +27,108 @@ import {
   type SkillsAgentSummary,
   type SkillsVersionSummary,
 } from "./agentSkillsUtils";
+
+interface ActivationObservedCardProps {
+  agent: SkillsAgentSummary;
+  canLinkTracingProject: boolean;
+  tracesOn: boolean;
+  checking: boolean;
+  readFailed: boolean;
+  observed: boolean;
+}
+
+// How an attached skill gets loaded, and the tracing project that would show
+// it. Observed status comes only from a trace read while skill traces are on;
+// with them off the card reads nothing and shows no status.
+function ActivationObservedCard({
+  agent,
+  canLinkTracingProject,
+  tracesOn,
+  checking,
+  readFailed,
+  observed,
+}: ActivationObservedCardProps) {
+  const project = agent.observeProject;
+  let summary = { status: "unset", label: "Unknown" };
+  if (checking) {
+    summary = { status: "checking", label: "Checking traces…" };
+  } else if (observed) {
+    summary = { status: "released", label: "Observed" };
+  }
+
+  return (
+    <Card title="Activation · Observed">
+      <Stack spacing={1.5} sx={{ px: 2, py: 1.5 }}>
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          Attaching declares a library skill on this agent version; your agent
+          loads it when its code fetches that label or version via the SDK or{" "}
+          <Box component="code" sx={{ typography: "s3" }}>
+            fagi skills
+          </Box>
+          .{" "}
+          {tracesOn
+            ? "Observed status reflects skill-load traces from the linked tracing project over the last 7 days."
+            : "Skill traces are off, so observed status is not shown."}
+        </Typography>
+
+        {project ? (
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+          >
+            {tracesOn && (
+              <StatusBadge status={summary.status} label={summary.label} />
+            )}
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              {!tracesOn ? (
+                <>
+                  Linked tracing project:{" "}
+                  <Box
+                    component="span"
+                    sx={{ color: "text.primary", fontWeight: 500 }}
+                  >
+                    {project.name}
+                  </Box>
+                  .
+                </>
+              ) : readFailed ? (
+                "Could not read traces from the linked project."
+              ) : (
+                <>
+                  Reading traces from{" "}
+                  <Box
+                    component="span"
+                    sx={{ color: "text.primary", fontWeight: 500 }}
+                  >
+                    {project.name}
+                  </Box>
+                  .
+                </>
+              )}
+            </Typography>
+          </Stack>
+        ) : (
+          <Stack spacing={1.25}>
+            <Stack direction="row" spacing={1} alignItems="center">
+              {tracesOn && <StatusBadge status="unset" label="Unknown" />}
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                No tracing project linked yet.
+              </Typography>
+            </Stack>
+            <AgentTracingProjectNote
+              agent={agent}
+              canEdit={canLinkTracingProject}
+              showObservabilitySwitch={false}
+            />
+          </Stack>
+        )}
+      </Stack>
+    </Card>
+  );
+}
 
 export default function AgentSkillsTab() {
   const {
@@ -67,16 +170,23 @@ export default function AgentSkillsTab() {
     [attachedSkills],
   );
 
+  const skillTracesOn: boolean = useSkillTracesEnabled();
   const runtimeQuery = useProjectRuntimeSkills({
     projectId: agent?.observeProject?.id,
     skillIds: attachedSkillIds,
     window: "7d",
-    enabled: Boolean(supported && agent?.observeProject?.id),
+    enabled: skillTracesOn && Boolean(supported && agent?.observeProject?.id),
   });
 
-  const runtimeRows = useMemo(
-    () => (runtimeQuery.data?.rows || []) as RuntimeAgentSkillRow[],
-    [runtimeQuery.data],
+  // Evidence comes only from a read that succeeded while skill traces are on.
+  // React Query keeps the last rows through a failed refetch, and rows cached
+  // before the flag turned traces off must not be shown either.
+  const runtimeRows = useMemo<RuntimeAgentSkillRow[]>(
+    () =>
+      skillTracesOn && runtimeQuery.isSuccess
+        ? runtimeQuery.data?.rows || []
+        : [],
+    [skillTracesOn, runtimeQuery.isSuccess, runtimeQuery.data],
   );
 
   const viewingOlderVersion = Boolean(
@@ -290,6 +400,12 @@ export default function AgentSkillsTab() {
                               : "Observed",
                         }
                       : { status: "unset", label: "Unknown" };
+                const runtimeBadge = skillTracesOn ? (
+                  <StatusBadge
+                    status={runtimeStatus.status}
+                    label={runtimeStatus.label}
+                  />
+                ) : null;
 
                 return (
                   <Stack
@@ -318,10 +434,7 @@ export default function AgentSkillsTab() {
                           {item.skillName}
                         </Link>
                         <Pill tone="primary">{item.display}</Pill>
-                        <StatusBadge
-                          status={runtimeStatus.status}
-                          label={runtimeStatus.label}
-                        />
+                        {runtimeBadge}
                       </Stack>
                       {item.skillDescription && (
                         <Typography
@@ -352,70 +465,16 @@ export default function AgentSkillsTab() {
           )}
       </Card>
 
-      <Card title="Activation · Observed">
-        <Stack spacing={1.5} sx={{ px: 2, py: 1.5 }}>
-          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            Attaching declares a library skill on this agent version; your agent
-            loads it when its code fetches that label or version via the SDK or{" "}
-            <Box component="code" sx={{ typography: "s3" }}>
-              fagi skills
-            </Box>
-            . Observed status reflects skill-load traces from the linked tracing
-            project over the last 7 days.
-          </Typography>
-
-          {!agent.observeProject ? (
-            <Stack spacing={1.25}>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <StatusBadge status="unset" label="Unknown" />
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  No tracing project linked yet.
-                </Typography>
-              </Stack>
-              <AgentTracingProjectNote
-                agent={agent}
-                canEdit={canLinkTracingProject}
-                showObservabilitySwitch={false}
-              />
-            </Stack>
-          ) : (
-            <Stack
-              direction="row"
-              spacing={1}
-              alignItems="center"
-              flexWrap="wrap"
-              useFlexGap
-            >
-              <StatusBadge
-                status={
-                  runtimeQuery.isPending
-                    ? "checking"
-                    : runtimeRows.length > 0
-                      ? "released"
-                      : "unset"
-                }
-                label={
-                  runtimeQuery.isPending
-                    ? "Checking traces…"
-                    : runtimeRows.length > 0
-                      ? "Observed"
-                      : "Unknown"
-                }
-              />
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                Reading traces from{" "}
-                <Box
-                  component="span"
-                  sx={{ color: "text.primary", fontWeight: 500 }}
-                >
-                  {agent.observeProject.name}
-                </Box>
-                .
-              </Typography>
-            </Stack>
-          )}
-        </Stack>
-      </Card>
+      {/* A disabled read still reports isPending, so status flags count only
+          while skill traces are on. */}
+      <ActivationObservedCard
+        agent={agent}
+        canLinkTracingProject={canLinkTracingProject}
+        tracesOn={skillTracesOn}
+        checking={skillTracesOn && runtimeQuery.isPending}
+        readFailed={skillTracesOn && runtimeQuery.isError}
+        observed={runtimeRows.length > 0}
+      />
 
       <RepoSkillsSection
         agentId={agent.id}

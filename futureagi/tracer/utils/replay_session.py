@@ -11,6 +11,7 @@ from simulate.models.agent_definition import AgentTypeChoices
 from simulate.models.agent_version import AgentVersion
 from simulate.models.scenarios import Scenarios
 from simulate.models.simulator_agent import SimulatorAgent
+from simulate.services.harness_agent_versions import environment_owned
 from simulate.utils.session_comparison import (
     merge_span_attrs,
     parse_voice_span_transcripts,
@@ -317,13 +318,16 @@ def get_or_create_agent_definition(
 
     existing = _resolve_agent_definition_for_project(project)
     if existing:
-        _update_agent_definition(
-            agent_def=existing,
-            agent_name=agent_name,
-            agent_description=agent_description,
-            agent_type=agent_type,
-            voice_config=original_voice_config if is_voice else None,
-        )
+        # An agent an environment made takes its settings from that
+        # environment: replay uses it as it is and writes nothing onto it.
+        if not environment_owned(existing.id):
+            _update_agent_definition(
+                agent_def=existing,
+                agent_name=agent_name,
+                agent_description=agent_description,
+                agent_type=agent_type,
+                voice_config=original_voice_config if is_voice else None,
+            )
         return existing
 
     # New agent definition

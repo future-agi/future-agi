@@ -27,6 +27,7 @@ import ResourceUnavailable from "src/sections/common/ResourceUnavailable/Resourc
 import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
 import { paths } from "src/routes/paths";
 import TabErrorBoundary from "src/components/tab-error-boundary";
+import { OldPageMovedNotice } from "src/sections/insights-hub/MovedToInsightsNotice";
 
 // Map observe tab keys to route + URL params
 const TAB_TO_ROUTE = {
@@ -360,6 +361,12 @@ const ObservePage = React.memo(() => {
       <Box
         id="observe-filter-chips-slot"
         sx={{ px: 2, flexShrink: 0, bgcolor: "background.paper" }}
+      />
+
+      {/* The old Insights and Ask pages point to their Insights hub tabs. */}
+      <OldPageMovedNotice
+        segment={currentRouteSegment}
+        projectId={observeId}
       />
 
       {/* Content Section */}

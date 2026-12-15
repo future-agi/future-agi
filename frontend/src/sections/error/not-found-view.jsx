@@ -450,7 +450,7 @@ const NotFoundView = () => {
           fontSize={{ xs: "72px", sm: "96px" }}
           fontWeight={400}
           lineHeight={1}
-          fontFamily="IBM Plex Sans"
+          fontFamily="Inter"
           letterSpacing="-0.04em"
           sx={{ userSelect: "none" }}
         >
@@ -463,7 +463,7 @@ const NotFoundView = () => {
           fontSize={{ xs: "20px", sm: "24px" }}
           fontWeight={600}
           lineHeight={1.3}
-          fontFamily="IBM Plex Sans"
+          fontFamily="Inter"
           textAlign="center"
         >
           Lost in deep space
@@ -473,7 +473,7 @@ const NotFoundView = () => {
         <Typography
           color="text.secondary"
           fontWeight={400}
-          fontFamily="IBM Plex Sans"
+          fontFamily="Inter"
           textAlign="center"
           fontSize="12px"
           fontStyle="italic"
@@ -546,7 +546,7 @@ const NotFoundView = () => {
           />
           <Typography
             fontSize="12px"
-            fontFamily="IBM Plex Sans"
+            fontFamily="Inter"
             fontWeight={600}
             ml="5px"
           >

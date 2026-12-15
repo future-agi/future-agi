@@ -1,18 +1,16 @@
 import json
+import math
+import time
 import uuid
 from typing import Any
 
 import structlog
 
+from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
-
-logger = structlog.get_logger(__name__)
-from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
@@ -22,8 +20,12 @@ from sdk.utils.helpers import (
     _get_billing_event_type,
     _without_unconfigured_jev_label,
 )
-from tracer.utils.inline_evals import trigger_inline_eval
 from tfc.constants.api_calls import APICallStatusChoices
+from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.safe_traceback import sanitized_exception_traceback
+from tracer.utils.inline_evals import trigger_inline_eval
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -77,15 +79,25 @@ def _mark_log_row_error(api_call_log_row, reason):
         config_dict.update({"output": {"output": None, "reason": reason}})
         api_call_log_row.config = json.dumps(config_dict, default=str)
         api_call_log_row.save()
-    except Exception:
-        logger.exception("Standalone Eval | Could not record error on cost row")
+    except Exception as e:  # noqa: BLE001 - cost-row error write is best-effort
+        # Raised while handling a failed run: a rendered traceback would chain
+        # the run's exception text, so log the class and frames only.
+        logger.error(
+            "Standalone Eval | Could not record error on cost row",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
         try:
             # Config could not be rewritten; still move the status off
             # PROCESSING.
             api_call_log_row.status = APICallStatusChoices.ERROR.value
             api_call_log_row.save()
-        except Exception:
-            logger.exception("Standalone Eval | Could not save ERROR status")
+        except Exception as status_error:  # noqa: BLE001 - best-effort status fallback
+            logger.error(
+                "Standalone Eval | Could not save ERROR status",
+                error_type=type(status_error).__name__,
+                exception_traceback=sanitized_exception_traceback(status_error),
+            )
 
 
 def _evaluation_organization(user, organization=None):
@@ -226,6 +238,118 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
+def _run_composite_eval(
+    eval_template,
+    inputs,
+    model,
+    user,
+    workspace,
+    eval_config=None,
+    *,
+    organization=None,
+):
+    """Execute a composite eval template via the shared synchronous composite runner.
+
+    Children are metered and billed individually inside ``execute_composite_children_sync``
+    while the parent writes no duplicate parent charge. Returns the same dict shape as
+    ``_run_eval`` so both sync and async SDK evaluation paths work uniformly.
+    """
+    from model_hub.models.evals_metric import CompositeEvalChild
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        prepare_composite_child,
+    )
+
+    organization = _evaluation_organization(user, organization)
+    child_links = list(
+        CompositeEvalChild.objects.filter(parent_id=eval_template.id, deleted=False)
+        .select_related("child", "pinned_version")
+        .order_by("order")
+    )
+    if not child_links:
+        raise StandaloneEvalRequestError(
+            400,
+            "composite_eval_empty",
+            "Composite eval has no children.",
+        )
+
+    prepared_children = {
+        str(link.child_id): prepare_composite_child(link, org=organization)
+        for link in child_links
+    }
+    _engine_runtime_config: dict[str, Any] = {}
+    if isinstance(eval_config, dict):
+        _params = eval_config.get("params") or {}
+        if isinstance(_params, dict) and _params:
+            _engine_runtime_config = {
+                **eval_config,
+                **{k: v for k, v in _params.items() if k != "params"},
+            }
+        else:
+            _engine_runtime_config = dict(eval_config)
+
+    start_time = time.time()
+    try:
+        outcome = execute_composite_children_sync(
+            parent=eval_template,
+            child_links=child_links,
+            mapping=dict(inputs) if inputs else {},
+            config=_engine_runtime_config,
+            org=organization,
+            workspace=workspace,
+            model=model,
+            source="standalone_v2",
+            prepared_children=prepared_children,
+        )
+    except (EvaluationDenied, StandaloneEvalRequestError):
+        raise
+    except Exception as e:
+        logger.exception(
+            "standalone_composite_eval_failed",
+            user_id=str(user.id),
+            error=str(e),
+        )
+        raise StandaloneEvaluationError(e) from e
+
+    runtime_ms = int((time.time() - start_time) * 1000)
+    if (
+        getattr(eval_template, "aggregation_enabled", True)
+        and outcome.aggregate_score is not None
+    ):
+        value: Any = outcome.aggregate_score
+        output_type = "score"
+        failure = outcome.aggregate_pass is False
+    else:
+        value = outcome.summary or ""
+        output_type = (eval_template.config or {}).get("output", "text")
+        failure = bool(outcome.child_results) and all(
+            cr.status == "failed" for cr in outcome.child_results
+        )
+
+    data: dict[str, Any] = {
+        "aggregate_score": outcome.aggregate_score,
+        "aggregate_pass": outcome.aggregate_pass,
+        "summary": outcome.summary,
+        "children": [cr.model_dump() for cr in outcome.child_results],
+    }
+    jury_report = getattr(outcome, "jury_report", None)
+    if jury_report is not None:
+        data["jury"] = jury_report
+
+    logger.info("standalone_composite_eval_completed", user_id=str(user.id))
+    return {
+        "data": data,
+        "failure": failure,
+        "reason": outcome.summary or "",
+        "runtime": runtime_ms,
+        "model": model,
+        "metrics": None,
+        "metadata": None,
+        "output": output_type,
+        "value": value,
+    }
+
+
 def _run_eval(
     eval_template,
     inputs,
@@ -247,6 +371,16 @@ def _run_eval(
     from tfc.constants.api_calls import APICallTypeChoices
 
     organization = _evaluation_organization(user, organization)
+    if getattr(eval_template, "template_type", None) == "composite":
+        return _run_composite_eval(
+            eval_template,
+            inputs,
+            model,
+            user,
+            workspace,
+            eval_config=eval_config,
+            organization=organization,
+        )
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
             eval_template, organization=organization
@@ -344,23 +478,34 @@ def _run_eval(
                 runtime_config=_engine_runtime_config,
                 organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
+                user_id=str(user.id),
             )
         )
-    except Exception as e:
-        from tfc.ee_gates import jev_error_message
+    except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
+        from model_hub.views.utils.evals import failed_evaluation_reason
 
-        if input_too_large_refusal(e) is not None:
+        refusal = input_too_large_refusal(e)
+        if refusal is not None:
             logger.warning(
                 "Standalone Eval | Refused: input too large to grade",
                 user_id=str(user.id),
                 error_code=INPUT_TOO_LARGE_NOT_SENT,
             )
         else:
-            logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
+            # The judge's text can quote a provider's reply: log the class only.
+            logger.error(
+                "Standalone Eval | Failed",
+                user_id=str(user.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
 
         # Best effort: a failure recording the error must not turn the typed
-        # engine failure below into a 500.
-        _mark_log_row_error(api_call_log_row, jev_error_message(e) or str(e))
+        # engine failure below into a 500. A refusal's text is the backend's own.
+        _mark_log_row_error(
+            api_call_log_row,
+            str(refusal) if refusal is not None else failed_evaluation_reason(e),
+        )
 
         raise StandaloneEvaluationError(e)  # noqa: B904
 
@@ -439,7 +584,26 @@ def _run_eval(
         if billing_config is not None:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
-            llm_cost = eval_cost.get("total_cost", 0)
+            raw_llm_cost = eval_cost.get("total_cost")
+            try:
+                _llm_float = float(raw_llm_cost) if raw_llm_cost is not None else 0.0
+                llm_cost = (
+                    raw_llm_cost
+                    if raw_llm_cost is not None and math.isfinite(_llm_float)
+                    else 0
+                )
+            except (TypeError, ValueError):
+                llm_cost = 0
+            cost_unknown = (raw_llm_cost is None or llm_cost == 0) and eval_cost.get(
+                "pricing_source"
+            ) == "unknown"
+            if cost_unknown:
+                logger.warning(
+                    "eval_unknown_model_pricing",
+                    source="standalone_v2",
+                    model=model,
+                    pricing_source="unknown",
+                )
             per_run_fee = billing_config.get_eval_per_run_fee()
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
@@ -462,29 +626,46 @@ def _run_eval(
                     ),
                 )
             ):
+                event_type = _get_billing_event_type(
+                    api_call_type,
+                    # The caller's model counts only while the run
+                    # keeps its Jev label.
+                    model
+                    if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
+                    else None,
+                    getattr(result, "model_used", None),
+                    evaluator=evaluator,
+                    eval_template=eval_template,
+                )
+                event_props = {
+                    "source": "standalone_v2",
+                    "source_id": str(eval_template.id),
+                    "log_id": str(api_call_log_row.log_id)
+                    if api_call_log_row
+                    else None,
+                    **token_usage_properties(token_usage),
+                }
+                if cost_unknown:
+                    event_props["pricing_source"] = "unknown"
+                else:
+                    event_props["raw_cost_usd"] = str(actual_cost)
+                eval_event_kwargs: dict[str, Any] = {}
+                if api_call_log_row is not None and getattr(
+                    api_call_log_row, "log_id", None
+                ):
+                    eval_event_kwargs["event_id"] = str(
+                        uuid.uuid5(
+                            uuid.NAMESPACE_URL,
+                            f"eval:standalone:{api_call_log_row.log_id}",
+                        )
+                    )
                 emit(
                     UsageEvent(
                         org_id=str(organization.id),
-                        event_type=_get_billing_event_type(
-                            api_call_type,
-                            # The caller's model counts only while the run
-                            # keeps its Jev label.
-                            model
-                            if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
-                            else None,
-                            getattr(result, "model_used", None),
-                            evaluator=evaluator,
-                        ),
+                        event_type=event_type,
                         amount=credits,
-                        properties={
-                            "source": "standalone_v2",
-                            "source_id": str(eval_template.id),
-                            "raw_cost_usd": str(actual_cost),
-                            "log_id": str(api_call_log_row.log_id)
-                            if api_call_log_row
-                            else None,
-                            **token_usage_properties(token_usage),
-                        },
+                        properties=event_props,
+                        **eval_event_kwargs,
                     )
                 )
 
@@ -518,6 +699,9 @@ def _format_standalone_eval_result(
         "output_type": eval_result.get("output", ""),
         "eval_id": eval_id,
     }
+    data = eval_result.get("data")
+    if isinstance(data, dict) and "children" in data:
+        result["data"] = data
     if skipped_step is not None:
         result[SKIPPED_STEP_KEY] = skipped_step
 
@@ -822,17 +1006,29 @@ def _run_protect(
                     protect_runtime=True,
                     organization_id=str(organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
+                    user_id=str(user.id),
                 )
             )
-        except Exception as e:
-            logger.exception(f"Protect Eval | Failed: user: {user.id}, error: {e}")
+        except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            # The judge's text can quote a provider's reply: log the class only.
+            logger.error(
+                "Protect Eval | Failed",
+                user_id=str(user.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
 
             if api_call_log_row is not None:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
                 config_dict = json.loads(api_call_log_row.config)
                 config_dict.update(
                     {
-                        "output": {"output": None, "reason": str(e)},
+                        "output": {
+                            "output": None,
+                            "reason": failed_evaluation_reason(e),
+                        },
                     }
                 )
                 api_call_log_row.config = json.dumps(config_dict)
@@ -907,13 +1103,50 @@ def _run_protect(
                         )
                     except ImportError:
                         protect_model = f"protect_{eval_template.name}"
-                cost_info = calculate_total_cost(protect_model, token_usage)
-                llm_cost = cost_info.get("total_cost", 0)
+                cost_info = calculate_total_cost(protect_model, token_usage) or {}
+                raw_llm_cost = cost_info.get("total_cost")
+                try:
+                    _prot_float = (
+                        float(raw_llm_cost) if raw_llm_cost is not None else 0.0
+                    )
+                    llm_cost = (
+                        raw_llm_cost
+                        if raw_llm_cost is not None and math.isfinite(_prot_float)
+                        else 0
+                    )
+                except (TypeError, ValueError):
+                    llm_cost = 0
+                cost_unknown = (
+                    raw_llm_cost is None or llm_cost == 0
+                ) and cost_info.get("pricing_source") == "unknown"
+                if cost_unknown:
+                    logger.warning(
+                        "protect_unknown_model_pricing",
+                        model=protect_model,
+                        pricing_source="unknown",
+                    )
                 per_run_fee = billing_config.get_eval_per_run_fee()
                 actual_cost = llm_cost + per_run_fee
                 credits = billing_config.calculate_ai_credits(actual_cost)
 
                 if emit is not None and UsageEvent is not None:
+                    prot_props = {
+                        "source": "standalone_v2",
+                        "source_id": str(eval_template.id),
+                        **token_usage_properties(token_usage),
+                    }
+                    if cost_unknown:
+                        prot_props["pricing_source"] = "unknown"
+                    else:
+                        prot_props["raw_cost_usd"] = str(actual_cost)
+                    prot_event_kwargs: dict[str, Any] = {}
+                    if sdk_uuid:
+                        prot_event_kwargs["event_id"] = str(
+                            uuid.uuid5(
+                                uuid.NAMESPACE_URL,
+                                f"eval:protect:{sdk_uuid}:{eval_id}",
+                            )
+                        )
                     emit(
                         UsageEvent(
                             org_id=str(organization.id),
@@ -921,12 +1154,8 @@ def _run_protect(
                                 "protect_flash" if protect_flash else "protect"
                             ),
                             amount=credits,
-                            properties={
-                                "source": "standalone_v2",
-                                "source_id": str(eval_template.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **token_usage_properties(token_usage),
-                            },
+                            properties=prot_props,
+                            **prot_event_kwargs,
                         )
                     )
 
@@ -938,5 +1167,10 @@ def _run_protect(
     except EvaluationDenied:
         raise
     except Exception as e:
-        logger.exception(f"Protect Eval | Failed: user: {user.id}, error: {e}")
+        logger.error(
+            "Protect Eval | Failed",
+            user_id=str(user.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
         raise e

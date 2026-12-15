@@ -1,6 +1,5 @@
 import axios from "src/utils/axios";
-
-const BASE = "/simulate/api/harness-image-worlds";
+import { apiPath } from "src/api/contracts/api-surface";
 
 export const ACTIVE_IMAGE_WORLD_STORAGE_KEY =
   "futureagi.containerImageWorld.activeId";
@@ -159,11 +158,9 @@ export const normalizeContainerImage = (raw) => {
   return normalized;
 };
 
-const worldPath = (id, suffix = "") =>
-  `${BASE}/${encodeURIComponent(String(id))}/${suffix}`;
-
 /** List container image world inspections for the active scope. */
-export const listImageWorlds = async () => (await axios.get(`${BASE}/`)).data;
+export const listImageWorlds = async () =>
+  (await axios.get(apiPath("/simulate/api/harness-image-worlds/"))).data;
 
 /**
  * Inspect a digest-pinned container image in an isolated sandbox and read its
@@ -199,12 +196,21 @@ export const inspectImageWorld = async ({
   if (schema_sql != null && String(schema_sql).trim()) {
     payload.schema_sql = schema_sql;
   }
-  return (await axios.post(`${BASE}/inspect/`, payload)).data;
+  return (
+    await axios.post(
+      apiPath("/simulate/api/harness-image-worlds/inspect/"),
+      payload,
+    )
+  ).data;
 };
 
 /** Fetch an inspected container image world by ID. */
 export const getImageWorld = async (id) =>
-  (await axios.get(worldPath(id))).data;
+  (
+    await axios.get(
+      apiPath("/simulate/api/harness-image-worlds/{id}/", { id }),
+    )
+  ).data;
 
 /**
  * Mark a review section (tables, tools, personal_data, relationships) approved
@@ -218,11 +224,21 @@ export const reviewImageWorld = async (
   if (personal_data_actions && Object.keys(personal_data_actions).length > 0) {
     payload.personal_data_actions = personal_data_actions;
   }
-  return (await axios.post(worldPath(id, "review/"), payload)).data;
+  return (
+    await axios.post(
+      apiPath("/simulate/api/harness-image-worlds/{id}/review/", { id }),
+      payload,
+    )
+  ).data;
 };
 
 /** Start a hosted environment design build from a reviewed container image inspection. */
 export const buildImageWorld = async (id, { name } = {}) => {
   const payload = name ? { name } : {};
-  return (await axios.post(worldPath(id, "build/"), payload)).data;
+  return (
+    await axios.post(
+      apiPath("/simulate/api/harness-image-worlds/{id}/build/", { id }),
+      payload,
+    )
+  ).data;
 };

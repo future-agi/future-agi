@@ -193,7 +193,9 @@ class TraceExplorerTool(BaseTool):
                     return ToolResult.error(
                         "Cannot fetch span detail without an authenticated organization context."
                     )
-                full_span = _fetch_full_span(params.query)
+                # A read that fails raises (answered below as unavailable);
+                # ``None`` is a span that is not there.
+                full_span = _fetch_full_span(params.query, raise_unavailable=True)
                 if not full_span:
                     return ToolResult.error(f"Span '{params.query}' not found")
                 # Render using the same format as _span_detail's tail.
@@ -980,6 +982,11 @@ class _MissingKey(Exception):
     """Raised when a dotted path segment is missing from a dict."""
 
 
+class SpanReadUnavailable(RuntimeError):
+    """The full span could not be read (a read or lookup failed), which is
+    not the same as a span that is not there."""
+
+
 def _dict_get(obj, key: str):
     """Read `key` from a dict, raising _MissingKey with a helpful message."""
     if isinstance(obj, dict):
@@ -1020,7 +1027,7 @@ def _snippet_around(blob: str, needle: str, width: int = 120) -> str:
     return blob[start:end]
 
 
-def _fetch_full_span(span_id: str) -> dict | None:
+def _fetch_full_span(span_id: str, *, raise_unavailable: bool = False) -> dict | None:
     """Fetch full span details from DB for on-demand drill-down.
 
     Called when the agent requests span_detail on a lightweight summary
@@ -1034,9 +1041,13 @@ def _fetch_full_span(span_id: str) -> dict | None:
 
     The span is served as its whole trace is: the trace is decided by every
     physical row of it, with one evidence read of its key, where the span
-    names a call or a simulation mark or the organization has any
-    simulation call; a withheld trace serves the span with no URL at all. A
-    read or lookup that fails serves no span.
+    names a call or a simulation mark (its resource attributes included) or
+    the organization has any simulation call, or else where one bounded probe
+    of its key finds a row of it with a resource mark path, as the lists
+    start the read; a withheld trace serves the span with no URL at all. A
+    probe, read or lookup that fails serves no span: ``None``, or, with
+    ``raise_unavailable``, ``SpanReadUnavailable``, so that a caller can tell
+    it from a span that is not there.
     """
     try:
         from model_hub.utils.eval_playground_span_context import (
@@ -1087,11 +1098,26 @@ def _fetch_full_span(span_id: str) -> dict | None:
         metadata = full["metadata"]
         memo: dict = {}
         evidence: recordings.TraceEvidence | None = None
-        if recordings.spans_may_link_a_call(org, [(attributes, metadata)], memo):
+        starts = recordings.spans_may_link_a_call(
+            org,
+            [
+                (
+                    attributes,
+                    metadata,
+                    recordings.recording_resource_marks(span.resource_attrs),
+                )
+            ],
+            memo,
+        )
+        # One wall for the probe and the read, started after the lookup above.
+        deadline = ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS)
+        if starts or key in recordings.read_resource_marked_traces(
+            [key], execute=recordings.evidence_execute, deadline=deadline
+        ):
             evidence = recordings.read_trace_evidence(
                 [key],
                 execute=recordings.evidence_execute,
-                deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+                deadline=deadline,
                 memo=memo,
             )
         gate = recordings.TracePageRecordingGate(
@@ -1130,4 +1156,8 @@ def _fetch_full_span(span_id: str) -> dict | None:
         return result
     except Exception as exc:  # noqa: BLE001 - no span is served on any failure
         logger.warning("explorer_full_span_unavailable", error_type=type(exc).__name__)
+        if raise_unavailable:
+            # A read that fails is not a span that is missing: the caller
+            # answers unavailable, not "not found".
+            raise SpanReadUnavailable("span read failed") from exc
         return None

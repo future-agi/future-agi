@@ -14,7 +14,7 @@ from rest_framework import status
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import DataTypeChoices, SourceChoices
+from model_hub.models.choices import DataTypeChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import (
     Cell,
     Column,
@@ -49,7 +49,10 @@ class _Stop(Exception):
 
 @pytest.fixture
 def knowledge_bases(organization, workspace, user):
-    """Knowledge bases the default test workspace can and cannot use."""
+    """Knowledge bases the default test workspace can and cannot use.
+
+    Every one is indexed and ready, so a refusal here is about scope alone.
+    """
     other_organization = Organization.objects.create(name="Other KB Organization")
     other_workspace = Workspace.objects.create(
         name="Other KB Workspace",
@@ -59,7 +62,10 @@ def knowledge_bases(organization, workspace, user):
 
     def make(name, **fields):
         return KnowledgeBaseFile.no_workspace_objects.create(
-            name=name, created_by="Test User", **fields
+            name=name,
+            created_by="Test User",
+            status=StatusType.COMPLETED.value,
+            **fields,
         )
 
     kbs = {

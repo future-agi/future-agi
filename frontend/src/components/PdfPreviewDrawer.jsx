@@ -1,3 +1,4 @@
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
 import { Box, Drawer, Typography, IconButton, Stack } from "@mui/material";
 import Section from "src/components/section";
 import { LoadingScreen } from "src/components/loading-screen";
@@ -8,6 +9,8 @@ import Iconify from "./iconify";
 import SvgColor from "./svg-color";
 
 import logger from "src/utils/logger";
+import { replayBlockProps } from "src/utils/replay-block";
+import { notePreviewedDocument } from "src/utils/replay-link-events";
 import {
   COVERED_DRAWER_SX,
   useDrawerCovered,
@@ -34,6 +37,11 @@ const PdfPreviewDrawer = () => {
   const isPublic = openPdfPreviewDrawer?.isPublic;
 
   const fetchedUrlsRef = useRef();
+
+  // The preview loads the document from its address, so Sentry replaces the
+  // address in what it sends while the preview is open and, for the most
+  // recent previews, after it closes (replay-link-events.js).
+  useEffect(() => notePreviewedDocument(fileUrl), [fileUrl]);
 
   const handleCustomDownload = async () => {
     try {
@@ -134,6 +142,7 @@ const PdfPreviewDrawer = () => {
             }}
           >
             <Section
+              {...replayBlockProps()}
               variant="panel"
               sx={{
                 width: "100%",
@@ -163,7 +172,11 @@ const PdfPreviewDrawer = () => {
 
         return (
           <div style={{ position: "relative", height: "100%" }}>
-            <iframe
+            {/* The viewer address holds the document URL, so replay records
+                the frame as a blocked box. */}
+            <ExternalContentFrame
+              {...replayBlockProps()}
+              title="Office document preview"
               src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(fileUrl)}`}
               style={{ width: "100%", height: "100%", border: "none" }}
             />

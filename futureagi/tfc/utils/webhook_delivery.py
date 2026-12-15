@@ -39,23 +39,40 @@ def _untraced_http():
 
 
 def validate_webhook_url(
-    url: str, *, require_https: bool = False, deadline: float | None = None
+    url: str,
+    *,
+    resolve: bool = True,
+    https_only: bool = False,
+    require_https: bool = False,
+    deadline: float | None = None,
 ) -> None:
     """Validate stored destinations; delivery must resolve and pin them again.
 
-    ``require_https`` refuses plain HTTP. ``deadline`` (a time.monotonic()
+    ``resolve=False`` checks the URL without any DNS lookup. ``https_only`` and
+    ``require_https`` each refuse plain HTTP. ``deadline`` (a time.monotonic()
     value) bounds the DNS lookup; past it, TimeoutError is raised. The defaults
     keep the original behaviour for existing callers.
     """
-    _destination(url, require_https=require_https, deadline=deadline)
+    _destination(
+        url,
+        resolve=resolve,
+        https_only=https_only or require_https,
+        deadline=deadline,
+    )
 
 
-def _destination(url, *, require_https=False, deadline=None):
-    schemes = ("https",) if require_https else ("http", "https")
+def _destination(
+    url,
+    *,
+    resolve: bool = True,
+    https_only: bool = False,
+    deadline: float | None = None,
+):
+    allowed_schemes = ("https",) if https_only else ("http", "https")
     try:
         parsed = urlsplit(url)
         if (
-            parsed.scheme not in schemes
+            parsed.scheme not in allowed_schemes
             or not parsed.hostname
             or parsed.username is not None
             or parsed.password is not None
@@ -69,11 +86,12 @@ def _destination(url, *, require_https=False, deadline=None):
             port = 443 if parsed.scheme == "https" else 80
         if not 1 <= port <= 65535:
             raise ValueError
-        address = (
-            _resolve_pinned_ip(parsed.hostname)
-            if deadline is None
-            else _resolve_before_deadline(parsed.hostname, deadline)
-        )
+        if not resolve:
+            address = None
+        elif deadline is None:
+            address = _resolve_pinned_ip(parsed.hostname)
+        else:
+            address = _resolve_before_deadline(parsed.hostname, deadline)
     except (ValueError, UnicodeError):
         # Neither credentials in a URL nor DNS diagnostics belong in API errors.
         raise SsrfBlocked(
@@ -107,7 +125,7 @@ def post_webhook(
     records its target or a failure's text.
     """
     parsed, port, address = _destination(
-        url, require_https=require_https, deadline=deadline
+        url, https_only=require_https, deadline=deadline
     )
     host = parsed.hostname
     host_header = f"[{host}]" if ":" in host else host

@@ -5,7 +5,7 @@ and builds one ``PageRecordingGate`` from them, so for a trace of a few spans
 its verdict is the reference. Except for the listed divergence below, each
 surface's verdict on a fixture (its URLs against those of a control that names
 no call, no mark and no provider call id, on the same surface) equals the
-trace detail's.
+trace detail's. No divergence is listed.
 
 The trace detail is read through the stand-in its own tests use: the spans of
 the fixture's trace are handed to the view as the trace read returns them, so
@@ -14,9 +14,9 @@ the gate on the request thread is the one that runs.
 A fixture sits on a page row or in an organization with a call. A link or
 mark held only by a span off the page of an organization with no call is not
 compared. The trace detail reads resource marks and run references beside
-each span, not as served content. They are compared too, except for the one
-listed resource-only fixture in an organization with no call: only the trace
-detail's strict-mode verdict is required there.
+each span, not as served content. They are compared too, in every state: the
+lists start the evidence read for an organization with any simulation run, so
+a mark held only in resources is read in an organization with no call too.
 
 Every withheld row is served in strict mode: no ``://`` anywhere in it, and no
 URL under any recording-named key.
@@ -90,10 +90,6 @@ CONTROL = "control"
 WITH_CALLS = "org-with-calls"
 WITHOUT_CALLS = "org-without-calls"
 UNKNOWN_ORGANIZATION = "org-unknown"
-# In an organization with no call, the lists' evidence trigger reads no span
-# resources, so a mark held only there does not start the read. This is tracked
-# separately; the trace detail's own verdict is still asserted.
-KNOWN_DIVERGENCES = {f"{WITHOUT_CALLS}.resource-run-without-recordings"}
 KEEP = "KEEP"
 WITHHOLD = "WITHHOLD"
 # The level of a run that keeps no recordings, and of one that keeps them.
@@ -726,17 +722,11 @@ OWN_ORGANIZATION_SURFACES = ("span_detail_by_reference", "playground_span_contex
 # trace detail, which reads every span, may differ.
 HEADER_ROW_SURFACES = ("trace_row_list", "trace_comparison")
 CASES: list[Any] = [
-    pytest.param(
-        state,
-        surface,
-        resource_only_page,
-        id=f"{state}-{surface}" + ("-resource-only" if resource_only_page else ""),
-    )
+    pytest.param(state, surface, id=f"{state}-{surface}")
     for state in STATES
     for surface in SURFACES
     if not (state == UNKNOWN_ORGANIZATION and surface in OWN_ORGANIZATION_SURFACES)
     and not (state == WITHOUT_CALLS and surface in HEADER_ROW_SURFACES)
-    for resource_only_page in ((False, True) if state == WITHOUT_CALLS else (False,))
 ]
 
 
@@ -880,11 +870,10 @@ def _context(
     return _Context(auth_client, observe_project, project, project_version, monkeypatch)
 
 
-@pytest.mark.parametrize(("state", "surface", "resource_only_page"), CASES)
+@pytest.mark.parametrize(("state", "surface"), CASES)
 def test_trace_verdicts_match_the_trace_detail(
     state: str,
     surface: str,
-    resource_only_page: bool,
     auth_client: Any,
     observe_project: Any,
     project: Any,
@@ -896,15 +885,6 @@ def test_trace_verdicts_match_the_trace_detail(
 ) -> None:
     fixtures = _fixtures_of(state, organization, workspace, user)
     control = f"{state}.{CONTROL}"
-    if state == WITHOUT_CALLS:
-        # A link or mark on another row starts the evidence read for the whole
-        # page. Seed the resource-only trace with just the unmarked control.
-        fixtures = [
-            fixture
-            for fixture in fixtures
-            if fixture.name == control
-            or (fixture.name in KNOWN_DIVERGENCES) == resource_only_page
-        ]
     context = _context(
         auth_client,
         observe_project,
@@ -928,13 +908,10 @@ def test_trace_verdicts_match_the_trace_detail(
     differing = {
         name: (surface_verdicts[name], verdict)
         for name, verdict in reference.items()
-        if name not in KNOWN_DIVERGENCES and surface_verdicts[name] != verdict
+        if surface_verdicts[name] != verdict
     }
     assert not differing
     for name, verdict in surface_verdicts.items():
-        if name in KNOWN_DIVERGENCES:
-            assert reference[name] == WITHHOLD, name
-            _assert_strict(name, detail[name])
         if verdict == WITHHOLD:
             _assert_strict(name, served[name])
 

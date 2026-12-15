@@ -1,0 +1,61 @@
+# FutureAGI's own Printify connector: the agentcc-connectors runtime serves
+# these tools over MCP and calls the Printify API with the customer's personal
+# access token (Authorization: Bearer). The tools are read-only and generated
+# from Printify's own OpenAPI document (served at developers.printify.com),
+# pinned by sha256, and the curated overlay beside this file.
+schema: "connector-manifest/v1#provider"
+app: printify
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+publisher: futureagi
+vendorStatus:
+  label: ga
+  source: https://developers.printify.com/
+transport:
+  kind: http
+  url: "https://{connectorsHost}/printify/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Personal access token
+      help: "Create a token under My Profile, Connections in Printify, without the Bearer prefix. Tokens expire after one year."
+      helpUrl: https://developers.printify.com/
+  verify: { tool: list_shops }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+rateLimits:
+  - scope: org
+    requests: 600
+    per: 1m
+    source: https://developers.printify.com/
+retry: { "on": [429], honorRetryAfter: true }
+pricing: { model: vendor_plan }
+upstream:
+  spec:
+    url: https://developers.printify.com/openapi.json
+    format: openapi-3
+    sha256: 09444552777f3bc2d52d765a3916c1bc09ba0cdebbfcf573010282cb9a2a9b77
+    licence: ISC
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://developers.printify.com/
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://developers.printify.com/
+    fetchedAt: 2026-11-19
+  - fact: retry
+    url: https://developers.printify.com/
+    fetchedAt: 2026-11-19

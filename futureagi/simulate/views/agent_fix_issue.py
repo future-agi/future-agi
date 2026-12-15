@@ -291,7 +291,8 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         environment = self._environment(request, data["environment_id"], issue)
         if environment is None:
             return _not_found()
-        if coding_agent_reader(request) is not None:
+        restricted = coding_agent_reader(request) is not None
+        if restricted:
             # Its cases must join the cases shown to it (import_readable), which
             # needs a suite version: refused before anything is imported, drafted
             # or marked.
@@ -301,7 +302,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
             # The job and the cases its reply shows are stored together, and its
             # drafting is scheduled only once both are: one refused because Observe
             # cannot say which session a trace is in (import_readable) stores
-            # neither.
+            # neither. ``traces`` is preloaded before the environment row lock.
             created = create_issue_job(
                 issue,
                 environment=environment,
@@ -310,6 +311,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
                 user=request.user,
                 endpoint_base_url=_public_base_url(request),
                 diagnosis_override=data.get("diagnosis_override"),
+                traces=traces if restricted else None,
             )
             job = self._job(request, created.id)
             if job is None:

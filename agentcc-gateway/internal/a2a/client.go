@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -24,15 +26,33 @@ type Client struct {
 
 // NewClient creates an A2A client for a specific agent.
 func NewClient(agent *Agent) *Client {
-	return &Client{
-		httpClient: &http.Client{
+	return NewClientWithEgress(agent, nil)
+}
+
+// NewClientWithEgress creates an A2A client whose outbound HTTP connections
+// dial through guard when non-nil, enforcing SSRF/egress rules at dial time.
+func NewClientWithEgress(agent *Agent, guard *egress.Dialer) *Client {
+	var httpClient *http.Client
+	if guard != nil {
+		httpClient = guard.HTTPClient(120 * time.Second)
+		// A task may run the whole 120 s before its response starts: only
+		// the client's own timeout bounds it, not the guard's 30 s wait for
+		// response headers.
+		if transport, ok := httpClient.Transport.(*http.Transport); ok {
+			transport.ResponseHeaderTimeout = 0
+		}
+	} else {
+		httpClient = &http.Client{
 			Timeout: 120 * time.Second,
 			Transport: &http.Transport{
 				MaxIdleConnsPerHost: 5,
 				IdleConnTimeout:     90 * time.Second,
 			},
-		},
-		agent: agent,
+		}
+	}
+	return &Client{
+		httpClient: httpClient,
+		agent:      agent,
 	}
 }
 
@@ -59,10 +79,6 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 		return nil, fmt.Errorf("marshal rpc: %w", err)
 	}
 
-	// Errors from building and sending the request quote the agent's URL,
-	// which can hold a password or a query key; they are returned without it.
-	// A URL that does not parse is not quoted at all, since its parse error
-	// can quote a piece of the userinfo on its own.
 	req, err := http.NewRequestWithContext(ctx, "POST", c.agent.URL, bytes.NewReader(body))
 	if err != nil {
 		return nil, errUnparseableAgentURL
@@ -75,12 +91,16 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		c.agent.healthy.Store(false)
+		var refused *egress.RefusedError
+		if errors.As(err, &refused) {
+			return nil, fmt.Errorf("http request: %w", refused)
+		}
 		return nil, fmt.Errorf("http request: %w", models.RedactURLError(err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, upstreamBody(resp))
+		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, readErrorBody(resp.Body))
 	}
 
 	// Parse JSON-RPC response.
@@ -126,12 +146,16 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		var refused *egress.RefusedError
+		if errors.As(err, &refused) {
+			return nil, refused
+		}
 		return nil, models.RedactURLError(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, upstreamBody(resp))
+		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, readErrorBody(resp.Body))
 	}
 
 	var rpcResp mcp.Message
@@ -147,13 +171,6 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 		return nil, err
 	}
 	return &task, nil
-}
-
-// upstreamBody is the start of an agent's error response, for the error the
-// client returns. An agent can quote back a credential the gateway sent it, so
-// the gateway's configured credentials and any in a URL are removed.
-func upstreamBody(resp *http.Response) string {
-	return models.ReadForCaller(resp.Body, 4096)
 }
 
 // ExtractText collects all text parts from a task's artifacts into a single string.
@@ -180,4 +197,30 @@ func TextMessage(role, text string) *Message {
 			{Type: "text", Text: text},
 		},
 	}
+}
+
+// errorBodyLimit is how much of an agent's error body an error keeps;
+// errorBodyReadLimit is how much is read to redact it first.
+const (
+	errorBodyLimit     = 4096
+	errorBodyReadLimit = 64 << 10
+)
+
+// readErrorBody is the front of an agent's error body with its URL
+// credentials removed. It redacts before it cuts: a URL cut inside its
+// userinfo or its query leaves no "@" or name for the redactor to find, and
+// the front of the credential would go out.
+func readErrorBody(r io.Reader) string {
+	body, _ := io.ReadAll(io.LimitReader(r, errorBodyReadLimit+1))
+	cut := len(body) > errorBodyReadLimit
+	if cut {
+		body = body[:errorBodyReadLimit]
+	}
+	// A body read only in part may end inside a URL whose credential's
+	// marker ("@", the parameter name) was not read: RedactCutText drops it.
+	msg := models.RedactForCaller(models.RedactCutText(string(body), cut))
+	if len(msg) > errorBodyLimit {
+		msg = msg[:errorBodyLimit]
+	}
+	return msg
 }

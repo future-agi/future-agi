@@ -48,3 +48,20 @@ def test_maintenance_schedules_and_standalone_polling():
     # Retention runs often enough, with a drain loop, to keep up with intake.
     assert schedules["purge_skills_webhook_events"].queue == "tasks_l"
     assert schedules["purge_skills_webhook_events"].interval_seconds == 900
+
+
+def test_embedded_standalone_worker_plans_register_skills_maintenance_activities():
+    from tfc.temporal.embedded import _worker_plans
+
+    plans = {plan.queue: plan for plan in _worker_plans()}
+    assert "tasks_l" in plans
+    names = {
+        definition.name
+        for fn in plans["tasks_l"].activities
+        if (definition := activity._Definition.from_callable(fn)) is not None
+    }
+    assert {
+        "reconcile_skills_jobs",
+        "purge_skills_payloads",
+        "record_skill_label_consequences",
+    } <= names

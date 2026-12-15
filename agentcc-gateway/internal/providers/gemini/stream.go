@@ -3,7 +3,6 @@ package gemini
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -15,27 +14,46 @@ type streamState struct {
 	model       string
 	chunkID     string
 	created     int64
-	toolCallIdx int  // tracks incrementing index for tool calls across chunks
-	sawToolCall bool // any tool call emitted so far in this stream
+	toolCallIdx int      // tracks incrementing index for tool calls across chunks
+	sawToolCall bool     // any tool call emitted so far in this stream
+	secrets     []string // provider secrets for error excerpt redaction
 }
 
-func newStreamState(model string) *streamState {
+func newStreamState(model string, secrets ...string) *streamState {
 	now := time.Now()
 	return &streamState{
 		model:   model,
 		chunkID: fmt.Sprintf("gen-%d", now.UnixNano()),
 		created: now.Unix(),
+		secrets: secrets,
 	}
+}
+
+// isStreamErrorEvent reports whether an event's data is an upstream error
+// object sent in place of a chunk. Decoding finds a top-level error field in
+// data joined from several lines or led by whitespace. The prefix check keeps
+// an error payload that is not valid JSON from being skipped as a bad chunk.
+func isStreamErrorEvent(data string) bool {
+	if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
+		return true
+	}
+	var resp struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(data), &resp); err != nil {
+		return false
+	}
+	errField := strings.TrimSpace(string(resp.Error))
+	return errField != "" && errField != "null"
 }
 
 // parseStreamData parses a Gemini SSE data payload and returns a StreamChunk.
 func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) {
 	// A failing upstream sends an error object in place of a chunk. Returned
 	// as an APIError so the read loop ends the stream with it.
-	if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
-		return nil, parseGeminiError(http.StatusBadGateway, []byte(data))
+	if apiErr := parseStreamError(data, s.secrets...); apiErr != nil {
+		return nil, apiErr
 	}
-
 	var resp geminiResponse
 	if err := json.Unmarshal([]byte(data), &resp); err != nil {
 		return nil, err
@@ -87,10 +105,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 				// random for the same reason as there; Index stays the
 				// per-stream position clients key chunks by. A part holds one
 				// whole call, so each call gets exactly one id.
-				toolCallID := models.NewToolCallID()
-				if part.ThoughtSignature != "" {
-					toolCallID = toolCallID + toolCallIDDelim + part.ThoughtSignature
-				}
+				toolCallID := packToolCallID(models.NewToolCallID(), part.ThoughtSignature)
 				delta.ToolCalls = append(delta.ToolCalls, models.ToolCallDelta{
 					Index: s.toolCallIdx,
 					ID:    toolCallID,
@@ -134,9 +149,17 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		}
 
 		chunk.Choices = []models.StreamChoice{sc}
+	} else if resp.promptBlocked() {
+		// The blocked prompt's only frame finishes the stream, so its usage
+		// is metered and the stream closes as a finished, empty answer.
+		reason := promptBlockedFinish
+		chunk.Choices = []models.StreamChoice{{Index: 0, FinishReason: &reason}}
 	}
 
-	chunk.Usage = usageFromMetadata(resp.UsageMetadata)
+	if resp.UsageMetadata != nil {
+		chunk.Usage = resp.UsageMetadata.toUsage(resp.terminal())
+	}
 
+	attachMedia(&chunk.Usage, &resp, true)
 	return chunk, nil
 }

@@ -388,7 +388,7 @@ describe("LaunchFixDialog", () => {
     expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
   });
 
-  it("writes variations first for fewer failing cases than a fix needs", async () => {
+  it("shows a warning Alert with exact math for fewer failing cases than a fix needs", async () => {
     const base = fixtureLaunchOptions("te-run-6");
     const few = base.suggested.target_scenario_keys.slice(0, 5);
     pinOptions({
@@ -396,12 +396,53 @@ describe("LaunchFixDialog", () => {
       suggested: { ...base.suggested, target_scenario_keys: few },
     });
     renderDialog();
+    const alert = await screen.findByTestId("epoch-variations-warning");
     expect(
-      await screen.findByText(
-        "An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails. With fewer than 6 failing cases it can end with Limited validation at best and opens a draft pull request.",
+      within(alert).getByText(
+        "Writes variations first (below 12 failing scenarios)",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(alert).getByText(
+        "An epoch requires at least 12 total failing scenarios (originals plus variations that fail) to search for a fix. It writes up to 20 variations (4 each) first, spending builder credits and time. At least 7 of 20 variations must also fail or the epoch stops without proposing candidates. With fewer than 6 starting failing cases it ends with Limited validation at best and opens a draft pull request, even if it reaches 12.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
+  });
+
+  it("omits Limited validation at 6 failing cases and hides the warning Alert below 3 or at 12", async () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    pinOptions({
+      ...base,
+      suggested: {
+        ...base.suggested,
+        target_scenario_keys: base.suggested.target_scenario_keys.slice(0, 6),
+      },
+    });
+    const { unmount } = renderDialog();
+    const alert = await screen.findByTestId("epoch-variations-warning");
+    expect(alert).toHaveTextContent(
+      "At least 6 of 18 variations must also fail",
+    );
+    expect(alert).not.toHaveTextContent("Limited validation");
+    unmount();
+
+    pinOptions(base);
+    const { unmount: unmountFull } = renderDialog();
+    await screen.findByRole("button", { name: "Run Epoch" });
+    expect(screen.queryByTestId("epoch-variations-warning")).toBeNull();
+    unmountFull();
+
+    pinOptions({
+      ...base,
+      suggested: {
+        ...base.suggested,
+        target_scenario_keys: base.suggested.target_scenario_keys.slice(0, 2),
+      },
+    });
+    renderDialog();
+    await screen.findByText(/Needs at least 3 failing cases/);
+    expect(screen.queryByTestId("epoch-variations-warning")).toBeNull();
   });
 
   it("disables Start while the variations could not be written", async () => {
@@ -907,6 +948,7 @@ describe("LaunchFixDialog", () => {
       "cost_margin_pct",
       "locked_paths",
       "max_minutes",
+      "notify_me",
       "protected_scenario_keys",
       "reply_latency_margin_pct",
       "source_run_id",
@@ -914,6 +956,7 @@ describe("LaunchFixDialog", () => {
       "target_scenario_keys",
     ]);
     expect(body.source_run_id).toBe("te-run-6");
+    expect(body.notify_me).toBe(true);
     // An untraced agent: no model to lock, so the platform keeps its default;
     // the default margins, and no cost limit.
     expect("allowed_models" in body).toBe(false);
@@ -1231,14 +1274,15 @@ describe("LaunchFixDialog", () => {
       pinOptions(options);
       renderDialog();
 
+      const banner = await screen.findByTestId("epoch-launch-blocked");
       expect(
-        await screen.findByText(/with no editable surfaces enabled/),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(
+        within(banner).getByText(
           "No editable surfaces are enabled for this agent. Open Edit agent rules to turn one on.",
         ),
       ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/Fix 12 failing cases without breaking/),
+      ).toBeNull();
       expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
     });
 
@@ -1282,5 +1326,159 @@ describe("LaunchFixDialog", () => {
         "openai/gpt-4o",
       ]);
     });
+  });
+
+  it("explains failed scenarios without a failing sub-goal when excluded_without_sub_goal_count > 0", async () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    pinOptions({ ...base, excluded_without_sub_goal_count: 0 });
+    const { unmount } = renderDialog();
+    await screen.findByRole("button", { name: "Run Epoch" });
+    expect(
+      screen.queryByTestId("epoch-excluded-without-subgoal-note"),
+    ).toBeNull();
+    unmount();
+
+    pinOptions({ ...base, excluded_without_sub_goal_count: 1 });
+    const { unmount: unmountOne } = renderDialog();
+    expect(
+      await screen.findByTestId("epoch-excluded-without-subgoal-note"),
+    ).toHaveTextContent(
+      "1 failed scenario has no failing sub-goal and can't be targeted by Epoch.",
+    );
+    unmountOne();
+
+    pinOptions({ ...base, excluded_without_sub_goal_count: 2 });
+    renderDialog();
+    expect(
+      await screen.findByTestId("epoch-excluded-without-subgoal-note"),
+    ).toHaveTextContent(
+      "2 failed scenarios have no failing sub-goal and can't be targeted by Epoch.",
+    );
+  });
+
+  it("replaces the ready-to-run summary with a top warning banner when a run has fewer than 3 failing cases", async () => {
+    const user = userEvent.setup();
+    const base = fixtureLaunchOptions("te-run-6");
+    const oneFailing = base.scenarios.find(
+      (s) => s.failing_sub_goals.length > 0,
+    );
+    const threePassing = base.scenarios
+      .filter((s) => s.passed === true)
+      .slice(0, 3);
+    pinOptions({
+      ...base,
+      scenarios: [oneFailing, ...threePassing],
+      suggested: {
+        target_scenario_keys: [oneFailing.key],
+        protected_scenario_keys: threePassing.map((s) => s.key),
+      },
+      held_back_scenario_keys: null,
+    });
+    renderDialog({ diagnosisUnavailable: true });
+
+    const banner = await screen.findByTestId("epoch-launch-blocked");
+    expect(within(banner).getByText("Can't run Epoch yet")).toBeInTheDocument();
+    expect(
+      within(banner).getByText(/Needs at least 3 failing cases/),
+    ).toBeInTheDocument();
+    expect(
+      within(banner).getByText(
+        "This run has only 1 failing case. Add more scenarios or pick a run with at least 3 failing cases.",
+      ),
+    ).toBeInTheDocument();
+    // Never show the misleading ready-to-run sentence or promise variations.
+    expect(
+      screen.queryByText(/Fix 1 failing case without breaking/),
+    ).toBeNull();
+    expect(screen.queryByText(/variations of them/)).toBeNull();
+    expect(screen.queryByTestId("epoch-variations-warning")).toBeNull();
+    expect(screen.queryByTestId("epoch-held-back")).toBeNull();
+    expect(screen.getByText("1 failing · 3 must-pass")).toBeInTheDocument();
+    expect(
+      screen.getByText("Resolve the issue above to run Epoch."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/You can still start an epoch/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+
+    // Opening Choose cases still shows all 3 passed scenarios as must-pass.
+    await openPicker(user);
+    for (const scenario of threePassing) {
+      expect(
+        protectCases().getByRole("checkbox", { name: scenario.name }),
+      ).toHaveAttribute("aria-checked", "true");
+    }
+  });
+
+  it("tells the user to select more cases when they uncheck below 3, and restores the summary at 3+", async () => {
+    const user = userEvent.setup();
+    const base = fixtureLaunchOptions("te-run-6");
+    const threeTargets = base.suggested.target_scenario_keys.slice(0, 3);
+    pinOptions({
+      ...base,
+      suggested: {
+        ...base.suggested,
+        target_scenario_keys: threeTargets,
+      },
+    });
+    renderDialog();
+
+    expect(
+      await screen.findByText(/Fix 3 failing cases without breaking/),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("epoch-launch-blocked")).toBeNull();
+
+    await openPicker(user);
+    const firstFailing = base.scenarios.find((s) => s.key === threeTargets[0]);
+    await user.click(
+      fixCases().getByRole("checkbox", { name: firstFailing.name }),
+    );
+
+    const banner = await screen.findByTestId("epoch-launch-blocked");
+    expect(
+      within(banner).getByText(
+        "Select at least 3 failing cases below to run Epoch.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Fix 2 failing cases without breaking/),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+
+    await user.click(
+      fixCases().getByRole("checkbox", { name: firstFailing.name }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("epoch-launch-blocked")).toBeNull(),
+    );
+    expect(
+      screen.getByText(/Fix 3 failing cases without breaking/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
+  });
+
+  it("explains when every passing case is in the test split instead of saying no case passed", async () => {
+    const user = userEvent.setup();
+    const base = fixtureLaunchOptions("te-run-6");
+    const scenarios = base.scenarios.map((s) =>
+      s.passed === true ? { ...s, split: "test" } : { ...s, split: "train" },
+    );
+    pinOptions({
+      ...base,
+      held_back_from: "locked_version",
+      locked_version_label: "2026.12.1",
+      scenarios,
+      suggested: {
+        ...base.suggested,
+        protected_scenario_keys: [],
+      },
+    });
+    renderDialog();
+
+    await openPicker(user);
+    expect(
+      protectCases().getByText(
+        "Every passing case is in the test split, so none can be must-pass.",
+      ),
+    ).toBeInTheDocument();
   });
 });

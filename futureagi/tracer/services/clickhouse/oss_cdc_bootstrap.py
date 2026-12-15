@@ -112,7 +112,7 @@ _NATIVE_FILES = {
     "end_users": "017_end_users.sql",
     "trace_sessions": "018_trace_sessions.sql",
 }
-# Final native column overrides/additions from 002/005/013/014/015. Inspection
+# Final native column overrides/additions from 002/005/013/014/015/028. Inspection
 # data only: deliberately not an ALTER interpreter or a native apply path.
 _SPAN_COLUMNS = {
     "attributes_extra": "String DEFAULT '{}'",
@@ -126,6 +126,8 @@ _SPAN_COLUMNS = {
     "temperature": "Nullable(Float64) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.temperature'), attrs_number['gen_ai.request.temperature'], NULL)",
     "top_p": "Nullable(Float64) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.top_p'), attrs_number['gen_ai.request.top_p'], NULL)",
     "max_tokens": "Nullable(Int32) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.max_tokens'), toInt32(attrs_number['gen_ai.request.max_tokens']), NULL)",
+    "environment": "LowCardinality(String) DEFAULT 'default'",
+    "release": "LowCardinality(String) DEFAULT ''",
 }
 # The six pointer columns 040_trajectory_items.sql adds to spans. The OSS
 # bootstrap never creates them, but an operator may apply 040 by hand, so
@@ -506,14 +508,18 @@ def _source_definitions(
         }
         if required - columns.keys():
             raise BootstrapError(f"{name}: missing application source columns")
-        # Unlike derived fields, these ADDs must reproduce the inspected PG type.
-        for (target, column), (expected_type, _, _) in upgrade.MIGRATIONS[
-            "cdc_003_agent_definition_fields.sql"
-        ].items():
-            if target == name and columns[column] != expected_type:
-                raise BootstrapError(
-                    f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
-                )
+        # Unlike derived fields, source-owned ADDs must reproduce the inspected PG type.
+        for migration_name, cols in upgrade.MIGRATIONS.items():
+            if migration_name in (
+                upgrade.MIGRATION_NAME,
+                "cdc_002_usage_eval_fields.sql",
+            ):
+                continue
+            for (target, column), (expected_type, _, _) in cols.items():
+                if target == name and columns[column] != expected_type:
+                    raise BootstrapError(
+                        f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
+                    )
         fields = [f"`{column}` {data_type}" for column, data_type in table.columns]
         fields.extend(
             f"`{column}` {data_type} {kind} {expression}"

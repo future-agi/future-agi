@@ -28,12 +28,10 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import time
-from typing import Any
-
-import structlog
 import urllib.error
 import urllib.request
+
+import structlog
 from django.conf import settings
 
 from tfc.ee_loader import is_cloud_env
@@ -244,6 +242,25 @@ for _attr in ["sep", "linesep", "devnull", "curdir", "pardir", "extsep", "altsep
         setattr(_safe_os, _attr, getattr(os, _attr))
 _safe_os.path = os.path
 
+# Build a safe urllib module — only urllib.parse (no urllib.request / network)
+_safe_urllib = types.ModuleType("urllib")
+_safe_urllib.parse = urllib.parse
+
+# Block ALL outbound network / socket operations at the CPython audit level
+def _block_network_audit(event, args):
+    if event in (
+        "socket.connect",
+        "socket.bind",
+        "socket.sendto",
+        "socket.sendmsg",
+        "socket.getaddrinfo",
+        "http.client.connect",
+        "urllib.Request",
+    ):
+        raise PermissionError("Outbound network access is disabled in code evaluation")
+
+sys.addaudithook(_block_network_audit)
+
 def main():
     try:
         from RestrictedPython import compile_restricted_exec
@@ -265,9 +282,11 @@ def main():
         except ImportError:
             pass
 
-    # Replace os with safe version (no system/exec/fork/environ)
+    # Replace os and urllib with safe versions (no system/exec/fork/environ/network)
     SAFE_MODULE_MAP["os"] = _safe_os
     SAFE_MODULE_MAP["os.path"] = os.path
+    SAFE_MODULE_MAP["urllib"] = _safe_urllib
+    SAFE_MODULE_MAP["urllib.parse"] = _safe_urllib
 
     def safe_import(name, globals_=None, locals_=None, fromlist=(), level=0):
         # Handle dotted imports: "os.path" → return safe os (which has .path)
@@ -522,7 +541,7 @@ def _set_resource_limits():
         resource.setrlimit(
             resource.RLIMIT_CPU, (DEFAULT_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS + 5)
         )
-    except (ValueError, resource.error):
+    except (OSError, ValueError):
         pass
 
     # No file creation/writes
@@ -530,19 +549,19 @@ def _set_resource_limits():
         resource.setrlimit(
             resource.RLIMIT_FSIZE, (MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_BYTES)
         )
-    except (ValueError, resource.error):
+    except (OSError, ValueError):
         pass
 
     # No forking
     try:
         resource.setrlimit(resource.RLIMIT_NPROC, (MAX_PROCESSES, MAX_PROCESSES))
-    except (ValueError, resource.error):
+    except (OSError, ValueError):
         pass
 
     # No core dumps
     try:
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    except (ValueError, resource.error):
+    except (OSError, ValueError):
         pass
 
     # Close all file descriptors beyond stdin/stdout/stderr
@@ -569,6 +588,12 @@ def _executor_unreachable(reason: object) -> bool:
     if isinstance(reason, socket.gaierror):
         return True
     return isinstance(reason, OSError) and reason.errno in _UNREACHABLE_ERRNOS
+
+
+_EXECUTOR_TIMEOUT_REASON = "timed out"
+# What the executor call returns when it does not answer in time, so callers
+# can tell a retryable timeout from an eval that failed.
+EXECUTOR_TIMEOUT_MESSAGE = f"Code executor error: {_EXECUTOR_TIMEOUT_REASON}"
 
 
 def _executor_error(language: str, message: str, error: str) -> dict:
@@ -629,10 +654,10 @@ def _call_executor_service(
             )
             return None
         if isinstance(e.reason, TimeoutError):
-            return _executor_error(language, "timed out", str(e.reason))
+            return _executor_error(language, _EXECUTOR_TIMEOUT_REASON, str(e.reason))
         return _executor_error(language, "request failed", str(e.reason))
     except TimeoutError as e:
-        return _executor_error(language, "timed out", str(e))
+        return _executor_error(language, _EXECUTOR_TIMEOUT_REASON, str(e))
     except Exception as e:
         return _executor_error(language, "request failed", str(e))
 

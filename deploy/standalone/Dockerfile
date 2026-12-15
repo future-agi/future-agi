@@ -39,15 +39,21 @@ ARG FI_COLLECTOR_IMAGE=futureagi/fi-collector:latest
 ARG AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:latest
 # Temporal CLI; `temporal server start-dev` is a single-binary server. Pinned
 # by digest (multi-arch index), like MinIO: this binary runs as root.
-ARG TEMPORAL_IMAGE=temporalio/temporal:1.9.1@sha256:ad4c82c97bd12b417d1ea942610dbcd511afb250c4d5ed26c694009533df447e
-# Same frozen MinIO build (pinned by digest) as docker-compose.distributed.yml.
-ARG MINIO_IMAGE=ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+ARG TEMPORAL_IMAGE=temporalio/temporal:1.10.2@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
+# Maintained Apache-2.0 S3-compatible object-storage binary (VersityGW, pinned
+# by multi-arch digest; build-arg name MINIO_IMAGE kept for CLI/CI compatibility).
+# Runs strictly confined to an unprivileged `objects` uid (18061, HOME=/nonexistent)
+# listening on loopback 127.0.0.1:9007 behind nginx on :9005, which
+# docker-compose.yml publishes on the host's 127.0.0.1 only.
+# Production deployments should use external managed S3/GCS/Azure object storage
+# via STORAGE_BACKEND=s3 (or override MINIO_IMAGE).
+ARG MINIO_IMAGE=versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
 
 FROM ${FRONTEND_IMAGE} AS frontend
 FROM ${FI_COLLECTOR_IMAGE} AS collector
 FROM ${AGENTCC_GATEWAY_IMAGE} AS gateway
 FROM ${TEMPORAL_IMAGE} AS temporal
-FROM ${MINIO_IMAGE} AS minio
+FROM ${MINIO_IMAGE} AS object_storage
 
 FROM ${BACKEND_IMAGE}
 ARG BACKEND_IMAGE
@@ -71,6 +77,7 @@ RUN mkdir -p /etc/futureagi \
 # config and GCP key (docker-compose.yml). Bind mounts keep the host's file
 # mode, so the directory is what keeps eval code out.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends nginx-light redis-server \
     && rm -rf /var/lib/apt/lists/* /var/log/nginx/* /etc/nginx/sites-enabled/default \
     && pip install --no-cache-dir supervisor==4.3.0 falcon==4.3.1 gunicorn==23.0.0 \
@@ -78,6 +85,9 @@ RUN apt-get update \
         || pip install --no-cache-dir --no-deps channels-redis==4.3.0) \
     && useradd --system --uid 18060 --user-group --no-create-home \
         --home-dir /nonexistent --shell /usr/sbin/nologin sandbox \
+    && useradd --system --uid 18061 --user-group --no-create-home \
+        --home-dir /nonexistent --shell /usr/sbin/nologin objects \
+    && (id -u appuser >/dev/null 2>&1 && usermod -aG objects appuser || true) \
     && install -d -m 0700 -o root -g root /etc/futureagi/secrets
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
@@ -86,8 +96,10 @@ COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
 COPY --from=collector /usr/local/bin/fi-observed-catalog-backfill /usr/local/bin/fi-observed-catalog-backfill
 COPY --from=collector /etc/fi-collector/config.yaml /etc/fi-collector/config.yaml
 COPY --from=gateway /app/agentcc-gateway /usr/local/bin/agentcc-gateway
+COPY --from=gateway /app/catalog.json.gz /app/backend/agentcc/connector_catalog/catalog.json.gz
 COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal
-COPY --from=minio /usr/bin/minio /usr/local/bin/minio
+COPY --from=object_storage /usr/local/bin/versitygw /usr/local/bin/versitygw
+RUN chmod 0755 /usr/local/bin/versitygw && chmod u-s,g-s /usr/local/bin/versitygw
 COPY --from=frontend /usr/share/nginx/html /srv/frontend
 COPY --from=frontend /docker-entrypoint.sh /opt/futureagi/bin/frontend-config
 COPY --from=frontend /etc/nginx/security-headers.conf /etc/nginx/security-headers.conf
@@ -99,20 +111,25 @@ RUN if ENV_TYPE=local timeout 600 python manage.py collectstatic --noinput --cle
         touch /etc/futureagi/static-collected; \
     else \
         echo "collectstatic deferred to first boot"; \
-    fi
+    fi \
+    && chown -R appuser:appuser /app/backend/tfc/logs 2>/dev/null || true
 
 COPY nginx.conf /etc/nginx/nginx.conf
+COPY nginx-objects.conf /etc/nginx/nginx-objects.conf
 COPY starting.html /etc/nginx/starting.html
 COPY supervisord.conf /etc/futureagi/supervisord.conf
 COPY bin/ /opt/futureagi/bin/
 # A Windows checkout (core.autocrlf) turns `#!/usr/bin/env bash` into
 # `bash\r`, and the entrypoint then fails to start.
 RUN sed -i 's/\r$//' /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
+        /opt/futureagi/bin/run-bootstrap /opt/futureagi/bin/objects-store \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries \
         /etc/futureagi/supervisord.conf \
-        /etc/nginx/nginx.conf /etc/nginx/security-headers.conf \
+        /etc/nginx/nginx.conf /etc/nginx/nginx-objects.conf \
+        /etc/nginx/security-headers.conf \
         /etc/nginx/starting.html \
     && chmod 0755 /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
+        /opt/futureagi/bin/run-bootstrap /opt/futureagi/bin/objects-store \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries
 
 # glibc: fewer malloc arenas keeps the threaded Python processes smaller.
@@ -120,6 +137,10 @@ ENV MALLOC_ARENA_MAX=2
 # Postgres -> ClickHouse change data capture without PeerDB: capture triggers
 # drained by the embedded Temporal worker. The backend's default is peerdb.
 ENV FI_CDC_MODE=outbox
+# The bundled object storage is VersityGW, not MinIO: with STORAGE_BUNDLED the
+# app writes its upload bucket's policy in the form VersityGW accepts
+# (tfc/utils/storage_client.py).
+ENV STORAGE_BUNDLED_SERVER=versitygw
 
 VOLUME ["/data"]
 EXPOSE 3000 8000 4317 4318 8080 9005

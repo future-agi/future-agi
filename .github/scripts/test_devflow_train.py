@@ -751,7 +751,32 @@ class FixtureChecks(train.GitHub):
         self.by_sha = {CHECK_HEAD_SHAS[k]: v for k, v in CHECK_HEADS.items()}
         self.by_sha[sha(70)] = CHECK_HEADS["re-run failed"]  # the rollup's head
 
+    @staticmethod
+    def suite_id(head, attempt):
+        return int(head, 16) * 1000 + attempt["suite"]
+
     def request(self, method, path, body=None, raw=False):
+        match = re.fullmatch(
+            r"repos/o/r/actions/runs\?head_sha=(\w+)&per_page=100&page=(\d+)", path
+        )
+        if match:
+            head, page = match.groups()
+            suites = {
+                self.suite_id(head, a): a.get("repo", "o/r")
+                for a in self.by_sha[head][0]
+            }
+            start = (int(page) - 1) * 100
+            return 200, {
+                "workflow_runs": [
+                    {
+                        "head_sha": head,
+                        "check_suite_id": key,
+                        "check_suite_node_id": f"CS_{key}",
+                        "head_repository": {"full_name": repo} if repo else None,
+                    }
+                    for key, repo in list(suites.items())[start : start + 100]
+                ]
+            }
         if path == "graphql":
             self.reads["graphql"] += 1
             if self.fail_graphql:
@@ -762,32 +787,73 @@ class FixtureChecks(train.GitHub):
                 self.reads["heads"].append(v[f"id{i}"].removeprefix("SCR_"))
                 out[f"h{i}"] = self.contexts(v[f"id{i}"].removeprefix("SCR_"), v[f"after{i}"])
             return 200, {"data": out}
+        status = re.fullmatch(r"repos/o/r/commits/(\w+)/status\?per_page=1", path)
+        if status:
+            states = {s for _, s in self.by_sha[status[1]][1]}
+            if states & {"FAILURE", "ERROR"}:
+                state = "failure"
+            else:
+                state = "success" if states == {"SUCCESS"} else "pending"
+            return 200, {"total_count": len(states), "state": state}
         match = re.fullmatch(
-            r"repos/o/r/commits/(\w+)/check-runs\?check_name=([^&]+)&app_id=(\d+)&filter=all&per_page=50", path
+            r"repos/o/r/commits/(\w+)/check-runs\?"
+            r"(?:check_name=([^&]+)&app_id=(\d+)&filter=all|filter=latest)"
+            r"&per_page=100&page=(\d+)",
+            path,
         )
         assert match, path
-        head, name, app = match.group(1), train.urllib.parse.unquote(match.group(2)), int(match.group(3))
+        head, name, app, page = match.groups()
         self.reads["rest"].append(head)
-        runs = [a for a in self.by_sha[head][0] if a["name"] == name and a["app"] == app]
-        return 200, {"check_runs": [
-            {"name": a["name"], "status": a["status"].lower(),
-             "conclusion": a["conclusion"].lower() if a["conclusion"] else None,
-             "started_at": a["started"], "completed_at": a["completed"], "app": {"id": a["app"]}}
-            for a in runs
-        ]}
+        if name is None:
+            runs = self.latest_attempts(head)
+        else:
+            name = train.urllib.parse.unquote(name)
+            runs = [
+                a
+                for a in self.by_sha[head][0]
+                if a["name"] == name and a["app"] == int(app)
+            ]
+        start = (int(page) - 1) * 100
+        return 200, {
+            "total_count": len(runs),
+            "check_runs": [
+                {
+                    "name": a["name"],
+                    "status": a["status"].lower(),
+                    "conclusion": a["conclusion"].lower() if a["conclusion"] else None,
+                    "started_at": a["started"],
+                    "completed_at": a["completed"],
+                    "app": {"id": a["app"]},
+                    "check_suite": {"id": self.suite_id(head, a)},
+                }
+                for a in runs[start : start + 100]
+            ],
+        }
 
-    def contexts(self, head, after):
-        attempts, statuses = self.by_sha[head]
-        last = {}  # each suite's latest attempt, and only its runs
+    def latest_attempts(self, head):
+        attempts, _ = self.by_sha[head]
+        last = {}
         for a in attempts:
             last[a["suite"]] = max(last.get(a["suite"], 0), a["number"])
-        latest = {(a["suite"], a["name"]): a for a in attempts if a["number"] == last[a["suite"]]}
+        return [a for a in attempts if a["number"] == last[a["suite"]]]
+
+    def contexts(self, head, after):
+        _, statuses = self.by_sha[head]
         nodes = [
-            {"__typename": "CheckRun", "name": a["name"], "status": a["status"], "conclusion": a["conclusion"],
-             "startedAt": a["started"], "completedAt": a["completed"],
-             "checkSuite": {"app": {"databaseId": a["app"]}}}
-            for a in latest.values()
-        ] + [{"__typename": "StatusContext"} for _ in statuses]
+            {
+                "__typename": "CheckRun",
+                "name": a["name"],
+                "status": a["status"],
+                "conclusion": a["conclusion"],
+                "startedAt": a["started"],
+                "completedAt": a["completed"],
+                "checkSuite": {
+                    "id": f"CS_{self.suite_id(head, a)}",
+                    "app": {"databaseId": a["app"]},
+                },
+            }
+            for a in self.latest_attempts(head)
+        ] + [{"__typename": "StatusContext", "state": s} for _, s in statuses]
         start = int(after or 0)
         end = start + train.CONTEXTS_PAGE
         return {"contexts": {"pageInfo": {"hasNextPage": end < len(nodes), "endCursor": str(end)},
@@ -866,6 +932,66 @@ class ChecksOverGraphQL(unittest.TestCase):
         self.assertEqual(checks["two suites, newest wins"]["E2E Tests Pass"], "failure")
         self.assertEqual(checks["skipped latest attempt: an older one decides"]["E2E Tests Pass"], "success")
         self.assertEqual(checks["re-run under way, its aggregate not created yet"]["E2E Tests Pass"], "success")
+
+    def test_same_sha_fork_checks_do_not_displace_base_checks(self):
+        for with_ids in (True, False):
+            with self.subTest(graphql=with_ids):
+                gh = FixtureChecks()
+                member = pr_node(1)
+                rollup = rollup_node(70, [(1, sha(1))])
+                payload = data([member], [rollup])
+                for node in (member, rollup):
+                    head = node["headRefOid"]
+                    # The fork also made the commit-wide aggregate red.
+                    commit = node["commits"]["nodes"][0]["commit"]
+                    commit["oid"] = head
+                    commit["statusCheckRollup"] = {"state": "FAILURE"}
+                    if with_ids:
+                        commit["statusCheckRollup"]["id"] = "SCR_" + head
+                    base = [attempt(r["context"]) for r in REQUIRED]
+                    fork = attempt(
+                        "E2E Tests Pass",
+                        "FAILURE",
+                        suite=2,
+                        started="2026-11-26T12:00:00Z",
+                    )
+                    gh.by_sha[head] = ([*base, dict(fork, repo="fork/r")], [])
+                gh.attach_checks(payload, REQUIRED, cfg())
+                for node in (member, rollup):
+                    self.assertEqual(train.rollup_state(node), "SUCCESS")
+                    self.assertEqual(len(train.head_contexts(node)), len(REQUIRED))
+                plan = train.plan(payload, REQUIRED, cfg())
+                self.assertEqual(plan["rollup_actions"][0]["action"], "enqueue")
+
+    def test_only_a_verified_base_suite_can_supply_a_required_check(self):
+        req = REQUIRED[:1]
+        name = req[0]["context"]
+        for with_ids in (True, False):
+            for repo in ("fork/r", None):
+                with self.subTest(graphql=with_ids, repo=repo):
+                    gh = FixtureChecks()
+                    head = sha(1)
+                    node = pr_node(1)
+                    if with_ids:
+                        commit = node["commits"]["nodes"][0]["commit"]
+                        commit["oid"] = head
+                        commit["statusCheckRollup"]["id"] = "SCR_" + head
+                    gh.by_sha[head] = ([dict(attempt(name), repo=repo)], [])
+                    runs = gh.heads_check_runs([node], req)
+                    states = train.check_states(runs[head], req)
+                    self.assertEqual(states[name], "missing")
+
+    def test_a_fork_failure_does_not_clear_other_aggregate_blockers(self):
+        foreign = {**run("other", "FAILURE"), "checkSuite": {"id": "fork"}}
+        suites = {"fork": False}
+        for ctx, expected in (
+            (run("other", "FAILURE"), "FAILURE"),  # Unverified suite.
+            (run("build", status="QUEUED"), "PENDING"),
+            ({"__typename": "StatusContext", "state": "ERROR"}, "FAILURE"),
+        ):
+            with self.subTest(context=ctx):
+                state = train.scoped_rollup_state("FAILURE", [foreign, ctx], suites)
+                self.assertEqual(state, expected)
 
     def test_small_batches_page_each_head(self):
         with mock.patch.object(train, "CONTEXTS_BATCH", 2):
@@ -3032,6 +3158,49 @@ class UnmergeableInTheQueue(unittest.TestCase):
             train.tick(Slow(self.payload(), []), REQUIRED, cfg(conflict_check="on"), live)
         self.assertEqual(live.unmergeable, {70: 1_800_000_000.0})
 
+    def test_unmergeable_with_head_commit_is_not_tracked_or_rebuilt(self):
+        payload = self.payload()
+        payload["repository"]["mergeQueue"]["entries"]["nodes"][1]["headCommit"] = {"oid": "g70"}
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            first = train.tick(RedReader(payload, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(first["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {})
+            clock[0] += train.UNMERGEABLE_SECONDS * 2
+            second = train.tick(RedReader(payload, []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(second["rollup_actions"], [{"action": "wait", "rollup": 70}])
+        self.assertEqual(live.unmergeable, {})
+        self.assertEqual(app.log, [])
+
+    def test_head_commit_dropping_to_none_starts_timer_on_none_sighting(self):
+        with_commit = self.payload()
+        with_commit["repository"]["mergeQueue"]["entries"]["nodes"][1]["headCommit"] = {"oid": "g70"}
+        without_commit = self.payload()
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            t0 = train.tick(RedReader(with_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t0["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {})
+            clock[0] += train.UNMERGEABLE_SECONDS * 2
+            t1_at = clock[0]
+            t1 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t1["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {70: t1_at})
+            clock[0] += train.UNMERGEABLE_SECONDS - 1
+            t2 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(t2["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            clock[0] += 1
+            t3 = train.tick(RedReader(without_commit, []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(t3["rollup_actions"], [
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 3 min", "rollup": 70}
+        ])
+        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_70"}), app.log)
+        self.assertIn(("PATCH", "repos/o/r/pulls/70", {"state": "closed"}), app.log)
+
     def test_a_failed_rollup_write_does_not_stop_the_next_rollup_or_the_batches(self):
         nodes = [rollup_node(70, [(1, sha(1))], in_queue=True), rollup_node(71, [(2, sha(2))], in_queue=True)]
         now = 1_800_000_000
@@ -4058,9 +4227,19 @@ PR_RUN_RED = [
             "workflow_runs": [
                 {
                     "id": 500,
+                    "head_sha": sha(81),
+                    "head_repository": {"full_name": "O/R"},
                     "conclusion": "failure",
                     "path": ".github/workflows/backend-ci.yml",
                     "html_url": "https://github.com/o/r/actions/runs/500",
+                },
+                {
+                    "id": 501,
+                    "head_sha": sha(81),
+                    "head_repository": {"full_name": "fork/r"},
+                    "pull_requests": [{"number": 9}],
+                    "conclusion": "failure",
+                    "path": ".github/workflows/backend-ci.yml",
                 }
             ]
         },
@@ -4102,6 +4281,7 @@ def pr_red(started, job=PLAN):
     return [
         ("repos/o/r/actions/runs?event=pull_request", {"workflow_runs": [{
             "id": 500, "conclusion": "failure", "created_at": started,
+            "head_repository": {"full_name": "o/r"},
             "path": ".github/workflows/backend-ci.yml", "html_url": "https://github.com/o/r/actions/runs/500"}]}),
         ("repos/o/r/actions/runs/500/jobs", {"jobs": [failed_job(1, job), failed_job(3, "Backend Tests Pass")]}),
         ("repos/o/r/actions/jobs/", "Error: plan failed\n"),
@@ -4180,6 +4360,7 @@ class RedOnTheBase(unittest.TestCase):
         queue_red = [
             ("repos/o/r/actions/runs?event=merge_group", {"workflow_runs": [{
                 "id": 700, "conclusion": "failure", "created_at": "2026-12-08T10:20:00Z", "head_sha": sha(700),
+                "head_repository": {"full_name": "o/r"},
                 "head_branch": f"gh-readonly-queue/dev/pr-81-{sha(9000)}",
                 "path": ".github/workflows/backend-queue-ci.yml"}]}),
             ("repos/o/r/actions/runs/700/jobs", {"jobs": [
@@ -4340,6 +4521,7 @@ class HeldOnRedBase(unittest.TestCase):
                             "conclusion": "failure",
                             "created_at": "2026-11-26T11:00:00Z",
                             "head_sha": sha(700),
+                            "head_repository": {"full_name": "o/r"},
                             "head_branch": f"gh-readonly-queue/dev/pr-81-{sha(9000)}",
                             "path": ".github/workflows/backend-queue-ci.yml",
                         }
@@ -4394,6 +4576,7 @@ class HeldOnRedBase(unittest.TestCase):
                             "conclusion": "failure",
                             "created_at": "2026-11-26T11:00:00Z",
                             "head_sha": sha(700),
+                            "head_repository": {"full_name": "o/r"},
                             "head_branch": f"gh-readonly-queue/dev/pr-81-{sha(9000)}",
                             "path": ".github/workflows/backend-queue-ci.yml",
                         }
@@ -4412,7 +4595,11 @@ class HeldOnRedBase(unittest.TestCase):
             ),
             (
                 "repos/o/r/actions/workflows/backend-queue-gce.yml/runs",
-                {"workflow_runs": gce_runs},
+                {
+                    "workflow_runs": [
+                        {"head_repository": {"full_name": "o/r"}, **r} for r in gce_runs
+                    ]
+                },
             ),
             (
                 "repos/o/r/actions/runs/701/jobs",
@@ -5283,9 +5470,21 @@ class ReviewFixes(unittest.TestCase):
                 if "/jobs" in path:
                     return {"jobs": [{"name": "build", "conclusion": "timed_out"},
                                      {"name": "lint", "conclusion": "success"}]}
-                return {"workflow_runs": [dict(r, name=f"wf{r['id']}") for r in runs]}
+                linked = [
+                    dict(r, name=f"wf{r['id']}", pull_requests=[{"number": 70}])
+                    for r in runs
+                ]
+                fork_green = dict(
+                    linked[-1],
+                    id=5,
+                    created_at="2026-12-07T12:00:00Z",
+                    conclusion="success",
+                    head_repository={"full_name": "fork/r"},
+                    pull_requests=[{"number": 17}],
+                )
+                return {"workflow_runs": [fork_green, *linked]}
 
-        red = Reader("t", "o/r").red_outside_required(sha(70))
+        red = Reader("t", "o/r").red_outside_required(sha(70), 70)
         self.assertEqual(red["checks"], ["wf4 / build"])
 
     def test_execute_enqueues_with_one_alert_and_reruns_nothing(self):
@@ -5705,10 +5904,19 @@ class ConflictCheck(unittest.TestCase):
         self.assertIn("would rebuild", logged["why"])
 
     def test_track_unmergeable_keeps_the_first_sighting_and_forgets_a_recovery(self):
-        entries = [{"state": "UNMERGEABLE", "pullRequest": {"number": 70}},
-                   {"state": "QUEUED", "pullRequest": {"number": 71}}]
-        self.assertEqual(train.track_unmergeable({70: 5.0, 71: 5.0}, entries, 9.0), {70: 5.0})
-        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0})
+        entries = [{"state": "UNMERGEABLE", "headCommit": None, "pullRequest": {"number": 70}},
+                   {"state": "QUEUED", "pullRequest": {"number": 71}},
+                   {"state": "UNMERGEABLE", "headCommit": {"oid": "g72"}, "pullRequest": {"number": 72}},
+                   {"state": "UNMERGEABLE", "pullRequest": {"number": 73}}]
+        self.assertEqual(
+            train.track_unmergeable({70: 5.0, 71: 5.0, 72: 5.0}, entries, 9.0),
+            {70: 5.0, 73: 9.0},
+        )
+        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0, 73: 9.0})
+        transitioned = [
+            {"state": "UNMERGEABLE", "headCommit": None, "pullRequest": {"number": 72}},
+        ]
+        self.assertEqual(train.track_unmergeable({}, transitioned, 20.0), {72: 20.0})
 
     def test_a_deferred_member_waits_until_dev_or_its_head_moves(self):
         payload = data([pr_node(n) for n in (1, 2, 3)])
@@ -6484,7 +6692,9 @@ class CulpritLog(unittest.TestCase):
                 head = re.search(r"head_sha=([0-9a-f]{40})", path)
                 if head:
                     number = int(head.group(1), 16)
+                    head_repo = {"full_name": "o/r"}
                     return 200, {"workflow_runs": [{"id": number, "conclusion": "failure",
+                                                    "head_repository": head_repo,
                                                     "path": ".github/workflows/backend-ci.yml"}]}
                 run = re.search(r"actions/runs/(\d+)/jobs", path)
                 if run:
@@ -7093,6 +7303,187 @@ class SmartBoarder(unittest.TestCase):
         self.assertIsInstance(mixed_reason, train.Alone)
         self.assertIn("high-risk path", mixed_reason)
 
+
+class FastTick(unittest.TestCase):
+    """Slow-tick safeguards and per-tick observability: consistent read_at
+    clock, unread solo_red caching, and breaker_calls reporting."""
+
+    def unmergeable_payload(self):
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2))], in_queue=True)
+        payload = data([pr_node(1), pr_node(2)], [node], base_red=[7540])
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {"position": 1, "state": "AWAITING_CHECKS", "headCommit": {"oid": "g9"},
+             "pullRequest": {"number": 9, "headRefOid": sha(9), "files": {"nodes": []}}},
+            {"position": 6, "state": "UNMERGEABLE", "headCommit": None,
+             "pullRequest": {"number": 70, "headRefOid": sha(70), "files": {"nodes": []}}},
+        ]
+        return payload
+
+    def test_slow_tick_over_unmergeable_seconds_does_not_rebuild_on_first_sighting(self):
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+
+        class Slow(RedReader):
+            def attach_checks(self, d, required, c):
+                clock[0] += train.UNMERGEABLE_SECONDS + 220  # 400 s tick
+
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            first = train.tick(Slow(self.unmergeable_payload(), []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(first["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {70: 1_800_000_000.0})
+            self.assertEqual(app.log, [], "first sighting must wait even on a >180 s tick")
+            second = train.tick(RedReader(self.unmergeable_payload(), []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(second["rollup_actions"], [
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 6 min", "rollup": 70}
+        ])
+        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_70"}), app.log)
+        self.assertIn(("PATCH", "repos/o/r/pulls/70", {"state": "closed"}), app.log)
+
+    def test_solo_red_unread_cache_skips_repeat_scans_and_invalidates_on_change(self):
+        listing = "repos/o/r/actions/runs?event=merge_group&per_page=100&page="
+        other = [{"id": i, "conclusion": "success", "created_at": "2026-12-08T11:00:00Z",
+                  "head_sha": sha(i), "head_branch": f"gh-readonly-queue/dev/pr-9-{sha(i)}",
+                  "workflow_id": i} for i in range(100)]
+
+        def solo_node(head_num, removed_at):
+            n = pr_node(21, files=(".github/workflows/x.yml",))
+            n["headRefOid"] = sha(head_num)
+            for r in n["reviews"]["nodes"]:
+                r["commit"] = {"oid": sha(head_num)}
+            n["comments"] = {"nodes": [
+                comment_by_train(f"sent alone\n\n<!-- devflow-train:solo pr=21 sha={sha(head_num)} -->", 1)
+            ]}
+            n["timelineItems"] = {"nodes": [
+                {"__typename": "AddedToMergeQueueEvent"},
+                {"__typename": "RemovedFromMergeQueueEvent", "reason": "FAILED_CHECKS",
+                 "createdAt": removed_at, "actor": {"__typename": "Bot", "login": "github-merge-queue"}},
+            ]}
+            return n
+
+        routes = [(listing + str(i), {"workflow_runs": other}) for i in range(1, train.QUEUE_RUN_PAGES + 1)]
+        reader = RedReader(data(admitted=[solo_node(21, "2026-12-08T10:00:00Z")]), routes)
+
+        with mock.patch("sys.stdout"):
+            t1 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t1["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), train.QUEUE_RUN_PAGES)
+        self.assertIn(21, reader.solo_red_unread)
+
+        # Tick 2: same head_sha and queue_last -> cached unread, zero merge_group scans.
+        reader.paths.clear()
+        reader.payload = data(admitted=[solo_node(21, "2026-12-08T10:00:00Z")])
+        with mock.patch("sys.stdout"):
+            t2 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t2["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), 0)
+
+        # Tick 3: queue_last changes -> cache invalidated, scans again.
+        reader.paths.clear()
+        reader.payload = data(admitted=[solo_node(21, "2026-12-08T10:30:00Z")])
+        with mock.patch("sys.stdout"):
+            t3 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t3["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), train.QUEUE_RUN_PAGES)
+
+        # Tick 4: head_sha moves -> cache invalidated, scans again.
+        reader.paths.clear()
+        reader.payload = data(admitted=[solo_node(22, "2026-12-08T10:30:00Z")])
+        with mock.patch("sys.stdout"):
+            t4 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t4["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), train.QUEUE_RUN_PAGES)
+
+        # Tick 5: PR no longer needs solo_red classification -> cache entry pruned.
+        reader.paths.clear()
+        reader.payload = data(admitted=[pr_node(21)])
+        with mock.patch("sys.stdout"):
+            train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(reader.solo_red_unread, {})
+
+    def test_breaker_calls_delta_reported_in_api_block(self):
+        class CountingBreaker:
+            def __init__(self):
+                self.request_count = 10
+
+        breaker = CountingBreaker()
+
+        def fake_breaker(api, file_trips):
+            api.request_count += 7
+            return set()
+
+        with mock.patch.object(train, "run_breaker", side_effect=fake_breaker), mock.patch("sys.stdout"):
+            with_breaker = train.tick(RedReader(data([pr_node(1)]), []), REQUIRED, cfg(), None, breaker)
+            without_breaker = train.tick(RedReader(data([pr_node(1)]), []), REQUIRED, cfg(), None, None)
+        self.assertEqual(with_breaker["api"]["breaker_calls"], 7)
+        self.assertEqual(without_breaker["api"]["breaker_calls"], 0)
+
+
+class RiskyBatchCapConfigTests(unittest.TestCase):
+    def test_config_reads_risky_batch_cap_from_env(self):
+        with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_RISKY_BATCH_CAP": "12"}, clear=False):
+            c = train.Config(high_globs=[])
+        self.assertEqual(c.risky_batch_cap, 12)
+
+        with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_RISKY_BATCH_CAP": ""}, clear=False):
+            c_default = train.Config(high_globs=[])
+        self.assertEqual(c_default.risky_batch_cap, train.RISKY_BATCH_CAP)
+
+    def test_higher_risky_batch_cap_packs_stale_non_migration_prs(self):
+        now = 1_800_000_000.0
+        stale_created = "2026-01-01T00:00:00Z"
+        eligible = [
+            {
+                "number": 100 + i,
+                "files": (f"futureagi/accounts/file_{i}.py",),
+                "migration_apps": set(),
+                "created_at": stale_created,
+                "additions": 20,
+                "deletions": 5,
+                "changed_files": 1,
+            }
+            for i in range(12)
+        ]
+        # Default cap (3) splits 12 stale PRs into batches of 3.
+        default_batches = train.plan_batches(eligible, slots=4, max_batch=16, min_batch=3, now=now)
+        self.assertEqual([len(b) for b in default_batches], [3, 3, 3, 3])
+
+        # Raised cap (12) packs all 12 stale non-migration PRs into one rollup.
+        raised_batches = train.plan_batches(
+            eligible, slots=4, max_batch=16, min_batch=3, now=now, risky_batch_cap=12
+        )
+        self.assertEqual([len(b) for b in raised_batches], [12])
+
+    def test_migration_pr_stays_capped_at_three_when_risky_batch_cap_raised(self):
+        now = 1_800_000_000.0
+        eligible = [
+            {
+                "number": 200,
+                "files": ("futureagi/accounts/migrations/0042_test.py",),
+                "migration_apps": {"accounts"},
+                "created_at": "2026-01-01T00:00:00Z",
+                "additions": 20,
+                "deletions": 0,
+                "changed_files": 1,
+            }
+        ] + [
+            {
+                "number": 201 + i,
+                "files": (f"futureagi/.ci/helper_{i}.sh",),
+                "migration_apps": set(),
+                "created_at": "2026-01-01T00:00:00Z",
+                "additions": 10,
+                "deletions": 2,
+                "changed_files": 1,
+            }
+            for i in range(5)
+        ]
+        batches = train.plan_batches(
+            eligible, slots=4, max_batch=16, min_batch=3, now=now, risky_batch_cap=12
+        )
+        mig_batches = [b for b in batches if any(m["number"] == 200 for m in b)]
+        self.assertEqual(len(mig_batches), 1)
+        self.assertLessEqual(len(mig_batches[0]), train.MIGRATION_BATCH_CAP)
 
 if __name__ == "__main__":
     unittest.main()

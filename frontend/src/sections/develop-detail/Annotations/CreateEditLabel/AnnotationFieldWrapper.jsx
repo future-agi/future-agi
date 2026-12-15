@@ -207,7 +207,6 @@ const AnnotationFieldWrapper = ({
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 0.5,
-                    color: action.color,
                   }}
                 >
                   <SvgColor src={action.icon} sx={{ width: 16, height: 16 }} />

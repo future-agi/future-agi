@@ -1,6 +1,14 @@
 // Do not record authentication pages, even when the dashboard policy is replaced.
 // Sign-in pages and shared links (whose path carries an access token).
-const MANDATORY_BLOCKED_PATH_PREFIXES = ["/auth", "/shared"];
+const MANDATORY_BLOCKED_PATH_PREFIXES = [
+  "/auth",
+  "/shared",
+  "/mcp/authorize",
+  "/mcp/oauth",
+  "/saml2_auth",
+  "/sos",
+  "/integrations/slack/callback",
+];
 
 const DEFAULT_BLOCKED_PATH_PREFIXES = [
   "/dashboard/observe",

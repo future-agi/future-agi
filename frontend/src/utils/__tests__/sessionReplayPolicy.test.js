@@ -27,6 +27,11 @@ describe("sessionReplayPolicy overrides", () => {
       "/custom",
       "/auth",
       "/shared",
+      "/mcp/authorize",
+      "/mcp/oauth",
+      "/saml2_auth",
+      "/sos",
+      "/integrations/slack/callback",
       "/dashboard/skills/webhooks",
     ]);
     for (const [path, blocked] of [
@@ -151,13 +156,18 @@ describe("sessionReplayPolicy with an operator-configured list", () => {
       "/dashboard/observe",
       "/auth",
       "/shared",
+      "/mcp/authorize",
+      "/mcp/oauth",
+      "/saml2_auth",
+      "/sos",
+      "/integrations/slack/callback",
       "/dashboard/skills/webhooks",
     ]);
     expect(policy.isSessionReplayBlockedPath("/dashboard/skills/webhooks")).toBe(
       true,
     );
     expect(policy.isSessionReplayBlockedPath("/dashboard/tasks")).toBe(false);
-    expect(policy.SESSION_REPLAY_URL_BLOCKLIST).toHaveLength(4);
+    expect(policy.SESSION_REPLAY_URL_BLOCKLIST).toHaveLength(9);
   });
 });
 

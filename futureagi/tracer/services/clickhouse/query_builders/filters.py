@@ -812,6 +812,27 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
+def thumbs_vote_sql_expr(column: str = "s.value") -> str:
+    """Normalize a Score JSON value into 'up', 'down', or '' for thumbs_up_down.
+
+    Handles object string payloads ({"value": "down"}) and bare JSON scalars
+    written via the Scores API ("down", false), while rejecting non-string
+    object fields such as {"value": false} or {"value": 0}.
+    """
+    wrapped = f"lowerUTF8(JSONExtractString({column}, 'value'))"
+    bare = f"lowerUTF8(JSONExtractString({column}))"
+    return (
+        "multiIf("
+        f"JSONType({column}, 'value') = 'String' AND {wrapped} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
+        f"JSONType({column}, 'value') = 'String' AND {wrapped} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
+        f"JSONType({column}) = 'String' AND {bare} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
+        f"JSONType({column}) = 'String' AND {bare} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
+        f"JSONType({column}) = 'Bool', if(JSONExtractBool({column}), 'up', 'down'), "
+        "''"
+        ")"
+    )
+
+
 def build_annotation_value_predicate(
     filter_type: str,
     filter_op: str | None,
@@ -908,7 +929,7 @@ def build_annotation_value_predicate(
                 raise ValueError("invalid annotation thumbs value")
             if token not in tokens:
                 tokens.append(token)
-        expression = "JSONExtractString(s.value, 'value')"
+        expression = thumbs_vote_sql_expr("s.value")
         # Blank/null/wrong-type votes are not down votes or negative witnesses.
         domain = f"{expression} IN ('up', 'down')"
         if kind == "boolean":
@@ -970,7 +991,7 @@ def build_annotation_value_predicate(
                 else None
             )
             if thumb is not None:
-                condition = f"({condition} OR JSONExtractString(s.value, 'value') = {parameter(thumb)})"
+                condition = f"({condition} OR {thumbs_vote_sql_expr('s.value')} = {parameter(thumb)})"
             conditions.append(condition)
         combined = "(" + " OR ".join(conditions) + ")"
         return f"NOT {combined}" if negative else combined
@@ -994,12 +1015,27 @@ def _coerce_strict_bool(v: Any) -> int:
     )
 
 
+def _finite_float(value: Any) -> float:
+    """Return ``value`` as a finite float, or raise ``ValueError``.
+
+    Oversized integers and non-finite text (``inf``, ``nan``) are refused
+    rather than bound as a query parameter.
+    """
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError("number is out of range") from exc
+    if not math.isfinite(result):
+        raise ValueError("number must be finite")
+    return result
+
+
 _SPAN_ATTR_TYPE_META: dict[str, tuple[str, Callable[[Any], Any]]] = {
     FilterType.TEXT.value: (
         "span_attr_str",
         lambda v: v if isinstance(v, str) else str(v),
     ),
-    FilterType.NUMBER.value: ("span_attr_num", lambda v: float(v)),
+    FilterType.NUMBER.value: ("span_attr_num", lambda v: _finite_float(v)),
     FilterType.BOOLEAN.value: ("span_attr_bool", _coerce_strict_bool),
 }
 
@@ -3389,6 +3425,29 @@ class ClickHouseFilterBuilder:
                 filter_value,
                 case_insensitive=True,
             )
+        elif col_id in ("input", "output"):
+            # Trace/span input and output columns may store either a plain
+            # string ("lighthouse-birch") or a JSON-encoded string
+            # (""lighthouse-birch""). Normalize JSON string scalars to match
+            # the list projection.
+            io_expr = (
+                f"if(startsWith({col_id}, '"
+                ") AND endsWith({col_id}, "
+                "') "
+                f"AND JSONType({col_id}) = 'String', "
+                f"JSONExtractString({col_id}), {col_id})"
+            )
+            if filter_op == "is_null":
+                inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '')"
+            elif filter_op == "is_not_null":
+                inner = f"({col_id} IS NOT NULL AND {col_id} != '' AND {col_id} != '')"
+            else:
+                inner = self._build_expr_condition(
+                    io_expr,
+                    filter_op,
+                    filter_value,
+                    case_insensitive=False,
+                )
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = self.SYSTEM_METRIC_MAP[col_id]
             inner = self._build_column_condition(
@@ -4389,8 +4448,8 @@ class ClickHouseFilterBuilder:
             and len(filter_value) == 2
         ):
             try:
-                lo = float(filter_value[0]) / 100.0
-                hi = float(filter_value[1]) / 100.0
+                lo = _finite_float(filter_value[0]) / 100.0
+                hi = _finite_float(filter_value[1]) / 100.0
             except (ValueError, TypeError):
                 return "0 = 1"
             p_lo = self._next_param("eval_lo")
@@ -4404,7 +4463,7 @@ class ClickHouseFilterBuilder:
 
         if filter_op in ("in", "not_in"):
             try:
-                raw_values = tuple(float(value) / 100.0 for value in values)
+                raw_values = tuple(_finite_float(value) / 100.0 for value in values)
             except (ValueError, TypeError):
                 return "0 = 1"
             if not raw_values:
@@ -4419,14 +4478,16 @@ class ClickHouseFilterBuilder:
             return "0 = 1"
         param = self._next_param("eval")
         try:
-            raw_val = (
-                float(single_value)
-                if not isinstance(single_value, (int, float))
-                else single_value
-            )
-            self._params[param] = raw_val / 100.0
+            number = float(single_value)
+        except OverflowError:
+            return "0 = 1"
         except (ValueError, TypeError):
             self._params[param] = filter_value
+        else:
+            if not math.isfinite(number):
+                # Oversized or non-finite numbers match nothing.
+                return "0 = 1"
+            self._params[param] = number / 100.0
         return eval_value_subquery(f"output_float {op} %({param})s")
 
     def _build_annotation_condition(

@@ -19,6 +19,10 @@ const SCAN = {
     name: 'support_agent',
     subfolder: '',
     entry: 'main.py',
+    entry_options: [
+      { path: 'main.py', reason: 'picked' },
+      { path: 'server.py', reason: 'start_command' },
+    ],
     framework: { name: 'langgraph', version: null, label: null },
     confidence: 'high',
     evidence: ['main.py'],

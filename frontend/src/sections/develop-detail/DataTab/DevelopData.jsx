@@ -2,6 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
+import {
+  getColDefCol,
+  getColDefDataType,
+  getColDefOriginType,
+} from "src/utils/ag-grid-coldef";
 import React, {
   useCallback,
   useMemo,
@@ -391,7 +396,7 @@ const DevelopData = React.forwardRef(
       const allMenuItems = setMenuIcons(params, currentDataset?.name); // Pass dataset name
       const menuItems = allMenuItems.slice(0);
       // const menuItems = params.defaultItems.slice(0);
-      const column = params.column.colDef.col;
+      const column = getColDefCol(params?.column?.colDef);
       const extraMenuItems = [];
       if (column.originType === "evaluation") {
         extraMenuItems.push({
@@ -840,7 +845,7 @@ const DevelopData = React.forwardRef(
       const columnId = params?.column?.colId;
       const rowId = params?.data?.row_id ?? params?.data?.rowId;
       const newValue = params?.newValue;
-      const dataType = params?.column?.colDef?.dataType;
+      const dataType = getColDefDataType(params?.column?.colDef);
 
       const gridApi = params.api;
       const rowNode = gridApi.getRowNode(rowId);
@@ -1031,8 +1036,8 @@ const DevelopData = React.forwardRef(
 
     const doubleClickCellEdit = (event) => {
       if (isViewerRole) return;
-      const dataType = event?.colDef?.dataType;
-      const originType = event?.colDef?.originType;
+      const dataType = getColDefDataType(event?.colDef);
+      const originType = getColDefOriginType(event?.colDef);
       const colId = event?.column?.colId;
 
       if (
@@ -1255,11 +1260,12 @@ const DevelopData = React.forwardRef(
                       setActiveRow(params.node.rowIndex);
                       setCurrentColumn(params?.colDef);
                       if (params.node.rowPinned !== "bottom") {
+                        const clickedCol = getColDefCol(params?.colDef);
                         setDatapointDrawerData({
-                          ...params?.colDef?.col,
+                          ...clickedCol,
                           rowData: params.data,
                           valueInfos:
-                            params?.data[params?.colDef?.col?.id]?.valueInfos,
+                            params?.data[clickedCol?.id]?.valueInfos,
                           index: params.rowIndex,
                           rowIndexData: params.rowIndex,
                         });

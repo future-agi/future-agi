@@ -29,6 +29,14 @@ const { create, update, keys, snackbar } = vi.hoisted(() => ({
       keyPrefix: "sk-agentcc-4...",
       status: "active",
     },
+    {
+      id: "dashboard-four",
+      name: "Expired key",
+      keyPrefix: "sk-exp",
+      status: "active",
+      created_at: "2025-02-14T10:00:00Z",
+      expires_at: "2025-03-01T00:00:00Z",
+    },
   ],
 }));
 vi.mock("../keys/hooks/useApiKeys", () => ({
@@ -110,6 +118,42 @@ describe("PolicyDialog", () => {
       ),
     );
     expect(create.mock.calls[0][0].checks[0]).not.toHaveProperty("stage");
+  });
+
+  const monitorNote = "Monitor mode only logs, so content is not redacted.";
+  const enforceNote =
+    "Content is not redacted on pass-through routes, which forward the request unchanged.";
+  const modeNote = () => screen.getByTestId("pii-remediation-mode-note");
+
+  it("says in an enabled PII Detection row, with its Remediation select, that Monitor mode does not redact", async () => {
+    render(<PolicyDialog open onClose={vi.fn()} gatewayId="gateway" />);
+    // A new policy starts in Monitor mode; the note shows only once the check
+    // is on and its Remediation select is shown.
+    expect(
+      screen.getByRole("radio", { name: "Monitor (log only)" }),
+    ).toBeChecked();
+    expect(
+      screen.queryByTestId("pii-remediation-mode-note"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "PII Detection" }),
+    );
+    expect(modeNote()).toHaveTextContent(monitorNote);
+    expect(modeNote().parentElement).toContainElement(
+      screen.getByRole("combobox", { name: "Remediation" }),
+    );
+  });
+
+  it("replaces the Monitor note with the pass-through note when the mode is switched to Enforce", async () => {
+    render(<PolicyDialog open onClose={vi.fn()} gatewayId="gateway" />);
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "PII Detection" }),
+    );
+    expect(modeNote()).toHaveTextContent(monitorNote);
+    await userEvent.click(screen.getByRole("radio", { name: "Enforce" }));
+    // No transition: the same note re-renders with the Enforce text.
+    expect(modeNote()).toHaveTextContent(enforceNote);
+    expect(screen.queryByText(monitorNote)).not.toBeInTheDocument();
   });
 
   it("shows a saved Mask action apart from PII remediation and needs a chosen action before Configure applies", async () => {
@@ -365,5 +409,18 @@ describe("PolicyDialog", () => {
         variant: "warning",
       }),
     );
+  });
+
+  it("treats past-expiry keys as expired with their creation timestamp and disables selecting them", async () => {
+    render(<PolicyDialog open onClose={vi.fn()} gatewayId="gateway" />);
+    await userEvent.click(screen.getByRole("combobox", { name: "API keys" }));
+    const expiredOption = screen
+      .getByText(/Expired key \(sk-exp…\) · expired · created 2025-02-14/)
+      .closest("li");
+    expect(expiredOption).toHaveAttribute("aria-disabled", "true");
+    // Route enforceability disclosure is visible in the dialog
+    expect(
+      screen.getByTestId("policy-route-enforceability-note"),
+    ).toHaveTextContent(/Not enforceable on plain pass-through content routes/i);
   });
 });

@@ -35,6 +35,11 @@ from tracer.utils.create_otel_span import (
     scrub_pii_in_span_rows,
 )
 from tracer.utils.otel import NumberFieldError, _convert_single_span
+from tracer.utils.skill_attributes import (
+    LANGFUSE_SKILLS,
+    MARKER_PREFIX,
+    NATIVE_AVAILABILITY,
+)
 
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
 BULK_INGEST = "/tracer/observation-span/bulk_create/"
@@ -541,6 +546,85 @@ def test_input_and_output_keys_reach_their_columns_as_tokens(
         assert f"Contact {TOKEN}" in text
 
 
+_AVAILABILITY = [{"name": "refund-policy", "contact": EMAIL}]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        pytest.param({NATIVE_AVAILABILITY: json.dumps(_AVAILABILITY)}, id="text"),
+        pytest.param({NATIVE_AVAILABILITY: _AVAILABILITY}, id="list"),
+    ],
+)
+def test_native_skill_availability_is_stored_as_tokens(
+    organization, user, workspace, engines, attributes
+):
+    """This path stores native availability as sent; the scrub it shares with
+    batch ingestion covers every shape."""
+    project = _project(organization, workspace, redaction=True)
+    data = _span(project)
+    data["attributes"] = {"fi.span.kind": "CHAIN", **attributes}
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    stored = json.dumps([span.span_attributes, span.eval_attributes], default=str)
+    assert EMAIL not in stored
+    assert TOKEN in stored
+
+
+@pytest.mark.django_db
+def test_skill_read_markers_sent_with_the_span_are_not_stored(
+    organization, user, workspace
+):
+    """Only batch ingestion's adapters set a skill-read marker. This path runs
+    none, so a marker in the payload is dropped before the span is stored."""
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["attributes"] = {
+        "fi.span.kind": "CHAIN",
+        MARKER_PREFIX + "evidence": "agent_read_unverified",
+        MARKER_PREFIX + "name": "refund-policy",
+        MARKER_PREFIX + "tool": "Read",
+    }
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    for stored in (span.span_attributes, span.eval_attributes):
+        assert stored["fi.span.kind"] == "CHAIN"
+        assert not [key for key in stored if key.startswith(MARKER_PREFIX)]
+
+
+@pytest.mark.django_db
+def test_retained_skill_metadata_keys_sent_with_the_span_are_not_stored(
+    organization, user, workspace
+):
+    """Only the server's normalizer writes the retained skill metadata."""
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["attributes"] = {
+        "fi.span.kind": "CHAIN",
+        LANGFUSE_SKILLS: {"loaded_skills": [{"name": "refund-policy"}]},
+        "fi.external.langfuse.skills_status": "retained",
+    }
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    for stored in (span.span_attributes, span.eval_attributes):
+        assert stored["fi.span.kind"] == "CHAIN"
+        assert LANGFUSE_SKILLS not in stored
+        assert "fi.external.langfuse.skills_status" not in stored
+
+
 @pytest.mark.django_db
 def test_event_attributes_are_stored_as_tokens(organization, user, workspace, engines):
     """Conversion stores the span's events as they reach it."""
@@ -787,6 +871,57 @@ def test_a_token_count_that_is_not_a_number_is_refused_without_its_value(
     assert str(raised.value) == f"{field} must be a number"
     assert raised.value.__cause__ is None
     assert not ObservationSpan.objects.filter(id=data["span_id"]).exists()
+
+
+@pytest.mark.django_db
+def test_single_span_drops_nonfinite_token_count_and_keeps_span(
+    auth_client, organization, user, workspace
+):
+    """A REST single span with a non-finite token count drops only that count,
+    keeps the span, and treats cost as unknown instead of pricing partially."""
+    project = _project(organization, workspace, redaction=False)
+    direct = _span(project)
+    direct["attributes"].update(
+        {
+            "fi.span.kind": "LLM",
+            "llm.model_name": "gpt-4o",
+            "llm.token_count.prompt": float("nan"),
+            "llm.token_count.completion": 5,
+        }
+    )
+
+    stored = create_single_otel_span(
+        direct, str(organization.id), str(user.id), str(workspace.id)
+    )
+    stored.refresh_from_db()
+    assert stored.prompt_tokens is None
+    assert stored.completion_tokens == 5
+    assert stored.cost == 0.0
+    assert stored.span_attributes["llm.token_count.prompt"] is None
+
+    http_span = _span(project)
+    http_span["attributes"].update(
+        {
+            "fi.span.kind": "LLM",
+            "llm.model_name": "gpt-4o",
+            "llm.token_count.prompt": "__INF_TOKEN__",
+            "llm.token_count.completion": 5,
+        }
+    )
+    raw_body = json.dumps([http_span]).replace('"__INF_TOKEN__"', "1e400").encode()
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = auth_client.post(
+            SINGLE_SPAN_INGEST, data=raw_body, content_type="application/json"
+        )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    http_stored = ObservationSpan.all_objects.get(
+        project=project, pk=http_span["span_id"]
+    )
+    assert http_stored.prompt_tokens is None
+    assert http_stored.completion_tokens == 5
+    assert http_stored.cost == 0.0
+    assert http_stored.span_attributes["llm.token_count.prompt"] is None
 
 
 @pytest.mark.django_db

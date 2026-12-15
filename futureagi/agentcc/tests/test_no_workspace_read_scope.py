@@ -1,10 +1,10 @@
 """Reads from a request that resolved an organization but no workspace.
 
-A member with an active organization membership and no workspace membership
-(for example an organization-bound sign-in) authenticates with
-``request.workspace = None``. Workspace-tied rows must not be read across
-every workspace of the organization in that case. Organization Admins and
-Owners keep reading every workspace, as before.
+Authentication refuses a member with an active organization membership and no
+workspace membership (for example an organization-bound sign-in) on these
+routes with ``no_workspace_access``. The viewsets behind them read no
+workspace-tied row for a request with ``request.workspace = None`` either.
+Organization Admins and Owners keep reading every workspace, as before.
 """
 
 import uuid
@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -161,23 +162,24 @@ class TestRequestLogsWithoutWorkspace:
         self, organization, member_without_workspace, logs_in_two_workspaces
     ):
         # The real authentication step: an organization-bound read by a member
-        # with no workspace membership resolves the organization and no
-        # workspace, and is let through.
+        # with no workspace membership is refused with ``no_workspace_access``
+        # before the view runs.
         auth_request = Request(APIRequestFactory().get(REQUEST_LOGS))
         auth_request.auth_scope = SimpleNamespace(org_id=organization.id)
-        APIKeyAuthentication()._set_workspace_context(
-            auth_request, member_without_workspace
-        )
-        assert auth_request.workspace is None
-        assert auth_request.organization == organization
+        with pytest.raises(PermissionDenied) as refused:
+            APIKeyAuthentication()._set_workspace_context(
+                auth_request, member_without_workspace
+            )
+        assert refused.value.get_codes() == "no_workspace_access"
 
+        # The viewset still reads no row for a request with no workspace.
         response = _get(
             AgentccRequestLogViewSet,
             "list",
             REQUEST_LOGS,
             member_without_workspace,
-            organization=auth_request.organization,
-            workspace=auth_request.workspace,
+            organization=organization,
+            workspace=None,
         )
 
         assert response.status_code == status.HTTP_200_OK

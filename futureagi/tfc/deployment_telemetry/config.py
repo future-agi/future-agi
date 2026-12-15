@@ -18,6 +18,7 @@ REGISTRATION_CLAIM_TIMEOUT_SECONDS = 10 * 60
 
 
 _ON_VALUES = {"1", "true", "yes", "on"}
+_OFF_VALUES = {"0", "false", "no", "off"}
 
 
 def _env(name: str) -> str:
@@ -25,19 +26,29 @@ def _env(name: str) -> str:
 
 
 def telemetry_is_disabled() -> bool:
-    """Whether usage analytics is off. Any off signal wins; empty means unset.
+    """Whether deployment telemetry is off. Opt-in by default; any off signal wins.
 
-    Off when DO_NOT_TRACK is set (other than "0"), when FUTURE_AGI_ANALYTICS is
-    set to anything but an on value, or on the earlier opt-out
-    FUTURE_AGI_TELEMETRY_DISABLED. When off, nothing is sent.
+    Off by default when unset. Any explicit off signal (DO_NOT_TRACK other than
+    "0", FUTURE_AGI_TELEMETRY_DISABLED set to a truthy value, or
+    FUTURE_AGI_ANALYTICS set to anything other than an on value) keeps telemetry
+    disabled. Opt in explicitly with FUTURE_AGI_ANALYTICS=true (or 1/yes/on).
+    When off, nothing is sent.
     """
     do_not_track = _env("DO_NOT_TRACK")
+    if bool(do_not_track) and do_not_track != "0":
+        return True
+
+    disabled_flag = _env("FUTURE_AGI_TELEMETRY_DISABLED")
+    if disabled_flag in _ON_VALUES:
+        return True
+
     analytics = _env("FUTURE_AGI_ANALYTICS")
-    return (
-        (bool(do_not_track) and do_not_track != "0")
-        or (bool(analytics) and analytics not in _ON_VALUES)
-        or _env("FUTURE_AGI_TELEMETRY_DISABLED") in _ON_VALUES
-    )
+    if analytics:
+        return analytics not in _ON_VALUES
+
+    # Default off (opt-in): even FUTURE_AGI_TELEMETRY_DISABLED=false does not
+    # implicitly opt in when FUTURE_AGI_ANALYTICS is unset.
+    return True
 
 
 def get_telemetry_interval_hours() -> int:
@@ -181,10 +192,36 @@ def get_version() -> str:
     return next((value for value in candidates if value), "unknown")
 
 
+# Variables CI systems set. Marking these stacks lets the receiver and
+# dashboards separate automated registrations from real installs.
+_CI_ENV_VARS = ("CI", "GITHUB_ACTIONS", "BUILDKITE", "GITLAB_CI", "JENKINS_URL")
+
+
+_FALSE_CI_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def _running_in_ci() -> bool:
+    for name in _CI_ENV_VARS:
+        value = (os.getenv(name) or "").strip().lower()
+        if value and value not in _FALSE_CI_VALUES:
+            return True
+    return False
+
+
+# The compose files set FUTURE_AGI_DEPLOYMENT_TYPE=docker, so these two
+# explicit values describe the stack's packaging, not an operator choice, and
+# must not hide a CI run. Any other explicit value still wins.
+_CI_OVERRIDABLE_TYPES = frozenset({"docker", "kubernetes"})
+
+
 def detect_deployment_type() -> str:
-    explicit = os.getenv("FUTURE_AGI_DEPLOYMENT_TYPE")
-    if explicit:
+    explicit = (os.getenv("FUTURE_AGI_DEPLOYMENT_TYPE") or "").strip()
+    if explicit and not (
+        explicit.lower() in _CI_OVERRIDABLE_TYPES and _running_in_ci()
+    ):
         return explicit
+    if _running_in_ci():
+        return "ci"
     if os.getenv("KUBERNETES_SERVICE_HOST"):
         return "kubernetes"
     if os.path.exists("/.dockerenv"):

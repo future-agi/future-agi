@@ -1428,7 +1428,7 @@ class TestRunTestRuntimeContracts:
         call_execution = CallExecution.objects.create(
             test_execution=test_execution,
             scenario=scenario,
-            status=CallExecution.CallStatus.PENDING,
+            status=CallExecution.CallStatus.COMPLETED,
             simulation_call_type=CallExecution.SimulationCallType.TEXT,
         )
 
@@ -1453,6 +1453,61 @@ class TestRunTestRuntimeContracts:
         )
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.EVALUATING
+
+    @patch("simulate.views.run_test.run_new_evals_on_call_executions_task.apply_async")
+    def test_update_with_run_true_skips_calls_that_did_not_complete(
+        self,
+        mock_apply_async,
+        auth_client,
+        run_test_with_v10_scenario,
+        word_count_eval_template,
+    ):
+        eval_config = SimulateEvalConfig.objects.create(
+            name="rerun_skips_failed",
+            eval_template=word_count_eval_template,
+            run_test=run_test_with_v10_scenario,
+            config={"params": {"min_words": 2, "max_words": 8}},
+            mapping={"text": "transcript"},
+        )
+        test_execution = TestExecution.objects.create(
+            run_test=run_test_with_v10_scenario,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            total_scenarios=1,
+        )
+        scenario = run_test_with_v10_scenario.scenarios.first()
+        completed = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        )
+        failed = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.FAILED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        )
+
+        response = auth_client.post(
+            f"/simulate/run-tests/{run_test_with_v10_scenario.id}/eval-configs/"
+            f"{eval_config.id}/update/",
+            {
+                "run": True,
+                "test_execution_id": str(test_execution.id),
+                "template_id": str(word_count_eval_template.id),
+                "mapping": {"text": "transcript"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        mock_apply_async.assert_called_once_with(
+            args=([str(completed.id)], [str(eval_config.id)])
+        )
+        failed.refresh_from_db()
+        assert str(eval_config.id) not in (failed.eval_outputs or {})
+        completed.refresh_from_db()
+        assert str(eval_config.id) in completed.eval_outputs
 
 
 @pytest.mark.integration

@@ -1273,7 +1273,9 @@ def root_final_native(request):
         ADD COLUMN operation_name LowCardinality(String), ADD COLUMN input_gcs_url Nullable(String),
         ADD COLUMN output_gcs_url Nullable(String), ADD COLUMN tags String DEFAULT '[]',
         ADD COLUMN eval_status LowCardinality(String), ADD COLUMN semconv_source LowCardinality(String),
-        ADD COLUMN updated_at DateTime64(6, 'UTC') DEFAULT start_time""")
+        ADD COLUMN updated_at DateTime64(6, 'UTC') DEFAULT start_time,
+        ADD COLUMN environment LowCardinality(String) DEFAULT 'default',
+        ADD COLUMN release LowCardinality(String) DEFAULT ''""")
     return run, insert
 
 

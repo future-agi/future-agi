@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.chalk.ai",
+    "sha256": "96b4a4dac7595e28f3c7fe98a978eb47e2c244ddb551cc792b676a8923d1631f"
+  },
+  "tools": [
+    {
+      "name": "list_chalk_resolvers",
+      "title": "List Chalk chalk resolvers",
+      "description": "Retrieve a paginated list of chalk resolvers from Chalk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/resolvers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chalk resolvers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chalk_resolver",
+      "title": "Get Chalk chalk resolver",
+      "description": "Fetch full details for one Chalk chalk resolver by chalk_resolver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/resolvers/{chalk_resolver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chalk_resolver_id": {
+            "type": "string",
+            "description": "Chalk chalk resolver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "chalk_resolver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chalk_resolver",
+      "title": "Create Chalk chalk resolver",
+      "description": "Create a new chalk resolver record in Chalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/resolvers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fqn": {
+            "type": "string",
+            "description": "Resolver fully qualified name"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "cron": {
+            "type": "string",
+            "description": "Optional offline schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "fqn",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chalk_resolver",
+      "title": "Update Chalk chalk resolver",
+      "description": "Update fields on an existing Chalk chalk resolver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/resolvers/{chalk_resolver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chalk_resolver_id": {
+            "type": "string",
+            "description": "Chalk chalk resolver identifier"
+          },
+          "fqn": {
+            "type": "string",
+            "description": "Resolver fully qualified name"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "cron": {
+            "type": "string",
+            "description": "Optional offline schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "chalk_resolver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chalk_resolver",
+      "title": "Delete Chalk chalk resolver",
+      "description": "Permanently delete a chalk resolver from Chalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/resolvers/{chalk_resolver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chalk_resolver_id": {
+            "type": "string",
+            "description": "Chalk chalk resolver identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "chalk_resolver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_feature_namespaces",
+      "title": "List Chalk feature namespaces",
+      "description": "Retrieve a paginated list of feature namespaces from Chalk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feature namespaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feature_namespace",
+      "title": "Get Chalk feature namespace",
+      "description": "Fetch full details for one Chalk feature namespace by feature_namespace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces/{feature_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_namespace_id": {
+            "type": "string",
+            "description": "Chalk feature namespace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "feature_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feature_namespace",
+      "title": "Create Chalk feature namespace",
+      "description": "Create a new feature namespace record in Chalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Feature class namespace"
+          },
+          "primary_key": {
+            "type": "string",
+            "description": "Entity primary key field"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "name",
+          "primary_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_feature_namespace",
+      "title": "Update Chalk feature namespace",
+      "description": "Update fields on an existing Chalk feature namespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/namespaces/{feature_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_namespace_id": {
+            "type": "string",
+            "description": "Chalk feature namespace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature class namespace"
+          },
+          "primary_key": {
+            "type": "string",
+            "description": "Entity primary key field"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "feature_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_offline_datasets",
+      "title": "List Chalk offline datasets",
+      "description": "Retrieve a paginated list of offline datasets from Chalk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum offline datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_offline_dataset",
+      "title": "Get Chalk offline dataset",
+      "description": "Fetch full details for one Chalk offline dataset by offline_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets/{offline_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offline_dataset_id": {
+            "type": "string",
+            "description": "Chalk offline dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "offline_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_offline_dataset",
+      "title": "Create Chalk offline dataset",
+      "description": "Create a new offline dataset record in Chalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Training dataset name"
+          },
+          "output_features": {
+            "type": "array",
+            "description": "Requested feature names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "name",
+          "output_features"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_offline_dataset",
+      "title": "Update Chalk offline dataset",
+      "description": "Update fields on an existing Chalk offline dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/datasets/{offline_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offline_dataset_id": {
+            "type": "string",
+            "description": "Chalk offline dataset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Training dataset name"
+          },
+          "output_features": {
+            "type": "array",
+            "description": "Requested feature names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "offline_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chalk_deployments",
+      "title": "List Chalk chalk deployments",
+      "description": "Retrieve a paginated list of chalk deployments from Chalk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chalk deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chalk_deployment",
+      "title": "Get Chalk chalk deployment",
+      "description": "Fetch full details for one Chalk chalk deployment by chalk_deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{chalk_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "chalk_deployment_id": {
+            "type": "string",
+            "description": "Chalk chalk deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "chalk_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_chalk_deployments",
+      "title": "Search Chalk chalk deployments",
+      "description": "Search and filter Chalk chalk deployments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for chalk deployments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_chalk_online",
+      "title": "Query Chalk online features",
+      "description": "Compute and serve real-time features for an entity input map.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/query/online"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inputs": {
+            "type": "object",
+            "description": "Input entity key-values"
+          },
+          "outputs": {
+            "type": "array",
+            "description": "Output feature FQNs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "inputs",
+          "outputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_chalk_offline",
+      "title": "Build Chalk offline dataset",
+      "description": "Execute point-in-time historical feature backfill for training.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/query/offline"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inputs_parquet_uri": {
+            "type": "string",
+            "description": "Input entity spine URI"
+          },
+          "outputs": {
+            "type": "array",
+            "description": "Target features",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chalk.ai",
+        "required": [
+          "inputs_parquet_uri",
+          "outputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
