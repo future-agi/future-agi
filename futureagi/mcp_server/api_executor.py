@@ -326,6 +326,22 @@ class DjangoAPIExecutor:
                 request_path,
                 **request_kwargs,
             )
+        if context.organization is not None:
+            try:
+                from ee.usage.middleware.rate_limit import check_org_api_rate_limit
+            except ImportError:
+                denied = None
+            else:
+                denied = check_org_api_rate_limit(request, context.organization)
+            if denied is not None:
+                raise APIExecutionError(
+                    denied.reason or "Rate limit exceeded",
+                    status_code=429,
+                    data={
+                        "code": "RATE_LIMITED",
+                        "retry_after": denied.retry_after,
+                    },
+                )
         resolved_path = request.path_info
         # Resolve the decoded path the request gate inspects, while rejecting
         # any parameter value that decodes into extra path segments.
@@ -386,6 +402,20 @@ class DjangoAPIExecutor:
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
+            ) from exc
+
+        from accounts.middleware.require_2fa import enforce_org_2fa_for_request
+
+        try:
+            enforce_org_2fa_for_request(
+                context.user,
+                request.organization,
+                request=request,
+                api_key=context.api_key,
+            )
+        except APIException as exc:
+            raise APIExecutionError(
+                "2FA required", status_code=exc.status_code, data=exc.detail
             ) from exc
         force_authenticate(request, user=context.user)
 

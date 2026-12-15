@@ -1177,11 +1177,19 @@ class CallExecutionWorkflow:
         self._phone_granted = True
 
     def _prepare_livekit_monitoring(self, room_sid: str) -> None:
-        """Bind monitoring to the active room and clear any stale pre-monitoring signal."""
+        """Bind monitoring to the active room and clear a stale pre-monitoring signal.
+
+        A signal is stale only when it names another room than the active one.
+        One that names no room (or arrives before the room is known) cannot be
+        told apart from this call's own end, so it is kept: dropping it would
+        leave the call unmeasured and unbilled until the monitoring cap.
+        """
         self._active_room_sid = room_sid
-        if self._call_ended and (
-            not self._call_ended_room_sid
-            or (room_sid and self._call_ended_room_sid != room_sid)
+        if (
+            self._call_ended
+            and room_sid
+            and self._call_ended_room_sid
+            and self._call_ended_room_sid != room_sid
         ):
             self._call_ended = False
             self._call_ended_status = ""
