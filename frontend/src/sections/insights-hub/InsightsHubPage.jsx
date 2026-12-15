@@ -13,6 +13,7 @@ import { useGetProjectDetails } from "src/api/project/project-detail";
 import ResourceUnavailable from "src/sections/common/ResourceUnavailable/ResourceUnavailable";
 import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { paths } from "src/routes/paths";
 import HubFrame from "./HubFrame";
 import { forgetProject, rememberProject } from "./hubContext";
 import {
@@ -28,7 +29,9 @@ import {
 // deleted project in a link never mounts Ask or Reports.
 //
 // ?state=loading|error previews those states. There is no "empty" preview
-// here: one project's hub has no empty state (the pick pages have one).
+// here: one project's hub has no empty state (the pick pages have one). A
+// page below a tab (reports/why/:explanationId) previews its own states, so
+// the hub leaves ?state= to it.
 
 const Loader = () => (
   <LoadingScreen
@@ -41,7 +44,6 @@ export default function InsightsHubPage() {
   const { observeId } = useParams();
   const { pathname, search } = useLocation();
   const [searchParams] = useSearchParams();
-  const preview = searchParams.get("state");
   const { currentWorkspaceId } = useWorkspace();
   const {
     data: project,
@@ -55,8 +57,15 @@ export default function InsightsHubPage() {
   const unavailable = getResourceUnavailableKind(error, {
     acceptLegacy400: !project,
   });
-  const segment = pathname.replace(/\/$/, "").split("/").pop();
+  // The tab is the segment after the project, also on a page below a tab,
+  // whose tab stays underlined.
+  const [, segment, ...below] = pathname
+    .slice(paths.dashboard.insightsHub.root.length + 1)
+    .replace(/\/$/, "")
+    .split("/");
   const requestedTab = isHubTab(segment) ? segment : null;
+  const subPage = Boolean(requestedTab) && below.length > 0;
+  const preview = subPage ? null : searchParams.get("state");
   const source = project?.source;
   const tabs = hubTabsFor(source);
 
@@ -73,6 +82,7 @@ export default function InsightsHubPage() {
       activeTab={activeTab}
       tabs={tabs}
       trackView={trackView}
+      subPage={subPage}
     >
       {content}
     </HubFrame>
@@ -117,11 +127,12 @@ export default function InsightsHubPage() {
   }
 
   // The picker can change the project in place, with its details cached, so
-  // the boundary resets on a project change as well as a tab change.
+  // the boundary resets on a project change as well as a tab change (or a
+  // move between a tab and a page below it).
   return frame(
     requestedTab,
     <TabErrorBoundary
-      resetKey={`${observeId}:${requestedTab}`}
+      resetKey={[observeId, requestedTab, ...below].join(":")}
       logMessage="Insights hub tab render failed"
     >
       <Outlet />
