@@ -12303,15 +12303,15 @@ class AddVectorDBColumnView(APIView):
         sub_type = config.get("sub_type") if isinstance(config, dict) else None
         if sub_type in VECTOR_DB_URL_SUB_TYPES:
             raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
+        from model_hub.views.dynamic_columns import _invalid_embedding_config
+
+        raw_embedding_config = (
+            config.get("embedding_config") if isinstance(config, dict) else None
+        )
+        if _invalid_embedding_config(raw_embedding_config):
+            raise ValueError("Invalid embedding_config")
         try:
             # 1. Set up the embedding model based on config
-            from model_hub.views.dynamic_columns import _invalid_embedding_config
-
-            raw_embedding_config = (
-                config.get("embedding_config") if isinstance(config, dict) else None
-            )
-            if _invalid_embedding_config(raw_embedding_config):
-                raise ValueError("Invalid embedding_config")
             embedding_config = raw_embedding_config or {}
             embedding_type = embedding_config.get("type", "")
             if embedding_type == "openai":

@@ -62,6 +62,39 @@ def test_check_org_api_rate_limit_skips_health_and_options():
         mock_check.assert_not_called()
 
 
+def test_bearer_auth_propagates_org_rate_limit_throttled():
+    rf = RequestFactory()
+    req = rf.get("/model-hub/datasets/", HTTP_AUTHORIZATION="Bearer dummy-jwt-token")
+    org = SimpleNamespace(id="org-rl-bearer")
+    user = SimpleNamespace(id="user-rl-bearer", is_active=True, organization=org)
+    denied = RateLimitResult(
+        allowed=False,
+        reason="API rate limit exceeded",
+        current=61,
+        limit=60,
+        retry_after=45,
+    )
+    auth = APIKeyAuthentication()
+    with (
+        patch(
+            "accounts.authentication.decode_token",
+            return_value=(user, "dummy-jwt-token", None),
+        ),
+        patch.object(auth, "_bind_user_context"),
+        patch.object(
+            auth,
+            "_set_workspace_context",
+            side_effect=lambda r, u: APIKeyAuthentication._bind_request_scope(
+                r, organization=org, workspace=None
+            ),
+        ),
+        patch("ee.usage.services.rate_limiter.RateLimiter.check", return_value=denied),
+    ):
+        with pytest.raises(Throttled) as exc_info:
+            auth.authenticate(req)
+        assert exc_info.value.wait == 45
+
+
 def test_audit_actor_resolves_drf_authenticated_user_from_workspace_context():
     clear_workspace_context()
     admin_user = SimpleNamespace(id="admin-1", is_authenticated=True)
