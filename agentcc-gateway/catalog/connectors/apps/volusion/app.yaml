@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "volusion"
+version: "1.0.0"
+name: "Volusion"
+description: "Hosted SMB ecommerce platform API managing online product catalogs, stock levels, and orders."
+vendor:
+  name: "Volusion"
+  domains:
+    - "volusion.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce"
+  - "storefront"
+  - "smb-retail"
+tags:
+  - "storefront"
+  - "catalog"
+  - "orders"
+  - "smb"
+docsUrl: "https://developers.volusion.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.volusion.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

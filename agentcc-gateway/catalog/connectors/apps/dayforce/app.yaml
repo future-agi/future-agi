@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "dayforce"
+version: "1.0.0"
+name: "Dayforce"
+description: "Continuous cloud payroll, employee HR records, schedules, and time-away ops."
+vendor:
+  name: "Dayforce"
+  domains:
+    - "dayforce.com"
+    - "dayforcehcm.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hcm"
+  - "continuous-payroll"
+  - "scheduling"
+tags:
+  - "dayforce"
+  - "ceridian"
+  - "payroll"
+  - "schedules"
+docsUrl: "https://developers.dayforce.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.dayforce.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

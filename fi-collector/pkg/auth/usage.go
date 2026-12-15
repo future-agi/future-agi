@@ -103,14 +103,14 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 					"event_type": "observe_add",
 					"timestamp":  now,
 					"amount":     strconv.FormatInt(payloadBytes, 10),
-					"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector"}`, numSpans),
+					"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes),
 				}
 			}
 			return nil
 		}
 
-		// events mode: bill on traces+spans. The byte cap counter is written
-		// separately (counter above), so the event itself carries no bytes.
+		// events mode: bill on traces+spans while recording byte telemetry for
+		// extended retention measurement and byte-cap accounting.
 		tracingUnits := numTraces + numSpans
 		if tracingUnits > 0 {
 			return map[string]any{
@@ -119,7 +119,7 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 				"event_type": "tracing_event",
 				"timestamp":  now,
 				"amount":     strconv.Itoa(tracingUnits),
-				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
+				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, tracingUnits, payloadBytes, payloadBytes, payloadBytes),
 			}
 		}
 		return nil
@@ -235,7 +235,7 @@ func (u *UsageEmitter) emitIngestionDedup(
 				"event_type": "tracing_event",
 				"timestamp":  now,
 				"amount":     strconv.Itoa(tracingUnits),
-				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector"}`, tracingUnits),
+				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, tracingUnits, rawBytes, rawBytes, storedBytes),
 			}
 		}
 		return nil

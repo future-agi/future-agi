@@ -59,7 +59,9 @@ def build_missing_input_eval_output_payload(
     return payload
 
 
-def record_missing_eval_input(call_execution, eval_config, error) -> dict | None:
+def record_missing_eval_input(
+    call_execution, eval_config, error, *, expected_reset: str | None = None
+) -> dict | None:
     """Store an eval refused for an empty input on the call, and return what was stored.
 
     The eval itself is fine, so its config's status is left as it is. The row
@@ -68,8 +70,8 @@ def record_missing_eval_input(call_execution, eval_config, error) -> dict | None
     returned is the row the call now holds for the eval (the harness's own, when
     one is put back from a placeholder), or None when nothing was written.
     """
+    from simulate.services.scoring_status import locked_store_eval_row
     from simulate.utils.eval_summary import derive_kpi_output_type
-    from simulate.utils.verdicts import store_eval_row
 
     payload = build_missing_input_eval_output_payload(
         eval_name=eval_config.name,
@@ -77,11 +79,10 @@ def record_missing_eval_input(call_execution, eval_config, error) -> dict | None
         fields=getattr(error, "fields", ()),
         output_type=derive_kpi_output_type(eval_config.eval_template),
     )
-    if not call_execution.eval_outputs:
-        call_execution.eval_outputs = {}
     key = str(eval_config.id)
-    if not store_eval_row(call_execution.eval_outputs, key, payload):
+    if not locked_store_eval_row(
+        call_execution, key, payload, expected_reset=expected_reset
+    ):
         return None
-    call_execution.save(update_fields=["eval_outputs"])
     stored: dict = call_execution.eval_outputs[key]
     return stored

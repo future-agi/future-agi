@@ -1,0 +1,732 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.absorblms.com/hc/en-us/articles/360004626053",
+    "sha256": "be6abf087895adb0c83fa8f6898c2aa0cba67aec4f756cfa5821c41c06e86823"
+  },
+  "tools": [
+    {
+      "name": "list_absorb_courses",
+      "title": "List Absorb LMS absorb courses",
+      "description": "Retrieve a paginated list of absorb courses from Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum absorb courses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_absorb_course",
+      "title": "Get Absorb LMS absorb course",
+      "description": "Fetch full details for one Absorb LMS absorb course by course_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Absorb LMS absorb course identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_absorb_courses",
+      "title": "Search Absorb LMS absorb courses",
+      "description": "Search and filter Absorb LMS absorb courses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/courses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for absorb courses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_absorb_course",
+      "title": "Create Absorb LMS absorb course",
+      "description": "Create a new absorb course record in Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v2/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Enterprise training course title"
+          },
+          "course_type": {
+            "type": "string",
+            "description": "OnlineCourse or InstructorLedCourse"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "name",
+          "course_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_absorb_curricula",
+      "title": "List Absorb LMS absorb curricula",
+      "description": "Retrieve a paginated list of absorb curricula from Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/curricula"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum absorb curricula per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_absorb_curriculum",
+      "title": "Get Absorb LMS absorb curriculum",
+      "description": "Fetch full details for one Absorb LMS absorb curriculum by curriculum_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/curricula/{curriculum_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "curriculum_id": {
+            "type": "string",
+            "description": "Absorb LMS absorb curriculum identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "curriculum_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_absorb_curriculum",
+      "title": "Create Absorb LMS absorb curriculum",
+      "description": "Create a new absorb curriculum record in Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v2/curricula"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Role-based learning track title"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active or Inactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "name",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_absorb_curriculum",
+      "title": "Update Absorb LMS absorb curriculum",
+      "description": "Update fields on an existing Absorb LMS absorb curriculum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/v2/curricula/{curriculum_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "curriculum_id": {
+            "type": "string",
+            "description": "Absorb LMS absorb curriculum identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Role-based learning track title"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active or Inactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "curriculum_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_absorb_curriculum",
+      "title": "Delete Absorb LMS absorb curriculum",
+      "description": "Permanently delete a absorb curriculum from Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v2/curricula/{curriculum_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "curriculum_id": {
+            "type": "string",
+            "description": "Absorb LMS absorb curriculum identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "curriculum_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ilt_sessions",
+      "title": "List Absorb LMS ilt sessions",
+      "description": "Retrieve a paginated list of ilt sessions from Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/courses/{course_id}/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Absorb ILT course UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ilt sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ilt_session",
+      "title": "Get Absorb LMS ilt session",
+      "description": "Fetch full details for one Absorb LMS ilt session by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/courses/{course_id}/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Absorb ILT course UUID"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Absorb LMS ilt session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "course_id",
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ilt_session",
+      "title": "Create Absorb LMS ilt session",
+      "description": "Create a new ilt session record in Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v2/courses/{course_id}/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Absorb ILT course UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instructor-led session name"
+          },
+          "max_enroll": {
+            "type": "integer",
+            "description": "Seat capacity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "course_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ilt_session",
+      "title": "Update Absorb LMS ilt session",
+      "description": "Update fields on an existing Absorb LMS ilt session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/v2/courses/{course_id}/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Absorb ILT course UUID"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Absorb LMS ilt session identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instructor-led session name"
+          },
+          "max_enroll": {
+            "type": "integer",
+            "description": "Seat capacity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "course_id",
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ilt_session",
+      "title": "Delete Absorb LMS ilt session",
+      "description": "Permanently delete a ilt session from Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v2/courses/{course_id}/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Absorb ILT course UUID"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Absorb LMS ilt session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "course_id",
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ld_certifications",
+      "title": "List Absorb LMS ld certifications",
+      "description": "Retrieve a paginated list of ld certifications from Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ld certifications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ld_certification",
+      "title": "Get Absorb LMS ld certification",
+      "description": "Fetch full details for one Absorb LMS ld certification by cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/certificates/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "string",
+            "description": "Absorb LMS ld certification identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ld_certification",
+      "title": "Create Absorb LMS ld certification",
+      "description": "Create a new ld certification record in Absorb LMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v2/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Compliance certification title"
+          },
+          "duration_days": {
+            "type": "integer",
+            "description": "Recertification validity days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "title",
+          "duration_days"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ld_certification",
+      "title": "Update Absorb LMS ld certification",
+      "description": "Update fields on an existing Absorb LMS ld certification.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/v2/certificates/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "string",
+            "description": "Absorb LMS ld certification identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Compliance certification title"
+          },
+          "duration_days": {
+            "type": "integer",
+            "description": "Recertification validity days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_learner_cert",
+      "title": "Award Absorb LMS certification",
+      "description": "Record completion and issue a dated compliance certificate to a learner.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v2/certificates/{cert_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cert_id": {
+            "type": "string",
+            "description": "Certification UUID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Learner user UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com",
+        "required": [
+          "cert_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dept_hierarchy",
+      "title": "List Absorb department tree",
+      "description": "Retrieve enterprise tenant department hierarchy for learner enrollment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v2/departments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://rest.myabsorb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

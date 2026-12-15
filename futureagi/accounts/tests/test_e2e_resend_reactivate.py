@@ -739,12 +739,12 @@ class TestMemberReactivation:
             },
         )
 
-        # Deactivate org + all workspace memberships directly
-        org_mem.is_active = False
-        org_mem.save(update_fields=["is_active"])
-        WorkspaceMembership.all_objects.filter(
-            user=member, workspace__organization=org
-        ).update(is_active=False)
+        # Deactivate org + all workspace memberships via the real remove endpoint
+        # so removal timestamps match for removal-scoped reactivation.
+        resp = owner_client.delete(
+            MEMBER_REMOVE_URL, {"user_id": str(member.id)}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
 
         # Verify all workspace memberships deactivated
         ws_mems = WorkspaceMembership.all_objects.filter(
@@ -2323,8 +2323,29 @@ class TestResendAccountIdentity:
                 },
                 format="json",
             )
-        assert signup.status_code == status.HTTP_400_BAD_REQUEST, signup.content
-        assert signup.json()["message"] == "User with this email already exists."
+        assert signup.status_code == status.HTTP_403_FORBIDDEN, signup.content
+        assert signup.json()["result"]["error_code"] == "SIGNUP_CLOSED"
+        with (
+            patch("accounts.views.signup.is_oss", return_value=True),
+            patch.dict("os.environ", {"OSS_ALLOW_PUBLIC_SIGNUP": "true"}),
+        ):
+            open_signup = _anonymous().post(
+                "/accounts/signup/",
+                {
+                    "email": address.lower(),
+                    "full_name": "Reader",
+                    "company_name": "",
+                    "password": NEW_PASSWORD,
+                    "allow_email": True,
+                    "recaptcha_response": "",
+                },
+                format="json",
+            )
+        assert open_signup.status_code == status.HTTP_200_OK, open_signup.content
+        assert (
+            open_signup.json()["result"]["message"]
+            == "User Created Successfully, Please Check your email to proceed"
+        )
         account = User.objects.get(email__iexact=address)
         assert not account.is_active
         assert not _has_active_membership(account, org)
@@ -4030,3 +4051,156 @@ class TestReinviteRefreshesPendingExpiry:
         other_invite.refresh_from_db()
         assert abs(other_invite.created_at - old) < timedelta(seconds=1)
         assert other_invite.is_expired is True
+
+
+# ── Bulk resend sends a link only to an account waiting on its invite ──
+
+BULK_RESENT_MESSAGE = "Invitation email has been resent."
+
+
+def _bulk_resend(client, accounts):
+    with patch("accounts.views.signup.email_helper") as mail:
+        resp = client.post(
+            BULK_RESEND_URL,
+            {"user_ids": [str(account.id) for account in accounts]},
+            format="json",
+        )
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    return resp.json(), mail
+
+
+def _resent_answer(accounts):
+    return [
+        {"user_id": str(account.id), "message": BULK_RESENT_MESSAGE}
+        for account in accounts
+    ]
+
+
+def _invitee(client, workspace, email):
+    """An account invited through the org invite and still waiting on it."""
+    resp = _invite_user(client, [email], Level.MEMBER, _member_access(workspace))
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    invitee = User.objects.get(email=email)
+    assert invitee.is_active is False
+    assert invitee.is_deactivated is False
+    return invitee
+
+
+def _withdraw_invites(organization, account):
+    OrganizationInvite.objects.filter(
+        organization=organization, target_email__iexact=account.email
+    ).update(status=InviteStatus.CANCELLED)
+
+
+@pytest.mark.django_db
+class TestBulkResendReachesOnlyWaitingInvitees:
+    """The bulk resend follows the per-member resend rule: only an account
+    still waiting on a pending invite is sent a link. A deactivated or active
+    account, or one without a pending invite, is sent nothing and gets the
+    same answer."""
+
+    def test_waiting_invitee_is_sent_a_working_link(
+        self, owner_client, org, default_ws
+    ):
+        invitee = _invitee(owner_client, default_ws, "bulk_waiting@example.com")
+
+        body, mail = _bulk_resend(owner_client, [invitee])
+
+        assert body == _resent_answer([invitee])
+        mail.assert_called_once()
+        _subject, template, context, recipients = mail.call_args.args
+        assert template == "member_invite.html"
+        assert recipients == [invitee.email]
+        link = f"/accounts/accept-invitation/{context['uid']}/{context['token']}/"
+        assert _anonymous().get(link).status_code == status.HTTP_200_OK
+
+    def test_active_member_with_a_pending_invite_is_sent_nothing(
+        self, former_member, owner, owner_client, org, default_ws
+    ):
+        # The member accepted an invite earlier. Another one, since expired,
+        # is still pending for the address.
+        invite = _pending_invite(
+            org,
+            owner,
+            default_ws,
+            former_member.email,
+            created_at=timezone.now() - timedelta(days=30),
+        )
+        password = former_member.password
+
+        body, mail = _bulk_resend(owner_client, [former_member])
+
+        assert body == _resent_answer([former_member])
+        mail.assert_not_called()
+        former_member.refresh_from_db()
+        assert former_member.is_active is True
+        assert former_member.password == password
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.effective_status == "Expired"
+
+    def test_invitee_without_a_pending_invite_is_sent_nothing(
+        self, owner_client, org, default_ws
+    ):
+        invitee = _invitee(owner_client, default_ws, "bulk_withdrawn@example.com")
+        _withdraw_invites(org, invitee)
+
+        body, mail = _bulk_resend(owner_client, [invitee])
+
+        assert body == _resent_answer([invitee])
+        mail.assert_not_called()
+        invitee.refresh_from_db()
+        assert invitee.is_active is False
+
+    def test_a_mixed_batch_gets_one_answer_and_mails_only_the_invitee(
+        self, former_member, deactivate, owner, owner_client, org, default_ws
+    ):
+        deactivate(former_member, org)
+        active = _make_user(
+            org, "bulk_active@example.com", "Member", Level.MEMBER, default_ws
+        )
+        # A pending invite for each, so each is held back by its own state.
+        for account in (former_member, active):
+            _pending_invite(org, owner, default_ws, account.email)
+        withdrawn = _invitee(owner_client, default_ws, "bulk_gone@example.com")
+        _withdraw_invites(org, withdrawn)
+        waiting = _invitee(owner_client, default_ws, "bulk_next@example.com")
+        batch = [former_member, active, withdrawn, waiting]
+
+        body, mail = _bulk_resend(owner_client, batch)
+
+        assert body == _resent_answer(batch)
+        mail.assert_called_once()
+        assert mail.call_args.args[3] == [waiting.email]
+        former_member.refresh_from_db()
+        assert former_member.is_active is False
+        assert not _has_active_membership(former_member, org)
+
+
+@pytest.mark.django_db
+class TestInviteLinkCannotSetAnActiveAccountsPassword:
+    """An invite link never sets an active account's password, even with a
+    pending invite for its address and a correctly minted token. GET and POST
+    get the invalid link answer and the password stays as it was."""
+
+    def test_active_account_link_is_refused(self, owner, org, default_ws):
+        active = _make_user(
+            org, "active_link@example.com", "Member", Level.MEMBER, default_ws
+        )
+        _pending_invite(org, owner, default_ws, active.email)
+        password = active.password
+        url = _accept_url(active, invite_token_generator.make_token(active))
+        client = _anonymous()
+
+        refused = client.get(url)
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert client.get(_accept_url(active, NOT_A_LINK)).json() == refused.json()
+
+        response = client.post(url, ACCEPT_BODY, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == refused.json()
+
+        active.refresh_from_db()
+        assert active.is_active is True
+        assert active.password == password
+        assert not active.check_password(NEW_PASSWORD)

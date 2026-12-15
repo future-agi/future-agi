@@ -163,6 +163,44 @@ def test_unavailable_credential_check_at_connect_closes_with_a_retryable_code():
         asyncio.run(run())
 
 
+def test_join_time_workspace_access_outage_refuses_connection_without_joining_group():
+    from sockets.consumer import DataConsumer
+
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    credential = Credential()
+
+    async def run():
+        socket = WebsocketCommunicator(
+            DataConsumer.as_asgi(),
+            f"/ws/connect/?organization_id={org.pk}&workspace_id={workspace.pk}",
+        )
+        socket.scope["user"] = member
+        socket.scope["auth_scope"] = types.SimpleNamespace(org_id=org.pk)
+        socket.scope["auth_token_id"] = uuid4()
+        try:
+            await socket.send_input({"type": "websocket.connect"})
+            events = [await socket.receive_output(timeout=10)]
+            events.extend(await outputs(socket, settle=0.3))
+            assert [(event["type"], event.get("code")) for event in events] == [
+                ("websocket.close", 4000),
+            ]
+            await broadcast(org, {"marker": uuid4().hex})
+            assert await outputs(socket, settle=0.2) == []
+        finally:
+            await socket.disconnect()
+
+    with (
+        credential.patch(),
+        patch(
+            "sockets.consumer.WorkspaceAccessGate.resolve",
+            new_callable=AsyncMock,
+            side_effect=OperationalError("synthetic database outage"),
+        ),
+    ):
+        asyncio.run(run())
+
+
 def test_saml_socket_answers_nothing_during_a_credential_outage_and_stays_open():
     org, _, workspace, _ = create_organization()
     member = create_member(org, workspace)

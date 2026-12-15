@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.transcend.io/docs/api-reference",
+    "sha256": "17fc4828dcaae68accebe3a3ae2763603835ba4e2de73865c80aeaf09478fd36"
+  },
+  "tools": [
+    {
+      "name": "list_tr_dsr_requests",
+      "title": "List Transcend tr dsr requests",
+      "description": "Retrieve a paginated list of tr dsr requests from Transcend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-subject-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPILING/APPROVING/COMPLETED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tr dsr requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tr_dsr_request",
+      "title": "Get Transcend tr dsr request",
+      "description": "Fetch full details for one Transcend tr dsr request by tr_dsr_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-subject-requests/{tr_dsr_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPILING/APPROVING/COMPLETED"
+          },
+          "tr_dsr_request_id": {
+            "type": "string",
+            "description": "Transcend tr dsr request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "tr_dsr_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tr_dsr_request",
+      "title": "Create Transcend tr dsr request",
+      "description": "Create a new tr dsr request record in Transcend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data-subject-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPILING/APPROVING/COMPLETED"
+          },
+          "type": {
+            "type": "string",
+            "description": "ERASURE/ACCESS/SALE_OPT_OUT"
+          },
+          "subject_email": {
+            "type": "string",
+            "description": "Data subject email"
+          },
+          "core_identifier": {
+            "type": "string",
+            "description": "User primary key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "type",
+          "subject_email",
+          "core_identifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tr_dsr_request",
+      "title": "Update Transcend tr dsr request",
+      "description": "Update fields on an existing Transcend tr dsr request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/data-subject-requests/{tr_dsr_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "COMPILING/APPROVING/COMPLETED"
+          },
+          "tr_dsr_request_id": {
+            "type": "string",
+            "description": "Transcend tr dsr request identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "ERASURE/ACCESS/SALE_OPT_OUT"
+          },
+          "subject_email": {
+            "type": "string",
+            "description": "Data subject email"
+          },
+          "core_identifier": {
+            "type": "string",
+            "description": "User primary key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "tr_dsr_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tr_data_silos",
+      "title": "List Transcend tr data silos",
+      "description": "Retrieve a paginated list of tr data silos from Transcend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-silos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_live": {
+            "type": "boolean",
+            "description": "Filter live DSR silos"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tr data silos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tr_data_silo",
+      "title": "Get Transcend tr data silo",
+      "description": "Fetch full details for one Transcend tr data silo by tr_data_silo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-silos/{tr_data_silo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_live": {
+            "type": "boolean",
+            "description": "Filter live DSR silos"
+          },
+          "tr_data_silo_id": {
+            "type": "string",
+            "description": "Transcend tr data silo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "tr_data_silo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tr_data_silo",
+      "title": "Create Transcend tr data silo",
+      "description": "Create a new tr data silo record in Transcend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data-silos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_live": {
+            "type": "boolean",
+            "description": "Filter live DSR silos"
+          },
+          "title": {
+            "type": "string",
+            "description": "Connected SaaS or DB silo"
+          },
+          "silo_type": {
+            "type": "string",
+            "description": "postgres/snowflake/salesforce"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "title",
+          "silo_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tr_data_silo",
+      "title": "Delete Transcend tr data silo",
+      "description": "Permanently delete a tr data silo from Transcend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/data-silos/{tr_data_silo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_live": {
+            "type": "boolean",
+            "description": "Filter live DSR silos"
+          },
+          "tr_data_silo_id": {
+            "type": "string",
+            "description": "Transcend tr data silo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "tr_data_silo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tr_datapoints",
+      "title": "List Transcend tr datapoints",
+      "description": "Retrieve a paginated list of tr datapoints from Transcend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datapoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tr datapoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tr_datapoint",
+      "title": "Get Transcend tr datapoint",
+      "description": "Fetch full details for one Transcend tr datapoint by tr_datapoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datapoints/{tr_datapoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tr_datapoint_id": {
+            "type": "string",
+            "description": "Transcend tr datapoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "tr_datapoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tr_datapoint",
+      "title": "Create Transcend tr datapoint",
+      "description": "Create a new tr datapoint record in Transcend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datapoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_silo_id": {
+            "type": "string",
+            "description": "Parent silo UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Table or schema object"
+          },
+          "pii_categories": {
+            "type": "array",
+            "description": "Classified PII tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "data_silo_id",
+          "name",
+          "pii_categories"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tr_datapoint",
+      "title": "Update Transcend tr datapoint",
+      "description": "Update fields on an existing Transcend tr datapoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/datapoints/{tr_datapoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tr_datapoint_id": {
+            "type": "string",
+            "description": "Transcend tr datapoint identifier"
+          },
+          "data_silo_id": {
+            "type": "string",
+            "description": "Parent silo UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Table or schema object"
+          },
+          "pii_categories": {
+            "type": "array",
+            "description": "Classified PII tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "tr_datapoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tr_consent_prefs",
+      "title": "List Transcend tr consent prefs",
+      "description": "Retrieve a paginated list of tr consent prefs from Transcend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/preferences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "description": "Analytics/Advertising/SaleOfInfo"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tr consent prefs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tr_consent_pref",
+      "title": "Get Transcend tr consent pref",
+      "description": "Fetch full details for one Transcend tr consent pref by tr_consent_pref_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/preferences/{tr_consent_pref_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "description": "Analytics/Advertising/SaleOfInfo"
+          },
+          "tr_consent_pref_id": {
+            "type": "string",
+            "description": "Transcend tr consent pref identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "tr_consent_pref_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tr_consent_prefs",
+      "title": "Search Transcend tr consent prefs",
+      "description": "Search and filter Transcend tr consent prefs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/preferences/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "description": "Analytics/Advertising/SaleOfInfo"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for tr consent prefs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_tr_dsr",
+      "title": "Approve Transcend DSR Execution",
+      "description": "Approve verified data subject erasure request to trigger automated purge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data-subject-requests/{request_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "DSR UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_tr_consent_state",
+      "title": "Upsert Transcend Consent Preferences",
+      "description": "Persist user privacy and GPC opt-out choices in Transcend Preference Store.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/preferences/upsert"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User identifier"
+          },
+          "purposes": {
+            "type": "object",
+            "description": "Purpose boolean map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.transcend.io",
+        "required": [
+          "user_id",
+          "purposes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -131,6 +131,34 @@ def _union_all_wins_empty(
     return True, _dedupe_strings(combined), True
 
 
+def _same_category_set(
+    configs: list[dict[str, Any]], field: str
+) -> tuple[bool, Any, bool]:
+    """Merge a category list only when every entry enables the same set.
+
+    Absent and empty both mean "all categories". Returns
+    ``(ok, value_or_none_to_omit, present_in_merged)``; ``ok`` is False when
+    the entries enable different sets or a value cannot be parsed.
+    """
+    sets: list[frozenset[str] | None] = []
+    first_list: list[str] | None = None
+    for cfg in configs:
+        parsed = _string_list(cfg.get(field)) if field in cfg else []
+        if parsed is None:
+            return False, None, False
+        if parsed:
+            sets.append(frozenset(parsed))
+            if first_list is None:
+                first_list = _dedupe_strings(parsed)
+        else:
+            sets.append(None)
+    if any(s != sets[0] for s in sets[1:]):
+        return False, None, False
+    if first_list is None:
+        return True, None, False
+    return True, first_list, True
+
+
 def _union_list(
     configs: list[dict[str, Any]],
     field: str,
@@ -597,8 +625,12 @@ def merge_guardrail_configs(
             merged["sensitivity"] = _RANK_TO_SENSITIVITY[max(ranks)]
 
     elif family == "content-moderation":
+        # The gateway averages scores over the enabled categories, so adding
+        # a category (or widening to "all") lowers the score for content that
+        # matches the original one. Categories only merge when every entry
+        # enables the same set; otherwise the strongest entry is kept whole.
         handled.update({"categories", "category_threshold"})
-        ok, val, present = _union_all_wins_empty(configs, "categories")
+        ok, val, present = _same_category_set(configs, "categories")
         if not ok:
             unmerged.append("categories")
         elif present:

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strconv"
 	"testing"
@@ -67,7 +68,8 @@ func TestDeveloperObserveIngestByteCapAndCounterAcrossModes(t *testing.T) {
 		t.Fatalf("paid plan must allow ingestion beyond 1GB, got %+v", res)
 	}
 
-	// Both storage and events modes increment usage:{org}:observe_ingest_bytes:{period}.
+	// Both storage and events modes increment usage:{org}:observe_ingest_bytes:{period}
+	// and events-mode tracing_event carries accurate byte telemetry in properties.
 	mr.FlushAll()
 	setTracingMode(t, rdb, "org-storage", "storage")
 	setTracingMode(t, rdb, "org-events", "events")
@@ -90,6 +92,26 @@ func TestDeveloperObserveIngestByteCapAndCounterAcrossModes(t *testing.T) {
 	}
 	if eventsCountStr != "2400" {
 		t.Fatalf("events observe_ingest_bytes counter = %s, want 2400", eventsCountStr)
+	}
+
+	evs := usageStreamEvents(t, rdb)
+	var foundEventsPayload bool
+	for _, ev := range evs {
+		if ev["org_id"] == "org-events" && ev["event_type"] == "tracing_event" {
+			var props map[string]any
+			rawProps, _ := ev["properties"].(string)
+			if err := json.Unmarshal([]byte(rawProps), &props); err != nil {
+				t.Fatalf("invalid properties json %q: %v", rawProps, err)
+			}
+			if int64(props["payload_bytes"].(float64)) != 2400 ||
+				int64(props["stored_bytes"].(float64)) != 2400 {
+				t.Fatalf("events-mode properties missing accurate bytes: %v", props)
+			}
+			foundEventsPayload = true
+		}
+	}
+	if !foundEventsPayload {
+		t.Fatalf("expected events-mode tracing_event with byte telemetry, got %v", evs)
 	}
 
 	// Verify Redis outage fails closed on CheckIngestBytes.

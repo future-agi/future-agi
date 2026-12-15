@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "bamboohr"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bamboohr/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "BambooHR API credential"
+      help: "Credential from your BambooHR developer dashboard."
+      helpUrl: "https://documentation.bamboohr.com/reference/get-employee"
+  verify:
+    tool: "get_employee_directory"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://documentation.bamboohr.com/reference/get-employee"
+    format: "openapi-3"
+    sha256: "ce838adc7d3496678b5e1b99948674869abb25347599496dd4e90743bdf9be44"
+    licence: "Vendor API specification at bamboohr.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://documentation.bamboohr.com/reference/get-employee"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
