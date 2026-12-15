@@ -692,6 +692,7 @@ func main() {
 	})
 
 	// The wiring that needs the running server, in wiringOrder.
+	wiring.metrics = metricsRegistry
 	wiring.engine, wiring.server, wiring.handlers, wiring.ctx = engine, srv, srv.Handlers(), syncCtxBg
 	if err := wiring.startServerWiring(); err != nil {
 		_ = earlyHTTP.Close()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,9 +15,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 const (
@@ -74,12 +77,26 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 				retryAfter = max(1, int(d.cfg.Managed.AccountMissingRetryAfter.Seconds()))
 			}
 		}
-		deps.Credits = &mcpOrgCreditsHolder{
-			ledger:     d.orgLedger,
-			holdTTL:    holdTTL,
-			grantOnly:  grantOnly,
-			retryAfter: retryAfter,
+		var pendingStore *redisstate.MCPPendingSettlementStore
+		if d.redis != nil {
+			pendingStore = redisstate.NewMCPPendingSettlementStore(d.redis.WithOwnBreaker(), redisKeyPrefix(d.cfg))
 		}
+		holder := &mcpOrgCreditsHolder{
+			ledger:       d.orgLedger,
+			holdTTL:      holdTTL,
+			grantOnly:    grantOnly,
+			retryAfter:   retryAfter,
+			pendingStore: pendingStore,
+			ctx:          d.ctx,
+		}
+		deps.Credits = holder
+		d.afterServer(func() error {
+			holder.setMetrics(d.metrics)
+			if holder.pendingStore != nil {
+				holder.startPendingReplay(d.ctx)
+			}
+			return nil
+		})
 	}
 
 	if d.spendGuard != nil {
@@ -89,6 +106,12 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 	return nil
 }
 
+const (
+	metricMCPCreditSettlementFailures = "agentcc_mcp_credit_settlement_failures_total"
+	metricMCPCreditClamped            = "agentcc_mcp_credit_clamped_total"
+	metricMCPPlatformLossMicros       = "agentcc_mcp_platform_loss_micros_total"
+)
+
 type pendingMCPSettlement struct {
 	orgID  string
 	holdID string
@@ -96,50 +119,186 @@ type pendingMCPSettlement struct {
 	rec    billing.Settlement
 }
 
-type mcpOrgCreditsHolder struct {
-	ledger     *creditsplugin.OrgLedger
-	holdTTL    time.Duration
-	grantOnly  bool
-	retryAfter int
+type durableMCPSettlement struct {
+	OrgID  string             `json:"org_id"`
+	HoldID string             `json:"hold_id"`
+	Void   bool               `json:"void,omitempty"`
+	Rec    billing.Settlement `json:"rec"`
+}
 
+type mcpOrgCreditsHolder struct {
+	ledger       *creditsplugin.OrgLedger
+	holdTTL      time.Duration
+	grantOnly    bool
+	retryAfter   int
+	pendingStore *redisstate.MCPPendingSettlementStore
+	ctx          context.Context
+
+	metricsMu sync.RWMutex
+	metrics   *metrics.Registry
+
+	flushMu       sync.Mutex
 	pendingMu     sync.Mutex
 	pending       []pendingMCPSettlement
 	retryActive   bool
 	retryInterval time.Duration
 }
 
-func (h *mcpOrgCreditsHolder) enqueuePending(item pendingMCPSettlement) {
-	h.pendingMu.Lock()
-	h.pending = append(h.pending, item)
-	startLoop := !h.retryActive
-	if startLoop {
-		h.retryActive = true
+func (h *mcpOrgCreditsHolder) setMetrics(reg *metrics.Registry) {
+	if h == nil {
+		return
 	}
-	interval := h.retryInterval
+	h.metricsMu.Lock()
+	h.metrics = reg
+	h.metricsMu.Unlock()
+}
+
+func (h *mcpOrgCreditsHolder) metricsRegistry() *metrics.Registry {
+	if h == nil {
+		return nil
+	}
+	h.metricsMu.RLock()
+	reg := h.metrics
+	h.metricsMu.RUnlock()
+	return reg
+}
+
+func (h *mcpOrgCreditsHolder) recordSettlementFailure(op, phase string) {
+	if reg := h.metricsRegistry(); reg != nil {
+		reg.CounterInc(
+			metricMCPCreditSettlementFailures,
+			"Total MCP managed credit settle/void failures",
+			map[string]string{"op": op, "phase": phase},
+		)
+	}
+}
+
+func (h *mcpOrgCreditsHolder) recordClampedLoss(lossMicros int64) {
+	reg := h.metricsRegistry()
+	if reg == nil {
+		return
+	}
+	reg.CounterInc(
+		metricMCPCreditClamped,
+		"Total managed MCP tool settlements clamped to available credits",
+		nil,
+	)
+	if lossMicros > 0 {
+		reg.CounterAdd(
+			metricMCPPlatformLossMicros,
+			"Total platform loss in microdollars from clamped managed MCP tool settlements",
+			nil,
+			lossMicros,
+		)
+	}
+}
+
+func pendingSettlementField(orgID, holdID string) string {
+	return orgID + "\x00" + holdID
+}
+
+func (h *mcpOrgCreditsHolder) savePendingRedis(ctx context.Context, item pendingMCPSettlement) bool {
+	if h.pendingStore == nil {
+		return false
+	}
+	raw, err := json.Marshal(durableMCPSettlement{
+		OrgID:  item.orgID,
+		HoldID: item.holdID,
+		Void:   item.void,
+		Rec:    item.rec,
+	})
+	if err != nil {
+		return false
+	}
+	opCtx, cancel := context.WithTimeout(ctx, mcpCreditSettleTimeout)
+	defer cancel()
+	return h.pendingStore.Save(opCtx, pendingSettlementField(item.orgID, item.holdID), raw) == nil
+}
+
+func (h *mcpOrgCreditsHolder) ensureRetryLoopLocked() (start bool, interval time.Duration) {
+	if h.retryActive {
+		return false, 0
+	}
+	h.retryActive = true
+	interval = h.retryInterval
 	if interval <= 0 {
 		interval = time.Second
 	}
+	return true, interval
+}
+
+func (h *mcpOrgCreditsHolder) enqueuePending(item pendingMCPSettlement) {
+	persisted := false
+	if h.pendingStore != nil {
+		baseCtx := h.ctx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		persisted = h.savePendingRedis(baseCtx, item)
+	}
+
+	h.pendingMu.Lock()
+	if !persisted {
+		// Fall back to in-memory queueing when Redis is unconfigured or unreachable.
+		h.pending = append(h.pending, item)
+	}
+	startLoop, interval := h.ensureRetryLoopLocked()
 	h.pendingMu.Unlock()
 	if startLoop {
 		go h.retryLoop(interval)
 	}
 }
 
+func (h *mcpOrgCreditsHolder) startPendingReplay(ctx context.Context) {
+	if h == nil || h.pendingStore == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if h.PendingCount() == 0 {
+		return
+	}
+	flushCtx, cancel := context.WithTimeout(ctx, mcpCreditSettleTimeout)
+	remaining := h.FlushPending(flushCtx)
+	cancel()
+	if remaining > 0 {
+		h.pendingMu.Lock()
+		startLoop, interval := h.ensureRetryLoopLocked()
+		h.pendingMu.Unlock()
+		if startLoop {
+			go h.retryLoop(interval)
+		}
+	}
+}
+
 func (h *mcpOrgCreditsHolder) retryLoop(interval time.Duration) {
+	baseCtx := h.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for range ticker.C {
-		ctx, cancel := context.WithTimeout(context.Background(), mcpCreditSettleTimeout)
-		remaining := h.FlushPending(ctx)
-		cancel()
-		if remaining == 0 {
+	for {
+		select {
+		case <-baseCtx.Done():
 			h.pendingMu.Lock()
-			if len(h.pending) == 0 {
-				h.retryActive = false
-				h.pendingMu.Unlock()
-				return
-			}
+			h.retryActive = false
 			h.pendingMu.Unlock()
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(baseCtx, mcpCreditSettleTimeout)
+			remaining := h.FlushPending(ctx)
+			cancel()
+			if remaining == 0 {
+				h.pendingMu.Lock()
+				if len(h.pending) == 0 {
+					h.retryActive = false
+					h.pendingMu.Unlock()
+					return
+				}
+				h.pendingMu.Unlock()
+			}
 		}
 	}
 }
@@ -147,41 +306,104 @@ func (h *mcpOrgCreditsHolder) retryLoop(interval time.Duration) {
 // PendingCount returns how many MCP settlements are queued awaiting ledger recovery.
 func (h *mcpOrgCreditsHolder) PendingCount() int {
 	h.pendingMu.Lock()
-	defer h.pendingMu.Unlock()
-	return len(h.pending)
+	memCount := len(h.pending)
+	h.pendingMu.Unlock()
+
+	if h.pendingStore == nil || !h.pendingStore.Available() {
+		return memCount
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), mcpCreditSettleTimeout)
+	defer cancel()
+	n, err := h.pendingStore.Len(ctx)
+	if err != nil {
+		return memCount
+	}
+	return memCount + int(n)
+}
+
+func (h *mcpOrgCreditsHolder) replayItem(ctx context.Context, item pendingMCPSettlement) (billing.SettleResult, error) {
+	if item.void {
+		return h.ledger.Void(ctx, item.orgID, item.holdID, item.rec)
+	}
+	return h.ledger.Settle(ctx, item.orgID, item.holdID, item.rec)
 }
 
 // FlushPending attempts to durably commit every queued settlement/void to the
 // ledger and returns the number of items still pending.
 func (h *mcpOrgCreditsHolder) FlushPending(ctx context.Context) int {
+	h.flushMu.Lock()
+	defer h.flushMu.Unlock()
+
 	h.pendingMu.Lock()
-	if len(h.pending) == 0 {
-		h.pendingMu.Unlock()
-		return 0
-	}
 	batch := append([]pendingMCPSettlement(nil), h.pending...)
 	h.pending = nil
 	h.pendingMu.Unlock()
 
-	var failed []pendingMCPSettlement
+	var failedMem []pendingMCPSettlement
 	for _, item := range batch {
-		var err error
-		if item.void {
-			_, err = h.ledger.Void(ctx, item.orgID, item.holdID, item.rec)
-		} else {
-			_, err = h.ledger.Settle(ctx, item.orgID, item.holdID, item.rec)
-		}
+		res, err := h.replayItem(ctx, item)
 		if err != nil {
-			failed = append(failed, item)
+			op := "settle"
+			if item.void {
+				op = "void"
+			}
+			h.recordSettlementFailure(op, "retry")
+			// Promote to Redis if Redis has recovered while the ledger is still failing.
+			if !h.savePendingRedis(ctx, item) {
+				failedMem = append(failedMem, item)
+			}
+			continue
+		}
+		if !item.void && (res.Clamped || res.PlatformLossMicros > 0) {
+			h.recordClampedLoss(res.PlatformLossMicros)
 		}
 	}
-	if len(failed) > 0 {
+	if len(failedMem) > 0 {
 		h.pendingMu.Lock()
-		h.pending = append(failed, h.pending...)
-		remaining := len(h.pending)
+		h.pending = append(failedMem, h.pending...)
 		h.pendingMu.Unlock()
-		return remaining
 	}
+
+	if h.pendingStore != nil {
+		entries, err := h.pendingStore.All(ctx)
+		if err == nil && len(entries) > 0 {
+			fields := make([]string, 0, len(entries))
+			for f := range entries {
+				fields = append(fields, f)
+			}
+			sort.Strings(fields)
+			for _, field := range fields {
+				var rec durableMCPSettlement
+				if err := json.Unmarshal([]byte(entries[field]), &rec); err != nil {
+					slog.Error("mcp: dropping corrupt durable settlement entry", "field", field, "error", err)
+					_ = h.pendingStore.Delete(ctx, field)
+					continue
+				}
+				item := pendingMCPSettlement{
+					orgID:  rec.OrgID,
+					holdID: rec.HoldID,
+					void:   rec.Void,
+					rec:    rec.Rec,
+				}
+				res, err := h.replayItem(ctx, item)
+				if err != nil {
+					op := "settle"
+					if item.void {
+						op = "void"
+					}
+					h.recordSettlementFailure(op, "retry")
+					continue
+				}
+				if !item.void && (res.Clamped || res.PlatformLossMicros > 0) {
+					h.recordClampedLoss(res.PlatformLossMicros)
+				}
+				if delErr := h.pendingStore.Delete(ctx, field); delErr != nil {
+					slog.Warn("mcp: failed to clear replayed durable settlement", "hold_id", item.holdID, "error", delErr)
+				}
+			}
+		}
+	}
+
 	return h.PendingCount()
 }
 
@@ -375,9 +597,10 @@ func (h *mcpOrgCreditHold) SettleErr(billedMicros int64) error {
 			Unit:           "call",
 			TsMs:           time.Now().UnixMilli(),
 		}
-		if _, err := h.ledger.Settle(ctx, h.orgID, h.holdID, rec); err != nil {
+		if res, err := h.ledger.Settle(ctx, h.orgID, h.holdID, rec); err != nil {
 			h.settleErr = err
 			if h.holder != nil {
+				h.holder.recordSettlementFailure("settle", "initial")
 				h.holder.enqueuePending(pendingMCPSettlement{
 					orgID:  h.orgID,
 					holdID: h.holdID,
@@ -395,6 +618,10 @@ func (h *mcpOrgCreditHold) SettleErr(billedMicros int64) error {
 				"hold_micros", h.holdMicros,
 				"error", err,
 			)
+		} else if res.Clamped || res.PlatformLossMicros > 0 {
+			if h.holder != nil {
+				h.holder.recordClampedLoss(res.PlatformLossMicros)
+			}
 		}
 	})
 	return h.settleErr
@@ -417,7 +644,16 @@ func (h *mcpOrgCreditHold) Void() {
 			TsMs:           time.Now().UnixMilli(),
 		}
 		if _, err := h.ledger.Void(ctx, h.orgID, h.holdID, rec); err != nil {
-			slog.Error("mcp: failed to void credit hold",
+			if h.holder != nil {
+				h.holder.recordSettlementFailure("void", "initial")
+				h.holder.enqueuePending(pendingMCPSettlement{
+					orgID:  h.orgID,
+					holdID: h.holdID,
+					void:   true,
+					rec:    rec,
+				})
+			}
+			slog.Error("mcp: failed to void credit hold; queued for durable retry",
 				"org_id", h.orgID,
 				"hold_id", h.holdID,
 				"request_id", h.requestID,
