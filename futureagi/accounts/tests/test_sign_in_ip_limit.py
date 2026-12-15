@@ -342,11 +342,19 @@ def test_redis_path_without_listed_proxies_keeps_only_the_pair_budget(
     failed = _middleware(400)
     for n in range(10):
         assert (
-            failed(_post(email=f"user{n}@example.test", peer=UNLISTED_PROXY)).status_code
+            failed(
+                _post(email=f"user{n}@example.test", peer=UNLISTED_PROXY)
+            ).status_code
             == 400
         )
-    assert failed(_post(email="user0@example.test", peer=UNLISTED_PROXY)).status_code == 400
-    assert failed(_post(email="user0@example.test", peer=UNLISTED_PROXY)).status_code == 429
+    assert (
+        failed(_post(email="user0@example.test", peer=UNLISTED_PROXY)).status_code
+        == 400
+    )
+    assert (
+        failed(_post(email="user0@example.test", peer=UNLISTED_PROXY)).status_code
+        == 429
+    )
     assert {numkeys for _, numkeys, _ in redis_store.calls} == {1}
 
 
