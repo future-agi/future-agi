@@ -14,7 +14,6 @@ from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import RedisError
 from rest_framework.exceptions import APIException, Throttled
 from rest_framework.request import Request
-from rest_framework.settings import api_settings
 from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
 
 from mcp_server.constants import (
@@ -47,7 +46,6 @@ CLIENT_AUTH_FAILURE_BUDGET_ALARM = "mcp_oauth_client_auth_failure_budget_exhaust
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 _T = TypeVar("_T")
-_base_throttle = BaseThrottle()
 
 
 def _setting(name: str, default: _T) -> _T:
@@ -70,15 +68,10 @@ def request_data_value(request: Request, key: str) -> str:
 
 def client_ident(request: Request) -> str:
     """Return a consistent client IP identifier across throttles, lockouts, and logs."""
-    # With AUTH_TRUSTED_PROXY_CIDRS set, the shared resolver reads
-    # X-Forwarded-For through the listed proxies only.
+    # Forwarded addresses are trusted only through the listed-proxy rule
+    # (AUTH_TRUSTED_PROXY_CIDRS); otherwise key by the direct peer address.
     if trusted_proxies_configured():
         return str(get_client_ip(request)[0])
-    # DRF trusts the full X-Forwarded-For header when NUM_PROXIES is unset.
-    # Use forwarded addresses only when deployment config explicitly declares
-    # the trusted proxy depth; otherwise callers could choose their identity.
-    if api_settings.NUM_PROXIES is not None:
-        return _base_throttle.get_ident(request) or "unknown"
     return request.META.get("REMOTE_ADDR", "") or "unknown"
 
 

@@ -5758,7 +5758,8 @@
                             "enum": [
                                 "Active",
                                 "Pending",
-                                "Expired"
+                                "Expired",
+                                "Deactivated"
                             ]
                         },
                         "default": []
@@ -129398,7 +129399,10 @@
                             "prompt.version.created",
                             "prompt.label.changed",
                             "deployment.run.completed",
-                            "deployment.run.failed"
+                            "deployment.run.failed",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed"
                         ]
                     },
                     {
@@ -129651,7 +129655,11 @@
                             "prompt.*",
                             "deployment.run.completed",
                             "deployment.run.failed",
-                            "deployment.run.*"
+                            "deployment.run.*",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed",
+                            "epoch.*"
                         ]
                     },
                     {
@@ -129909,7 +129917,10 @@
                             "prompt.version.created",
                             "prompt.label.changed",
                             "deployment.run.completed",
-                            "deployment.run.failed"
+                            "deployment.run.failed",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed"
                         ]
                     },
                     {
@@ -130312,7 +130323,10 @@
                             "prompt.version.created",
                             "prompt.label.changed",
                             "deployment.run.completed",
-                            "deployment.run.failed"
+                            "deployment.run.failed",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed"
                         ]
                     },
                     {
@@ -154578,6 +154592,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 }
             }
@@ -171190,8 +171205,18 @@
                 },
                 "choices": {
                     "title": "Choices",
-                    "type": "object",
-                    "x-nullable": true
+                    "description": "Template choices as a list, an object, or null.",
+                    "x-nullable": true,
+                    "x-anyOf": [
+                        {
+                            "type": "array",
+                            "items": {}
+                        },
+                        {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    ]
                 },
                 "multi_choice": {
                     "title": "Multi choice",
@@ -213827,7 +213852,8 @@
                     "title": "Agent type",
                     "description": "``voice`` or ``chat``.",
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -300888,7 +300914,10 @@
                         "prompt.version.created",
                         "prompt.label.changed",
                         "deployment.run.completed",
-                        "deployment.run.failed"
+                        "deployment.run.failed",
+                        "epoch.completed",
+                        "epoch.ready_for_review",
+                        "epoch.failed"
                     ]
                 },
                 "subject": {
@@ -301440,7 +301469,7 @@
             "properties": {
                 "event_type": {
                     "title": "Event type",
-                    "description": "A catalog type or prompt.* / deployment.run.*",
+                    "description": "A catalog type or prompt.* / deployment.run.* / epoch.*",
                     "type": "string",
                     "maxLength": 100,
                     "minLength": 1

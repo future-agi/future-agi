@@ -86,6 +86,7 @@ from model_hub.serializers.contracts import (
     EvalPlaygroundFeedbackResponseSerializer,
     EvalTemplateBulkDeleteRequestSerializer,
     EvalTemplateBulkDeleteResponseSerializer,
+    EvalTemplateChoicesInspector,
     EvalTemplateCreateResponseSerializer,
     EvalTemplateCreateV2RequestSerializer,
     EvalTemplateDetailResponseSerializer,
@@ -2270,14 +2271,22 @@ class CellErrorLocalizerView(APIView):
 
             org = getattr(request, "organization", None) or request.user.organization
 
+            from model_hub.utils.workspace_scope import request_workspace_filter
+
             try:
-                cell = Cell.objects.select_related("column", "row", "dataset").get(
-                    id=cell_id, deleted=False
+                cell = (
+                    Cell.objects.select_related("column", "row", "dataset")
+                    .filter(
+                        request_workspace_filter(
+                            request, field_name="column__dataset__workspace"
+                        ),
+                        id=cell_id,
+                        deleted=False,
+                        column__dataset__organization=org,
+                    )
+                    .get()
                 )
             except Cell.DoesNotExist:
-                return self._gm.not_found("Cell not found.")
-
-            if cell.dataset and cell.dataset.organization_id != org.id:
                 return self._gm.not_found("Cell not found.")
 
             column = cell.column
@@ -3789,10 +3798,11 @@ class EvalTemplateDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
+        field_inspectors=[EvalTemplateChoicesInspector],
         responses={
             200: EvalTemplateDetailResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
-        }
+        },
     )
     def get(self, request, template_id, *args, **kwargs):
         from model_hub.types import EvalDetailResponse
@@ -4365,6 +4375,59 @@ class EvalTemplateUpdateView(APIView):
                     if template.config is None:
                         template.config = {}
                     template.config["messages"] = req.messages
+                    if req.instructions is None:
+                        # Recompute required_keys when only messages changed,
+                        # combining existing instructions with the new messages.
+                        _AUTO_CTX_ROOTS = {"row", "span", "trace", "session", "call"}
+                        _AUTO_CTX_ROOT_TO_FLAG = {
+                            "row": "full_row",
+                            "span": "span_context",
+                            "trace": "trace_context",
+                            "session": "session_context",
+                            "call": "call_context",
+                        }
+                        existing_instructions = (
+                            template.config.get("rule_prompt")
+                            or template.criteria
+                            or ""
+                        )
+                        _all_text = [existing_instructions]
+                        for msg in req.messages:
+                            if isinstance(msg, dict) and isinstance(
+                                msg.get("content"), str
+                            ):
+                                _all_text.append(msg["content"])
+                        _combined_text = "\n".join(t for t in _all_text if t)
+                        if template_format == "jinja":
+                            from model_hub.utils.jinja_variables import (
+                                extract_jinja_variables,
+                            )
+
+                            _raw_vars = []
+                            for t in _all_text:
+                                if t.strip():
+                                    _raw_vars.extend(extract_jinja_variables(t))
+                            _raw_vars = list(set(_raw_vars))
+                        else:
+                            _raw_vars = re.findall(
+                                r"\{\{\s*([^{}]+?)\s*\}\}", _combined_text
+                            )
+                            _raw_vars = [v.strip() for v in _raw_vars]
+                        _auto_flags = {}
+                        _filtered = []
+                        for v in _raw_vars:
+                            head = v.split(".", 1)[0].strip()
+                            if head in _AUTO_CTX_ROOTS:
+                                _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
+                            else:
+                                _filtered.append(v)
+                        template.config["required_keys"] = sorted(set(_filtered))
+                        if _auto_flags:
+                            di = template.config.get("data_injection") or {}
+                            di.update(_auto_flags)
+                            di.pop("variables_only", None)
+                            di.pop("variablesOnly", None)
+                            template.config["data_injection"] = di
 
                 if req.few_shot_examples is not None:
                     if template.config is None:

@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"strings"
@@ -24,6 +25,24 @@ const upstreamErrorWithheld = "The provider returned an error whose details are 
 // recorded for this request, such as the org's own provider key, as supplied
 // or JSON-escaped. When it does, the operator log records the request id, the
 // route and the upstream status, and nothing of the body.
+
+// readBoundedErrorBody reads up to limit+1 bytes from r and reports whether
+// the body exceeded limit (was cut at the read cap). A body cut at the cap
+// cannot be checked whole and is withheld in favor of upstreamErrorWithheld.
+func readBoundedErrorBody(r io.Reader, limit int64) ([]byte, bool) {
+	body, _ := io.ReadAll(io.LimitReader(r, limit+1))
+	if int64(len(body)) > limit {
+		return body[:limit], true
+	}
+	return body, false
+}
+
+// logUpstreamErrorWithheld records a withheld upstream error body without
+// logging any of the body bytes.
+func logUpstreamErrorWithheld(rc *models.RequestContext, statusCode int) {
+	slog.Warn("upstream error body withheld", "request_id", rc.RequestID, "route", rc.EndpointType, "upstream_status", statusCode)
+}
+
 func withholdUpstreamError(rc *models.RequestContext, statusCode int, body []byte) bool {
 	if !rc.ContainsSecret(body) {
 		return false

@@ -31,6 +31,7 @@ import atexit
 import concurrent.futures
 
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -181,6 +182,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    limit_to_readable_workspace,
     reads_no_workspace_rows,
 )
 from tfc.utils.db_deadlock import DEADLOCK_PARTIAL_RETRY_MESSAGE, is_deadlock
@@ -201,6 +203,24 @@ from tfc.utils.storage import (
 from tracer.utils.sdk_urls import sdk_api_url
 
 logger = structlog.get_logger(__name__)
+
+_MCP_TRUNCATION_MARKER = "\u2026 [truncated]"
+
+
+def _contains_truncation_marker(value: Any) -> bool:
+    """Return True if any nested string carries the MCP preview truncation marker."""
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if _MCP_TRUNCATION_MARKER in item:
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return False
+
 
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
 # These can't be migrated to Temporal as they require 'self' context
@@ -1178,6 +1198,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return Response(response_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving prompt template: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve template: {str(e)}")
@@ -1796,6 +1818,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             )
                         update_fields = ["updated_at"]
                         if prompt_updates:
+                            if _contains_truncation_marker(prompt_updates):
+                                return self._gm.bad_request(
+                                    "prompt_config contains truncated preview text; "
+                                    "provide the complete prompt configuration."
+                                )
                             execution.prompt_config_snapshot = prompt_updates[0]
                             update_fields.append("prompt_config_snapshot")
                         if variable_names:
@@ -2020,6 +2047,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "placeholders": all_placeholders,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in running template: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_RUN_TEMPLATE"))
@@ -2034,12 +2063,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         Get the current status and results of a template run
         """
         try:
+            organization = getattr(request, "organization", None)
             template = get_object_or_404(
-                PromptTemplate.objects.filter(
-                    id=pk,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
+                limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        id=pk,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
                 )
             )
 
@@ -2052,10 +2085,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             executions = list(
                 PromptVersion.objects.filter(
                     original_template=parent_template,
-                    original_template__organization=getattr(
-                        request, "organization", None
-                    )
-                    or request.user.organization,
+                    original_template__organization=organization,
                     deleted=False,
                 ).order_by("-is_default", "-created_at")
             )
@@ -2168,6 +2198,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "executions_result": data,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in getting run status: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_GET_RUN_STATUS"))
@@ -3821,6 +3853,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self.paginator.get_paginated_response(serializer.data)
 
             return self._gm.success_response(serializer.data)
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in versions method: {e}")
             return self._gm.internal_server_error_response(str(e))
@@ -3888,6 +3922,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.custom_error_response(
                 status.HTTP_409_CONFLICT, DEADLOCK_PARTIAL_RETRY_MESSAGE
             )
+        except (DjangoValidationError, ValueError):
+            return self._gm.bad_request("Invalid template ID.")
         except Exception as e:
             logger.exception(f"Error in bulk_delete method: {e}")
             return self._gm.internal_server_error_response(str(e))
@@ -3947,6 +3983,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.success_response(
                 f"Commit for {template.name} {version_obj.template_version} has been added"
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in commit method: {e}")
             return self._gm.internal_server_error_response(
@@ -4461,16 +4499,83 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             "generation_type": "prompt"
         }
         """
+        max_variable_count = 10
         try:
             # Validate required fields
             prompt_name = request.data.get("prompt_name")
             variable_names = request.data.get("variable_names")
-            variable_count = request.data.get("variable_count", 1)
+            raw_variable_count = request.data.get("variable_count", 1)
 
-            if not prompt_name or not variable_names:
+            if (
+                not prompt_name
+                or not variable_names
+                or not isinstance(variable_names, list)
+            ):
                 return self._gm.bad_request(
                     get_error_message("MISSING_PROMPT_NAME_AND_VARIABLE_NAME")
                 )
+
+            if (
+                isinstance(raw_variable_count, bool)
+                or not isinstance(raw_variable_count, int)
+                or raw_variable_count < 1
+                or raw_variable_count > max_variable_count
+            ):
+                return self._gm.bad_request(
+                    f"variable_count must be an integer between 1 and {max_variable_count}."
+                )
+            variable_count = raw_variable_count
+
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            _check_usage: Any = None
+            try:
+                from ee.usage.services.metering import check_usage as _check_usage
+            except ImportError:
+                _check_usage = None
+            if callable(_check_usage) and organization is not None:
+                usage_check = _check_usage(
+                    str(organization.id),
+                    APICallTypeChoices.PROMPT_BENCH.value,
+                    amount=variable_count,
+                )
+                if not usage_check.allowed:
+                    limited = self._gm.custom_error_response(
+                        status.HTTP_402_PAYMENT_REQUIRED,
+                        {
+                            "message": usage_check.reason or "Usage limit exceeded",
+                            "error_code": "USAGE_LIMIT_EXCEEDED",
+                        },
+                    )
+                    limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                    return limited
+
+            prompt_instructions = request.data.get("prompt_instructions")
+            token_text = f"{prompt_name} {' '.join(str(v) for v in variable_names)}"
+            if prompt_instructions:
+                token_text = f"{token_text} {prompt_instructions}"
+            billing_config = {
+                "input_tokens": (
+                    count_text_tokens(token_text) if callable(count_text_tokens) else 0
+                ),
+                "variable_count": variable_count,
+            }
+            if log_and_deduct_cost_for_api_request is not None:
+                call_log_row = log_and_deduct_cost_for_api_request(
+                    organization,
+                    APICallTypeChoices.PROMPT_BENCH.value,
+                    config=billing_config,
+                    source="generate_variables",
+                    workspace=getattr(request, "workspace", None),
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status != APICallStatusChoices.PROCESSING.value
+                ):
+                    return self._gm.bad_request(
+                        get_error_message("INSUFFICIENT_CREDITS")
+                    )
 
             # Create payload for the agent
             payload = {
@@ -4481,7 +4586,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             }
 
             # Add optional prompt_instructions if provided
-            if prompt_instructions := request.data.get("prompt_instructions"):
+            if prompt_instructions:
                 payload["prompt_instructions"] = str(prompt_instructions)
 
             # Initialize agent and generate data
@@ -4538,6 +4643,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response(PromptTemplateSerializer(template).data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in saving template name: {str(e)}")
             return self._gm.bad_request(f"Failed to save template name: {str(e)}")
@@ -4566,6 +4673,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response(PromptTemplateSerializer(template).data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in saving prompt folder: {str(e)}")
             return self._gm.bad_request(f"Failed to save prompt folder: {str(e)}")
@@ -4803,6 +4912,8 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 
                 return self._gm.success_response(serialized_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in list view: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve templates: {str(e)}")
@@ -4910,10 +5021,9 @@ class PromptHistoryExecutionViewSet(
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        organization = (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return PromptVersion.no_workspace_objects.none()
         queryset = (
             PromptVersion.no_workspace_objects.select_related(
                 "original_template",
@@ -4999,13 +5109,17 @@ class PromptHistoryExecutionViewSet(
             queryset = self.filter_queryset(self.get_queryset())
             template_id = request.query_params.get("template_id")
 
+            organization = getattr(request, "organization", None)
             if (
                 template_id
-                and not PromptTemplate.objects.filter(
-                    id=template_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
+                and not limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        id=template_id,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
                 ).exists()
             ):
                 return self._gm.bad_request(get_error_message("TEMPLATE_NOT_EXISTS"))

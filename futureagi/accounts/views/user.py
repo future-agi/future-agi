@@ -118,12 +118,49 @@ def _finish_password_step(user, remember_me):
     else:
         # The password was checked by the caller of this step.
         result = issue_tokens(user, interactive=True)
+    from accounts.views.signup import record_confirmed_signup_domain
+
+    record_confirmed_signup_domain(user)
     try:
         with transaction.atomic():
             user.update_config(remember_me=remember_me)
     except Exception:
         logger.exception("login_config_save_failed", user_id=str(user.pk))
     return result
+
+
+def _select_login_membership(user):
+    """Pick the active organization membership to land in on password login.
+
+    Precedence:
+    1. The user's last selected organization (``selected_organization_id`` or
+       ``currentOrganizationId`` in ``user.config``), if they still hold an
+       active membership in it.
+    2. Otherwise, the active membership with the highest organization role
+       level (``level_or_legacy``: Owner > Admin > Member > Viewer), breaking
+       ties by oldest ``created_at`` and ``pk``.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+
+    memberships = list(
+        OrganizationMembership.no_workspace_objects.filter(user=user, is_active=True)
+        .select_related("organization")
+        .order_by("created_at", "pk")
+    )
+    if not memberships:
+        return None
+
+    config = user.config if isinstance(user.config, dict) else {}
+    preferred_org_id = config.get("selected_organization_id") or config.get(
+        "currentOrganizationId"
+    )
+    if preferred_org_id:
+        preferred_str = str(preferred_org_id)
+        for membership in memberships:
+            if str(membership.organization_id) == preferred_str:
+                return membership
+
+    return max(memberships, key=lambda m: m.level_or_legacy)
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -199,7 +236,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         reserved_for = None
         try:
             validated_data = request.validated_data
-            email = validated_data["email"].lower()
+            raw_email = validated_data["email"]
+            email = raw_email.lower()
             remember_me = validated_data.get("remember_me", False)
             client_ip = get_auth_peer(request)
 
@@ -237,7 +275,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             try:
                 # Query without an is_active filter: a deactivated account is
                 # reported only once its password has been verified.
-                user = User.objects.select_related("organization").get(email=email)
+                from accounts.services.invite_identity import resolve_account_by_email
+
+                user = resolve_account_by_email(raw_email)
                 account_id = str(user.id)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
@@ -312,16 +352,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 
-            from accounts.models.organization_membership import OrganizationMembership
-
-            _first_active_membership = (
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=user, is_active=True
-                )
-                .select_related("organization")
-                .order_by("created_at")
-                .first()
-            )
+            _first_active_membership = _select_login_membership(user)
 
             # If user has no active org membership, signal frontend for org setup
             if not _first_active_membership:
@@ -716,34 +747,52 @@ def get_user_info(request):
             )
 
         except Workspace.DoesNotExist:
-            # Fallback to default workspace if current workspace not found
+            # Fallback to an accessible workspace if the pinned workspace was removed.
+            fallback_workspace = None
             try:
                 default_workspace = Workspace.objects.get(
                     organization=current_org, is_default=True, is_active=True
                 )
-                if not user.can_access_workspace(default_workspace):
-                    raise Workspace.DoesNotExist
-                data["default_workspace_id"] = str(default_workspace.id)
-                data["default_workspace_name"] = default_workspace.name
+                if user.can_access_workspace(default_workspace):
+                    fallback_workspace = default_workspace
+            except Workspace.DoesNotExist:
+                pass
+
+            if fallback_workspace is None:
+                for ws_mem in (
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=user,
+                        workspace__organization=current_org,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        is_active=True,
+                    )
+                    .select_related("workspace")
+                    .order_by("pk")
+                ):
+                    if user.can_access_workspace(ws_mem.workspace):
+                        fallback_workspace = ws_mem.workspace
+                        break
+
+            if fallback_workspace is not None:
+                data["default_workspace_id"] = str(fallback_workspace.id)
+                data["default_workspace_name"] = fallback_workspace.name
                 data["default_workspace_display_name"] = (
-                    default_workspace.display_name or default_workspace.name
+                    fallback_workspace.display_name or fallback_workspace.name
                 )
 
-                # Get user's role in default workspace
                 try:
                     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                        workspace=default_workspace, user=user, is_active=True
+                        workspace=fallback_workspace, user=user, is_active=True
                     )
                     workspace_role = workspace_membership.role
                 except WorkspaceMembership.DoesNotExist:
                     workspace_role = None
 
-                # Determine effective role based on hierarchy
                 data["default_workspace_role"] = get_effective_workspace_role(
                     current_org_role, workspace_role
                 )
-
-            except Workspace.DoesNotExist:
+            else:
                 data["default_workspace_id"] = None
                 data["default_workspace_name"] = None
                 data["default_workspace_display_name"] = None

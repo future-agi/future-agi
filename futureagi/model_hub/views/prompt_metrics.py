@@ -28,6 +28,7 @@ from model_hub.services.prompt_metrics import (
     fetch_prompt_metrics_span_view,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import workspace_read_allowed
 from tfc.utils.general_methods import GeneralMethods
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.utils.sdk_urls import sdk_url_lines
@@ -157,15 +158,15 @@ class FetchPromptObserveMetricsView(APIView):
         deadline = ReadDeadline.start(PROMPT_METRICS_REQUEST_WALL_MS)
         try:
             query = request.validated_query_data
+            organization = getattr(request, "organization", None)
+            if organization is None or not workspace_read_allowed(
+                request, organization
+            ):
+                return self._gm.not_found("Prompt template not found")
 
             request_data = FetchPromptMetricsRequest(
                 prompt_template_id=str(query["prompt_template_id"]),
-                organization_id=str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
+                organization_id=str(organization.id),
                 filters=query["filters"],
                 page_number=query["page_number"],
                 page_size=query["page_size"],
@@ -213,15 +214,15 @@ class FetchPromptMetricsSpanView(APIView):
         deadline = ReadDeadline.start(PROMPT_METRICS_REQUEST_WALL_MS)
         try:
             query = request.validated_query_data
+            organization = getattr(request, "organization", None)
+            if organization is None or not workspace_read_allowed(
+                request, organization
+            ):
+                return self._gm.not_found("Prompt template not found")
 
             request_data = FetchPromptSpanMetricsRequest(
                 prompt_template_id=str(query["prompt_template_id"]),
-                organization_id=str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
+                organization_id=str(organization.id),
                 filters=query["filters"],
                 search_term=query["search_term"],
                 page_number=query["page_number"],

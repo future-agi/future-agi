@@ -11,6 +11,7 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.permissions import (
     RefusesSupportSession,
@@ -60,14 +61,16 @@ from accounts.services.totp_service import (
 from accounts.services.two_factor_challenge import (
     consume_challenge,
     hashed_user_id,
+    log_challenge_outcome,
     validate_challenge,
 )
 from accounts.services.webauthn_service import (
     get_authentication_options,
     verify_authentication,
 )
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.client_ip import get_client_ip
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -83,6 +86,26 @@ _TOTP_SETUP_ERRORS = frozenset(
 )
 
 
+def _compute_new_org_flag(user: User) -> bool:
+    """Match POST /accounts/token/: True only when login org is_new and user is Owner."""
+    membership = (
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user,
+            is_active=True,
+            deleted=False,
+        )
+        .select_related("organization")
+        .order_by("created_at")
+        .first()
+    )
+    if membership is None or membership.organization is None:
+        return False
+    return bool(
+        membership.organization.is_new
+        and membership.role == OrganizationRoles.OWNER.value
+    )
+
+
 class TOTPRateThrottle(UserRateThrottle):
     scope = "totp"
     rate = "5/min"
@@ -91,6 +114,13 @@ class TOTPRateThrottle(UserRateThrottle):
         # Anonymous requests are keyed on the client address: the connection's
         # own, or the client's behind a proxy listed in AUTH_TRUSTED_PROXY_CIDRS.
         return get_client_ip(request)[0]
+
+    def get_cache_key(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            _, routable = get_client_ip(request)
+            if not trusted_proxies_configured() and not routable:
+                return None
+        return super().get_cache_key(request, view)
 
 
 class TwoFactorStatusView(APIView):
@@ -303,6 +333,7 @@ class TwoFactorVerifyTOTPView(APIView):
 
         # Verify TOTP code
         if not verify_totp_code(user, code):
+            log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Invalid code. Please try again.")
 
         # Consume challenge and issue tokens
@@ -310,8 +341,10 @@ class TwoFactorVerifyTOTPView(APIView):
         try:
             tokens = issue_tokens(user, interactive=True)
         except CredentialStateChanged:
+            log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Credentials changed; sign in again.")
-        return Response(tokens)
+        log_challenge_outcome("passed", user.id, method="totp")
+        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
 
 
 class TwoFactorVerifyRecoveryView(APIView):
@@ -346,6 +379,7 @@ class TwoFactorVerifyRecoveryView(APIView):
             with transaction.atomic():
                 user = lock_current_user(user)
                 if not verify_recovery_code(user, code):
+                    log_challenge_outcome("failed", user.id, method="recovery")
                     return self._gm.bad_request(
                         "Invalid or already used recovery code."
                     )
@@ -353,11 +387,13 @@ class TwoFactorVerifyRecoveryView(APIView):
                 tokens = issue_tokens(user, interactive=True)
         except CredentialStateChanged:
             consume_challenge(challenge_id)
+            log_challenge_outcome("failed", user.id, method="recovery")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="recovery")
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
-        response_data = {**tokens}
+        response_data = {**tokens, "new_org": _compute_new_org_flag(user)}
         if remaining <= 2:
             response_data["recovery_codes_warning"] = (
                 f"You have {remaining} recovery codes remaining."
@@ -460,14 +496,17 @@ class TwoFactorVerifyPasskeyView(APIView):
                 user_id_hash=hashed_user_id(user.id),
                 error_type=type(e).__name__,
             )
+            log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
         try:
             tokens = issue_tokens(user, interactive=True)
         except CredentialStateChanged:
+            log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Credentials changed; sign in again.")
-        return Response(tokens)
+        log_challenge_outcome("passed", user.id, method="passkey")
+        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
 
 
 class RecoveryCodesView(APIView):

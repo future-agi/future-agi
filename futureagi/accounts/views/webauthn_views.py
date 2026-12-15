@@ -61,8 +61,10 @@ class PasskeyRegisterOptionsView(APIView):
         try:
             options_json, _ = get_registration_options(request.user)
             return Response(options_json)
-        except Exception as e:
-            logger.exception("passkey_register_options_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning(
+                "passkey_register_options_failed", error_type=type(e).__name__
+            )
             return self._gm.bad_request("Failed to generate registration options.")
 
 
@@ -141,8 +143,8 @@ class PasskeyRegisterVerifyView(APIView):
 
             return Response(response_data, status=status.HTTP_201_CREATED)
 
-        except Exception as e:
-            logger.exception("passkey_registration_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning("passkey_registration_failed", error_type=type(e).__name__)
             if "origin" in str(e).lower():
                 configured_origin = get_configured_origin()
                 return self._gm.bad_request(
@@ -253,8 +255,8 @@ class PasskeyAuthenticateOptionsView(APIView):
         try:
             options_json, _ = get_authentication_options(user=None)
             return Response(options_json)
-        except Exception as e:
-            logger.exception("passkey_auth_options_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning("passkey_auth_options_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Failed to generate authentication options.")
 
 

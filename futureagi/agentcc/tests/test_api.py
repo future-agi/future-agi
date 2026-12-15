@@ -17,6 +17,10 @@ from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from agentcc.guardrail_settings import (
+    DESTINATION_FINGERPRINT_KEY,
+    destination_fingerprint,
+)
 from agentcc.models import (
     AgentccAPIKey,
     AgentccCustomPropertySchema,
@@ -39,7 +43,7 @@ def gateway_id():
     return "default"
 
 
-AGENTCC_TEST_ADMIN_TOKEN = "agentcc-admin-secret"
+AGENTCC_TEST_ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
 
 @pytest.mark.integration
@@ -840,7 +844,12 @@ class TestAgentccGuardrailPolicyAPI:
         )
         assert policy.checks[0]["config"]["api_key"] == "__encrypted__"
         assert CredentialManager.decrypt(policy.encrypted_check_configs) == {
-            check_name: {"api_key": raw_secret}
+            check_name: {
+                "api_key": raw_secret,
+                DESTINATION_FINGERPRINT_KEY: destination_fingerprint(
+                    policy.checks[0]["config"]
+                ),
+            }
         }
 
         updated = auth_client.put(
@@ -880,7 +889,12 @@ class TestAgentccGuardrailPolicyAPI:
         policy.refresh_from_db()
         assert policy.checks[0]["config"]["pattern"] == "contract-put"
         assert CredentialManager.decrypt(policy.encrypted_check_configs) == {
-            check_name: {"api_key": raw_secret}
+            check_name: {
+                "api_key": raw_secret,
+                DESTINATION_FINGERPRINT_KEY: destination_fingerprint(
+                    policy.checks[0]["config"]
+                ),
+            }
         }
         assert mock_sync.call_count == 2
 

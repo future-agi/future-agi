@@ -40,10 +40,46 @@ def _mcp_request_error_message(error: BaseException) -> str:
     return "MCP request failed"
 
 
+AMBIGUOUS_OUTCOME_ERROR = (
+    "MCP tool call outcome is unknown because the remote server timed out or "
+    "returned a server error. Please check the remote system before retrying "
+    "to avoid duplicate changes."
+)
+
+
+def _is_ambiguous_tool_error(error: BaseException) -> bool:
+    """Return True when the request may have reached the remote server."""
+    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+        return False
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code >= 500
+    return isinstance(
+        error,
+        (httpx.TimeoutException, httpx.ReadError, httpx.RemoteProtocolError),
+    )
+
+
+def _is_safe_to_retry_tool(connector, tool_name: str) -> bool:
+    """Return True only when MCP tool annotations mark the tool safe to repeat."""
+    tools_cache = getattr(connector, "tools_cache", None) or []
+    for entry in tools_cache:
+        if isinstance(entry, dict) and entry.get("name") == tool_name:
+            annotations = entry.get("annotations")
+            if isinstance(annotations, dict):
+                return (
+                    annotations.get("readOnlyHint") is True
+                    or annotations.get("idempotentHint") is True
+                )
+            return False
+    return False
+
+
 def _tool_call_error_content(error: BaseException) -> str:
     """Model-facing error content for a failed MCP tool call."""
     if isinstance(error, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
         return outbound.failure_message(error)
+    if _is_ambiguous_tool_error(error):
+        return AMBIGUOUS_OUTCOME_ERROR
     return "MCP tool call failed"
 
 
@@ -473,7 +509,14 @@ class MCPConnectorProxy:
             self._session_cache.pop(cache_key, None)
 
     def _post_with_fallback(
-        self, connector, payload, headers, timeout=None, needs=None, before_send=None
+        self,
+        connector,
+        payload,
+        headers,
+        timeout=None,
+        needs=None,
+        before_send=None,
+        allow_fallback_on_ambiguous=True,
     ):
         """Try posting to each candidate URL, returning first success.
 
@@ -541,6 +584,10 @@ class MCPConnectorProxy:
                     except AttemptRefused:
                         raise
                     except Exception as init_err:
+                        if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(
+                            init_err
+                        ):
+                            raise
                         logger.debug(
                             "mcp_init_then_request_failed",
                             error_class=type(init_err).__name__,
@@ -548,6 +595,8 @@ class MCPConnectorProxy:
                         )
                         last_error = init_err
                 else:
+                    if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
+                        raise
                     logger.debug(
                         "mcp_endpoint_attempt_failed",
                         error_class=type(e).__name__,
@@ -555,6 +604,8 @@ class MCPConnectorProxy:
                     )
                     last_error = e
             except Exception as e:
+                if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
+                    raise
                 logger.debug(
                     "mcp_endpoint_attempt_failed",
                     error_class=type(e).__name__,
@@ -568,7 +619,14 @@ class MCPConnectorProxy:
         raise outside_the_protocol or last_error
 
     async def _async_post_with_fallback(
-        self, connector, payload, headers, timeout=None, needs=None, before_send=None
+        self,
+        connector,
+        payload,
+        headers,
+        timeout=None,
+        needs=None,
+        before_send=None,
+        allow_fallback_on_ambiguous=True,
     ):
         """Async version of _post_with_fallback with session caching."""
         # Try cached session first
@@ -628,6 +686,10 @@ class MCPConnectorProxy:
                     except AttemptRefused:
                         raise
                     except Exception as init_err:
+                        if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(
+                            init_err
+                        ):
+                            raise
                         logger.debug(
                             "mcp_init_then_request_failed",
                             error_class=type(init_err).__name__,
@@ -635,6 +697,8 @@ class MCPConnectorProxy:
                         )
                         last_error = init_err
                 else:
+                    if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
+                        raise
                     logger.debug(
                         "mcp_endpoint_attempt_failed",
                         error_class=type(e).__name__,
@@ -642,6 +706,8 @@ class MCPConnectorProxy:
                     )
                     last_error = e
             except Exception as e:
+                if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
+                    raise
                 logger.debug(
                     "mcp_endpoint_attempt_failed",
                     error_class=type(e).__name__,
@@ -786,6 +852,7 @@ class MCPConnectorProxy:
                 },
             }
 
+            safe_to_retry = _is_safe_to_retry_tool(connector, tool_name)
             for attempt in range(3):
                 try:
                     url, data = await self._async_post_with_fallback(
@@ -794,6 +861,7 @@ class MCPConnectorProxy:
                         headers,
                         needs="content",
                         before_send=before_send,
+                        allow_fallback_on_ambiguous=safe_to_retry,
                     )
 
                     result = _result_carrying(data, "content")
@@ -810,8 +878,24 @@ class MCPConnectorProxy:
                         "content": text_content or json.dumps(result),
                         "is_error": is_error,
                     }
-                except (httpx.TimeoutException, httpx.HTTPStatusError) as e:
-                    if attempt == 2 or (
+                except (
+                    httpx.ConnectError,
+                    httpx.TimeoutException,
+                    httpx.HTTPStatusError,
+                ) as e:
+                    if attempt == 2:
+                        raise
+                    if not safe_to_retry:
+                        if not isinstance(
+                            e,
+                            (
+                                httpx.ConnectError,
+                                httpx.ConnectTimeout,
+                                httpx.PoolTimeout,
+                            ),
+                        ):
+                            raise
+                    elif (
                         isinstance(e, httpx.HTTPStatusError)
                         and e.response.status_code < 500
                     ):
@@ -865,6 +949,7 @@ class MCPConnectorProxy:
                 },
             }
 
+            safe_to_retry = _is_safe_to_retry_tool(connector, tool_name)
             for attempt in range(3):
                 try:
                     url, data = self._post_with_fallback(
@@ -873,6 +958,7 @@ class MCPConnectorProxy:
                         headers,
                         needs="content",
                         before_send=before_send,
+                        allow_fallback_on_ambiguous=safe_to_retry,
                     )
 
                     result = _result_carrying(data, "content")
@@ -888,8 +974,24 @@ class MCPConnectorProxy:
                         "content": text_content or json.dumps(result),
                         "is_error": is_error,
                     }
-                except (httpx.TimeoutException, httpx.HTTPStatusError) as e:
-                    if attempt == 2 or (
+                except (
+                    httpx.ConnectError,
+                    httpx.TimeoutException,
+                    httpx.HTTPStatusError,
+                ) as e:
+                    if attempt == 2:
+                        raise
+                    if not safe_to_retry:
+                        if not isinstance(
+                            e,
+                            (
+                                httpx.ConnectError,
+                                httpx.ConnectTimeout,
+                                httpx.PoolTimeout,
+                            ),
+                        ):
+                            raise
+                    elif (
                         isinstance(e, httpx.HTTPStatusError)
                         and e.response.status_code < 500
                     ):
@@ -1003,8 +1105,38 @@ class MCPConnectorProxy:
             headers["Authorization"] = f"Bearer {access_token}"
         return headers
 
+    _MAX_TOOL_SCHEMA_BYTES = 16_384
+    _MAX_CATALOG_BYTES = 262_144
+
+    @classmethod
+    def _validate_discovered_tools_catalog(
+        cls, tools: list[Any] | None
+    ) -> list[dict[str, Any]]:
+        """Enforce per-tool and aggregate serialized catalog size limits."""
+        validated: list[dict[str, Any]] = []
+        total_bytes = 0
+        for tool in tools or []:
+            if not isinstance(tool, dict):
+                continue
+            tool_bytes = len(json.dumps(tool, default=str).encode("utf-8"))
+            if tool_bytes > cls._MAX_TOOL_SCHEMA_BYTES:
+                tool_name = tool.get("name", "unknown")
+                raise ValueError(
+                    f"Discovered tool '{tool_name}' exceeds maximum schema size "
+                    f"({tool_bytes} > {cls._MAX_TOOL_SCHEMA_BYTES} bytes)"
+                )
+            total_bytes += tool_bytes
+            if total_bytes > cls._MAX_CATALOG_BYTES:
+                raise ValueError(
+                    f"Discovered tool catalog exceeds maximum aggregate size "
+                    f"({total_bytes} > {cls._MAX_CATALOG_BYTES} bytes)"
+                )
+            validated.append(tool)
+        return validated
+
     def _save_discovery(self, connector, tools):
         """Save discovered tools to the connector model."""
+        tools = self._validate_discovered_tools_catalog(tools)
         save_connector(
             connector,
             {

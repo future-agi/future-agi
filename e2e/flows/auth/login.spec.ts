@@ -30,7 +30,7 @@ base('AUTH-E2E-001: user signs in with email and password', {
 
   const loginPage = await page.goto('/auth/jwt/login');
   // frontend/security-headers.conf, as Standalone and Helm serve it.
-  expect(loginPage?.headers()['content-security-policy-report-only']).toContain("script-src 'self'");
+  expect(loginPage?.headers()['content-security-policy']).toContain("script-src 'self'");
   await page.getByLabel(/email/i).fill(actor.email);
   await page.getByLabel('Password', { exact: true }).fill(actor.password);
   // provisionActor already logged in over the API, so active rows exist before the UI submit;
