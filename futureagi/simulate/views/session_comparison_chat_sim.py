@@ -1,6 +1,7 @@
 from uuid import UUID
 
 import structlog
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import ValidationError
@@ -8,7 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from model_hub.models.develop_dataset import Row
-from simulate.models import CallExecution, Scenarios
+from simulate.models import CallExecution, RunTest, Scenarios
 from simulate.serializers.response.call_execution import (
     CallExecutionErrorResponseSerializer,
     SessionComparisonResponseSerializer,
@@ -24,6 +25,8 @@ from simulate.utils.session_comparison import (
     fetch_voice_trace_comparison_transcripts,
     resolve_session_project_id,
 )
+from simulate.views.scoping import run_test_workspace_filter
+from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
@@ -131,13 +134,20 @@ class SessionComparisonChatSimView(APIView):
     )
     def get(self, request, call_execution_id, *args, **kwargs):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
+            organization = getattr(request, "organization", None)
+            readable_runs = limit_to_readable_workspace(
+                RunTest.objects.filter(
+                    run_test_workspace_filter(request),
+                    organization=organization,
+                    deleted=False,
+                ),
+                request,
+                organization=organization,
             )
             call_exec = get_object_or_404(
                 CallExecution,
                 id=call_execution_id,
-                test_execution__run_test__organization=organization,
+                test_execution__run_test__in=readable_runs,
             )
 
             baseline_id, baseline_type = self._validate(organization, call_exec)
@@ -217,6 +227,8 @@ class SessionComparisonChatSimView(APIView):
                 result["comparison_recordings"] = comparison_recordings
 
             return self._gm.success_response(result)
+        except Http404:
+            return self._gm.not_found("Call execution not found")
         except ValidationError as e:
             logger.exception("Validation error", error=str(e))
             return self._gm.bad_request(format_validation_error(e))
