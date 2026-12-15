@@ -142,6 +142,25 @@ async def run_simulate_evaluations(
                 "scenario",
             ).aget(id=input.call_execution_id)
 
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            if unverified_reason is not None:
+                activity.logger.warning(
+                    "Refusing evaluations for unverified call %s: %s",
+                    input.call_execution_id,
+                    unverified_reason,
+                )
+                return RunSimulateEvaluationsOutput(
+                    success=False,
+                    error=unverified_reason,
+                )
+
             # Update status to ANALYZING to indicate evaluation is in progress
             call_execution.status = CallExecution.CallStatus.ANALYZING
             await call_execution.asave(update_fields=["status"])
@@ -1541,6 +1560,25 @@ async def run_tool_call_evaluation(
                     f"Tool evaluation disabled for run test {test_execution.run_test.id}, skipping"
                 )
                 return RunToolCallEvaluationOutput(success=True)
+
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            if unverified_reason is not None:
+                activity.logger.warning(
+                    "Refusing tool evaluation for unverified call %s: %s",
+                    input.call_execution_id,
+                    unverified_reason,
+                )
+                return RunToolCallEvaluationOutput(
+                    success=False,
+                    error=unverified_reason,
+                )
 
             # Run tool evaluation in sync context
             heartbeater.details = (
