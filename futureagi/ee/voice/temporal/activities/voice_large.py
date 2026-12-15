@@ -27,6 +27,7 @@ try:
 except ImportError:
     pass
 
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -38,7 +39,6 @@ from temporalio.exceptions import ApplicationError
 from ee.voice.exceptions import (
     CallDataFetchError,
     PermanentCallDataFetchError,
-    VapiApiError,
     VapiCallDataFetchError,
     VapiPermanentCallDataFetchError,
 )
@@ -100,10 +100,23 @@ def _extract_active_outbound_marker(
     return None
 
 
+def _parse_call_uuid(call_id: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(call_id))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def _read_outbound_dial_marker(call_id: str, run_key: str) -> dict[str, Any] | None:
     """Read an active outbound dial marker for this call and workflow run."""
+    parsed_id = _parse_call_uuid(call_id)
+    if parsed_id is None:
+        return None
     close_old_connections()
-    call = CallExecution.objects.only("call_metadata").get(id=call_id)
+    try:
+        call = CallExecution.objects.only("call_metadata").get(id=parsed_id)
+    except CallExecution.DoesNotExist:
+        return None
     return _extract_active_outbound_marker(call.call_metadata, run_key)
 
 
@@ -121,9 +134,15 @@ def _claim_outbound_dial(
     provider POST. Returns the existing active marker dict when another
     attempt in the same workflow run has already claimed or placed the call.
     """
+    parsed_id = _parse_call_uuid(call_id)
+    if parsed_id is None:
+        return None
     close_old_connections()
     with transaction.atomic():
-        call = CallExecution.objects.select_for_update().get(id=call_id)
+        try:
+            call = CallExecution.objects.select_for_update().get(id=parsed_id)
+        except CallExecution.DoesNotExist:
+            return None
         existing = _extract_active_outbound_marker(call.call_metadata, run_key)
         if existing is not None:
             return existing
@@ -153,9 +172,15 @@ def _record_outbound_dial_result(
     phone_number: str | None,
 ) -> None:
     """Persist the provider call ID once the outbound trigger succeeds."""
+    parsed_id = _parse_call_uuid(call_id)
+    if parsed_id is None:
+        return
     close_old_connections()
     with transaction.atomic():
-        call = CallExecution.objects.select_for_update().get(id=call_id)
+        try:
+            call = CallExecution.objects.select_for_update().get(id=parsed_id)
+        except CallExecution.DoesNotExist:
+            return
         raw_metadata: object = call.call_metadata
         metadata: dict[str, Any] = (
             dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
@@ -180,9 +205,15 @@ def _record_outbound_dial_result(
 
 def _clear_outbound_dial_claim(call_id: str, run_key: str) -> None:
     """Remove an in-flight claim after a confirmed pre-dial rejection."""
+    parsed_id = _parse_call_uuid(call_id)
+    if parsed_id is None:
+        return
     close_old_connections()
     with transaction.atomic():
-        call = CallExecution.objects.select_for_update().get(id=call_id)
+        try:
+            call = CallExecution.objects.select_for_update().get(id=parsed_id)
+        except CallExecution.DoesNotExist:
+            return
         raw_metadata: object = call.call_metadata
         metadata: dict[str, Any] = (
             dict(raw_metadata) if isinstance(raw_metadata, dict) else {}

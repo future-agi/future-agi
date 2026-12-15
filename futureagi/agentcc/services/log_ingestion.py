@@ -982,28 +982,20 @@ def _org_claims(entry):
     } - {""}
 
 
-def _valid_key_id(value: object) -> bool:
-    """Return True when ``value`` is an absent or NUL-free string key id."""
-    if value is None or value == "":
-        return True
-    return isinstance(value, str) and "\x00" not in value
-
-
 def _entry_key_id(entry):
     """The gateway key an entry was served with: "" for none, None if malformed.
 
     The key the gateway authenticated (``auth_key_id``) comes first, then
     ``api_key_id``; a field that is absent or empty text is passed over. Only
-    NUL-free text is a key id: any non-string or NUL-containing value in either
-    field marks the entry malformed rather than falling through.
+    NUL-free text is a key id: any non-string or NUL-containing value in the
+    first field set, even 0 or an empty list, marks the entry malformed rather
+    than falling through.
     """
-    auth_key_id = entry.get("auth_key_id")
-    api_key_id = entry.get("api_key_id")
-    if not _valid_key_id(auth_key_id) or not _valid_key_id(api_key_id):
-        return None
-    for key_id in (auth_key_id, api_key_id):
-        if key_id:
-            return key_id
+    for field in ("auth_key_id", "api_key_id"):
+        key_id = entry.get(field)
+        if key_id is None or key_id == "":
+            continue
+        return key_id if isinstance(key_id, str) and "\x00" not in key_id else None
     return ""
 
 
