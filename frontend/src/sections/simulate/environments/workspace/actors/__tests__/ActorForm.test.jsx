@@ -599,4 +599,24 @@ describe("ActorForm", () => {
       screen.getByRole("option", { name: "knowledge/refunds.md" }),
     ).not.toHaveAttribute("aria-disabled");
   });
+
+  it("keeps the last suggested id while the actor check is pending", () => {
+    const actor = newActor("world");
+    verdict = { ...CLEAN, suggested_id: "raj_patel" };
+    const { rerender } = renderForm(actor);
+    expect(screen.getByText("raj_patel")).toBeInTheDocument();
+
+    verdict = null;
+    rerender(
+      <ActorForm
+        envId="env-1"
+        actor={actor}
+        context={contextOf(cast([]))}
+        onClose={() => {}}
+        onSave={() => {}}
+      />,
+    );
+    expect(screen.getByText("raj_patel")).toBeInTheDocument();
+    expect(screen.queryByText(FORM.idEmpty)).not.toBeInTheDocument();
+  });
 });
