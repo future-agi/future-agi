@@ -20,6 +20,7 @@ from simulate.services.chat_initial_message import get_chat_initial_message
 from simulate.services.chat_service_manager import ChatServiceManager
 from simulate.services.test_executor import (
     TestExecutor,
+    merge_call_metadata_preserving_watermark,
 )
 from simulate.services.types.chat import ChatProviderChoices
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
@@ -51,8 +52,21 @@ def _write_call_fields(call_execution: CallExecution, fence, **fields) -> None:
     row this initiate holds: its start, and the status and close the call was
     claimed in), the write lands only while the row still matches it, and
     ChatStartClaimLost is raised otherwise: another initiate took the claim,
-    or the call was cancelled or closed meanwhile. Without one, a plain save
-    of those fields."""
+    or the call was cancelled or closed meanwhile. Without one, updates only
+    those fields while preserving the billing watermark in ``call_metadata``."""
+    metadata_patch = fields.pop("call_metadata", None)
+    if metadata_patch is not None:
+        updated = merge_call_metadata_preserving_watermark(
+            call_execution,
+            metadata_patch,
+            fence=fence,
+            extra_fields=fields,
+        )
+        if fence is not None and not updated:
+            raise ChatStartClaimLost()
+        for name, value in fields.items():
+            setattr(call_execution, name, value)
+        return
     if fence is not None:
         if not CallExecution.objects.filter(id=call_execution.id, **fence).update(
             **fields
@@ -307,7 +321,6 @@ def initiate_chat(
             fence,
             assistant_id=simulation_assistant_id,
             call_metadata={
-                **(call_execution.call_metadata or {}),
                 "chat_session_id": chat_session_id,
                 "simulation_assistant_id": simulation_assistant_id,
                 "chat_provider": chat_service.provider.value,
@@ -922,16 +935,18 @@ def finalize_chat_execution(
     if not call_execution.call_metadata:
         call_execution.call_metadata = {}
 
+    eval_patch: dict = {}
     if not call_execution.call_metadata.get("eval_started"):
-        call_execution.call_metadata["eval_started"] = True
+        eval_patch["eval_started"] = True
         _run_simulate_evaluations_task.apply_async(args=(str(call_execution.id),))
 
-    call_execution.save(
-        update_fields=[
-            "call_metadata",
-            "conversation_metrics_data",
-            "overall_score",
-        ]
+    merge_call_metadata_preserving_watermark(
+        call_execution,
+        eval_patch,
+        extra_fields={
+            "conversation_metrics_data": call_execution.conversation_metrics_data,
+            "overall_score": call_execution.overall_score,
+        },
     )
     return True
 

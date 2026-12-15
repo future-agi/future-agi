@@ -198,6 +198,19 @@ inline, else with the application keys. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* Where CODE_EXECUTOR_API_TOKEN lives, as a futureagi.secretEnv dict in
+JSON: the chart's Secret when the chart generates it or it is given in
+secrets.extra, else secrets.existingSecret. Optional there, so an existing
+Secret without the key still starts every pod; code-executor then refuses
+every run until the key is added. */}}
+{{- define "futureagi.codeExecutorTokenRef" -}}
+{{- if or (hasKey (.Values.secrets.extra | default dict) "CODE_EXECUTOR_API_TOKEN") (not .Values.secrets.existingSecret) -}}
+{{- dict "name" "CODE_EXECUTOR_API_TOKEN" "secret" (include "futureagi.secretName" .) "key" "CODE_EXECUTOR_API_TOKEN" | toJson -}}
+{{- else -}}
+{{- dict "name" "CODE_EXECUTOR_API_TOKEN" "secret" .Values.secrets.existingSecret "key" "CODE_EXECUTOR_API_TOKEN" "optional" true | toJson -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Where GATEWAY_POOL_MASTER_KEY lives: the chart's Secret when it is given
 inline, else with the application keys. */}}
 {{- define "futureagi.gatewayPoolSecretName" -}}

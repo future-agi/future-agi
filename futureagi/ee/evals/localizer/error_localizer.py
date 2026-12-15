@@ -93,7 +93,7 @@ def _create_audio_segments(
     segments: dict[str, dict[str, Any]] = {}
     try:
         raw = (
-            audio_bytes_from_url_or_base64(audio_input)
+            audio_bytes_from_url_or_base64(audio_input, organization_id=organization_id)
             if not isinstance(audio_input, bytes)
             else audio_input
         )

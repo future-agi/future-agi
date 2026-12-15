@@ -9,6 +9,7 @@ const path = require("node:path");
 const { test, expect } = require("playwright/test");
 
 const { attachSink } = require("../../embed/e2e/sink.cjs");
+const { gotoWithKey } = require("./key-safe.cjs");
 const { deadPort, killAllOmegaDev, startOmegaDev } = require("./omega-dev.cjs");
 const { runRouterInFrame, studioFrame } = require("./studio-checks.cjs");
 
@@ -90,7 +91,7 @@ const STATES = {
   },
 
   async "connect-saved"(page) {
-    await page.goto(embedded.futureAgiLink);
+    await gotoWithKey(page, embedded.futureAgiLink);
     await expect(status(page)).toHaveAttribute("data-state", "connected", {
       timeout: 60_000,
     });
@@ -109,7 +110,7 @@ const STATES = {
   // form), then the window is set to the size being captured.
   async connected(page, mode, size) {
     await page.setViewportSize(SIZES[0]);
-    await page.goto(embedded.futureAgiLink);
+    await gotoWithKey(page, embedded.futureAgiLink);
     await expect(status(page)).toHaveAttribute("data-state", "connected", {
       timeout: 60_000,
     });
@@ -124,7 +125,8 @@ const STATES = {
   },
 
   async "framing-blocked"(page) {
-    await page.goto(
+    await gotoWithKey(
+      page,
       `${PARENT}/dashboard/studio#connect=${plain.url}&t=${plain.token}`,
     );
     await expect(gate(page)).toHaveAttribute("data-cause", "framing-blocked", {
