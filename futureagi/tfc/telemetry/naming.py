@@ -14,6 +14,7 @@ Usage:
 """
 
 import re
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Optional
 
 from django.core.exceptions import SuspiciousOperation
@@ -70,7 +71,9 @@ def _redact_url_attributes(span: "Span") -> None:
     """
     from tfc.logging.share_paths import redact_share_path
 
-    attributes = getattr(span, "attributes", None) or {}
+    attributes = getattr(span, "attributes", None)
+    if not isinstance(attributes, Mapping):
+        return
     for key in _URL_ATTRIBUTES:
         value = attributes.get(key)
         safe = redact_share_path(value)
@@ -90,11 +93,6 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         return
 
     try:
-        from .redaction import capture_span_values
-
-        # Keep values until the outer instrumentor ends this span, even after
-        # the logging middleware resets its scope and these URLs are scrubbed.
-        capture_span_values(span, request)
         # Overwrite request path and URL attributes set by OTel's Django
         # middleware before any middleware can answer early (for example CORS
         # preflight or schema-readiness 503). A link token in the path is
@@ -108,6 +106,12 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         span.set_attribute("url.path", path)
         span.set_attribute("url.full", url)
         _redact_url_attributes(span)
+
+        from .redaction import capture_span_values
+
+        # Keep values until the outer instrumentor ends this span, even after
+        # the logging middleware resets its scope and these URLs are scrubbed.
+        capture_span_values(span, request)
 
         # Add query string if present (masked)
         if request.GET:

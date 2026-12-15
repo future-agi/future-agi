@@ -159,12 +159,12 @@ def _exception_parts(error):
 # Readers keyed by id() of the trusted base: integer lookups, so a hostile
 # metaclass __hash__/__eq__ cannot run. Bases are module-level classes kept
 # alive here, so their ids are stable.
-_READERS = {}
+_CARRIER_PARTS = {}
 _SUPPORTED = []
 
 
 def _register(base, reader):
-    _READERS[id(base)] = (base, reader)
+    _CARRIER_PARTS[id(base)] = (base, reader)
     _SUPPORTED.append(f"{base.__module__}.{base.__qualname__}")
 
 
@@ -279,7 +279,7 @@ _METADATA = {
     "enum": ("Enum",),
     "logging": ("Logger", "LoggerAdapter"),
 }
-_METADATA_READERS = {}
+_METADATA_PARTS = {}
 _metadata_pending = dict(_METADATA)
 
 
@@ -293,7 +293,7 @@ def _resolve_metadata():
         for name in names:
             base = vars(module).get(name)
             if isinstance(base, type):
-                _METADATA_READERS[id(base)] = (base, _storage_reader(base))
+                _METADATA_PARTS[id(base)] = (base, _storage_reader(base))
             else:
                 missing.append(name)
         if missing:
@@ -337,9 +337,9 @@ def checkout_carrier_parts(value):
     if _metadata_pending:
         _resolve_metadata()
     for entry in _mro(type(value)):
-        found = _READERS.get(id(entry))
+        found = _CARRIER_PARTS.get(id(entry))
         if found is None:
-            found = _METADATA_READERS.get(id(entry))
+            found = _METADATA_PARTS.get(id(entry))
         if found is not None and found[0] is entry:
             return found[1](value)
     return None

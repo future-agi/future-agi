@@ -30,7 +30,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import structlog
@@ -262,8 +262,12 @@ def _share_redacted(value: Any) -> Any:
 
 def _redact_span_share_paths(span) -> None:
     """Rewrite span URL attributes (the instrumentor's included) naming a share
-    bearer; every other attribute is left as it is."""
-    for key, value in dict(getattr(span, "attributes", None) or {}).items():
+    bearer; every other attribute is left as it is. A span that exposes no
+    attribute mapping (a non-recording or stand-in span) is left alone."""
+    attributes = getattr(span, "attributes", None)
+    if not isinstance(attributes, Mapping):
+        return
+    for key, value in dict(attributes).items():
         safe = _share_redacted(value)
         if safe is not value:
             span.set_attribute(key, safe)
