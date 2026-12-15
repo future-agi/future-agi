@@ -2686,7 +2686,11 @@ class LLM:
                     if creds is None:
                         raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
                     payload["vertex_credentials"] = json.dumps(creds)
-                    location = vertex_location(self.api_key)
+                    location = vertex_location(
+                        self.api_key
+                    ) or ModelConfigs.get_vertex_location(
+                        str(payload.get("model") or "")
+                    )
                     if location:
                         payload["vertex_location"] = location
                 else:

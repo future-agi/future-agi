@@ -10770,8 +10770,14 @@ class HostedHarnessGateway:
             confirm_cancel(job)
         elif stop_pending(job):
             # The phone rooms may still be open: the stop is not confirmed as ended.
-            # A later Stop whose hang-up succeeds confirms it.
+            # Record CLEANUP_FAILED and queue a background hang-up retry so a Stop
+            # during RETRY_WAIT (or any post-cleanup stop) retries the hang-up.
             record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_phone_hangup_retry,
+            )
+
+            schedule_phone_hangup_retry(str(job.id))
         return job
 
     def _cancel(
@@ -12921,9 +12927,25 @@ class HostedHarnessGateway:
 
 def _refuses_retry(status_code: object) -> bool:
     """A 4xx other than a timeout or rate limit is a decision on the request, not
-    transient infrastructure: the same launch is not retried."""
+    transient infrastructure: the same launch is not retried.
+
+    Verified against the pinned SDK exception hierarchies:
+    - daytona==0.207.0: DaytonaError subclasses accept ``status_code: int | None = None``.
+      HTTP error subclasses carry an integer status when raised from an HTTP response;
+      transport/timeout errors (DaytonaConnectionError, DaytonaTimeoutError,
+      DaytonaConnectionTimeoutError, DaytonaProcessExecutionTimeoutError) default to
+      ``status_code=None`` and must stay retryable.
+    - e2b==2.67.1: SandboxException subclasses (including TimeoutException,
+      SandboxNotRunningException, SandboxUnreachableException) default ``status_code=None``
+      when no HTTP status is present, and RateLimitException / GuestUnresponsiveException /
+      ServiceBusyException define no ``status_code`` parameter at all.
+
+    Any missing or non-integer status (including ``None``) returns ``False`` so
+    status-less transport and timeout errors remain retryable.
+    """
     return (
         isinstance(status_code, int)
+        and not isinstance(status_code, bool)
         and 400 <= status_code < 500
         and status_code not in {408, 429}
     )

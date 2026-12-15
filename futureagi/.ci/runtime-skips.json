@@ -260,6 +260,16 @@
   },
   {
     "files": {
+      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 2
+    },
+    "reason": "^Skipped:\\ this\\ build\\ serves\\ price\\ cards\\ from\\ code;\\ no\\ URL\\ or\\ file\\ loader$",
+    "why": "By design on this build: agentcc.services.managed_tool_pricing serves the verified managed-tool price cards from code (OME-1596) and has no URL or file loader, so the loader's SSRF and feed-size tests have nothing to exercise; they run again if a loader lands. 2 tests measured in Backend CI job 152810362579.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
       "ee/usage/tests/test_ledger_openapi_contract.py": 1,
       "ee/usage/tests/test_managed_credit_freeze.py": 1
     },

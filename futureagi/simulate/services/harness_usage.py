@@ -2211,7 +2211,8 @@ _V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
 
 
 def billed_ai_usd(usd: Decimal) -> Decimal:
-    """What a model call bills the organization, in US dollars: its cost at the AI markup."""
+    """What a model call bills the organization, in US dollars: its cost as the billing
+    configuration rates AI usage."""
     if is_oss():
         return usd
     from ee.usage.services.config import BillingConfig
