@@ -98,6 +98,7 @@ def test_clip_preprocess_never_forwards_ssrf_refused_url_to_serving():
     mock_pool.assert_not_called()
 
 
+@pytest.mark.django_db
 def test_byok_openrouter_judge_media_fetch_blocks_imds_end_to_end(monkeypatch):
     """Exercise full user eval-judge setup with OpenRouter BYOK key and verify
     internal/IMDS media URLs are refused by ssrf_guard before any outbound call."""

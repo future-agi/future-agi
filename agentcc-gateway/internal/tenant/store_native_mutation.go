@@ -49,6 +49,9 @@ func (s *Store) setNative(life *tenantLifecycle, org string, cfg *OrgConfig) err
 		if err := s.preflightPushLocked(); err != nil {
 			return nil, err
 		}
+		if cur, ok := s.configs[org]; ok && cur.present && isStaleConfigPush(cur.data(), cfg) {
+			return nil, nil
+		}
 		m := newNativeMutation("set")
 		d := drafts[org]
 		m.edits[org] = nativeReplacement{entry: replacement(d.image), fresh: true}

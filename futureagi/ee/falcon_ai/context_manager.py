@@ -12,12 +12,30 @@ Flow:
   4. Build final message list: system + summary + recent messages + user message
 """
 
+import json
+
 import structlog
 from channels.db import database_sync_to_async
 
+from ee.agenthub.untrusted_content import (
+    block_close,
+    block_open,
+    data_block,
+    neutralize,
+)
+from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE
 from ee.falcon_ai.saved_key_masking import mask_history
 
 logger = structlog.get_logger(__name__)
+
+TOOL_RESULT_BLOCK_LABEL = "tool_result"
+REPLAYED_ASSISTANT_BLOCK_LABEL = "replayed_assistant"
+CONVERSATION_SUMMARY_BLOCK_LABEL = "conversation_summary"
+
+
+def frame_tool_result(text: str) -> str:
+    """Wrap a current-turn tool result in a neutralised recorded-data block."""
+    return data_block(TOOL_RESULT_BLOCK_LABEL, neutralize(text))
 
 
 class ContextManager:
@@ -255,6 +273,16 @@ class ContextManager:
             total_tokens=total_tokens,
         )
 
+    def estimate_tools_tokens(self, openai_tools: list[dict] | None) -> int:
+        """Estimate token usage for serialized tool definitions sent to the model."""
+        if not openai_tools:
+            return 0
+        try:
+            serialized = json.dumps(openai_tools, default=str)
+        except (TypeError, ValueError):
+            serialized = str(openai_tools)
+        return int(self._estimate_tokens(serialized))
+
     def _build_compaction_text(self, conversation, old_messages):
         """Build the text to send to the summarization LLM."""
         prefix = []
@@ -322,24 +350,50 @@ class ContextManager:
           5. Current user message — always last
         """
         messages = [{"role": "system", "content": system_prompt}]
+        has_framed_block = False
 
         # Inject compacted summary right after system prompt (cache-friendly position)
         if context_summary:
+            framed_summary = data_block(
+                CONVERSATION_SUMMARY_BLOCK_LABEL, neutralize(context_summary)
+            )
+            has_framed_block = True
             messages.append(
                 {
                     "role": "system",
                     "content": (
                         "The following is a summary of the earlier part of this conversation. "
                         "Use it as context but do not repeat or reference the summary itself.\n\n"
-                        + context_summary
+                        + framed_summary
                     ),
                 }
             )
 
-        # Enrich history with tool call summaries and truncate
-        enriched = self._enrich_history(history)
-        for msg in enriched:
-            msg["content"] = self._truncate_content(msg.get("content", ""))
+        # Enrich history with tool call summaries and truncate.
+        # Once any earlier assistant turn used tools (or a compacted summary is
+        # present), frame every replayed assistant message as recorded data so
+        # later plain-text restatements of tool output remain inside the frame.
+        seen_tool_use = bool(context_summary)
+        enriched = []
+        for msg, had_tool_calls in self._enrich_history_with_flags(history):
+            content = self._truncate_content(msg.get("content", ""))
+            if msg.get("role") == "assistant":
+                if had_tool_calls:
+                    seen_tool_use = True
+                if seen_tool_use:
+                    content = data_block(
+                        REPLAYED_ASSISTANT_BLOCK_LABEL, neutralize(content)
+                    )
+                    has_framed_block = True
+            enriched.append({"role": msg["role"], "content": content})
+
+        if has_framed_block and REPLAYED_BLOCK_NOTICE not in (system_prompt or ""):
+            base_sys = messages[0]["content"]
+            messages[0]["content"] = (
+                f"{base_sys}\n\n{REPLAYED_BLOCK_NOTICE}"
+                if base_sys
+                else REPLAYED_BLOCK_NOTICE
+            )
 
         messages.extend(enriched)
         messages.append({"role": "user", "content": user_message})
@@ -364,15 +418,16 @@ class ContextManager:
 
         return system_msgs + middle + [user_msg]
 
-    def _enrich_history(self, history):
-        """Embed tool call summaries into assistant messages for context."""
+    def _enrich_history_with_flags(self, history):
+        """Embed tool call summaries and record whether each turn used tools."""
         enriched = []
         for msg in mask_history(history):
             role = msg.get("role", "")
             content = msg.get("content", "")
             tool_calls = msg.get("tool_calls") or []
+            had_tool_calls = role == "assistant" and bool(tool_calls)
 
-            if role == "assistant" and tool_calls:
+            if had_tool_calls:
                 tool_parts = []
                 for tc in tool_calls[:5]:
                     if isinstance(tc, dict):
@@ -389,16 +444,27 @@ class ContextManager:
                     content = f"[Tools: {tool_summary}]"
 
             if content:
-                enriched.append({"role": role, "content": content})
+                enriched.append(({"role": role, "content": content}, had_tool_calls))
 
         return enriched
 
+    def _enrich_history(self, history):
+        """Embed tool call summaries into assistant messages for context."""
+        return [msg for msg, _ in self._enrich_history_with_flags(history)]
+
     def truncate_messages(self, messages):
         """Truncate large tool results in the agent loop's message list."""
+        open_prefix = f"{block_open(TOOL_RESULT_BLOCK_LABEL)}\n"
+        close_suffix = f"\n{block_close(TOOL_RESULT_BLOCK_LABEL)}"
         for msg in messages:
             if (
                 msg.get("role") == "tool"
                 and len(msg.get("content", "")) > self.MAX_RESULT_CHARS
             ):
-                msg["content"] = self.truncate_result(msg["content"])
+                content = msg["content"]
+                if content.startswith(open_prefix) and content.endswith(close_suffix):
+                    inner = content[len(open_prefix) : -len(close_suffix)]
+                    msg["content"] = frame_tool_result(self.truncate_result(inner))
+                else:
+                    msg["content"] = self.truncate_result(content)
         return messages
