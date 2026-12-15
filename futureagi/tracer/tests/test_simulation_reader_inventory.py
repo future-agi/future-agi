@@ -3197,6 +3197,7 @@ TOKEN_FILES = {
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "tracer/utils/eval.py": "verifies span trace project org parity across simulation projects as well",
     "tracer/views/observe_media.py": "collector media offload endpoint checks settings for any live project, simulation ones included",
     "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
 }
