@@ -2316,6 +2316,247 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/step-up/passkey/": {
+      post: {
+        operationId: "accounts_step-up_passkey_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/StepUpPasskeyVerifyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/StepUpResponse",
+          },
+          400: {
+            $ref: "#/definitions/StepUpErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/step-up/passkey/options/": {
+      post: {
+        operationId: "accounts_step-up_passkey_options_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountsEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/PasskeyOptionsResponse",
+          },
+          400: {
+            $ref: "#/definitions/StepUpErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/step-up/passkey/verify/": {
+      post: {
+        operationId: "accounts_step-up_passkey_verify_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/StepUpPasskeyVerifyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/StepUpResponse",
+          },
+          400: {
+            $ref: "#/definitions/StepUpErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/step-up/password/": {
+      post: {
+        operationId: "accounts_step-up_password_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/StepUpPasswordRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/StepUpResponse",
+          },
+          400: {
+            $ref: "#/definitions/StepUpErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/step-up/sso/callback/": {
+      get: {
+        operationId: "accounts_step-up_sso_callback_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          code: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 4096,
+            },
+          },
+          state: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
+          error: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 256,
+            },
+          },
+        },
+        responses: {
+          400: {
+            $ref: "#/definitions/StepUpErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/step-up/sso/start/": {
+      post: {
+        operationId: "accounts_step-up_sso_start_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountsEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/StepUpSSOStartResponse",
+          },
+          400: {
+            $ref: "#/definitions/StepUpErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/step-up/status/": {
+      get: {
+        operationId: "accounts_step-up_status_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/StepUpStatusResponse",
+          },
+          400: {
+            $ref: "#/definitions/StepUpErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/team/users/": {
       get: {
         operationId: "accounts_team_users_list",
@@ -131439,6 +131680,102 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    StepUpErrorResponse: {
+      required: ["error", "error_code"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        error_code: {
+          title: "Error code",
+          type: "string",
+          enum: [
+            "step_up_invalid",
+            "step_up_unavailable",
+            "step_up_rate_limited",
+          ],
+        },
+      },
+    },
+    StepUpPasskeyVerifyRequest: {
+      required: ["credential", "session_id"],
+      type: "object",
+      properties: {
+        credential: {
+          title: "Credential",
+          type: "object",
+        },
+        session_id: {
+          title: "Session id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
+    StepUpPasswordRequest: {
+      required: ["password"],
+      type: "object",
+      properties: {
+        password: {
+          title: "Password",
+          type: "string",
+          maxLength: 1024,
+        },
+      },
+    },
+    StepUpResponse: {
+      required: ["stepped_up_until"],
+      type: "object",
+      properties: {
+        stepped_up_until: {
+          title: "Stepped up until",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    StepUpSSOStartResponse: {
+      required: ["url", "expires_in"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+        expires_in: {
+          title: "Expires in",
+          type: "integer",
+        },
+      },
+    },
+    StepUpStatusResponse: {
+      required: ["stepped_up", "stepped_up_until", "window_seconds", "methods"],
+      type: "object",
+      properties: {
+        stepped_up: {
+          title: "Stepped up",
+          type: "boolean",
+        },
+        stepped_up_until: {
+          title: "Stepped up until",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        window_seconds: {
+          title: "Window seconds",
+          type: "integer",
+        },
+        methods: {
+          $ref: "#/definitions/StepUpMethods",
+        },
+      },
+    },
     StopUserEvalRequest: {
       type: "object",
       properties: {
@@ -188750,6 +189087,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           additionalProperties: {
             $ref: "#/definitions/SpendSummaryOrg",
           },
+        },
+      },
+    },
+    StepUpMethods: {
+      required: ["password", "passkey", "sso"],
+      type: "object",
+      properties: {
+        password: {
+          title: "Password",
+          type: "boolean",
+        },
+        passkey: {
+          title: "Passkey",
+          type: "boolean",
+        },
+        sso: {
+          title: "Sso",
+          type: "boolean",
         },
       },
     },

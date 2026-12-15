@@ -20,6 +20,7 @@ class AuditAction:
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    STEP_UP_VERIFIED = "step_up.verified"
     WS_MEMBER_REACTIVATED = "workspace_member.reactivated"
     WORKSPACE_CREATED = "workspace.created"
     WORKSPACE_UPDATED = "workspace.updated"
@@ -85,6 +86,7 @@ class AuditAction:
         (WS_MEMBER_ADDED, "Workspace Member Added"),
         (WS_MEMBER_REMOVED, "Workspace Member Removed"),
         (WS_MEMBER_ROLE_UPDATED, "Workspace Member Role Updated"),
+        (STEP_UP_VERIFIED, "Step-up Verified"),
     ]
 
 
