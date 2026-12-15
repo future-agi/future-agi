@@ -142,11 +142,14 @@ async def run_simulate_evaluations(
                 "scenario",
             ).aget(id=input.call_execution_id)
 
-            from ee.voice.services.result_verification import (
-                verify_stored_call_result_for_eval,
-            )
-
-            unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
             if unverified_reason is not None:
                 activity.logger.warning(
                     "Refusing evaluations for unverified call %s: %s",
@@ -1558,11 +1561,14 @@ async def run_tool_call_evaluation(
                 )
                 return RunToolCallEvaluationOutput(success=True)
 
-            from ee.voice.services.result_verification import (
-                verify_stored_call_result_for_eval,
-            )
-
-            unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
             if unverified_reason is not None:
                 activity.logger.warning(
                     "Refusing tool evaluation for unverified call %s: %s",

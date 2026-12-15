@@ -214,11 +214,12 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
 
             # Extract client's raw data for persistence (needed for provider_call_data storage)
             client_raw_data = client_call_data.raw_log.get(input.client_provider, {})
+            client_provider_key = input.client_provider or ""
             returned_client_id = extract_provider_payload_call_id(
-                input.client_provider, client_raw_data
+                client_provider_key, client_raw_data
             )
             if returned_client_id is not None and not provider_payload_matches_call_id(
-                input.client_provider, client_raw_data, client_call_id
+                client_provider_key, client_raw_data, client_call_id
             ):
                 activity.logger.warning(
                     "Refusing client call data for mismatched call_id=%s (expected %s)",
@@ -620,11 +621,11 @@ async def fetch_verified_client_call_data(
                 # The rehosted recording carries over only from the initiated
                 # call's own payload.
                 if (
-                    primary_is_initiated
-                    and isinstance(stored_primary, dict)
-                    and stored_primary.get("recording")
+                    vapi_primary_matches
+                    and isinstance(stored_vapi, dict)
+                    and stored_vapi.get("recording")
                 ):
-                    client_raw_data["recording"] = stored_primary["recording"]
+                    client_raw_data["recording"] = stored_vapi["recording"]
                 provider_call_data[vapi_key] = client_raw_data
                 call.provider_call_data = provider_call_data
 

@@ -680,7 +680,11 @@ class BlandService(VoiceServiceBlueprint):
         call = await CallExecution.objects.aget(id=call_execution_id)
         bland_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY, {})
         price = bland_data.get("price")
-        total = float(price) if price not in (None, "") else 0.0
+        total = (
+            float(price)
+            if isinstance(price, int | float | str) and price != ""
+            else 0.0
+        )
         return CostBreakdown(total=total)
 
     async def extract_verified_costs(
@@ -702,7 +706,11 @@ class BlandService(VoiceServiceBlueprint):
             )
             return None
         price = bland_data.get("price")
-        total = float(price) if price not in (None, "") else 0.0
+        total = (
+            float(price)
+            if isinstance(price, int | float | str) and price != ""
+            else 0.0
+        )
         return CostBreakdown(total=total)
 
     # ------------------------------------------------------------------
