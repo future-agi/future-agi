@@ -346,9 +346,15 @@ def _guardrail_rule_slot(
     guardrails: dict[str, Any], name: str, changes: dict[str, Any]
 ) -> tuple[str, list[dict[str, Any]], int]:
     checks = guardrails.get("checks")
-    rules = guardrails.get("rules", [])
+    raw_rules = guardrails.get("rules")
+    rules: list[dict[str, Any]] = raw_rules if isinstance(raw_rules, list) else []
     has_checks_list = isinstance(checks, list) and bool(checks)
-    field, rows = ("checks", checks) if has_checks_list else ("rules", rules)
+    field: str
+    rows: list[dict[str, Any]]
+    if isinstance(checks, list) and checks:
+        field, rows = "checks", checks
+    else:
+        field, rows = "rules", rules
     canonical = canonical_check_name(name)
     # Both list projections keep the last matching name, regardless of provider.
     # A row under an accepted alias is the same check, so it is found, not
@@ -369,7 +375,7 @@ def _guardrail_rule_slot(
         # When policy checks live in `checks` alongside standalone `rules`,
         # an existing rule in `rules` (including a futureagi-provider rule)
         # must be updated in place in `rules` rather than copied into `checks`.
-        if has_checks_list and isinstance(rules, list):
+        if has_checks_list:
             for r_idx in reversed(range(len(rules))):
                 old_rule = rules[r_idx]
                 if (
