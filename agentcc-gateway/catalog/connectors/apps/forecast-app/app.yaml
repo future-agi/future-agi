@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "forecast-app"
-version: "1.0.0"
+version: "1.0.1"
 name: "Forecast"
 description: "AI-assisted project planning, resource allocation, and financial PSA operations."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://api-docs.forecast.it"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-docs.forecast.it"
