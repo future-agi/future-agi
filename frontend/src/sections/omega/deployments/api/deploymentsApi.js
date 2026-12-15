@@ -104,11 +104,11 @@ const RELAY_SET_OTLP_VARS = new Set(["FI_PROJECT_NAME"]);
  * it to the revision the create makes (parseCreateObserveSetting,
  * observe-setting.ts); without it EE starts revision 1 with tracing and
  * content capture on, whatever Review showed. Content is captured only while
- * tracing is on.
+ * tracing is on, and follows a redeployed deployment's stored setting.
  */
 export function observeSettingOf(tracing) {
-  const { enabled } = normalizeTracing(tracing);
-  return { enabled, captureContent: enabled };
+  const { enabled, captureContent } = normalizeTracing(tracing);
+  return { enabled, captureContent: enabled && captureContent !== false };
 }
 
 /**

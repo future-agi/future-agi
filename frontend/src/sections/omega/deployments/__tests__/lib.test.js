@@ -146,6 +146,19 @@ describe("deployments client", () => {
     });
   });
 
+  it("keeps a stored content setting and never captures content with tracing off", () => {
+    const observeOf = (tracing) =>
+      createBody({ name: "x", bundle, tracing }).observe;
+    expect(observeOf({ enabled: true, captureContent: false })).toEqual({
+      enabled: true,
+      captureContent: false,
+    });
+    expect(observeOf({ enabled: false, captureContent: true })).toEqual({
+      enabled: false,
+      captureContent: false,
+    });
+  });
+
   it("sends no Observe setting when the caller has no tracing choice", () => {
     expect(createBody({ name: "x", bundle })).not.toHaveProperty("observe");
     expect(createBody({ name: "x", bundle, tracing: null })).not.toHaveProperty(

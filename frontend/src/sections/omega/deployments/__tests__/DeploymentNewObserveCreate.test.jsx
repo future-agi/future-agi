@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentNewPage from "../DeploymentNewPage";
-import { detailView, realApi, renderDeployments } from "./helpers";
+import { ID, detailView, realApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -33,7 +33,7 @@ afterEach(() => {
  * body EE parses, not the input handed to `api.create` (a mocked create never
  * runs createBody, so it cannot see what reaches EE).
  */
-function fakeEngine() {
+function fakeEngine(existing = null) {
   const creates = [];
   const queued = detailView({
     status: "queued",
@@ -50,7 +50,8 @@ function fakeEngine() {
     }
     if (route === "/workspace/deployments") return [200, { deployments: [] }];
     if (route === "/workspace/credentials") return [200, { credentials: [] }];
-    if (route.startsWith("/workspace/deployments/")) return [200, queued];
+    if (route.startsWith("/workspace/deployments/"))
+      return [200, existing || queued];
     return [404, { error: { code: "not_found", message: "Not found." } }];
   });
   // The build log after Deploy is a stream; the tracker only needs it to open.
@@ -130,5 +131,51 @@ describe("New deployment: the tracing choice reaches EE as revision 1's Observe 
       FI_SAMPLE_RATE: "1.0",
     });
     expect(body.env).not.toHaveProperty("FI_PROJECT_NAME");
+  });
+});
+
+describe("A new revision of an existing deployment keeps its stored Observe setting (OME-1993)", () => {
+  /** EE's observe view (env/observe.ts ObserveView) with a linked project. */
+  const observeView = (setting) => ({
+    projectName: "deploy/greeter",
+    relay: "on",
+    appliesFromRevision: 2,
+    projectId: "proj-1",
+    link: "linked",
+    linkError: null,
+    alertsDeferred: null,
+    ...setting,
+  });
+
+  async function redeployUntouched(observe, reviewText) {
+    const engine = fakeEngine(detailView({ observe }));
+    renderDeployments(<DeploymentNewPage />, {
+      api: engine.api,
+      route: `/dashboard/deployments/new?deployment=${ID}`,
+    });
+    await userEvent.click(await screen.findByTestId("sample-use"));
+    await screen.findByTestId("bundle-summary");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    expect(screen.getByTestId("deploy-review")).toHaveTextContent(reviewText);
+    await deployFromReview();
+    await waitFor(() => expect(engine.creates).toHaveLength(1));
+    return engine.creates[0];
+  }
+
+  it("shows and sends tracing off when it is stored off, though the Observe project is linked", async () => {
+    const body = await redeployUntouched(
+      observeView({ enabled: false, captureContent: false }),
+      "Off ($0 zero-retention)",
+    );
+    expect(body.observe).toEqual({ enabled: false, captureContent: false });
+  });
+
+  it("keeps content capture off when tracing is stored on without content", async () => {
+    const body = await redeployUntouched(
+      observeView({ enabled: true, captureContent: false }),
+      "On →",
+    );
+    expect(body.observe).toEqual({ enabled: true, captureContent: false });
   });
 });
