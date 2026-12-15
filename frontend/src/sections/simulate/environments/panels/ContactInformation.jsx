@@ -6,6 +6,7 @@ import Field from "../components/Field";
 import CountryCodeSelect from "../components/CountryCodeSelect";
 import { COUNTRY_BY_ISO } from "../components/countryCodes";
 import { phoneNumberError } from "../components/phoneNumber";
+import { PREFLIGHT_FIELD } from "./preflightChecks";
 
 // E.164 caps a full number at 15 digits; the country code has its own select,
 // so the number field only ever holds digits.
@@ -16,8 +17,7 @@ const toContactDigits = (value) => value.replace(/\D/g, "").slice(0, MAX_CONTACT
   Voice contact details — how the test call reaches the agent. `mode` is web
   (WebRTC, no telephony provider) or phone (PSTN, needs a country code + number).
   `phoneOnly` (Others) has no in-browser WebRTC target, so it collapses to phone
-  and hides the mode header. `webOnly` (LiveKit) is the reverse: no phone path,
-  so it stays on web and hides the header too. `inboundCalls` mirrors the old call-direction binary
+  and hides the mode header. `inboundCalls` mirrors the old call-direction binary
   (on = agent takes inbound); `agentSpeaksFirst` tells the simulator to wait for
   the agent's greeting before replying.
 
@@ -38,8 +38,10 @@ export default function ContactInformation({
   onAgentSpeaksFirst,
   phoneOnly = false,
   webOnly = false,
+  inboundOnly = false,
 }) {
   const effectiveMode = phoneOnly ? "phone" : webOnly ? "web" : mode;
+  const inboundLocked = phoneOnly || inboundOnly;
   const [contactTouched, setContactTouched] = useState(false);
   const contactError = contactTouched
     ? phoneNumberError(COUNTRY_BY_ISO[countryIso]?.dial, contactNumber)
@@ -52,12 +54,14 @@ export default function ContactInformation({
         }
       : {
           title: "Web simulation (WebRTC)",
-          body: "No phone call is placed and no telephony provider is needed.",
+          body: webOnly
+            ? "Runs over WebRTC against the sandboxed clone. Phone simulation is available in Connect only mode."
+            : "No phone call is placed and no telephony provider is needed.",
         };
 
   return (
     <Stack spacing={1}>
-      {!phoneOnly && !webOnly && (
+      {!phoneOnly && (
         <Stack
           direction="row"
           alignItems="center"
@@ -70,14 +74,16 @@ export default function ContactInformation({
               {header.body}
             </Typography>
           </Box>
-          <SegmentedToggle
-            value={mode}
-            onChange={onMode}
-            options={[
-              { value: "web", label: "Web" },
-              { value: "phone", label: "Phone" },
-            ]}
-          />
+          {!webOnly && (
+            <SegmentedToggle
+              value={mode}
+              onChange={onMode}
+              options={[
+                { value: "web", label: "Web" },
+                { value: "phone", label: "Phone" },
+              ]}
+            />
+          )}
         </Stack>
       )}
 
@@ -89,6 +95,7 @@ export default function ContactInformation({
           </Box>
           <Box sx={{ flex: 1 }}>
             <Field
+              id={PREFLIGHT_FIELD.phone}
               label="Contact Number"
               required
               placeholder="Number to call for the simulation"
@@ -102,15 +109,13 @@ export default function ContactInformation({
         </Stack>
       )}
 
-      {/* Others is always inbound — the platform dials the agent's number — so
-          its switch is shown locked on; other providers keep the choice. */}
       {effectiveMode === "phone" && (
         <ToggleRow
-          checked={phoneOnly || inboundCalls}
-          disabled={phoneOnly}
+          checked={inboundLocked || inboundCalls}
+          disabled={inboundLocked}
           onChange={onInboundCalls}
           title="Inbound Calls"
-          body={phoneOnly
+          body={inboundLocked
             ? "The platform calls your agent's number, so these calls are always inbound."
             : "Allows the agent to take inbound calls."}
         />
@@ -138,6 +143,7 @@ ContactInformation.propTypes = {
   onAgentSpeaksFirst: PropTypes.func,
   phoneOnly: PropTypes.bool,
   webOnly: PropTypes.bool,
+  inboundOnly: PropTypes.bool,
 };
 
 // Two-value segmented control: the shared SegmentedTabs, unstyled.

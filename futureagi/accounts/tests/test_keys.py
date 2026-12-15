@@ -19,6 +19,13 @@ SECRET_KEYS_URL = "/accounts/key/get_secret_keys/"
 # unrelated system key in the same org cannot change the expected sequence.
 SEEDED_NAMES = ["alpha-key", "mike-key", "zulu-key"]
 
+# Ids of the rows created by the ``tied_keys`` fixture, in ascending order.
+TIED_KEY_IDS = [
+    uuid.UUID("00000000-0000-4000-8000-000000000001"),
+    uuid.UUID("00000000-0000-4000-8000-000000000002"),
+    uuid.UUID("00000000-0000-4000-8000-000000000003"),
+]
+
 
 def _assert_unknown_field(response, field_name):
     assert response.status_code == status.HTTP_400_BAD_REQUEST
@@ -77,6 +84,27 @@ def seeded_keys(db, user, organization):
         )
         keys.append(key)
     return keys
+
+
+@pytest.fixture
+def tied_keys(db, user, organization):
+    """Three ``user``-type keys with fixed ids, created middle, high, low.
+
+    Neither the creation order nor its reverse is ascending by id, so a list
+    whose ties are not broken by id does not return ``TIED_KEY_IDS`` in order.
+    """
+    from accounts.models.user import OrgApiKey
+
+    for key_id in (TIED_KEY_IDS[1], TIED_KEY_IDS[2], TIED_KEY_IDS[0]):
+        OrgApiKey.objects.create(
+            id=key_id,
+            name=f"tied-{key_id.int}-key",
+            api_key=f"api-tied-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-tied-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="user",
+            user=user,
+        )
 
 
 @pytest.fixture
@@ -428,6 +456,22 @@ class TestGetSecretKeysPagination:
         assert _metadata(via_alias)["page_number"] == 1
         assert _rows(via_alias) == _rows(via_legacy)
 
+    @pytest.mark.parametrize("sort_order", ["asc", "desc"])
+    def test_tied_sort_values_have_stable_order_across_pages(
+        self, auth_client, tied_keys, sort_order
+    ):
+        """Equal sort values use the key ID to determine the page boundary."""
+        actual_ids = []
+        for page in range(2):
+            response = auth_client.get(
+                f"{SECRET_KEYS_URL}?search=tied-&sort_field=type"
+                f"&sort_order={sort_order}&page_size=2&page_number={page}"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            actual_ids.extend(str(row["id"]) for row in _rows(response))
+
+        assert actual_ids == [str(key_id) for key_id in TIED_KEY_IDS]
+
     def test_empty_result_returns_zeroed_metadata(self, auth_client):
         """The short-circuit branch still reports the requested page settings."""
         response = auth_client.get(f"{SECRET_KEYS_URL}?search=no-such-key-name-12345")
@@ -618,6 +662,7 @@ class TestGetSecretKeysRowContent:
             "created_at",
             "enabled",
             "type",
+            "can_switch",
             "expires_at",
             "is_expired",
         }
@@ -730,6 +775,24 @@ class TestIngestKeysStayOffTheKeysPage:
         _assert_unknown_field(response, "type")
         assert OrgApiKey.all_objects.filter(organization=organization).count() == before
         assert not OrgApiKey.all_objects.filter(name="Smuggled Ingest Key").exists()
+
+    def test_generate_secret_key_cannot_create_a_system_key(
+        self, auth_client, organization
+    ):
+        from accounts.models.user import OrgApiKey
+
+        systems = OrgApiKey.all_objects.filter(organization=organization, type="system")
+        before = systems.count()
+
+        response = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "Requested System Key", "type": "system"},
+            format="json",
+        )
+
+        _assert_unknown_field(response, "type")
+        assert systems.count() == before
+        assert not OrgApiKey.all_objects.filter(name="Requested System Key").exists()
 
     def test_generate_secret_key_creates_a_user_key(self, auth_client, user):
         from accounts.models.user import OrgApiKey

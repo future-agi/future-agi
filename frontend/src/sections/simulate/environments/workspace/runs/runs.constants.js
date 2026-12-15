@@ -1,3 +1,5 @@
+import { stopChipOf } from "./runStop";
+
 // Shared lifecycle mapping for the runs list and detail header.
 const RUN_STATE = {
   pending: "queued",
@@ -10,7 +12,84 @@ const RUN_STATE = {
   cancelled: "cancelled",
 };
 
-export const runStateFor = (status) => RUN_STATE[status?.toLowerCase()];
+export const runStateFor = (
+  status,
+  stop,
+  outcomes,
+  statusReason,
+  capacityQueue,
+) => {
+  const state = RUN_STATE[status?.toLowerCase()];
+  if (
+    (state === "failed" || state === "cancelled") &&
+    statusReason === "timed_out"
+  ) {
+    return "timed_out";
+  }
+  if (state === "cancelled" || state === "cancelling") {
+    return stopChipOf(stop) || state;
+  }
+  if (
+    (state === "queued" || state === "running") &&
+    capacityQueue?.state === "waiting_for_capacity"
+  ) {
+    return "waiting_for_capacity";
+  }
+  if (
+    state === "finished" &&
+    outcomes &&
+    (outcomes.errored ?? 0) > 0 &&
+    (outcomes.passed ?? 0) === 0 &&
+    (outcomes.failed ?? 0) === 0 &&
+    (outcomes.connectedCalls ?? 0) === 0
+  ) {
+    return "error";
+  }
+  return state;
+};
+
+export const formatQueuePosition = (position) => {
+  const n = Number(position);
+  if (!Number.isInteger(n) || n < 1) return null;
+  const mod100 = n % 100;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13
+      ? "th"
+      : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
+  return `${n}${suffix} in line`;
+};
+
+export const formatWaitDuration = (seconds) => {
+  if (
+    seconds === null ||
+    seconds === undefined ||
+    typeof seconds === "boolean"
+  ) {
+    return null;
+  }
+  const n = Number(seconds);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const rounded = Math.round(n);
+  if (rounded < 60) {
+    return `${rounded} ${rounded === 1 ? "second" : "seconds"}`;
+  }
+  const totalMins = Math.round(rounded / 60);
+  if (totalMins < 60) {
+    return `${totalMins} ${totalMins === 1 ? "minute" : "minutes"}`;
+  }
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (mins > 0) {
+    return `${hours} ${hours === 1 ? "hour" : "hours"} ${mins} ${mins === 1 ? "minute" : "minutes"}`;
+  }
+  return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+};
+
+export const waitingCapacityLabel = (status, capacityQueue) => {
+  if (status !== "waiting_for_capacity") return undefined;
+  const pos = formatQueuePosition(capacityQueue?.position);
+  return pos ? `Waiting for capacity · ${pos}` : "Waiting for capacity";
+};
 
 // An eval's or CSAT's scoring state, as the v3 calls API sends it. `error` is
 // what older payloads sent for a failed eval.
@@ -24,7 +103,14 @@ export const SCORING_STATUS = {
 
 // The statuses whose dot animates — a run in one of these phases is still
 // moving, so the chip breathes.
-export const LIVE_STATUSES = ["running", "booting", "grading", "cancelling"];
+export const LIVE_STATUSES = [
+  "waiting_for_capacity",
+  "running",
+  "booting",
+  "grading",
+  "cancelling",
+  "stop_requested",
+];
 
 // TestExecution lifecycle states that can still advance and need polling.
 export const ACTIVE_EXECUTION_STATUSES = new Set([
@@ -50,7 +136,11 @@ export const PULSING_DOT_CLASS = "sim-status-dot--pulse";
 export const STATUS_META = {
   in_progress: { role: "info", label: "In progress" },
   inconclusive: { role: "neutral", label: "Inconclusive" },
+  no_score: { role: "neutral", label: "No score" },
+  not_applicable: { role: "neutral", label: "Not applicable" },
+  not_started: { role: "neutral", label: "Not started" },
   queued: { role: "neutral", label: "Queued" },
+  waiting_for_capacity: { role: "warning", label: "Waiting for capacity" },
   booting: { role: "info", label: "Provisioning" },
   running: { role: "info", label: "Running" },
   grading: { role: "info", label: "Grading" },
@@ -63,11 +153,31 @@ export const STATUS_META = {
   // Shared lifecycle "Completed" for the runs list and detail header.
   finished: { role: "neutral", label: "Completed" },
   failed: { role: "danger", label: "Failed" },
+  timed_out: { role: "danger", label: "Timed out" },
   error: { role: "danger", label: "Error" },
   // A stopped run until the backend confirms its sandbox is gone.
   cancelling: { role: "neutral", label: "Cancelling" },
+  stop_requested: { role: "neutral", label: "Stop requested" },
+  stopped: { role: "neutral", label: "Stopped" },
+  stop_unconfirmed: { role: "warning", label: "Stop not confirmed" },
+  cleanup_failed: { role: "danger", label: "Cleanup failed" },
   cancelled: { role: "neutral", label: "Cancelled" },
 };
+
+// A scenario's result across its trials, as the server rolls it up: passed
+// only when every scored trial passed, flaky when they disagree. Flaky is
+// warning, never danger.
+export const SCENARIO_RESULT_META = {
+  passed: { role: "success", label: "Passed" },
+  flaky: { role: "warning", label: "Flaky" },
+  failed: { role: "danger", label: "Failed" },
+  running: { role: "info", label: "Running" },
+  not_scored: { role: "neutral", label: "Not scored" },
+  not_run: { role: "neutral", label: "Not run" },
+};
+
+// Trial dots past this many fold into "+N"; the hover still lists every trial.
+export const MAX_TRIAL_DOTS = 10;
 
 // A category colour from the design system's data palette
 // (theme.palette.data, 8 colours), wrapped by index. Used for run identity and

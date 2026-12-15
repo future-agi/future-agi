@@ -101,6 +101,41 @@ describe("getSafeActionErrorMessage for typed user-facing refusals", () => {
     ).toBe(retry);
   });
 
+  it("shows why a Viewer's simulation write was refused", () => {
+    const reason =
+      "Viewers can't start a paid run. Ask a workspace admin for the Member role.";
+    expect(
+      getSafeActionErrorMessage(
+        { statusCode: 403, code: "viewer_read_only", result: reason },
+        fallback,
+      ),
+    ).toBe(reason);
+  });
+
+  it("shows a plan limit's upgrade message without retry advice", () => {
+    const reason =
+      "Row limit reached. Please upgrade to a higher tier to avail more rows.";
+    const message = getSafeActionErrorMessage(
+      { statusCode: 403, code: "plan_limit", result: reason },
+      fallback,
+    );
+    expect(message).toBe(reason);
+    expect(message).not.toContain("few minutes");
+  });
+
+  it("still hides an ordinary 403", () => {
+    expect(
+      getSafeActionErrorMessage(
+        {
+          statusCode: 403,
+          code: "permission_denied",
+          result: "Write access denied to this workspace",
+        },
+        fallback,
+      ),
+    ).toBe(fallback);
+  });
+
   it("still hides a 503 without a user-facing code", () => {
     expect(
       getSafeActionErrorMessage(

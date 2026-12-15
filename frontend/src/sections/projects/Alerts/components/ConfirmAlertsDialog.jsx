@@ -1,20 +1,14 @@
-import {
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { IconButton, Stack, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import SvgColor from "src/components/svg-color";
 import { getActionButtonConfig, getActionTitle } from "../common";
 import { LoadingButton } from "@mui/lab";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAlertStore } from "../store/useAlertStore";
+import { useAlertFilterShallow } from "../store/useAlertFilterStore";
+import { buildBulkSelectionFilters } from "../store/alertFilterState";
 
 const RowItem = ({ name, onRemove, disabled }) => {
   return (
@@ -22,21 +16,34 @@ const RowItem = ({ name, onRemove, disabled }) => {
       flexDirection={"row"}
       justifyContent={"space-between"}
       alignItems={"center"}
+      gap={1}
       sx={{
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "4px",
         padding: 1.5,
+        minWidth: 0,
       }}
     >
       <Typography
         fontWeight={"fontWeightMedium"}
         variant="s1"
         color={"text.primary"}
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          overflowWrap: "anywhere",
+          wordBreak: "break-word",
+        }}
       >
         {name}
       </Typography>
-      <IconButton disabled={disabled} size="small" onClick={onRemove}>
+      <IconButton
+        disabled={disabled}
+        size="small"
+        onClick={onRemove}
+        sx={{ flexShrink: 0 }}
+      >
         <SvgColor
           sx={{
             height: 16,
@@ -69,11 +76,15 @@ export default function ConfirmAlertsDialog() {
     selectedAll,
     excludingIds,
     totalRows,
+    searchQuery,
+    mainPage,
+    selectedProject,
   } = useAlertStore();
+  const { activeFilters } = useAlertFilterShallow();
 
   const { cancel, action } = getActionButtonConfig(
     actionModal.type,
-    selectedRows,
+    selectedRows.length,
   );
 
   const trackMuteEvent = (ids, toggle) => {
@@ -86,21 +97,23 @@ export default function ConfirmAlertsDialog() {
 
   const handleAction = () => {
     if (selectedAll) {
+      // Carry the list's filters so the action covers only the listed rows.
+      const selection = {
+        select_all: true,
+        exclude_ids: Array.from(excludingIds ?? []),
+        ...buildBulkSelectionFilters({
+          searchText: searchQuery,
+          activeFilters,
+          scopedProjectId: mainPage ? null : selectedProject,
+        }),
+      };
       if (actionModal.type === "delete") {
-        deleteAlerts({ select_all: true, exclude_ids: excludingIds });
+        deleteAlerts(selection);
       } else if (actionModal.type === "mute") {
-        muteAlerts({
-          select_all: true,
-          exclude_ids: excludingIds,
-          is_mute: true,
-        });
+        muteAlerts({ ...selection, is_mute: true });
         trackMuteEvent([], "Mute");
       } else if (actionModal.type === "unmute") {
-        muteAlerts({
-          select_all: true,
-          exclude_ids: excludingIds,
-          is_mute: false,
-        });
+        muteAlerts({ ...selection, is_mute: false });
         trackMuteEvent([], "Unmute");
       }
     } else if (selectedRows?.length > 0) {
@@ -134,53 +147,23 @@ export default function ConfirmAlertsDialog() {
     ],
   );
 
+  const busy = isDeletingAlerts || isMutingAlerts;
+
   return (
-    <Dialog
-      PaperProps={{
-        sx: {
-          p: 2,
-          maxWidth: "560px",
-          minWidth: "560px",
-        },
-      }}
+    <ConfirmDialog
       open={actionModal.state}
       onClose={handleCloseActionModal}
-    >
-      <DialogTitle
-        sx={{
-          display: "flex",
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-          padding: 0,
-          gap: 4,
-        }}
-      >
-        <Typography
-          variant="m3"
-          color={"text.primary"}
-          fontWeight={"fontWeightSemiBold"}
-        >
-          {actionTitle}
-        </Typography>
-        <IconButton
-          disabled={isDeletingAlerts || isMutingAlerts}
-          onClick={handleCloseActionModal}
-        >
-          <SvgColor
-            sx={{
-              bgcolor: "text.primary",
-            }}
-            src="/assets/icons/ic_close.svg"
-          />
-        </IconButton>
-      </DialogTitle>
-      <DialogContent
-        sx={{
-          padding: 0,
-          mt: 1.5,
-        }}
-      >
+      closeDisabled={busy}
+      cancelLabel={cancel?.title || "Cancel"}
+      title={actionTitle}
+      PaperProps={{
+        sx: {
+          width: "100%",
+          maxWidth: "560px",
+          minWidth: { xs: 0, sm: "560px" },
+        },
+      }}
+      content={
         <Stack gap={1.5}>
           {Array.isArray(selectedRows) &&
             selectedRows?.length <= 20 &&
@@ -188,38 +171,25 @@ export default function ConfirmAlertsDialog() {
               <RowItem
                 key={index}
                 name={row?.name}
-                disabled={isDeletingAlerts || isMutingAlerts}
+                disabled={busy}
                 onRemove={() => handleRemoveRow(row?.id)}
               />
             ))}
         </Stack>
-      </DialogContent>
-      <DialogActions
-        sx={{
-          p: 0,
-          mt: 1.5,
-        }}
-      >
-        <Button
-          size="small"
-          onClick={handleCloseActionModal}
-          variant="outlined"
-          disabled={isDeletingAlerts || isMutingAlerts}
-        >
-          {cancel?.title}
-        </Button>
+      }
+      action={
         <LoadingButton
-          loading={isDeletingAlerts || isMutingAlerts}
+          loading={busy}
           onClick={handleAction}
           color={action?.color}
           size="small"
           variant="contained"
           data-alert-confirm-action={actionModal.type || ""}
-          disabled={isDeletingAlerts || isMutingAlerts}
+          disabled={busy}
         >
           {action?.title}
         </LoadingButton>
-      </DialogActions>
-    </Dialog>
+      }
+    />
   );
 }

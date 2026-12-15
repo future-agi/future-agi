@@ -128,7 +128,7 @@ class LocalizationCase:
     # of "missing findings" if the agent cannot finish without it.
     media_tool_error: MediaToolUnavailable | None = None
 
-    def __init__(self, localizer: ErrorLocalizer, media: MediaRegistry):
+    def __init__(self, localizer: ClaudeAgentLocalizer, media: MediaRegistry):
         self.localizer = localizer
         self.media = media
         self.inputs: dict[str, tuple] = {}
@@ -158,6 +158,7 @@ class LocalizationCase:
             return self.media_tool_error
         if (
             key not in self.inputs
+            and key is not None
             and (self.localizer.input_type or {}).get(key) == "audio"
         ):
             return self.media_tool_error
@@ -187,6 +188,7 @@ class LocalizationCase:
             modality, data = self._source(key)
             if not _is_chunkable(modality, data):
                 raise ValueError(f"Input type {modality!r} cannot be localized")
+            org_id = getattr(self.localizer, "organization_id", None)
             if modality == "audio" and self.localizer.simulation_audio is not None:
                 from ee.evals.localizer.conversation_audio import (
                     create_utterance_segments,
@@ -196,10 +198,11 @@ class LocalizationCase:
                     create_utterance_segments,
                     data,
                     self.localizer.simulation_audio.get(key, []),
+                    organization_id=org_id,
                 )
             else:
                 units, blocks, dims = await asyncio.to_thread(
-                    _chunk, modality, data, "claude_localizer"
+                    _chunk, modality, data, "claude_localizer", organization_id=org_id
                 )
             if not units:
                 raise ValueError("Input could not be chunked")

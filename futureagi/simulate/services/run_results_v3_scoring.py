@@ -4,27 +4,54 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import reprlib
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
+
+from django.conf import settings
 
 from evaluations.engine.instance import resolve_pass_threshold
 from simulate.models import SimulateEvalConfig
+from simulate.services.run_results_v3_expressions import (
+    NUMERIC_TEXT_PATTERN,
+    score_text_in_range,
+)
+from simulate.utils import numeric_scores
 
 logger = logging.getLogger(__name__)
 
 # Words the read models and call rows judge by, in the order the SQL lists them.
 UNMEASURED_EVAL_STATUSES = ("pending", "skipped", "error", "failed")
 ERRORED_EVAL_STATUSES = ("error", "failed")
+SKIPPED_EVAL_STATUSES = ("skipped",)
 NATIVE_PASSED = ("pass", "passed", "true", "success", "successful")
 NATIVE_FAILED = ("fail", "failed", "false", "failure", "unsuccessful")
 HARNESS_ERROR = ("error", "errored", "cancelled", "canceled")
 HARNESS_FAILED = ("failed", "fail", "failure")
 HARNESS_INCONCLUSIVE = ("inconclusive", "unknown", "skipped")
 HARNESS_PASSED = ("passed", "pass", "success", "successful")
+# No pass or fail: sub-goals not applicable or inconclusive, ungraded benchmark trial, and no eval decided.
+HARNESS_NO_SCORE = ("no_score", "ungraded")
 QUEUED_CALL_STATUSES = ("pending", "queued")
 IN_PROGRESS_CALL_STATUSES = ("ongoing", "analyzing")
 ERRORED_CALL_STATUSES = ("failed", "cancelled")
+# A call the user stopped: its own outcome, neither an error nor a failure. A skipped scenario
+# is also stored cancelled, but nobody stopped it, so it stays an error.
+CANCELLED_CALL_STATUSES = ("cancelled",)
+SKIPPED_HARNESS_STATUSES = ("skipped",)
+
+
+def required_eval_rule_on() -> bool:
+    return bool(getattr(settings, "HARNESS_EVAL_SUGGESTIONS_ENABLED", False))
+
+
+def judged_by_required_evals(required_ids: Collection[str]) -> bool:
+    """Only a run with an eval marked required is graded by the required-eval rule,
+    so turning the rule on leaves the runs made before it graded as they were."""
+    return required_eval_rule_on() and bool(required_ids)
 
 
 @dataclass(frozen=True)
@@ -130,6 +157,13 @@ class LiveEvals(dict[str, LiveEval]):
 
     warned = False
 
+    def required_ids(self) -> frozenset[str]:
+        from simulate.services.harness_eval_suggestions import is_required
+
+        return frozenset(
+            eval_id for eval_id, live in self.items() if is_required(live.config)
+        )
+
     def warn_invalid_thresholds(self) -> None:
         """Log each invalid threshold once per load, by the first read that scores."""
         if not self.warned:
@@ -138,23 +172,41 @@ class LiveEvals(dict[str, LiveEval]):
                 warn_invalid_eval_threshold(live.config, live.spec)
 
 
+def _live_evals(run_test_ids: list[Any]) -> Iterator[LiveEval]:
+    for config in SimulateEvalConfig.objects.filter(
+        run_test_id__in=run_test_ids, deleted=False
+    ).select_related("eval_template"):
+        yield LiveEval(config, resolve_eval_scoring_spec(config))
+
+
 def live_eval_specs(run_test_id: Any) -> LiveEvals:
-    return LiveEvals(
-        (str(config.id), LiveEval(config, resolve_eval_scoring_spec(config)))
-        for config in SimulateEvalConfig.objects.filter(
-            run_test_id=run_test_id, deleted=False
-        ).select_related("eval_template")
-    )
+    return LiveEvals((str(live.config.id), live) for live in _live_evals([run_test_id]))
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool):
-        return float(value)
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
+def live_eval_specs_by_run_test(run_test_ids: Iterable[Any]) -> dict[Any, LiveEvals]:
+    """Each run test's live eval configs, read in one query, keyed by the ids as given."""
+    specs = {run_test_id: LiveEvals() for run_test_id in run_test_ids}
+    by_text = {str(run_test_id): evals for run_test_id, evals in specs.items()}
+    for live in _live_evals(list(specs)):
+        by_text[str(live.config.run_test_id)][str(live.config.id)] = live
+    return specs
+
+
+def normalized_numeric_score(value: Any, *, pass_fail: bool = False) -> float | None:
+    score = numeric_scores.normalized_numeric_score(value, pass_fail=pass_fail)
+    if score is None or isinstance(value, bool):
+        return score
+    # A stored number, as the read models range check it: jsonb's plain text.
+    text = value
+    if isinstance(value, int):
+        text = format(Decimal(value), "f")
+    elif isinstance(value, float):
+        text = format(Decimal(float.__repr__(value)), "f")
+    if isinstance(text, str):
+        text = text.strip().lower()
+        if re.fullmatch(NUMERIC_TEXT_PATTERN, text) and not score_text_in_range(text):
+            return None
+    return score
 
 
 def _choice_score(value: Any, scores: dict[str, float]) -> float | None:
@@ -192,14 +244,7 @@ def _raw_score(value: Any, spec: EvalScoringSpec) -> float | None:
             return 0.0
     if isinstance(value, str) and value.strip().lower() in {"true", "false"}:
         return 1.0 if value.strip().lower() == "true" else 0.0
-    number = _number(value)
-    if number is None:
-        return None
-    if spec.output_type == "pass_fail":
-        return 1.0 if number > 0 else 0.0
-    if number > 1:
-        number /= 100.0
-    return max(0.0, min(1.0, number))
+    return normalized_numeric_score(value, pass_fail=spec.output_type == "pass_fail")
 
 
 def judge_stored_eval(eval_data: Any, spec: EvalScoringSpec) -> EvalJudgement:

@@ -46,6 +46,10 @@ services:
     <<: *dev-worker
     command: ["--phase", "cdc", "--wait-for-mirrors", "--timeout", "900"]
 
+  metrics-schema-bootstrap:
+    <<: *dev-worker
+    command: ["--check", "--advisory"]
+
   frontend:
     build:
       context: ./frontend
@@ -71,8 +75,8 @@ services:
     # The DEV API proxy owns the public HTTP port so OTLP/HTTP can be routed
     # directly to fi-collector without exposing the collector itself.
     ports: !override
-      - "${BACKEND_GRPC_PORT:-50051}:50051"
-      - "${FLOWER_PORT:-5555}:5555"
+      - "127.0.0.1:${BACKEND_GRPC_PORT:-50051}:50051"
+      - "127.0.0.1:${FLOWER_PORT:-5555}:5555"
     volumes:
       - ./futureagi:/app/backend
     environment:
@@ -82,6 +86,14 @@ services:
       CH25_DROP_LEGACY_CDC_CHAIN: "false"
       CH25_TRACE_DUAL_WRITE: "false"
       CH_DUAL_WRITE: "false"
+      # A custom list replaces the default; include this proxy's /32 in it.
+      AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-${DEV_API_PROXY_IP_ADDRESS:-10.238.0.10}/32}
+    networks:
+      default: {}
+      executor: {}
+      dev_api_proxy:
+        aliases:
+          - dev-backend
 
   # Local implementation of the hosted ALK sandbox contract. It is reachable by the
   # backend over the private Compose network; its host port is loopback-only.
@@ -183,10 +195,15 @@ services:
     image: nginx:1.27-alpine
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    networks:
+      default: {}
+      dev_api_proxy:
+        ipv4_address: ${DEV_API_PROXY_IP_ADDRESS:-10.238.0.10}
     environment:
       # Restrict envsubst to these settings so native nginx variables such as
       # $host and $remote_addr remain intact in the rendered configuration.
       NGINX_ENVSUBST_FILTER: "^DEV_API_PROXY_"
+      DEV_API_PROXY_BACKEND_HOST: dev-backend
       DEV_API_PROXY_OTLP_MAX_BODY_SIZE: "${DEV_API_PROXY_OTLP_MAX_BODY_SIZE:-16m}"
       DEV_API_PROXY_CONNECT_TIMEOUT: "${DEV_API_PROXY_CONNECT_TIMEOUT:-5s}"
       DEV_API_PROXY_READ_TIMEOUT: "${DEV_API_PROXY_READ_TIMEOUT:-30s}"
@@ -253,25 +270,25 @@ services:
 
   postgres:
     ports: !override
-      - "${PG_PORT:-5432}:5432"
+      - "127.0.0.1:${PG_PORT:-5432}:5432"
 
   clickhouse:
     ports: !override
-      - "${CH_HTTP_PORT:-8123}:8123"
-      - "${CH_PORT:-9000}:9000"
+      - "127.0.0.1:${CH_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${CH_PORT:-9000}:9000"
 
   redis:
     ports: !override
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
 
   minio:
     ports: !override
-      - "${MINIO_API_PORT:-9005}:9000"
-      - "${MINIO_CONSOLE_PORT:-9006}:9001"
+      - "127.0.0.1:${MINIO_API_PORT:-9005}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9006}:9001"
 
   temporal:
     ports: !override
-      - "${TEMPORAL_PORT:-7233}:7233"
+      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
 
   temporal-ui:
     profiles: !reset []
@@ -298,7 +315,7 @@ services:
   pgbouncer:
     image: edoburu/pgbouncer:1.18.0
     ports:
-      - "${PGBOUNCER_PORT:-6432}:6432"
+      - "127.0.0.1:${PGBOUNCER_PORT:-6432}:6432"
     depends_on:
       postgres:
         condition: service_healthy
@@ -314,6 +331,14 @@ services:
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
     restart: unless-stopped
+
+networks:
+  dev_api_proxy:
+    ipam:
+      config:
+        # Reserve the proxy's fixed address outside Docker's automatic pool.
+        - subnet: ${DEV_API_PROXY_SUBNET:-10.238.0.0/24}
+          ip_range: ${DEV_API_PROXY_IP_RANGE:-10.238.0.128/25}
 
 volumes:
   alk_harness_artifacts:

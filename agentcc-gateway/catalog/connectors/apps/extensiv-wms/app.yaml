@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "extensiv-wms"
+version: "1.0.0"
+name: "Extensiv 3PL"
+description: "Automate multi-client 3PL warehouse fulfillment orders, ASNs, and stock ledgers in Extensiv WMS."
+vendor:
+  name: "Extensiv"
+  domains:
+    - "extensiv.com"
+    - "secure-wms.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wms"
+  - "third-party-logistics"
+  - "warehousing"
+tags:
+  - "extensiv"
+  - "tpl-central"
+  - "asn"
+  - "pick-tickets"
+docsUrl: "https://developer.extensiv.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.extensiv.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

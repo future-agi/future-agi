@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: fullstory
+version: 1.0.0
+name: Fullstory
+description: "Query Fullstory digital experience data, sessions and behavioral insights."
+vendor:
+  name: Fullstory
+  domains: [fullstory.com]
+eeCategory: data
+group: other
+categories: [data, analytics]
+tags: [session-replay, product-analytics]
+docsUrl: https://developer.fullstory.com/mcp/authentication/
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developer.fullstory.com/mcp/authentication/
+    fetchedAt: 2026-11-19

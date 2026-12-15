@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "novu"
+version: "1.0.0"
+name: "Novu"
+description: "Open-source notification infrastructure orchestrating in-app inbox, email, SMS, and push digests."
+vendor:
+  name: "Novu"
+  domains:
+    - "novu.co"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "notification-infra"
+  - "in-app-inbox"
+  - "open-source"
+tags:
+  - "notifications"
+  - "digests"
+  - "subscribers"
+  - "topics"
+docsUrl: "https://docs.novu.co/api-reference/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.novu.co/api-reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

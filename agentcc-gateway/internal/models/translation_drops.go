@@ -46,17 +46,136 @@ func ResponsesOmittedParams(req *ChatCompletionRequest) []string {
 	return params
 }
 
-// ResponsesRouteNotes is how the route a request arrived on reports what the
-// Responses route omits from it: <name>_unsupported for a caller's own chat
-// request, and the bare names on translated routes, beside the translator's
-// own notes.
-func ResponsesRouteNotes(req *ChatCompletionRequest) []string {
-	params := ResponsesOmittedParams(req)
-	if req == nil || req.TranslatedFrom != "" {
-		return params
+// ChatRoute identifies a translation whose omitted parameters must also be
+// reported on cache hits. The empty route carries no provider-specific notes.
+type ChatRoute string
+
+const (
+	RouteResponses ChatRoute = "responses"
+	RouteGemini    ChatRoute = "gemini"
+)
+
+// HasNonDirectCallerPolicy distinguishes an absent or direct-only setting
+// from a caller restriction a direct-only provider cannot enforce.
+func (t Tool) HasNonDirectCallerPolicy() bool {
+	return t.AllowedCallers != nil && (len(t.AllowedCallers) != 1 || t.AllowedCallers[0] != "direct")
+}
+
+// GeminiOmittedParams names unenforceable restrictions, never caller values.
+func GeminiOmittedParams(req *ChatCompletionRequest) []string {
+	params, _ := GeminiToolPolicyWarning(req)
+	return params
+}
+
+// GeminiToolPolicyWarning returns only setting keys and affected function names,
+// never the declarations, schema, or caller policy values.
+func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string) {
+	if req == nil {
+		return nil, nil
 	}
-	for i, param := range params {
-		params[i] = param + "_unsupported"
+	tools := req.Tools
+	allowed, err := ParseAllowedToolsChoice(req.ToolChoice)
+	if err != nil {
+		return nil, nil
+	}
+	if allowed != nil {
+		tools, err = allowed.Filter(tools)
+		if err != nil {
+			return nil, nil
+		}
+	}
+	var parallel, callers bool
+	// parallel_tool_calls=false, or the same restriction on a provider-native
+	// tool_choice object (disable_parallel_tool_use), which Gemini cannot enforce.
+	restrictsParallel := (req.ParallelToolCalls != nil && !*req.ParallelToolCalls) || nativeDisablesParallel(req.ToolChoice)
+	if restrictsParallel && len(tools) > 0 {
+		// NONE already permits zero calls, satisfying the restriction.
+		if !toolChoiceIsNone(req.ToolChoice) {
+			parallel = true
+			params = append(params, "parallel_tool_calls")
+		}
+	}
+	// Gemini's AUTO (including the default) can be upgraded to VALIDATED
+	// only for an all-strict set, including zero-argument functions. ANY enforces schemas
+	// already, and NONE allows no call.
+	auto := len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" || toolChoiceIsAuto(req.ToolChoice) || (allowed != nil && allowed.Mode == "auto")
+	var notValidated, droppedStrict bool
+	for _, tool := range tools {
+		if tool.IsFunction() && (tool.Function.Strict == nil || !*tool.Function.Strict) {
+			notValidated = true
+			break
+		}
+	}
+	for _, tool := range tools {
+		if !tool.IsFunction() {
+			continue
+		}
+		restricted := tool.HasNonDirectCallerPolicy()
+		strict := auto && notValidated && tool.Function.Strict != nil && *tool.Function.Strict
+		if parallel || restricted || strict {
+			names = append(names, tool.Function.Name)
+		}
+		droppedStrict = droppedStrict || strict
+		callers = callers || restricted
+	}
+	if callers {
+		params = append(params, "allowed_callers")
+	}
+	if droppedStrict {
+		params = append(params, "strict")
+	}
+	return params, names
+}
+
+// toolChoiceIsNone reports "none" and the provider-native {"type":"none"}.
+func toolChoiceIsNone(raw json.RawMessage) bool {
+	var choice string
+	if json.Unmarshal(raw, &choice) == nil {
+		return choice == "none"
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(raw, &obj) == nil && obj.Type == "none"
+}
+
+// toolChoiceIsAuto reports "auto" and the provider-native {"type":"auto"},
+// both of which Gemini receives as AUTO.
+func toolChoiceIsAuto(raw json.RawMessage) bool {
+	var choice string
+	if json.Unmarshal(raw, &choice) == nil {
+		return choice == "auto"
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(raw, &obj) == nil && obj.Type == "auto"
+}
+
+// nativeDisablesParallel reports a provider-native tool_choice object (auto,
+// any or tool) that carries disable_parallel_tool_use=true.
+func nativeDisablesParallel(raw json.RawMessage) bool {
+	var obj struct {
+		Type                   string `json:"type"`
+		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+	}
+	if json.Unmarshal(raw, &obj) != nil || !obj.DisableParallelToolUse {
+		return false
+	}
+	switch obj.Type {
+	case "auto", "any", "tool":
+		return true
+	}
+	return false
+}
+
+// RouteNotes formats fresh provider parameter names for the ingress dialect:
+// chat callers get <name>_unsupported; translated callers get the bare name.
+func RouteNotes(req *ChatCompletionRequest, params []string) []string {
+	if req != nil && req.TranslatedFrom == "" {
+		for i := range params {
+			params[i] += "_unsupported"
+		}
 	}
 	return params
 }
@@ -79,12 +198,12 @@ func responsesStopSet(raw json.RawMessage) bool {
 	return len(raw) > 0 && string(raw) != "null"
 }
 
-// SetResponsesRouteDrops records route as the serving attempt's Responses-route
+// SetRouteDrops records route as the serving attempt's provider-route
 // notes and rebuilds the request's translation_drops metadata from the
 // translator's notes followed by these, deduplicated and without empty names.
 // It returns the joined notes, or "" when there are none. Notes are rebuilt
 // from these trusted lists only, never from headers or caller metadata.
-func (rc *RequestContext) SetResponsesRouteDrops(route []string) string {
+func (rc *RequestContext) SetRouteDrops(route []string) string {
 	var drops []string
 	seen := make(map[string]bool)
 	for _, group := range [][]string{rc.TranslationDrops, route} {

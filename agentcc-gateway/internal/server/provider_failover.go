@@ -11,34 +11,98 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// executeProviderFailover keeps operator breakers for operator instances and
-// gives org (BYOK) instances a breaker per (org, provider). Resolve once so admission and retries use the same actual provider.
-// call gets the routing ID as well as the instance: an org override instance has
-// its own registry ID, but responses, logs, metrics and prices name the target.
-func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.RequestContext, fo *routing.Failover, orgCfg *tenant.OrgConfig, call func(ctx context.Context, providerID string, p providers.Provider, modelOverride string) error) (*routing.FailoverResult, error) {
-	resolved := make(map[string]providers.Provider)
-	resolve := func(id string) providers.Provider {
-		if p, ok := resolved[id]; ok {
+// orgTargetOverride resolves org credentials lazily. An unhealthy operator target
+// is eligible only when we can dispatch that *same* independent adapter. Cache
+// failed resolutions too so a retry cannot change the credential decision.
+type orgTargetOverride func(string) providers.Provider
+
+func (h *Handlers) targetOverrides(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig) orgTargetOverride {
+	if rc.Metadata["key_type"] == "internal" || orgID == "" || orgCfg == nil || len(orgCfg.Providers) == 0 || h.orgProviderCache == nil {
+		return nil
+	}
+	cache := make(map[string]providers.Provider)
+	return func(id string) providers.Provider {
+		if ctx.Err() != nil || !providerAllowedByLock(rc, id) {
+			return nil
+		}
+		if p, ok := cache[id]; ok {
 			return p
 		}
-		p, ok := h.registry.GetProvider(id)
-		if ok && shouldApplyOrgProviderOverride(rc) {
-			p = h.applyOrgProviderOverride(rc.Metadata["org_id"], orgCfg, id, p)
-		}
-		resolved[id] = p
+		p := h.applyOrgProviderOverride(orgID, orgCfg, id, nil)
+		cache[id] = p
 		return p
 	}
-	// Attempts on an org's own key use that org's breaker, not the operator's.
-	scoped := fo.WithOrgCircuitBreakers(rc.Metadata["org_id"], func(id string) bool {
-		p := resolve(id)
-		base, ok := h.registry.GetProvider(id)
-		return ok && p == base
-	})
-	return scoped.Execute(ctx, rc.Model, func(callCtx context.Context, id, model string) error {
-		p := resolve(id)
-		if p == nil {
-			return models.ErrUpstreamProvider(http.StatusBadGateway, fmt.Sprintf("provider %q not found", id))
+}
+
+func (o orgTargetOverride) apply(id string, base providers.Provider) providers.Provider {
+	if o != nil {
+		if p := o(id); p != nil {
+			return p
 		}
-		return call(callCtx, id, p, model)
+	}
+	return base
+}
+
+func (o orgTargetOverride) healthException() func(string) bool {
+	if o == nil {
+		return nil
+	}
+	return func(id string) bool { return o(id) != nil }
+}
+
+// executeProviderFailover resolves each canonical target once. Admission and
+// sequential retries use that adapter and the traversal's registry snapshot.
+// A stream receiver takes ownership only after successful startup.
+func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.RequestContext, fo *routing.Failover, orgCfg *tenant.OrgConfig, call func(ctx context.Context, providerID string, p providers.Provider, modelOverride string) error, stream ...**routing.ProbeLease) (*routing.FailoverResult, error) {
+	resolved := make(map[string]providers.Provider)
+	registry := fo.CircuitBreakers()
+	overrides := h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
+	// Honor sticky prompt_cache_key affinity on the primary attempt so
+	// repeated turns hit the warm prompt-cache backend while still failing
+	// over automatically if that provider fails or its circuit opens.
+	if preferred := h.stickyPromptCacheProvider(rc, rc.Model); preferred != "" {
+		ctx = routing.WithPreferredProvider(ctx, preferred)
+	}
+	scoped := fo.WithIndependentHealth(overrides.healthException()).WithTargetAdmission(func(callCtx context.Context, id, modelOverride string) (*routing.ProbeLease, error) {
+		if err := callCtx.Err(); err != nil {
+			return nil, err
+		}
+		if !providerAllowedByLock(rc, id) {
+			return nil, routing.ExcludeTarget(routing.ProvidersUnavailableError("provider does not match the accepted provider lock"))
+		}
+		if err := scheduledTargetAdmission(callCtx, rc.Model, id, modelOverride); err != nil {
+			return nil, err
+		}
+		if !h.requestedKeyProviderAllowed(rc, id) || h.engine.AdmitProvider(callCtx, rc, id) != nil {
+			return nil, routing.ExcludeTarget(routing.ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", rc.Model)))
+		}
+		base, ok := h.registry.GetProvider(id)
+		if !ok {
+			return nil, models.ErrUpstreamProvider(http.StatusBadGateway, fmt.Sprintf("provider %q not found", id))
+		}
+		p := overrides.apply(id, base)
+		if h.orgProvidersOnly(callCtx, rc) && p == base && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
+			return nil, routing.ExcludeTarget(h.unavailableModelError(rc, orgCfg, rc.Model))
+		}
+		resolved[id] = p
+		return h.admitProvider(callCtx, registry, rc, id, p)
 	})
+	invoke := func(callCtx context.Context, id, model string) error {
+		return call(callCtx, id, resolved[id], model)
+	}
+	var res *routing.FailoverResult
+	var err error
+	if len(stream) > 0 {
+		var lease *routing.ProbeLease
+		res, lease, err = scoped.ExecuteStream(ctx, rc.Model, invoke)
+		if err == nil {
+			*stream[0] = lease
+		}
+	} else {
+		res, err = scoped.Execute(ctx, rc.Model, invoke)
+	}
+	if err == nil && res != nil && res.ProviderID != "" {
+		h.pinPromptCacheProvider(rc, rc.Model, res.ProviderID)
+	}
+	return res, err
 }

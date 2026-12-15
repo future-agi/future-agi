@@ -363,6 +363,29 @@ def test_l3c_never_drops_anchors():
     assert "ANCHOR_USR_MARKER" in text_blob
 
 
+def test_l3a_strip_leaves_the_system_prompt_and_first_user_message_whole():
+    """Past the soft budget the structural strip shortens older turns, but the
+    anchors are what the grading is about: the system prompt and the first
+    user message (the sized input) reach the model whole."""
+    client, captured = _make_stub_client()
+    system = "S" * 3_000
+    first_user = "U" * 60_000
+    messages = (
+        [{"role": "system", "content": system}]
+        + [{"role": "user", "content": first_user}]
+        + [{"role": "assistant", "content": "a" * 20_000} for _ in range(14)]
+    )
+    assert budget.total_tokens(messages) > budget.BUDGET_DEFAULT_SOFT
+
+    asyncio.run(_drain(client.stream_completion(messages)))
+
+    assert captured["calls"] == 1  # resolved by the strip: no summarizer call
+    forwarded = captured["forwarded"][0]
+    assert forwarded[0] == {"role": "system", "content": system}
+    assert forwarded[1] == {"role": "user", "content": first_user}
+    assert budget.total_tokens(forwarded) <= budget.BUDGET_DEFAULT_SOFT
+
+
 # ──────────────────────────────────────────────────────────────────────────
 # L4 — soft-fail oversized attempt
 # ──────────────────────────────────────────────────────────────────────────

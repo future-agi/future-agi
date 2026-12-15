@@ -1,157 +1,325 @@
-import React, { useState, useEffect } from "react";
+import { getInlineActionErrorMessage } from "src/utils/errorUtils";
+import React, { useState, useLayoutEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
   Button,
   TextField,
   Stack,
+  Typography,
   Alert,
-  Chip,
-  Autocomplete,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
-import { useUpdateApiKey } from "./hooks/useApiKeys";
 
-const EditKeyDialog = ({ open, onClose, keyData }) => {
+import { useUpdateApiKey } from "./hooks/useApiKeys";
+import AccessListField from "./AccessListField";
+import AllowedProvidersField from "./AllowedProvidersField";
+import { LABEL_ABOVE_STYLE } from "./labelAbove";
+import { useKeyAccessOptions } from "./useKeyAccessOptions";
+import {
+  PENDING_SAVE_TIMEOUT_MESSAGE,
+  usePendingSave,
+} from "../hooks/usePendingSave";
+import EventTime from "../components/EventTime";
+import GatewayDateTimeField from "../components/GatewayDateTimeField";
+import { isoToLocalInput, timeZoneLabel } from "../logs/explorerFilters";
+import { GATEWAY_MONO } from "../utils/fonts";
+import { keyDisplayName, keyPrefixLabel } from "./key-format";
+
+// Every field in the dialog stands 32 px high (A4), the same as the expiry's
+// date and time field: single-line inputs at 32, the access lists at least 32
+// (their chips wrap onto more lines).
+const FIELDS_SX = {
+  "& .MuiInputBase-root": { minHeight: 32, fontSize: 13 },
+  "& .MuiInputBase-root:not(.MuiAutocomplete-inputRoot)": { height: 32 },
+  "& .MuiInputBase-root:not(.MuiAutocomplete-inputRoot) .MuiInputBase-input": {
+    py: 0,
+    height: 32,
+  },
+  "& .MuiAutocomplete-root .MuiOutlinedInput-root.MuiInputBase-sizeSmall": {
+    pt: "4px",
+    pb: "4px",
+  },
+};
+
+const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
+  const [nameTouched, setNameTouched] = useState(false);
+  const [expiry, setExpiry] = useState("");
+  const [expiryChanged, setExpiryChanged] = useState(false);
+  const [expiryCleared, setExpiryCleared] = useState(false);
+  // Typed text that is not a whole date and time yet (the field reports "").
+  const [expiryIncomplete, setExpiryIncomplete] = useState(false);
+  // Remounts the date field when the expiry is set from outside it (the
+  // dialog opening, Clear expiry), so no half-typed text stays behind.
+  const [expiryFieldKey, setExpiryFieldKey] = useState(0);
+  const [savedWithNewerDraft, setSavedWithNewerDraft] = useState(false);
+  const draftVersion = useRef(0);
+  const markDraftEdited = () => {
+    draftVersion.current += 1;
+  };
+  const changeDraft = (setter, value) => {
+    markDraftEdited();
+    setter(value);
+  };
+  // The date field reports a wall-clock time with no zone: it is the
+  // viewer's local time, the zone the note names and the "Expires" line
+  // shows. A local time a daylight-saving change skips does not read back
+  // the same, so it is refused rather than moved.
+  const expiryDate = expiry ? new Date(expiry) : null;
+  const expiryValid =
+    !expiryIncomplete &&
+    (!expiry ||
+      (Number.isFinite(expiryDate.getTime()) &&
+        isoToLocalInput(expiryDate.toISOString()) === expiry.slice(0, 16)));
+  const expiryError =
+    expiryChanged && !expiryCleared
+      ? !expiry || !expiryValid
+        ? "Enter a valid expiry or choose Clear expiry."
+        : expiryDate.getTime() <= Date.now()
+          ? "Choose a future expiry."
+          : ""
+      : "";
+  const zoneLabel = timeZoneLabel(
+    expiryValid && expiryDate ? expiryDate : new Date(),
+  );
+  const clearExpiry = () => {
+    markDraftEdited();
+    setExpiry("");
+    setExpiryIncomplete(false);
+    setExpiryChanged(true);
+    setExpiryCleared(true);
+    setExpiryFieldKey((n) => n + 1);
+  };
 
-  const updateMutation = useUpdateApiKey();
+  // A key the gateway synced without a name can be saved without one; a key
+  // that has a name cannot lose it here.
+  const arrivedUnnamed = !String(keyData?.name ?? "").trim();
+  const nameMissing = !arrivedUnnamed && !name.trim();
+  const prefix = keyData?.keyPrefix ? keyPrefixLabel(keyData.keyPrefix) : "";
 
-  useEffect(() => {
+  const { mutateAsync: updateKey, reset: resetUpdate } = useUpdateApiKey();
+  const { pending: saving, timedOut, error, run, reset } = usePendingSave();
+  const { modelOptions } = useKeyAccessOptions(gatewayId);
+
+  // Fill the form and clear an earlier failure when the dialog opens (or is
+  // pointed at another key), not when the same key is refetched while open:
+  // that would wipe a live error and the user's edits.
+  const keyId = keyData?.id;
+  const keyDataRef = useRef(keyData);
+  keyDataRef.current = keyData;
+  useLayoutEffect(() => {
+    reset();
+    draftVersion.current = 0;
+    setSavedWithNewerDraft(false);
+    const keyData = keyDataRef.current;
     if (keyData && open) {
+      resetUpdate?.();
+      setNameTouched(false);
       setName(keyData.name || "");
       setOwner(keyData.owner || "");
       setAllowedModels(keyData.allowedModels || []);
       setAllowedProviders(keyData.allowedProviders || []);
+      const stored = keyData.expiresAt ?? keyData.expires_at;
+      setExpiry(stored ? isoToLocalInput(stored) : "");
+      setExpiryIncomplete(false);
+      setExpiryChanged(false);
+      setExpiryCleared(false);
+      setExpiryFieldKey((n) => n + 1);
     }
-  }, [keyData, open]);
+  }, [gatewayId, keyId, open, reset, resetUpdate]);
+
+  const handleClose = () => {
+    reset();
+    resetUpdate?.();
+    onClose();
+  };
 
   const handleSave = () => {
-    updateMutation.mutate(
+    if (nameMissing) {
+      setNameTouched(true);
+      return;
+    }
+    if (!keyId || expiryError) return;
+    setSavedWithNewerDraft(false);
+    const payload = {
+      keyId,
+      // A key that came without a name may stay unnamed: its other changes
+      // save, and the name is left as it is.
+      ...(name.trim() ? { name: name.trim() } : {}),
+      owner: owner.trim(),
+      allowed_models: allowedModels,
+      allowed_providers: allowedProviders,
+      ...(expiryChanged
+        ? { expires_at: expiryDate ? expiryDate.toISOString() : null }
+        : {}),
+    };
+    run(
+      { payload, draftVersion: draftVersion.current },
+      () => updateKey(payload),
       {
-        keyId: keyData.id,
-        name,
-        owner,
-        allowed_models: allowedModels,
-        allowed_providers: allowedProviders,
-      },
-      {
-        onSuccess: () => {
+        onSuccess: (_, { snapshot }) => {
+          if (draftVersion.current !== snapshot.draftVersion) {
+            setSavedWithNewerDraft(true);
+            return;
+          }
           enqueueSnackbar("API key updated", { variant: "success" });
-          onClose();
-        },
-        onError: () => {
-          enqueueSnackbar("Failed to update API key", { variant: "error" });
+          handleClose();
         },
       },
     );
   };
 
+  // A refusal the workspace recovery handles shows one calm line.
+  const updateErrorMessage = timedOut
+    ? PENDING_SAVE_TIMEOUT_MESSAGE
+    : error
+      ? getInlineActionErrorMessage(error, "Failed to update key")
+      : null;
+
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>Edit API Key</DialogTitle>
+      <DialogTitle>
+        Edit {keyData ? keyDisplayName(keyData) : "API key"}
+        {prefix && (
+          <>
+            {" "}
+            <Typography
+              component="span"
+              typography="s2"
+              color="text.secondary"
+              sx={{ display: "block", fontFamily: GATEWAY_MONO }}
+            >
+              {prefix}
+            </Typography>
+          </>
+        )}
+      </DialogTitle>
       <DialogContent>
-        <Stack spacing={2.5} mt={1}>
+        <Stack
+          spacing={2}
+          mt={1}
+          sx={FIELDS_SX}
+          onInputCapture={markDraftEdited}
+        >
           <TextField
             label="Name"
             fullWidth
-            required
+            required={!arrivedUnnamed}
             size="small"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => changeDraft(setName, e.target.value)}
+            onBlur={() => setNameTouched(true)}
+            error={nameTouched && nameMissing}
+            helperText={
+              nameTouched && nameMissing
+                ? "A key with a name cannot go back to Unnamed key. Enter a name."
+                : arrivedUnnamed
+                  ? "Optional. Leave empty to keep it as Unnamed key."
+                  : undefined
+            }
+            InputLabelProps={{ style: LABEL_ABOVE_STYLE }}
           />
           <TextField
             label="Owner"
             fullWidth
             size="small"
             value={owner}
-            onChange={(e) => setOwner(e.target.value)}
+            onChange={(e) => changeDraft(setOwner, e.target.value)}
+            InputLabelProps={{ style: LABEL_ABOVE_STYLE }}
           />
-          <Autocomplete
-            multiple
-            freeSolo
-            size="small"
-            options={[]}
+          <AccessListField
+            label="Allowed models"
             value={allowedModels}
-            onChange={(_, val) => setAllowedModels(val)}
-            renderTags={(value, getTagProps) =>
-              value.map((option, index) => (
-                <Chip
-                  label={option}
-                  size="small"
-                  {...getTagProps({ index })}
-                  key={option}
-                />
-              ))
-            }
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label="Allowed Models"
-                placeholder="Type model name + Enter (empty = all)"
-                helperText="Leave empty to allow all models"
-              />
-            )}
+            onChange={(next) => changeDraft(setAllowedModels, next)}
+            options={modelOptions}
+            emptyMeaning="Leave empty to allow every model. Console examples use provider/model IDs. Bare model IDs are separate exact grants; neither grants the other."
           />
-          <Autocomplete
-            multiple
-            freeSolo
-            size="small"
-            options={[]}
+          <AllowedProvidersField
+            gatewayId={gatewayId}
+            label="Allowed providers"
             value={allowedProviders}
-            onChange={(_, val) => setAllowedProviders(val)}
-            renderTags={(value, getTagProps) =>
-              value.map((option, index) => (
-                <Chip
-                  label={option}
-                  size="small"
-                  {...getTagProps({ index })}
-                  key={option}
-                />
-              ))
-            }
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label="Allowed Providers"
-                placeholder="Type provider name + Enter (empty = all)"
-                helperText="Leave empty to allow all providers"
-              />
-            )}
+            onChange={(next) => changeDraft(setAllowedProviders, next)}
           />
-          {updateMutation.isError && (
-            <Alert severity="error">
-              {updateMutation.error?.message || "Failed to update key"}
+          <Stack spacing={0.5}>
+            <GatewayDateTimeField
+              key={`expiry-${keyId}-${expiryFieldKey}`}
+              label="Expiry"
+              value={expiry}
+              onChange={(next, meta) => {
+                markDraftEdited();
+                setExpiry(next);
+                setExpiryIncomplete(Boolean(meta?.invalid));
+                setExpiryChanged(true);
+                setExpiryCleared(false);
+              }}
+              error={Boolean(expiryError)}
+              helperText={expiryError || `Times are in ${zoneLabel}.`}
+            />
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={1}
+            >
+              <Typography typography="s2" color="text.secondary">
+                {expiryError ? null : expiry ? (
+                  <>
+                    Expires <EventTime value={expiryDate} />
+                  </>
+                ) : (
+                  "No expiry."
+                )}
+              </Typography>
+              <Button
+                size="small"
+                onClick={clearExpiry}
+                disabled={!expiry && (!expiryChanged || expiryCleared)}
+                sx={{ flexShrink: 0 }}
+              >
+                Clear expiry
+              </Button>
+            </Stack>
+          </Stack>
+          {updateErrorMessage && (
+            <Alert severity={timedOut ? "warning" : "error"}>
+              {updateErrorMessage}
+            </Alert>
+          )}
+          {savedWithNewerDraft && (
+            <Alert severity="info" role="status">
+              Saved. Your newer changes are not saved yet.
             </Alert>
           )}
         </Stack>
       </DialogContent>
-      <DialogActions>
-        <Button size="small" onClick={onClose}>
-          Cancel
-        </Button>
+      <DialogActions
+        sx={{ "& .MuiButton-root": { minHeight: { xs: 44, sm: 0 } } }}
+      >
+        <Button onClick={handleClose}>Cancel</Button>
         <Button
-          size="small"
           variant="contained"
+          color="primary"
           onClick={handleSave}
-          disabled={!name.trim() || updateMutation.isPending}
+          disabled={saving || Boolean(expiryError)}
+          aria-live="polite"
         >
-          {updateMutation.isPending ? "Saving..." : "Save"}
+          {saving ? "Saving…" : timedOut ? "Try again" : "Save changes"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 
@@ -159,6 +327,7 @@ EditKeyDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   keyData: PropTypes.object,
+  gatewayId: PropTypes.string,
 };
 
 export default EditKeyDialog;

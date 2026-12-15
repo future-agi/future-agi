@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "azure-blob-storage"
+version: "1.0.0"
+name: "Azure Blob Storage"
+description: "Manage Azure Storage accounts, blob containers, lifecycle tiering rules, and immutable policies."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "azure.microsoft.com"
+    - "azure.com"
+    - "microsoft.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "object-storage"
+  - "azure"
+  - "storage"
+tags:
+  - "azure"
+  - "blob"
+  - "adls"
+  - "lifecycle"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/storagerp/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/storagerp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

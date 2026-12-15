@@ -21,17 +21,22 @@ from unittest import mock
 import pytest
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from agent_playground.models import (
+    Graph,
     GraphExecution,
     NodeExecution,
+    Port,
 )
 from agent_playground.models.choices import (
     GraphExecutionStatus,
     NodeExecutionStatus,
 )
 from agent_playground.services.engine.output_sink import get_sink
+from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 from tfc.temporal.agent_playground.activities import ALL_ACTIVITIES
 from tfc.temporal.agent_playground.types import (
     ExecuteGraphInput,
@@ -78,6 +83,28 @@ def _child_executions_exist(graph_version):
     return GraphExecution.no_workspace_objects.filter(
         graph_version=graph_version
     ).exists()
+
+
+@sync_to_async
+def _refresh(instance):
+    """Reload a model instance from the database."""
+    instance.refresh_from_db()
+    return instance
+
+
+@sync_to_async
+def _move_to_other_org(graph_id, user):
+    """Move a graph into a new organization and workspace."""
+    other_org = Organization.objects.create(name=f"Other Org {uuid.uuid4().hex[:8]}")
+    other_workspace = Workspace.objects.create(
+        name=f"Other Workspace {uuid.uuid4().hex[:8]}",
+        organization=other_org,
+        is_active=True,
+        created_by=user,
+    )
+    Graph.no_workspace_objects.filter(id=graph_id).update(
+        organization=other_org, workspace=other_workspace
+    )
 
 
 # =============================================================================
@@ -303,6 +330,39 @@ class TestParallelExecution:
 class TestFailurePropagation:
     """Tests for failure and skip propagation."""
 
+    @pytest.mark.parametrize("has_output", [False, True], ids=["missing", "invalid"])
+    async def test_default_after_unusable_output(
+        self, workflow_environment, graph_builder, has_output
+    ):
+        # With no inputs the echo runner returns {}; otherwise it echoes a string
+        # into an integer output port. Both executions of the producer succeed.
+        producer = graph_builder.add_node(
+            "Producer", inputs=["seed"] if has_output else [], outputs=["upstream"]
+        )
+        required = graph_builder.add_node(
+            "Required", inputs=["needs"], outputs=["middle"]
+        )
+        later = graph_builder.add_node("Later", inputs=["fallback"], outputs=["result"])
+        graph_builder.add_edge(producer, "upstream", required, "needs")
+        graph_builder.add_edge(required, "middle", later, "fallback")
+        version = await sync_to_async(graph_builder.build)()
+        ports = Port.no_workspace_objects.filter(node__graph_version=version)
+        await ports.filter(display_name="upstream").aupdate(
+            data_schema={"type": "integer"}
+        )
+        await ports.filter(display_name="fallback").aupdate(default_value="recovered")
+
+        result, execution = await run_workflow(
+            workflow_environment, version, {"seed": "text"} if has_output else {}
+        )
+
+        nodes = await _get_node_executions(execution)
+        assert result.status == "FAILED"
+        assert nodes["Producer"].status == NodeExecutionStatus.SUCCESS
+        assert nodes["Required"].status == NodeExecutionStatus.SKIPPED
+        assert nodes["Later"].status == NodeExecutionStatus.SUCCESS
+        assert result.output_payload == {"result": "recovered"}
+
     async def test_first_node_fails_downstream_skipped(
         self, workflow_environment, graph_builder
     ):
@@ -412,6 +472,76 @@ class TestModuleNodes:
 
         # Verify child graph execution was created
         assert await _child_executions_exist(child_version)
+
+    async def test_out_of_scope_link_stops_the_run_and_replays(
+        self, workflow_environment, organization, workspace, user
+    ):
+        """A run whose module node links a graph moved to another organization
+        fails at its input step with the fixed message: no node runs and no
+        inner run starts. Its history schedules only the analysis and the
+        input step, and replays on the current workflow."""
+        from tfc.temporal.agent_playground.tests.conftest import GraphBuilder
+
+        child_builder = GraphBuilder(organization, workspace, user)
+        child_builder.set_name("Moved Child")
+        child_builder.add_node("X", inputs=["input1"], outputs=["output1"])
+        child_version = await sync_to_async(child_builder.build)(activate=True)
+        parent_builder = GraphBuilder(organization, workspace, user)
+        parent_builder.set_name("Parent Of Moved Child")
+        parent_builder.add_module_node(
+            "Module_M",
+            ref_graph_version=child_version,
+            inputs=["input1"],
+            outputs=["output1"],
+        )
+        parent_version = await sync_to_async(parent_builder.build)(activate=True)
+        await _move_to_other_org(child_version.graph_id, user)
+        payload = {"input1": "hello"}
+        execution = await _create_graph_execution(parent_version, payload)
+
+        async with Worker(
+            workflow_environment.client,
+            task_queue=TASK_QUEUE,
+            workflows=[GraphExecutionWorkflow],
+            activities=ALL_ACTIVITIES,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await workflow_environment.client.start_workflow(
+                GraphExecutionWorkflow.run,
+                ExecuteGraphInput(
+                    graph_execution_id=str(execution.id),
+                    graph_version_id=str(parent_version.id),
+                    input_payload=payload,
+                    task_queue=TASK_QUEUE,
+                ),
+                id=f"graph-execution-{execution.id}",
+                task_queue=TASK_QUEUE,
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
+        await asyncio.sleep(0.1)
+        await sync_to_async(close_old_connections)()
+
+        assert result.status == "FAILED"
+        assert result.error == REFERENCE_NOT_FOUND_MESSAGE
+        assert await _get_node_executions(execution) == {}
+        assert not await _child_executions_exist(child_version)
+        execution = await _refresh(execution)
+        assert execution.status == GraphExecutionStatus.FAILED
+        assert execution.error_message == REFERENCE_NOT_FOUND_MESSAGE
+        assert execution.started_at is None
+        scheduled = [
+            event.activity_task_scheduled_event_attributes.activity_type.name
+            for event in history.events
+            if event.HasField("activity_task_scheduled_event_attributes")
+        ]
+        assert scheduled == ["analyze_graph_activity", "inject_inputs_activity"]
+        replayer = Replayer(
+            workflows=[GraphExecutionWorkflow],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        )
+        replay = await replayer.replay_workflow(history, raise_on_replay_failure=False)
+        assert replay.replay_failure is None
 
 
 # =============================================================================
@@ -755,6 +885,28 @@ class TestOutputSinks:
         assert len(mock.calls) == 1
         assert mock.calls[0].node_name == "B"
         assert mock.calls[0].config == {"target": "B"}
+
+    async def test_node_config_output_sinks_are_ignored(
+        self, workflow_environment, graph_builder
+    ):
+        """Sinks are taken from the workflow input only, never from Node.config."""
+        builder = graph_builder
+        builder.add_node(
+            "A",
+            inputs=["user_input"],
+            outputs=["response"],
+            config={"_output_sinks": [{"name": "mock_sink", "config": {}}]},
+        )
+        version = await sync_to_async(builder.build)()
+
+        result, execution = await run_workflow_with_sinks(
+            workflow_environment,
+            version,
+            {"user_input": "hello"},
+        )
+
+        assert result.status == "SUCCESS"
+        assert get_sink("mock_sink").calls == []
 
 
 # =============================================================================

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "clearbit"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/clearbit/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Clearbit API key"
+      help: "API credential from your Clearbit developer settings."
+      helpUrl: "https://dashboard.clearbit.com/docs"
+  verify:
+    tool: "list_person_enrichments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://dashboard.clearbit.com/docs"
+    format: "openapi-3"
+    sha256: "f649aad8528e698c0f430c7a17a8b3bf40ab51b0b0a46274d7200428a352dd2d"
+    licence: "Vendor API specification at clearbit.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://dashboard.clearbit.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

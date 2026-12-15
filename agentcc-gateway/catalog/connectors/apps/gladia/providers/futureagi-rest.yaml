@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "gladia"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/gladia/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-gladia-key"
+      secret: true
+      label: "Gladia API key"
+      help: "API credential from your Gladia developer settings."
+      helpUrl: "https://docs.gladia.io"
+  verify:
+    tool: "list_pre_recorded_jobs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.gladia.io"
+    format: "openapi-3"
+    sha256: "944ef4e02c90465ee54a12178fef46e27c5ca68aa5b4f0a4bab32ded6286080a"
+    licence: "Vendor API specification at gladia.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.gladia.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

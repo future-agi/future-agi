@@ -31,6 +31,7 @@ import { useWatch } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
+import { activeTaskCompositeMapping } from "src/sections/tasks/taskEvalMapping";
 import TaskFilterBar from "src/sections/tasks/components/TaskFilterBar";
 import { buildApiFilterArray } from "src/sections/tasks/components/TaskLivePreview";
 import { ROW_TYPE_LABELS } from "src/utils/constants";
@@ -56,7 +57,7 @@ import useDecisionBinding, {
   normalizeDecisionOutput,
 } from "./useDecisionBinding";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
-import { useCompositeChildrenUnionKeys } from "src/sections/evals/hooks/useCompositeChildrenKeys";
+import { useCompositeChildrenInputs } from "src/sections/evals/hooks/useCompositeChildrenKeys";
 import DatasetTestMode from "src/sections/evals/components/DatasetTestMode";
 import TracingTestMode from "src/sections/evals/components/TracingTestMode";
 import SimulationTestMode from "src/sections/evals/components/SimulationTestMode";
@@ -89,6 +90,8 @@ import {
   extractCodeEvaluateParams,
   getSourceModeVariables,
   hasNonEmptyPromptMessage,
+  hostContextDefaults,
+  sendableContextOptions,
 } from "./evalPickerConfigUtils";
 import RequiredMark from "src/components/RequiredMark";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -113,6 +116,9 @@ const SOURCE_LABELS = {
   custom: "Custom",
   composite: "Composite",
 };
+
+// Hosts whose edit of a saved eval goes through edit_and_run_user_eval.
+const RENAMEABLE_EDIT_SOURCES = new Set(["dataset"]);
 
 const SOURCE_NAME_SLUGS = {
   dataset: "dataset",
@@ -164,6 +170,7 @@ const EvalPickerConfigFull = ({
     filterForm: localFilterForm,
     onClose,
     requireInputs,
+    defaultContextOptions,
   } = useEvalPickerContext();
   const normalizedEvalData = useMemo(
     () => normalizeEvalPickerEval(evalData),
@@ -179,7 +186,7 @@ const EvalPickerConfigFull = ({
   );
   const { data: versionsData } = useEvalVersions(templateId);
   const versions = useMemo(() => versionsData?.versions || [], [versionsData]);
-  const updateEval = useUpdateEval(templateId);
+  const updateEval = useUpdateEval(templateId, { isDraft: true });
   const createVersion = useCreateEvalVersion(templateId);
 
   // ── Editable state (mirrors EvalDetailPage) ──
@@ -219,6 +226,11 @@ const EvalPickerConfigFull = ({
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
   const [evalName, setEvalName] = useState("");
+  // A saved eval can be renamed only where its edit saves through
+  // edit_and_run_user_eval, which validates the name and renames the eval's
+  // columns with it. Other hosts drop the name on edit or rename the eval
+  // without its columns, so the name stays locked there.
+  const nameLocked = isEditMode && !RENAMEABLE_EDIT_SOURCES.has(source);
   const [dataReady, setDataReady] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   useEffect(() => {
@@ -245,6 +257,12 @@ const EvalPickerConfigFull = ({
   );
   const [promptMessageError, setPromptMessageError] = useState("");
   const [sourceMapping, setSourceMapping] = useState({});
+  // Readiness reports describe the currently visible schema, not user edits.
+  // In particular, a warm partial schema must not replace a saved binding.
+  const [taskPathEdits, setTaskPathEdits] = useState({});
+  const rememberTaskPath = useCallback((key, path) => {
+    setTaskPathEdits((prev) => ({ ...prev, [key]: path }));
+  }, []);
   const sourceRef = useRef(null);
 
   const localFormFilters = useWatch({
@@ -289,6 +307,17 @@ const EvalPickerConfigFull = ({
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
     "composite";
+  // What gets saved: a host default never reaches an eval that cannot read it.
+  const sentContextOptions = useMemo(
+    () =>
+      sendableContextOptions(
+        contextOptions,
+        defaultContextOptions,
+        evalType,
+        model,
+      ),
+    [contextOptions, defaultContextOptions, evalType, model],
+  );
   const decision = useDecisionBinding({
     model,
     evalType,
@@ -308,7 +337,7 @@ const EvalPickerConfigFull = ({
         ? {
             tools: build_tools_payload(connectorIds),
             knowledge_bases: knowledgeBaseIds,
-            data_injection: buildDataInjection(contextOptions),
+            data_injection: buildDataInjection(sentContextOptions),
           }
         : {}),
     },
@@ -336,12 +365,13 @@ const EvalPickerConfigFull = ({
               ? {
                   tools: build_tools_payload(connectorIds),
                   knowledge_bases: knowledgeBaseIds,
-                  data_injection: buildDataInjection(contextOptions),
+                  data_injection: buildDataInjection(sentContextOptions),
                 }
               : {}),
           }
         : undefined,
     [
+      sentContextOptions,
       decision.active,
       decision.payload,
       model,
@@ -356,17 +386,59 @@ const EvalPickerConfigFull = ({
       messages,
       connectorIds,
       knowledgeBaseIds,
-      contextOptions,
     ],
   );
   // Composite metadata + per-binding weight overrides. Loaded lazily via
   // `useCompositeDetail` only when the selected template is composite so
   // single-eval picks don't pay the round-trip cost. `compositeChildWeights`
   // is the state that flows into `composite_weight_overrides` on save.
-  const { data: compositeDetail } = useCompositeDetail(templateId, isComposite);
-  const compositeUnionKeys = useCompositeChildrenUnionKeys(
-    compositeDetail?.children || [],
-  );
+  const compositeQuery = useCompositeDetail(templateId, isComposite);
+  const compositeDetail = compositeQuery.data;
+  const taskComposite = source === "task" && isComposite;
+  const childInputs = useCompositeChildrenInputs(compositeDetail?.children, {
+    taskComposite,
+  });
+  const childInputsFailed =
+    taskComposite && (compositeQuery.isError || childInputs.isError);
+  const refreshingInputs =
+    taskComposite &&
+    (compositeQuery.isPending ||
+      compositeQuery.isFetching ||
+      compositeQuery.isPaused ||
+      childInputs.isLoading);
+  const schemaBlocker = childInputsFailed
+    ? "Failed to load child evaluation inputs."
+    : refreshingInputs
+      ? "Loading child evaluation inputs."
+      : taskComposite && childInputs.unknown
+        ? "Cannot determine child inputs. Check the child entry point or declare its required keys."
+        : "";
+  // Keep the editor (and its typed paths) mounted with the last complete
+  // schema during background refreshes. Never submit using that stale schema.
+  const lastSchema = useRef(null);
+  useEffect(() => {
+    if (taskComposite && !schemaBlocker) lastSchema.current = childInputs;
+  }, [taskComposite, schemaBlocker, childInputs]);
+  const hasUsableSchema = lastSchema.current ||
+    (Array.isArray(compositeDetail?.children) && childInputs.hasData);
+  const visibleSchema = (schemaBlocker && lastSchema.current) || childInputs;
+  const compositeUnionKeys = visibleSchema.keys;
+  const taskMapping = useMemo(() => {
+    if (!taskComposite) return sourceMapping;
+    return activeTaskCompositeMapping(childInputs.keys, {
+      ...evalData?.mapping,
+      ...sourceMapping,
+      ...taskPathEdits,
+    });
+  }, [taskComposite, childInputs.keys, evalData?.mapping, sourceMapping, taskPathEdits]);
+  const taskMappingBlocked =
+    taskComposite &&
+    (Boolean(schemaBlocker) ||
+      !childInputs.required.every((key) => Object.hasOwn(taskMapping, key)));
+  const retrySchema = () => {
+    if (compositeQuery.isError) compositeQuery.refetch();
+    childInputs.retry?.();
+  };
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
   const compositePopulatedRef = useRef(false);
   useEffect(() => {
@@ -489,11 +561,14 @@ const EvalPickerConfigFull = ({
 
   const hasDataInjection = useMemo(
     () =>
+      // A composite containing an agent is classified as "agent", but its
+      // other children still need their explicit task inputs.
+      (!taskComposite || compositeUnionKeys.length === 0) &&
       evalType === "agent" &&
       (source === "task" || source === "tracing") &&
       Array.isArray(contextOptions) &&
       contextOptions.some((o) => o && o !== "variables_only"),
-    [evalType, source, contextOptions],
+    [evalType, source, contextOptions, taskComposite, compositeUnionKeys.length],
   );
 
   const visibleCodeParamEntries = useMemo(() => {
@@ -746,9 +821,9 @@ const EvalPickerConfigFull = ({
       // `fullEval.model`, reintroducing the stripped-form bug. The saved
       // model already arrives via `...rawRunConfig` once the backend
       // stops filtering it out of `run_config` (see `build_run_config_view`).
-      setModel(
-        config?.model || fullEval?.model || evalData?.model || "turing_large",
-      );
+      const loadedModel =
+        config?.model || fullEval?.model || evalData?.model || "turing_large";
+      setModel(loadedModel);
       setOutputType(
         normalizeDecisionOutput(
           config.output_type ?? fullEval.output_type ?? config.output,
@@ -814,6 +889,10 @@ const EvalPickerConfigFull = ({
         setKnowledgeBaseIds(config.knowledge_bases);
       }
       const di = config.data_injection || config.run_config?.data_injection;
+      // A new eval that reads context starts with the host's default ticked; an edited one keeps its own.
+      const hostDefaults = isEditMode
+        ? []
+        : hostContextDefaults(defaultContextOptions, _type, loadedModel);
       if (di && typeof di === "object") {
         const opts = [];
         if (di.full_row || di.fullRow) opts.push("dataset_row");
@@ -822,11 +901,14 @@ const EvalPickerConfigFull = ({
         if (di.session_context || di.sessionContext)
           opts.push("session_context");
         if (di.call_context || di.callContext) opts.push("call_context");
+        for (const opt of hostDefaults) if (!opts.includes(opt)) opts.push(opt);
         if (opts.length > 0) {
           setContextOptions(opts);
         } else if (di.variables_only || di.variablesOnly) {
           setContextOptions(["variables_only"]);
         }
+      } else if (hostDefaults.length > 0) {
+        setContextOptions([...hostDefaults]);
       } else if (source === "task") {
         const seeded = contextOptionsForRowType(sourceRowType);
         if (seeded) setContextOptions(seeded);
@@ -1046,7 +1128,7 @@ const EvalPickerConfigFull = ({
               mode: agentMode,
               tools: build_tools_payload(connectorIds),
               knowledge_bases: knowledgeBaseIds,
-              data_injection: buildDataInjection(contextOptions),
+              data_injection: buildDataInjection(sentContextOptions),
             }
           : {}),
         instructions:
@@ -1113,6 +1195,7 @@ const EvalPickerConfigFull = ({
       );
     }
   }, [
+    sentContextOptions,
     isSystemEval,
     agentEvalLocked,
     fagiLocked,
@@ -1138,7 +1221,6 @@ const EvalPickerConfigFull = ({
     agentMode,
     connectorIds,
     knowledgeBaseIds,
-    contextOptions,
   ]);
 
   const handleTestResult = useCallback((success, result) => {
@@ -1184,6 +1266,7 @@ const EvalPickerConfigFull = ({
   ]);
 
   const handleAdd = useCallback(() => {
+    if (taskMappingBlocked) return;
     if (decision.blockedReason) {
       enqueueSnackbar(decision.blockedReason, { variant: "error" });
       return;
@@ -1226,7 +1309,7 @@ const EvalPickerConfigFull = ({
       onFiltersChange(localFilterForm.getValues("filters") || []);
     }
 
-    const dataInjection = buildDataInjection(contextOptions);
+    const dataInjection = buildDataInjection(sentContextOptions);
     const tools = build_tools_payload(connectorIds);
 
     const templateType =
@@ -1262,14 +1345,14 @@ const EvalPickerConfigFull = ({
     // instead of /add_user_eval, preventing duplicate bindings.
     const userEvalId = evalData?.userEvalId;
 
-    // In edit mode: evalData.name is the saved instance name — skip
-    // fullEval.name (template name) so it never overwrites the instance name.
-    const resolvedName =
-      source === "composite"
+    // In edit mode: the (possibly renamed) instance name wins for every
+    // source, composite included; evalData.name is the saved instance name
+    // fallback. Never fall back to fullEval.name (the template name) there.
+    const resolvedName = isEditMode
+      ? evalName || evalData?.name
+      : source === "composite"
         ? fullEval?.name || evalData?.name || evalName
-        : isEditMode
-          ? evalName || evalData?.name
-          : evalName || fullEval?.name || evalData?.name;
+        : evalName || fullEval?.name || evalData?.name;
 
     if (templateType === "composite") {
       // Composite metrics don't carry prompt/model/output-type/choice-score
@@ -1281,7 +1364,7 @@ const EvalPickerConfigFull = ({
         evalTemplateId: templateId,
         userEvalId,
         name: resolvedName,
-        mapping: sourceMapping,
+        mapping: taskMapping,
         evalTemplate: fullEval || evalData,
         evalType,
         templateType,
@@ -1332,6 +1415,7 @@ const EvalPickerConfigFull = ({
       error_localizer_enabled: errorLocalizerActive,
     });
   }, [
+    sentContextOptions,
     templateId,
     fullEval,
     evalData,
@@ -1340,6 +1424,8 @@ const EvalPickerConfigFull = ({
     fagiLocked,
     model,
     sourceMapping,
+    taskMapping,
+    taskMappingBlocked,
     evalType,
     outputType,
     selectedVersionId,
@@ -1357,7 +1443,6 @@ const EvalPickerConfigFull = ({
     summaryType,
     connectorIds,
     knowledgeBaseIds,
-    contextOptions,
     isComposite,
     compositeChildWeights,
     errorLocalizerActive,
@@ -1375,7 +1460,7 @@ const EvalPickerConfigFull = ({
     decisionRunConfig,
   ]);
 
-  if (isLoading) {
+  if (isLoading || (refreshingInputs && !hasUsableSchema && !childInputsFailed)) {
     return (
       <Box
         sx={{
@@ -1391,7 +1476,7 @@ const EvalPickerConfigFull = ({
     );
   }
 
-  if (!templateId || (isError && !fullEval)) {
+  if (!templateId || (isError && !fullEval) || (childInputsFailed && !hasUsableSchema)) {
     return (
       <Box
         sx={{
@@ -1412,8 +1497,11 @@ const EvalPickerConfigFull = ({
         <Typography variant="body2" color="text.secondary">
           {!templateId
             ? "No template ID found for this evaluation."
-            : "Failed to load evaluation details."}
+            : childInputsFailed
+              ? "Failed to load child evaluation inputs."
+              : "Failed to load evaluation details."}
         </Typography>
+        {childInputsFailed && <Button onClick={retrySchema}>Retry loading inputs</Button>}
         <Button
           size="small"
           variant="outlined"
@@ -1530,7 +1618,7 @@ const EvalPickerConfigFull = ({
           size="small"
           placeholder="e.g. toxicity-check, my-custom-eval"
           value={evalName}
-          disabled={isEditMode} // Name is not editable in edit mode — it's the name of the UserEvalMetric instance, not the template
+          disabled={nameLocked}
           onChange={(e) => {
             // Sanitise: lowercase, replace spaces with hyphens, only allow a-z 0-9 _ -
             const raw = e.target.value
@@ -1540,9 +1628,9 @@ const EvalPickerConfigFull = ({
             setEvalName(raw);
             setIsDirty(true);
           }}
-          error={!isEditMode && evalName.length >= 51}
+          error={!nameLocked && evalName.length >= 51}
           helperText={
-            isEditMode
+            nameLocked
               ? undefined
               : evalName.length >= 51
                 ? "Name can't be longer than 50 characters"
@@ -2154,6 +2242,7 @@ const EvalPickerConfigFull = ({
                     errorLocalizerEnabled={errorLocalizerActive}
                     initialMapping={evalData?.mapping}
                     initialRunTestId={sourceId}
+                    sourceColumns={sourceColumns}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -2184,7 +2273,11 @@ const EvalPickerConfigFull = ({
                     hasDataInjection={hasDataInjection}
                     initialProjectId={sourceId}
                     initialRowType={sourceRowType}
-                    initialMapping={evalData?.mapping}
+                    requiredVariables={taskComposite ? visibleSchema.required : undefined}
+                    initialMapping={taskComposite
+                      ? { ...evalData?.mapping, ...taskPathEdits }
+                      : evalData?.mapping}
+                    onMappingEdit={taskComposite ? rememberTaskPath : undefined}
                     errorLocalizerEnabled={errorLocalizerActive}
                     localFilters={localApiFilters}
                     onReadinessChange={handleReadinessChange}
@@ -2229,6 +2322,7 @@ const EvalPickerConfigFull = ({
                     showVersions={!(isSystemEval && evalType === "code")}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
+                    onReadyChange={handleSourceReadyChange}
                     isComposite={false}
                     model={model}
                     functionParamsSchema={functionParamsSchema}
@@ -2351,6 +2445,14 @@ const EvalPickerConfigFull = ({
                 : "Map all variables to enable testing & adding"}
             </Typography>
           )}
+        {schemaBlocker && (
+          <Typography variant="caption" role="status">
+            {schemaBlocker}
+            {childInputsFailed && (
+              <Button size="small" onClick={retrySchema}>Retry loading inputs</Button>
+            )}
+          </Typography>
+        )}
         {isDirty && sourceReady && !testPassed && !testError && (
           <Typography
             variant="caption"
@@ -2442,7 +2544,7 @@ const EvalPickerConfigFull = ({
                       color="primary"
                       size="small"
                       onClick={handleTestEvaluation}
-                      disabled={testDisabled}
+                      disabled={testDisabled || taskMappingBlocked}
                       startIcon={
                         isTesting ? (
                           <CircularProgress size={14} />
@@ -2557,7 +2659,7 @@ const EvalPickerConfigFull = ({
                   size="small"
                   loading={isSaving}
                   onClick={handleAdd}
-                  disabled={addDisabled}
+                  disabled={addDisabled || taskMappingBlocked}
                 >
                   {primaryLabel ||
                     (source === "composite"

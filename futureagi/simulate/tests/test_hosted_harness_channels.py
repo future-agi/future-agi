@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -14,6 +15,8 @@ from rest_framework.test import APIClient
 
 from simulate.models import (
     CallExecution,
+    HostedHarnessArtifact,
+    HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
@@ -32,8 +35,8 @@ from simulate.services.hosted_harness import (
     update_execution_counts,
 )
 from simulate.services.hosted_harness_ingestion import (
-    _apply_target_metrics,
     _apply_receipt_to_call,
+    _apply_target_metrics,
     _call_lifecycle_status,
     _ingest_hosted_transcript,
     _normalized_artifact_content_type,
@@ -467,7 +470,7 @@ def test_receipt_coverage_distinguishes_missing_grading_from_agent_failure():
             ],
             "evaluations": [],
         }
-    ) == {"expected": 2, "executed": 1, "failed": 1, "complete": False}
+    ) == {"expected": 2, "executed": 1, "failed": 1, "unmeasured": 0, "complete": False}
 
 
 def test_errored_scenario_with_completed_call_keeps_completed_lifecycle():
@@ -487,6 +490,80 @@ def test_errored_scenario_with_completed_call_keeps_completed_lifecycle():
         _call_lifecycle_status({"status": "errored", "call": None})
         == CallExecution.CallStatus.FAILED
     )
+
+
+def test_errored_call_with_no_turns_is_a_failed_call():
+    interval = {
+        "started_at": "2026-08-27T10:00:00Z",
+        "ended_at": "2026-08-27T10:00:45Z",
+    }
+    assert (
+        _call_lifecycle_status({"status": "errored", "call": {**interval, "turns": 0}})
+        == CallExecution.CallStatus.FAILED
+    )
+    assert (
+        _call_lifecycle_status({"status": "errored", "call": {**interval, "turns": 3}})
+        == CallExecution.CallStatus.COMPLETED
+    )
+    assert (
+        _call_lifecycle_status({"status": "failed", "call": {**interval, "turns": 0}})
+        == CallExecution.CallStatus.COMPLETED
+    )
+
+
+def test_receipt_for_a_call_that_never_connected_is_failed_and_unscored():
+    registration = MagicMock()
+    # A run pinned to no suite and environment version: no proof to read.
+    registration.job.suite_version_id = registration.job.environment_version_id = None
+    call = registration.call_execution
+    call.call_metadata = {}
+    body = {
+        "status": "errored",
+        "call": {
+            "started_at": "2026-08-27T10:00:00Z",
+            "ended_at": "2026-08-27T10:00:45Z",
+            "duration_ms": 44_838,
+            "turns": 0,
+            "recording_artifacts": [],
+            "transcript_artifact": None,
+        },
+        "failure": {
+            "code": "call_failed",
+            "stage": "running",
+            "domain": "infrastructure",
+            "message": "voice_call_not_completed: failed: Failed to start the provider web bridge",
+        },
+        "sub_goals": [],
+        "evaluations": [],
+    }
+
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion."
+            "HostedHarnessArtifact.no_workspace_objects"
+        ) as artifacts,
+        patch(
+            "simulate.services.hosted_harness_ingestion."
+            "_select_and_read_hosted_tool_trace",
+            return_value=(None, None),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.transaction.on_commit"
+        ) as on_commit,
+    ):
+        artifacts.filter.return_value.order_by.return_value.last.return_value = None
+        _apply_receipt_to_call(registration, body)
+
+    assert call.status == CallExecution.CallStatus.FAILED
+    assert call.duration_seconds == 0
+    assert call.started_at == datetime(2026, 8, 27, 10, 0, tzinfo=UTC)
+    assert call.error_message.startswith("voice_call_not_completed")
+    on_commit.assert_called_once()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.dispatch_worker_read"
+    ) as worker_read:
+        on_commit.call_args.args[0]()
+    worker_read.assert_called_once_with(call.id)
 
 
 def test_recovered_media_fills_only_missing_unambiguous_kinds():
@@ -518,6 +595,8 @@ def test_recovered_media_fills_only_missing_unambiguous_kinds():
 
 def test_receipt_projects_actual_call_end_time_and_duration():
     registration = MagicMock()
+    # A run pinned to no suite and environment version: no proof to read.
+    registration.job.suite_version_id = registration.job.environment_version_id = None
     call = registration.call_execution
     call.call_metadata = {}
     call.error_message = "chat_target_failed: old attempt could not connect"
@@ -540,6 +619,11 @@ def test_receipt_projects_actual_call_end_time_and_duration():
             "simulate.services.hosted_harness_ingestion."
             "HostedHarnessArtifact.no_workspace_objects"
         ) as artifacts,
+        patch(
+            "simulate.services.hosted_harness_ingestion."
+            "_select_and_read_hosted_tool_trace",
+            return_value=(None, None),
+        ),
         patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
     ):
         artifacts.filter.return_value.order_by.return_value.last.return_value = None
@@ -558,6 +642,42 @@ def test_receipt_projects_actual_call_end_time_and_duration():
     )
     assert call.error_message == ""
     call.save.assert_called_once()
+
+
+@pytest.mark.parametrize("status", ["errored", "failed", "skipped"])
+def test_a_receipt_with_no_call_data_still_ends_the_call_so_its_worker_read_is_due(
+    status,
+):
+    """A failed or stopped trial whose receipt carries no call: its end is recorded, so `/workers/` answers pending
+    until its read has run, never "no workers"."""
+    registration = MagicMock()
+    # A run pinned to no suite and environment version: no proof to read.
+    registration.job.suite_version_id = registration.job.environment_version_id = None
+    call = registration.call_execution
+    call.call_metadata = {}
+    call.completed_at = None
+    body = {
+        "status": status,
+        "call": None,
+        "sub_goals": [],
+        "evaluations": [],
+        "failure": {
+            "code": "user_canceled",
+            "message": "Stopped",
+            "domain": "platform_sync",
+        },
+    }
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion."
+            "HostedHarnessArtifact.no_workspace_objects"
+        ) as artifacts,
+        patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
+    ):
+        artifacts.filter.return_value.order_by.return_value.last.return_value = None
+        _apply_receipt_to_call(registration, body)
+
+    assert call.completed_at is not None
 
 
 @pytest.mark.parametrize("script_completed", [True, False])
@@ -706,6 +826,16 @@ def test_hosted_job_budget_floor_preserves_request_identity(
     assert payload["artifacts"]["max_artifact_bytes"] == requested_budget
 
 
+def test_artifact_default_follows_setting():
+    from simulate.serializers.harness_job import HarnessArtifactSerializer
+
+    for configured in (5_368_709_120, 2_147_483_648):
+        with override_settings(HARNESS_MAX_ARTIFACT_BYTES=configured):
+            serializer = HarnessArtifactSerializer(data={"level": "full"})
+            assert serializer.is_valid(), serializer.errors
+            assert serializer.validated_data["max_artifact_bytes"] == configured
+
+
 @pytest.mark.django_db
 def test_hosted_text_transcript_is_materialized_for_chat_ui(organization, workspace):
     job, _ = create_hosted_job(
@@ -754,6 +884,13 @@ def test_hosted_text_transcript_is_materialized_for_chat_ui(organization, worksp
             "messages": [
                 {"role": "user", "content": "Where is my invoice?"},
                 {"role": "assistant", "content": "I can look that up."},
+                {
+                    "role": "actor",
+                    "actor": "partner",
+                    "name": "Sam",
+                    "content": "It is invoice 1046.",
+                },
+                {"role": "assistant", "content": "Looking up invoice 1046."},
             ]
         }
     ).encode()
@@ -770,7 +907,12 @@ def test_hosted_text_transcript_is_materialized_for_chat_ui(organization, worksp
         ChatMessageModel.objects.filter(call_execution=call)
         .order_by("created_at", "role")
         .values_list("role", flat=True)
-    ) == ["user", "assistant"]
+    ) == ["user", "assistant", "user", "assistant"]
+    # What someone else in the conversation wrote reaches the chat view and every judge, named as not the person.
+    assert ChatMessageModel.objects.filter(
+        call_execution=call,
+        messages=["Sam (not the person being served): It is invoice 1046."],
+    ).exists()
     response.close.assert_called_once_with()
     response.release_conn.assert_called_once_with()
 
@@ -950,7 +1092,7 @@ def test_job_idempotency_cannot_cross_workspaces(organization, workspace):
 
 @pytest.mark.django_db
 def test_failed_scenario_is_completed_call_in_the_submitting_workspace(
-    organization, workspace
+    organization, workspace, django_capture_on_commit_callbacks
 ):
     job, _ = create_hosted_job(
         organization,
@@ -1018,13 +1160,21 @@ def test_failed_scenario_is_completed_call_in_the_submitting_workspace(
         "failure": None,
     }
     receipt["digest"] = canonical_digest(receipt)
-    result = client.post(
-        f"{BASE}/{capability.attempt.id}/results/",
-        receipt,
-        format="json",
-        **headers,
-    )
+    with (
+        patch("simulate.tasks.alk_sim.record_call_workers.apply_async") as read_workers,
+        patch("simulate.services.alk_simulate_ingestion._dispatch_csat_once"),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        result = client.post(
+            f"{BASE}/{capability.attempt.id}/results/",
+            receipt,
+            format="json",
+            **headers,
+        )
     assert result.status_code == 200, result.content
+    # Which worker did what is read once the call's spans have had time to arrive.
+    [scheduled] = read_workers.call_args_list
+    assert scheduled.kwargs["start_delay"].total_seconds() > 0
 
     job.refresh_from_db()
     assert job.run_test.workspace == workspace
@@ -1046,6 +1196,7 @@ def test_failed_scenario_is_completed_call_in_the_submitting_workspace(
         "expected": 1,
         "executed": 1,
         "failed": 0,
+        "unmeasured": 0,
         "complete": True,
     }
 
@@ -1290,10 +1441,6 @@ def test_e2b_ingress_relays_provider_traffic_without_exposing_access_header(
     with (
         patch(
             "simulate.services.hosted_sandbox.get_sandbox_provider",
-            return_value=provider,
-        ),
-        patch(
-            "simulate.services.hosted_harness_ingress.get_sandbox_provider",
             return_value=provider,
         ),
         patch(
@@ -1840,7 +1987,12 @@ def test_artifact_upload_is_content_addressed_and_manifest_is_acked(organization
     required_entries, storage = _upload_required_artifacts(
         client, capability, _headers(capability)
     )
-    assert storage.put_object.call_count == 3
+    promoted_keys = [
+        c.kwargs["object_name"]
+        for c in storage.put_object.call_args_list
+        if "/.staging/" not in c.kwargs["object_name"]
+    ]
+    assert len(promoted_keys) == 3
 
     terminal_payload = {
         "stage": "completed",
@@ -1891,6 +2043,418 @@ def test_artifact_upload_is_content_addressed_and_manifest_is_acked(organization
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("level", "kept"),
+    [
+        ("metadata-only", False),
+        ("traces", False),
+        ("traces-and-recordings", True),
+        ("full", True),
+    ],
+)
+def test_a_screenshot_is_kept_at_the_levels_that_keep_recordings(
+    organization, level, kept
+):
+    # A screenshot can show what is on the screen, as a recording can carry what was said, so it is kept where recordings are.
+    job, _ = create_hosted_job(
+        organization,
+        _payload(
+            artifacts={
+                "level": level,
+                "retention_days": 30,
+                "allow_bundle_download": False,
+                "max_artifact_bytes": 1024,
+            }
+        ),
+        idempotency_key=f"screenshot-{level}",
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    content = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+    digest = hashlib.sha256(content).hexdigest()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=MagicMock(),
+    ):
+        response = APIClient().generic(
+            "PUT",
+            f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+            content,
+            content_type="image/png",
+            HTTP_X_ARTIFACT_KIND="screenshot",
+            HTTP_X_ARTIFACT_SIZE=str(len(content)),
+            HTTP_X_SCENARIO_KEY="refund-1",
+            **_headers(capability),
+        )
+    if kept:
+        assert response.status_code == 201, response.content
+        artifact = HostedHarnessArtifact.no_workspace_objects.get(
+            job=job, sha256=digest
+        )
+        assert artifact.kind == "screenshot"
+        assert artifact.content_type == "image/png"
+        assert artifact.object_key.startswith("harness-trial-media/")
+    else:
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "artifact_level_forbidden"
+        assert not HostedHarnessArtifact.no_workspace_objects.filter(job=job).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("kind", "content_type", "payload_bytes"),
+    [
+        ("screenshot", "image/png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 24),
+        ("video", "video/mp4", b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 24),
+    ],
+)
+def test_private_visual_media_uses_private_prefix_and_presigned_read_url(
+    organization, kind, content_type, payload_bytes
+):
+    from simulate.services.hosted_harness_ingestion import artifact_read_url
+
+    job, _ = create_hosted_job(
+        organization,
+        _payload(
+            artifacts={
+                "level": "traces-and-recordings",
+                "retention_days": 30,
+                "allow_bundle_download": False,
+                "max_artifact_bytes": 4096,
+            }
+        ),
+        idempotency_key=f"private-media-{kind}",
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    digest = hashlib.sha256(payload_bytes).hexdigest()
+    storage = MagicMock()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        response = APIClient().generic(
+            "PUT",
+            f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+            payload_bytes,
+            content_type=content_type,
+            HTTP_X_ARTIFACT_KIND=kind,
+            HTTP_X_ARTIFACT_SIZE=str(len(payload_bytes)),
+            HTTP_X_SCENARIO_KEY="refund-1",
+            **_headers(capability),
+        )
+    assert response.status_code == 201, response.content
+    artifact = HostedHarnessArtifact.no_workspace_objects.get(job=job, sha256=digest)
+    assert (
+        artifact.object_key
+        == f"harness-trial-media/{organization.id}/{job.id}/{digest}"
+    )
+    with patch(
+        "simulate.services.hosted_harness_ingestion.presigned_private_url",
+        return_value="https://signed.example/media?X-Amz-Signature=ok",
+    ) as presign:
+        assert (
+            artifact_read_url(artifact.object_key)
+            == "https://signed.example/media?X-Amz-Signature=ok"
+        )
+        presign.assert_called_once()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_object_url",
+        return_value="https://public.example/alk-harness/x",
+    ) as public_url:
+        assert (
+            artifact_read_url("alk-harness/org/job/abc")
+            == "https://public.example/alk-harness/x"
+        )
+        public_url.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_receipt_omits_permanent_url_for_private_visual_media_artifacts(
+    organization, workspace
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload(
+            artifacts={
+                "level": "traces-and-recordings",
+                "retention_days": 30,
+                "allow_bundle_download": False,
+                "max_artifact_bytes": 16384,
+            }
+        ),
+        idempotency_key="receipt-private-media-1",
+        workspace=workspace,
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    headers = _headers(capability)
+    client = APIClient()
+
+    provision = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Private media check",
+            "modality": "text",
+            "personas": [
+                {
+                    "scenario_key": "portal-login",
+                    "name": "Operator",
+                    "situation": "Logs into admin portal",
+                    "outcome": "Completes task",
+                }
+            ],
+        },
+        format="json",
+        **headers,
+    )
+    assert provision.status_code == 200, provision.content
+    provisioned = provision.json()["result"]
+    begin = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": ["portal-login"],
+        },
+        format="json",
+        **headers,
+    )
+    assert begin.status_code == 200, begin.content
+
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    mp4_bytes = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 32
+    trace_bytes = b'{"steps": []}'
+    digests = {}
+    storage = MagicMock()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        for kind, ctype, raw in [
+            ("screenshot", "image/png", png_bytes),
+            ("video", "video/mp4", mp4_bytes),
+            ("tool_trace", "application/json", trace_bytes),
+        ]:
+            digest = hashlib.sha256(raw).hexdigest()
+            digests[kind] = digest
+            put_res = client.generic(
+                "PUT",
+                f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+                raw,
+                content_type=ctype,
+                HTTP_X_ARTIFACT_KIND=kind,
+                HTTP_X_ARTIFACT_SIZE=str(len(raw)),
+                HTTP_X_SCENARIO_KEY="portal-login",
+                **headers,
+            )
+            assert put_res.status_code == 201, put_res.content
+
+    scenario = provisioned["scenarios"][0]
+    receipt = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": 1,
+        "scenario_key": "portal-login",
+        "scenario_id": scenario["scenario_id"],
+        "scenario_attempt": 1,
+        "world_index": 0,
+        "status": "passed",
+        "sub_goals": [],
+        "evaluations": [],
+        "call": {
+            "started_at": "2026-12-05T00:00:00Z",
+            "ended_at": "2026-12-05T00:00:12Z",
+            "duration_ms": 12000,
+            "turns": 2,
+            "recording_artifacts": [
+                f"sha256:{digests['screenshot']}",
+                f"sha256:{digests['video']}",
+            ],
+        },
+        "failure": None,
+    }
+    receipt["digest"] = canonical_digest(receipt)
+    trace_resp = MagicMock()
+    trace_resp.read.return_value = trace_bytes
+    storage.get_object.return_value = trace_resp
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=storage,
+        ),
+        patch("simulate.tasks.alk_sim.record_call_workers.apply_async"),
+        patch("simulate.services.alk_simulate_ingestion._dispatch_csat_once"),
+    ):
+        res = client.post(
+            f"{BASE}/{capability.attempt.id}/results/",
+            receipt,
+            format="json",
+            **headers,
+        )
+    assert res.status_code == 200, res.content
+
+    reg = job.scenario_registrations.select_related("call_execution").get()
+    stored_artifacts = reg.call_execution.call_metadata["hosted_harness_artifacts"]
+    for kind in ("screenshot", "video"):
+        assert stored_artifacts[kind]["private"] is True
+        assert stored_artifacts[kind]["object_key"].startswith("harness-trial-media/")
+        assert "url" not in stored_artifacts[kind]
+    assert stored_artifacts["tool_trace"]["object_key"].startswith("alk-harness/")
+    assert "url" in stored_artifacts["tool_trace"]
+    assert "private" not in stored_artifacts["tool_trace"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("retry_pending", [False, True], ids=["settled", "retry-wait"])
+def test_a_manifest_after_cleanup_reopens_nothing(organization, retry_pending):
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key=f"late-manifest-{retry_pending}"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    entries, _storage = _upload_required_artifacts(
+        client, capability, _headers(capability)
+    )
+    terminal_payload = {
+        "stage": "completed",
+        "reason": None,
+        "failure": None,
+        "scenario_counts": {"passed": 0, "failed": 0, "errored": 0, "skipped": 1},
+    }
+    response = client.post(
+        f"{BASE}/{capability.attempt.id}/events/",
+        {
+            "schema_version": "futureagi.harness-event.v1",
+            "events": [
+                {
+                    "event_id": f"terminal-late-manifest-{retry_pending}",
+                    "job_id": str(job.id),
+                    "attempt_id": str(capability.attempt.id),
+                    "attempt_number": 1,
+                    "sequence": 1,
+                    "emitted_at": datetime.now(UTC).isoformat(),
+                    "stage": "completed",
+                    "type": "terminal",
+                    "payload": terminal_payload,
+                    "digest": canonical_digest(terminal_payload),
+                }
+            ],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    assert response.status_code == 200
+    # The sandbox is verified gone before the manifest arrives: cleanup settles the job
+    # or parks it for its retry, and the workflow moves on.
+    ended = record_cleanup(
+        capability.attempt.id,
+        provider_ref="",
+        verified_absent=True,
+        retry_pending=retry_pending,
+    )
+    capability.attempt.refresh_from_db()
+    attempt_state = capability.attempt.state
+
+    manifest = {
+        "schema_version": "futureagi.harness-manifest.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": 1,
+        "entries": entries,
+        "complete": True,
+    }
+    manifest["digest"] = canonical_digest(manifest)
+    response = client.post(
+        f"{BASE}/{capability.attempt.id}/artifacts/manifest/",
+        manifest,
+        format="json",
+        **_headers(capability),
+    )
+
+    # The manifest is kept on record, and neither the job nor the attempt goes back to
+    # cleaning up.
+    assert response.status_code == 200
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.manifest_acked is True
+    assert capability.attempt.state == attempt_state
+    job.refresh_from_db()
+    assert job.state == ended.state
+    assert job.state != HostedHarnessJob.State.CLEANING_UP
+
+
+@pytest.mark.django_db
+def test_a_trial_s_end_state_is_kept_as_a_world_state_artifact(organization):
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="world-state-key"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    content = json.dumps(
+        {
+            "schema": "futureagi.world-state.v1",
+            "tables": {"orders": []},
+            "skipped": [],
+            "action_log": [],
+        }
+    ).encode()
+    digest = hashlib.sha256(content).hexdigest()
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=MagicMock(),
+    ):
+        response = APIClient().generic(
+            "PUT",
+            f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+            content,
+            content_type="application/json",
+            HTTP_X_ARTIFACT_KIND="world_state",
+            HTTP_X_ARTIFACT_SIZE=str(len(content)),
+            HTTP_X_SCENARIO_KEY="refund-1",
+            **_headers(capability),
+        )
+    assert response.status_code == 201, response.content
+
+    # The trial's World changes name it by digest, so the result links the end state of that trial, not another's.
+    from simulate.selectors.call_detail import trial_state as _trial_state
+    from simulate.services.hosted_harness_ingestion import _world_change_fields
+
+    sealed = _world_change_fields(
+        {"end_state_artifact": f"sha256:{digest}", "start": {"state": "seeded"}}
+    )
+    assert sealed["end_state_artifact"] == f"sha256:{digest}"
+    assert (
+        _world_change_fields({"end_state_artifact": "not-a-digest"}).get(
+            "end_state_artifact"
+        )
+        is None
+    )
+    # The job names no platform run; the trial finds its end state by the job that sent its receipt.
+    assert "platform_run_id" not in (job.payload.get("metadata") or {})
+
+    def trial(organization_id, workspace_id, job_id=job.id):
+        run_test = SimpleNamespace(
+            organization_id=organization_id, workspace_id=workspace_id
+        )
+        return SimpleNamespace(
+            call_metadata={
+                "harness_trial_state": {"state_changes": [], **sealed},
+                "hosted_harness_receipt": {"job_id": str(job_id)},
+            },
+            test_execution=SimpleNamespace(run_test=run_test),
+        )
+
+    linked = _trial_state(trial(job.organization_id, job.workspace_id))
+    assert linked["end_state_url"] and digest in linked["end_state_url"]
+    # The same digest named by another organisation's, workspace's or job's trial links nothing.
+    for other in (
+        trial(uuid.uuid4(), job.workspace_id),
+        trial(job.organization_id, uuid.uuid4()),
+        trial(job.organization_id, job.workspace_id, uuid.uuid4()),
+        trial(job.organization_id, job.workspace_id, "not-a-job"),
+    ):
+        assert "end_state_url" not in _trial_state(other)
+
+
+@pytest.mark.django_db
 def test_artifact_budget_is_rechecked_after_concurrent_upload(organization, settings):
     settings.HARNESS_MAX_ARTIFACT_BYTES = 10
     payload = _payload(
@@ -1910,9 +2474,9 @@ def test_artifact_budget_is_rechecked_after_concurrent_upload(organization, sett
     def account_competing_upload(*args, **kwargs):
         # Simulate another scenario finishing its upload between this request's early check and
         # final accounting lock.  The second check must reject the object and clean it up.
-        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-            uploaded_artifact_bytes=8
-        )
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            id=capability.attempt.id
+        ).update(uploaded_artifact_bytes=8)
 
     storage.put_object.side_effect = account_competing_upload
     with patch(
@@ -1931,8 +2495,346 @@ def test_artifact_budget_is_rechecked_after_concurrent_upload(organization, sett
 
     assert response.status_code == 413
     storage.remove_object.assert_called_once()
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.uploaded_artifact_bytes == 8
     job.refresh_from_db()
-    assert job.uploaded_artifact_bytes == 8
+    assert job.uploaded_artifact_bytes == 0
+
+
+def _put_artifact(client, capability, *, kind: str, content: bytes):
+    digest = hashlib.sha256(content).hexdigest()
+    response = client.generic(
+        "PUT",
+        f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+        content,
+        content_type="application/octet-stream",
+        HTTP_X_ARTIFACT_KIND=kind,
+        HTTP_X_ARTIFACT_SIZE=str(len(content)),
+        **_headers(capability),
+    )
+    entry = {
+        "artifact_id": f"sha256:{digest}",
+        "kind": kind,
+        "size": len(content),
+        "scenario_key": None,
+    }
+    return response, entry
+
+
+def _post_terminal_event(client, capability, *, event_id: str, sequence: int = 1):
+    terminal_payload = {
+        "stage": "completed",
+        "reason": None,
+        "failure": None,
+        "scenario_counts": {"passed": 1, "failed": 0, "errored": 0, "skipped": 0},
+    }
+    return client.post(
+        f"{BASE}/{capability.attempt.id}/events/",
+        {
+            "schema_version": "futureagi.harness-event.v1",
+            "events": [
+                {
+                    "event_id": event_id,
+                    "job_id": str(capability.attempt.job_id),
+                    "attempt_id": str(capability.attempt.id),
+                    "attempt_number": capability.attempt.attempt_number,
+                    "sequence": sequence,
+                    "emitted_at": datetime.now(UTC).isoformat(),
+                    "stage": "completed",
+                    "type": "terminal",
+                    "payload": terminal_payload,
+                    "digest": canonical_digest(terminal_payload),
+                }
+            ],
+        },
+        format="json",
+        **_headers(capability),
+    )
+
+
+def _post_complete_manifest(client, capability, entries):
+    manifest = {
+        "schema_version": "futureagi.harness-manifest.v1",
+        "job_id": str(capability.attempt.job_id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": capability.attempt.attempt_number,
+        "entries": entries,
+        "complete": True,
+    }
+    manifest["digest"] = canonical_digest(manifest)
+    return client.post(
+        f"{BASE}/{capability.attempt.id}/artifacts/manifest/",
+        manifest,
+        format="json",
+        **_headers(capability),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "retry_pending",
+    [False, True],
+    ids=["rerun_or_resume", "infra_retry"],
+)
+def test_each_attempt_gets_its_own_artifact_budget(
+    organization, settings, retry_pending
+):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key=f"per-attempt-budget-{retry_pending}"
+    )
+    attempt1_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+    client = APIClient()
+    storage = MagicMock()
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        resp, _ = _put_artifact(
+            client,
+            attempt1_cap,
+            kind="recording_combined",
+            content=b"a" * 880,
+        )
+        assert resp.status_code == 201
+        resp, _ = _put_artifact(
+            client,
+            attempt1_cap,
+            kind="recording_combined",
+            content=b"b" * 200,
+        )
+        assert resp.status_code == 413
+        assert resp.json()["error"] == "artifact_budget_exceeded"
+
+    if not retry_pending:
+        terminal_resp = _post_terminal_event(
+            client, attempt1_cap, event_id=f"term-a1-{retry_pending}"
+        )
+        assert terminal_resp.status_code == 200
+    record_cleanup(
+        attempt1_cap.attempt.id,
+        provider_ref="",
+        verified_absent=True,
+        retry_pending=retry_pending,
+    )
+
+    attempt2_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+    attempt2_uploads = [
+        ("transcript", b'[{"role":"user","content":"attempt 2"}]'),
+        ("tool_trace", b'{"tool":"lookup","ok":true}\n'),
+        ("recording_combined", b"c" * 600),
+        ("build", b'{"build":"attempt-2"}'),
+        ("result", b'{"result":"attempt-2"}'),
+        ("log", b"attempt 2 completed\n"),
+    ]
+    attempt2_entries = []
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        for kind, content in attempt2_uploads:
+            resp, entry = _put_artifact(
+                client, attempt2_cap, kind=kind, content=content
+            )
+            assert resp.status_code == 201, f"{kind} rejected: {resp.content}"
+            attempt2_entries.append(entry)
+
+    terminal_resp = _post_terminal_event(
+        client, attempt2_cap, event_id=f"term-a2-{retry_pending}"
+    )
+    assert terminal_resp.status_code == 200
+    manifest_resp = _post_complete_manifest(client, attempt2_cap, attempt2_entries)
+    assert manifest_resp.status_code == 200
+
+    attempt1_cap.attempt.refresh_from_db()
+    attempt2_cap.attempt.refresh_from_db()
+    job.refresh_from_db()
+    expected_attempt2_bytes = sum(len(content) for _, content in attempt2_uploads)
+    assert attempt1_cap.attempt.uploaded_artifact_bytes == 880
+    assert attempt2_cap.attempt.uploaded_artifact_bytes == expected_attempt2_bytes
+    assert job.uploaded_artifact_bytes == 880 + expected_attempt2_bytes
+    assert attempt2_cap.attempt.manifest_acked is True
+
+
+@pytest.mark.django_db
+def test_media_cannot_use_the_protected_evidence_share(organization, settings):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="protected-evidence-share"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    storage = MagicMock()
+
+    entries = []
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        # Media ceiling is int((1000 - 100) * 1.1) = 990 bytes.
+        resp, rec_entry = _put_artifact(
+            client, capability, kind="recording_combined", content=b"r" * 980
+        )
+        assert resp.status_code == 201
+        entries.append(rec_entry)
+
+        # Pushing media past 990 is refused even though total cap is 1100.
+        resp, _ = _put_artifact(
+            client, capability, kind="recording_combined", content=b"x" * 20
+        )
+        assert resp.status_code == 413
+        assert resp.json()["error"] == "artifact_budget_exceeded"
+
+        # Evidence kinds can still use the protected share up to int(1000 * 1.1) = 1100.
+        for kind, content in (
+            ("build", b"b" * 30),
+            ("result", b"s" * 30),
+            ("log", b"l" * 30),
+        ):
+            resp, entry = _put_artifact(client, capability, kind=kind, content=content)
+            assert resp.status_code == 201
+            entries.append(entry)
+
+    assert (
+        _post_terminal_event(client, capability, event_id="term-protected").status_code
+        == 200
+    )
+    manifest_resp = _post_complete_manifest(client, capability, entries)
+    assert manifest_resp.status_code == 200
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.manifest_acked is True
+    assert capability.attempt.uploaded_artifact_bytes == 1070
+
+
+@pytest.mark.django_db
+def test_evidence_kinds_are_hard_capped_per_attempt(organization, settings):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="evidence-hard-cap"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    storage = MagicMock()
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        resp1, _ = _put_artifact(client, capability, kind="log", content=b"1" * 600)
+        assert resp1.status_code == 201
+        resp2, _ = _put_artifact(client, capability, kind="log", content=b"2" * 500)
+        assert resp2.status_code == 201
+        resp3, _ = _put_artifact(client, capability, kind="log", content=b"3" * 10)
+        assert resp3.status_code == 413
+        assert resp3.json()["error"] == "artifact_budget_exceeded"
+
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.uploaded_artifact_bytes == 1100
+    assert all("/.staging/" in c.args[1] for c in storage.remove_object.call_args_list)
+
+
+@pytest.mark.django_db
+def test_reuploading_a_digest_from_an_earlier_attempt_is_free(organization, settings):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="dedup-across-attempts"
+    )
+    attempt1_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+    client = APIClient()
+    storage = MagicMock()
+    build_bytes = b'{"build":"shared-across-attempts"}' + (b" " * 166)
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        resp, build_entry = _put_artifact(
+            client, attempt1_cap, kind="build", content=build_bytes
+        )
+        assert resp.status_code == 201
+
+    record_cleanup(
+        attempt1_cap.attempt.id,
+        provider_ref="",
+        verified_absent=True,
+        retry_pending=True,
+    )
+    attempt2_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        dup_resp, _ = _put_artifact(
+            client, attempt2_cap, kind="build", content=build_bytes
+        )
+        assert dup_resp.status_code == 200
+        attempt2_cap.attempt.refresh_from_db()
+        assert attempt2_cap.attempt.uploaded_artifact_bytes == 0
+
+        res_resp, result_entry = _put_artifact(
+            client, attempt2_cap, kind="result", content=b'{"ok":true}'
+        )
+        log_resp, log_entry = _put_artifact(
+            client, attempt2_cap, kind="log", content=b"done\n"
+        )
+        assert res_resp.status_code == 201
+        assert log_resp.status_code == 201
+
+    assert (
+        _post_terminal_event(client, attempt2_cap, event_id="term-dedup-a2").status_code
+        == 200
+    )
+    manifest_resp = _post_complete_manifest(
+        client, attempt2_cap, [build_entry, result_entry, log_entry]
+    )
+    assert manifest_resp.status_code == 200
+    attempt2_cap.attempt.refresh_from_db()
+    assert attempt2_cap.attempt.manifest_acked is True
+    assert attempt2_cap.attempt.uploaded_artifact_bytes == len(b'{"ok":true}') + len(
+        b"done\n"
+    )
 
 
 @pytest.mark.django_db
@@ -2135,3 +3037,185 @@ def test_scenario_receipt_manifest_and_cleanup_finalize_platform_rows(organizati
     assert finalized.current_stage == "completed"
     finalized.test_execution.refresh_from_db()
     assert finalized.test_execution.status == "completed"
+
+
+@pytest.mark.django_db
+def test_a_trial_that_ended_without_completing_its_call_still_gets_its_worker_read(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="worker-read-skipped",
+        workspace=workspace,
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    headers = _headers(capability)
+    provision = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Workspace outcome",
+            "modality": "text",
+            "personas": [
+                {
+                    "scenario_key": "discount-request",
+                    "name": "Customer",
+                    "situation": "Requests a discount",
+                    "outcome": "Agent follows policy",
+                }
+            ],
+        },
+        format="json",
+        **headers,
+    )
+    assert provision.status_code == 200, provision.content
+    provisioned = provision.json()["result"]
+    begin = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": ["discount-request"],
+        },
+        format="json",
+        **headers,
+    )
+    assert begin.status_code == 200, begin.content
+    scenario = provisioned["scenarios"][0]
+    receipt = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": 1,
+        "scenario_key": "discount-request",
+        "scenario_id": scenario["scenario_id"],
+        "scenario_attempt": 1,
+        "world_index": None,
+        "status": "skipped",
+        "sub_goals": [],
+        "evaluations": [],
+        "call": None,
+        "failure": None,
+    }
+    receipt["digest"] = canonical_digest(receipt)
+    with (
+        patch("simulate.tasks.alk_sim.record_call_workers.apply_async") as read_workers,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        result = client.post(
+            f"{BASE}/{capability.attempt.id}/results/",
+            receipt,
+            format="json",
+            **headers,
+        )
+    assert result.status_code == 200, result.content
+    # A worker's end state is what the trial's ending made it, so a call that did not complete is read too.
+    [scheduled] = read_workers.call_args_list
+    assert scheduled.kwargs["start_delay"].total_seconds() == 35
+
+
+@pytest.mark.django_db
+def test_receipt_with_overlong_sub_goal_reason_is_accepted_and_stored_truncated(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="overlong-sub-goal-reason-key",
+        workspace=workspace,
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    headers = _headers(capability)
+    provision = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Overlong reason",
+            "modality": "text",
+            "personas": [
+                {
+                    "scenario_key": "long-reason-case",
+                    "name": "Customer",
+                    "situation": "Asks about policy",
+                    "outcome": "Agent explains policy",
+                }
+            ],
+        },
+        format="json",
+        **headers,
+    )
+    assert provision.status_code == 200, provision.content
+    provisioned = provision.json()["result"]
+    begin = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": ["long-reason-case"],
+        },
+        format="json",
+        **headers,
+    )
+    assert begin.status_code == 200, begin.content
+    scenario = provisioned["scenarios"][0]
+    receipt = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": 1,
+        "scenario_key": "long-reason-case",
+        "scenario_id": scenario["scenario_id"],
+        "scenario_attempt": 1,
+        "world_index": 0,
+        "status": "failed",
+        "sub_goals": [
+            {
+                "name": "policy_followed",
+                "held": False,
+                "reason": "r" * 5000,
+                "judged": True,
+                "verdict": "fail",
+            },
+            {
+                "name": "short_goal",
+                "held": True,
+                "reason": "Kept intact.",
+                "judged": False,
+                "verdict": "pass",
+            },
+        ],
+        "evaluations": [],
+        "call": None,
+        "failure": None,
+    }
+    receipt["digest"] = canonical_digest(receipt)
+    with (
+        patch("simulate.tasks.alk_sim.record_call_workers.apply_async"),
+        patch("simulate.services.alk_simulate_ingestion._dispatch_csat_once"),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        result = client.post(
+            f"{BASE}/{capability.attempt.id}/results/",
+            receipt,
+            format="json",
+            **headers,
+        )
+    assert result.status_code == 200, result.content
+
+    stored_receipt = HostedHarnessReceipt.no_workspace_objects.get(job=job)
+    assert stored_receipt.body["sub_goals"][0]["reason"] == "r" * 2000
+    assert stored_receipt.body["sub_goals"][1]["reason"] == "Kept intact."
+
+    registration = job.scenario_registrations.select_related("call_execution").get()
+    call = registration.call_execution
+    stored_goals = call.call_metadata["hosted_harness_receipt"]["sub_goals"]
+    assert stored_goals[0]["reason"] == "r" * 2000
+    assert stored_goals[1]["reason"] == "Kept intact."
+    eval_outputs_by_name = {
+        entry["name"]: entry for entry in call.eval_outputs.values()
+    }
+    assert eval_outputs_by_name["policy_followed"]["reason"] == "r" * 2000
+    assert eval_outputs_by_name["short_goal"]["reason"] == "Kept intact."

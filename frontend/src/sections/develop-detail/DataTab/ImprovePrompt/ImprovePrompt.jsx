@@ -26,8 +26,8 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
+import Markdown from "src/utils/safe-markdown";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { useImprovePromptStore, useRunPromptStoreShallow } from "../../states";
 import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
@@ -171,7 +171,31 @@ const LeftSection = ({
 
   const { mutate: submitImprovePrompt, isPending: isPendingSubmittedPrompt } =
     useMutation({
-      mutationFn: (formData) => {
+      mutationFn: async (formData) => {
+        let resolvedUrl;
+        try {
+          resolvedUrl =
+            typeof promptStreamUrl === "function"
+              ? await promptStreamUrl()
+              : promptStreamUrl;
+        } catch (err) {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
+          throw err;
+        }
+        if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+          const err = new Error("Prompt stream WebSocket URL is unavailable");
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
+          throw err;
+        }
+
         return new Promise((resolve, reject) => {
           // Add settled flag to track promise resolution
           let settled = false;
@@ -194,7 +218,7 @@ const LeftSection = ({
 
           // Create WebSocket connection
           const socket = runPromptOverSocket({
-            url: promptStreamUrl,
+            url: resolvedUrl,
             payload: {
               existing_prompt: formData.existing_prompt,
               improvement_requirements: formData.improvement_requirements,
@@ -737,25 +761,11 @@ const RightSection = ({
         }}
       >
         {isGenerateVisible ? (
-          <Markdown
-            rehypePlugins={[rehypeSanitize]}
-            components={{
-              a: ({ node, ...props }) => (
-                <a target="_blank" rel="noopener noreferrer" {...props} />
-              ),
-            }}
-          >
+          <Markdown rehypePlugins={[rehypeSanitize]}>
             {streamedText || "Generating..."}
           </Markdown>
         ) : (
-          <Markdown
-            rehypePlugins={[rehypeSanitize]}
-            components={{
-              a: ({ node, ...props }) => (
-                <a target="_blank" rel="noopener noreferrer" {...props} />
-              ),
-            }}
-          >
+          <Markdown rehypePlugins={[rehypeSanitize]}>
             {selectedPrompt?.promptData?.prompt}
           </Markdown>
         )}

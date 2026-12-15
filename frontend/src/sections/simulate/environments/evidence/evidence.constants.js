@@ -1,9 +1,10 @@
 import {
   MAX_EVIDENCE_SOURCES,
   MAX_IMPORT_KEPT_CHARS,
-  MAX_LABEL_COLUMNS,
   MAX_TRANSCRIPT_CHARS,
+  MAX_TRANSCRIPTS,
 } from "src/api/simulate-environments/evidenceImports";
+import { sessionTracesLink } from "src/sections/projects/Insights/insightsLinks";
 
 // What the import review says. One term per thing: an "import" holds "cases",
 // each from one Observe session or call, one dataset row, or one transcript a
@@ -16,7 +17,16 @@ export const IMPORT_PARAM = "import";
 export const EVIDENCE_ACTION_ID = "create-environment-test";
 
 // The kinds Observe keeps; a transcript or a dataset row comes from outside it.
-export const OBSERVE_KINDS = new Set(["session", "call"]);
+export const OBSERVE_KINDS = new Set(["session", "call", "trace"]);
+
+// Where Observe shows a case's source: a session's traces around when it ran, or
+// the call's or trace's own trace. None for evidence from outside Observe.
+export const observeHref = (projectId, kind, one) => {
+  if (!OBSERVE_KINDS.has(kind) || !projectId || !one.source_id) return null;
+  return kind !== "session"
+    ? `/dashboard/observe/${projectId}/trace/${encodeURIComponent(one.source_id)}`
+    : sessionTracesLink(projectId, one.source_id, one.started_at);
+};
 
 // A transcript or dataset import nobody marked as production: the mark is
 // fixed at import, so changing it means importing again.
@@ -31,24 +41,9 @@ export const EVIDENCE_COPY = {
   dialogTitle: "Create environment test",
   dialogBody: (count, kind) =>
     `${count} ${kind}${count === 1 ? "" : "s"} from this project become a draft import. Nothing runs, and nothing joins the suite until you add it.`,
-  datasetDialogBody: (count) =>
-    `${count} row${count === 1 ? "" : "s"} from this dataset become a draft import, read again at each review. Nothing joins the suite until you add it.`,
-  conversationColumn: "Conversation column",
-  conversationHelp:
-    'Chat messages as JSON, or lines that start "User:" or "Agent:". Audio-only rows are not supported yet.',
-  labelColumns: "Label columns (optional)",
-  labelColumnsHelp: `Read as context for the builder, such as intent. Up to ${MAX_LABEL_COLUMNS}.`,
-  expectedColumn: "Expected outcome column (optional)",
-  expectedHelp:
-    "What should happen. The scenario's expected behaviour is written from it; the environment's rules win a conflict.",
-  noColumn: "None",
-  columnsLoading: "Loading this dataset's columns…",
-  columnsError: "Couldn't load this dataset's columns.",
-  noTextColumn:
-    "This dataset has no text or JSON column to read a conversation from. Audio-only rows are not supported yet.",
-  rowsProduction: "These rows come from production",
-  rowsProductionHelp:
-    "Ticked, they make regression tests; leave it off for rows you wrote or tested with. It can't change after import.",
+  datasetDialogBody:
+    "Pick the environment these rows test. You set what each column becomes there.",
+  continue: "Continue",
   environmentLabel: "Environment",
   noEnvironments: "No environment to import into yet. Create one first.",
   environmentsLoading: "Loading your environments…",
@@ -56,15 +51,15 @@ export const EVIDENCE_COPY = {
   // The action and the button that confirms it share one name.
   create: "Create environment test",
   creating: "Creating…",
-  importButton: "Import evidence",
-  importHintTitle: "Import evidence",
-  importHint:
-    "Pick sessions or calls in Observe, or rows in a dataset, then choose Create environment test. Or add a transcript you have.",
-  openObserve: "Open Observe",
-  openDataset: "Open a dataset",
-  addTranscript: "Add a transcript",
-  transcriptTitle: "Add a transcript",
-  transcriptBody: `Paste a transcript or upload files. Emails, phone, card and ID numbers become placeholders; an import keeps ${MAX_IMPORT_KEPT_CHARS.toLocaleString("en-US")} characters, shared by its files.`,
+  transcriptPrivacy: `Emails, phone and card numbers, SSNs and API keys become placeholders. Up to ${MAX_IMPORT_KEPT_CHARS.toLocaleString("en-US")} characters per import.`,
+  dropHeading: "Choose files or drag & drop them here",
+  dropFormats:
+    "JSON messages (.json), User: / Agent: lines (.txt) or CSV with role and text (.csv)",
+  dropLimits: `Up to ${MAX_TRANSCRIPTS} files, ${MAX_TRANSCRIPT_CHARS.toLocaleString("en-US")} characters each`,
+  browseFiles: "Browse files",
+  or: "or",
+  removeFile: (name) => `Remove ${name}`,
+  wrongType: (name) => `${name} isn't a .json, .txt or .csv file.`,
   pasteLabel: "Transcript",
   nameLabel: "Name",
   pastedName: "Pasted transcript",
@@ -74,19 +69,21 @@ export const EVIDENCE_COPY = {
     text: "User: / Agent: lines",
     csv: "CSV with role and text",
   },
-  uploadFiles: "Upload files",
   usePaste: "Paste instead",
-  production: "These transcripts come from production",
-  productionHelp:
-    "Ticked, they make regression tests; leave it off for a transcript you wrote or tested with. It can't change after import.",
+  production: "From production",
+  productionHelp: "Makes them regression tests. Can't be changed later.",
   transcriptTooLong: (name) =>
     `${name} is longer than ${MAX_TRANSCRIPT_CHARS.toLocaleString("en-US")} characters.`,
-  transcriptsTooMany: `Pick at most ${MAX_EVIDENCE_SOURCES} files.`,
+  transcriptsTooMany: `Pick at most ${MAX_TRANSCRIPTS} files.`,
   title: "Review imported evidence",
   subtitle: (count, kind) => {
     const plural = count === 1 ? "" : "s";
     if (kind === "transcript") return `${count} transcript${plural} you added`;
     if (kind === "dataset") return `${count} row${plural} from a dataset`;
+    if (kind === "error_feed")
+      return `${count} situation${plural} from Error Feed`;
+    if (kind === "failing_case")
+      return `${count} variation${plural} from failing cases`;
     return `${count} ${kind}${plural} from Observe`;
   },
   // A transcript is the person's, never a recording Observe made.
@@ -103,10 +100,15 @@ export const EVIDENCE_COPY = {
     production
       ? "You said these transcripts come from production, so each case is regression evidence. They are yours, not Observe's."
       : NOT_PRODUCTION_NOTICE,
-  // A Simulator project's sources are our own simulations, never production evidence.
-  simulated: (kind) => `Simulated ${kind}, not production`,
+  // A Simulator project's sources (and failing-run variations) are our own simulations, never production evidence.
+  simulated: (kind) =>
+    kind === "failing_case"
+      ? "Simulation run variation, not production"
+      : `Simulated ${kind}, not production`,
   simulatedNotice: (kind) =>
-    `These ${kind}s come from a Simulator project, so they make tests, never regression tests: no customer did this.`,
+    kind === "failing_case"
+      ? "These variations come from a simulation run, so they make tests, never regression tests: no customer did this."
+      : `These ${kind}s come from a Simulator project, so they make tests, never regression tests: no customer did this.`,
   notFound: "This import is not available.",
   loadError: "Couldn't load this import. Try again in a moment.",
   loading: "Loading this import…",
@@ -237,6 +239,8 @@ export const EVIDENCE_COPY = {
       "Chat is still working on this environment; add when it finishes.",
     evidence_import_not_found:
       "This import was discarded, so nothing was added.",
+    production_scenarios_disabled:
+      "Scenarios from production are turned off in this workspace.",
   },
   genericError: "Something went wrong. Try again in a moment.",
   // The environment's imports a person can still finish (the Scenarios tab).
@@ -253,6 +257,10 @@ export const EVIDENCE_COPY = {
     }
     if (item.source_kind === "dataset")
       return `${n} row${plural} from ${item.source_name}${gone}`;
+    if (item.source_kind === "error_feed")
+      return `${n} situation${plural} from ${item.source_name || "Error Feed"}${gone}`;
+    if (item.source_kind === "failing_case")
+      return `${n} variation${plural} from ${item.source_name || "failing cases"}`;
     return `${n} ${item.source_kind}${plural} from ${item.source_name}${gone}`;
   },
   importStatus: {
@@ -275,6 +283,10 @@ export const EVIDENCE_COPY = {
       return "Its cases are removed, and nothing joins the suite. The transcripts' stored text is deleted with it.";
     if (item.source_kind === "dataset")
       return `Its cases are removed, and nothing joins the suite. The rows stay in ${item.source_name}.`;
+    if (item.source_kind === "error_feed")
+      return "Its cases are removed, and nothing joins the suite. The Error Feed issues stay unchanged.";
+    if (item.source_kind === "failing_case")
+      return "Its variations are removed, and nothing joins the suite. The original run stays unchanged.";
     return "Its cases are removed, and nothing joins the suite. The sources stay in Observe.";
   },
 };

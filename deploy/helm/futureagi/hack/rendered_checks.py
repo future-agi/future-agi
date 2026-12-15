@@ -308,12 +308,96 @@ def check_gateway_redis(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_url_db(url: str) -> str:
+    """Return the integer DB index in a redis:// or rediss:// URL, defaulting to '0'."""
+    no_query = re.sub(r"[?#].*$", "", url or "")
+    match = re.search(r"/([0-9]+)$", no_query)
+    return match.group(1) if match else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB (FI_AUTH_REDIS_DB) must match the
+    Redis DB in the backend/worker REDIS_URL so usage:events reach the billing
+    consumer in every chart mode."""
+    failed = []
+    backend_redis_url = next(
+        (
+            env_values(pod_spec(d)["containers"][0]).get("REDIS_URL")
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        None,
+    )
+    if not backend_redis_url:
+        return failed
+    expected_db = _redis_url_db(backend_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment" or component(doc) != "fi-collector":
+            continue
+        values = env_values(pod_spec(doc)["containers"][0])
+        actual_db = values.get("FI_AUTH_REDIS_DB")
+        if actual_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector FI_AUTH_REDIS_DB={actual_db!r} does not match "
+                f"backend REDIS_URL db {expected_db!r} ({backend_redis_url!r})"
+            )
+    return failed
+
+
 def prestop_seconds(container: dict) -> int:
     pre = container.get("lifecycle", {}).get("preStop", {})
     if "sleep" in pre:
         return int(pre["sleep"]["seconds"])
     command = pre.get("exec", {}).get("command", [])
     return int(command[1]) if command[:1] == ["sleep"] else 0
+
+
+def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[str]:
+    """A collector whose data volume is a claim writes one directory per pod,
+    never surges while its claim is ReadWriteOnce (the new pod could not
+    attach it), and the chart's claim survives helm uninstall."""
+    spec = pod_spec(doc)
+    data = next((v for v in spec.get("volumes", []) if v["name"] == "data"), {})
+    claim = data.get("persistentVolumeClaim", {}).get("claimName")
+    if not claim:
+        return []
+    failed = []
+    container = spec["containers"][0]
+    env = container.get("env", [])
+    names = [e["name"] for e in env]
+    values = env_values(container)
+    # The collector creates its own directory (as its user, under fsGroup);
+    # POD_NAME must come first for $(POD_NAME) to expand.
+    per_pod = "/var/lib/fi-collector/$(POD_NAME)/"
+    if (
+        not names
+        or names[0] != "POD_NAME"
+        or env[0].get("valueFrom", {}).get("fieldRef", {}).get("fieldPath")
+        != "metadata.name"
+        or not (values.get("FI_DEAD_LETTER_FILE") or "").startswith(per_pod)
+        or not (values.get("FI_OBSERVED_CATALOG_SPOOL_DIR") or "").startswith(per_pod)
+    ):
+        failed.append(f"{where}: the data claim is not split into per-pod directories")
+    pvc = next(
+        (
+            d
+            for d in docs
+            if d["kind"] == "PersistentVolumeClaim" and d["metadata"]["name"] == claim
+        ),
+        None,
+    )
+    if pvc is None:
+        return failed  # existingClaim: not ours to check
+    rolling = doc["spec"].get("strategy", {}).get("rollingUpdate", {})
+    if (
+        "ReadWriteMany" not in pvc["spec"].get("accessModes", [])
+        and rolling.get("maxSurge") != 0
+    ):
+        failed.append(f"{where}: a ReadWriteOnce data claim with a surge rollout")
+    annotations = pvc["metadata"].get("annotations") or {}
+    if annotations.get("helm.sh/resource-policy") != "keep":
+        failed.append(f"{where}: helm uninstall would delete the dead-letter claim")
+    return failed
 
 
 def check_scheduling(name: str, docs: list[dict]) -> list[str]:
@@ -340,6 +424,23 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
         grace = spec.get("terminationGracePeriodSeconds", 30)
         if prestop_seconds(container) >= grace:
             failed.append(f"{where}: the preStop sleep uses up the grace period")
+        if own == "fi-collector":
+            # After the drain deadline the collector still writes dead letters
+            # and stops the Error Feed (up to 10 s): the kubelet must not kill
+            # it first.
+            drain = re.fullmatch(
+                r"(\d+)s", env_values(container).get("FI_SHUTDOWN_DRAIN_TIMEOUT", "")
+            )
+            if not drain:
+                failed.append(
+                    f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds"
+                )
+            elif grace - prestop_seconds(container) - int(drain.group(1)) < 10:
+                failed.append(
+                    f"{where}: grace {grace} leaves under 10s after the preStop "
+                    "sleep and the shutdown drain deadline"
+                )
+            failed.extend(collector_volume_failures(where, doc, docs))
         if not own.startswith("worker"):
             continue
         values = env_values(container)
@@ -368,7 +469,7 @@ def check_worker_queues(docs: list[dict]) -> list[str]:
     generic = env_values(pod_spec(deployments["worker"])["containers"][0])
     if (
         generic.get("TEMPORAL_EXCLUDED_QUEUES")
-        != "simulation_runner,tasks_xl,agent_compass"
+        != "simulation_runner,simulation_runner_launch,simulation_runner_poll,tasks_xl,agent_compass"
     ):
         failed.append(
             "worker-queues: the all-queues worker still polls the dedicated queues "
@@ -636,8 +737,64 @@ def check_local(docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_db_from_url(url: str) -> str:
+    path = (urlparse(url).path or "").lstrip("/")
+    return path if path.isdigit() else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB must match the backend/worker REDIS_URL."""
+    failed = []
+    app = next(
+        (
+            env_values(pod_spec(d)["containers"][0])
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        {},
+    )
+    app_redis_url = app.get("REDIS_URL") or ""
+    if not app_redis_url:
+        return failed
+    expected_db = _redis_db_from_url(app_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment":
+            continue
+        comp = component(doc)
+        values = env_values(pod_spec(doc)["containers"][0])
+        if comp != "fi-collector":
+            # Verify any worker Deployment carrying REDIS_URL uses the same DB as backend
+            worker_redis = values.get("REDIS_URL") or ""
+            if worker_redis and _redis_db_from_url(worker_redis) != expected_db:
+                failed.append(
+                    f"{name}: {comp} REDIS_URL DB {_redis_db_from_url(worker_redis)} != backend REDIS_URL DB {expected_db}"
+                )
+            continue
+        addr = values.get("FI_AUTH_REDIS_ADDR") or ""
+        explicit_db = values.get("FI_AUTH_REDIS_DB")
+        if explicit_db is None:
+            failed.append(
+                f"{name}: fi-collector missing FI_AUTH_REDIS_DB (expected {expected_db})"
+            )
+            continue
+        if addr.startswith(("redis://", "rediss://")):
+            url_path = (urlparse(addr).path or "").lstrip("/")
+            collector_db = url_path if url_path.isdigit() else str(explicit_db)
+        else:
+            collector_db = str(explicit_db)
+        if collector_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector Redis DB {collector_db} != backend REDIS_URL DB {expected_db}"
+            )
+    return failed
+
+
 def check_render(name: str, docs: list[dict]) -> list[str]:
-    failed = check_gateway_redis(name, docs) + check_scheduling(name, docs)
+    failed = (
+        check_gateway_redis(name, docs)
+        + check_collector_redis_db(name, docs)
+        + check_scheduling(name, docs)
+    )
     workloads = [d for d in docs if d["kind"] in WORKLOADS]
     job_hooks = [
         d["metadata"].get("annotations", {}).get("helm.sh/hook", "")
@@ -808,6 +965,40 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         failed.append(
             f"{name}: the gateway and the backend do not share AGENTCC_WEBHOOK_SECRET"
         )
+    # code-executor runs only calls that carry its bearer token: every Python
+    # pod that calls it reads the token from the Secret key code-executor does,
+    # and a Secret the chart renders holds it (secrets.existingSecret aside).
+    token_refs = {}
+    for doc in workloads:
+        for container in containers(doc):
+            for entry in container.get("env", []):
+                if entry["name"] == "CODE_EXECUTOR_API_TOKEN":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    token_refs[doc["metadata"]["name"]] = (ref.get("name"), ref.get("key"))
+    executors = [d["metadata"]["name"] for d in workloads if component(d) == "code-executor"]
+    for executor in executors:
+        expected = token_refs.get(executor)
+        if not expected or None in expected:
+            failed.append(f"{name}: {executor} reads no CODE_EXECUTOR_API_TOKEN from a Secret")
+            continue
+        for doc in workloads:
+            calls = any(
+                env_values(c).get("CODE_EXECUTOR_URL") for c in containers(doc)
+            )
+            if calls and token_refs.get(doc["metadata"]["name"]) != expected:
+                failed.append(
+                    f"{name}: {doc['metadata']['name']} calls code-executor without "
+                    f"its CODE_EXECUTOR_API_TOKEN {expected}"
+                )
+    rendered = {
+        (d["metadata"]["name"], key)
+        for d in docs
+        if d["kind"] == "Secret"
+        for key in d.get("data") or {}
+    }
+    for ref in set(token_refs.values()):
+        if ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"} and ref not in rendered:
+            failed.append(f"{name}: no Secret holds CODE_EXECUTOR_API_TOKEN {ref}")
     # The gateway and the backend refuse or allow private provider URLs alike.
     private_urls = {
         component(doc): env_values(container).get("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS")
@@ -832,6 +1023,29 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         # (secrets.existingSecret) only when the chart renders no copy of it.
         if ref not in secret_keys and (holders or ref[0] in rendered_secrets):
             failed.append(f"{name}: no Secret holds AGENTCC_WEBHOOK_SECRET {ref}")
+
+    # The gateway's Connected Accounts vault needs GATEWAY_POOL_MASTER_KEY and
+    # a writable GATEWAY_POOL_STORE_PATH.
+    pool_keys = []
+    for doc in workloads:
+        if component(doc) != "agentcc-gateway":
+            continue
+        for container in containers(doc):
+            if not env_values(container).get("GATEWAY_POOL_STORE_PATH"):
+                failed.append(f"{name}: gateway is missing GATEWAY_POOL_STORE_PATH")
+            found_key = None
+            for entry in container.get("env", []):
+                if entry["name"] == "GATEWAY_POOL_MASTER_KEY":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    found_key = (ref.get("name"), ref.get("key"))
+            if not found_key or not all(found_key):
+                failed.append(f"{name}: gateway is missing GATEWAY_POOL_MASTER_KEY")
+            else:
+                pool_keys.append(found_key)
+    pool_holders = {ref for ref in secret_keys if ref[1] == "GATEWAY_POOL_MASTER_KEY"}
+    for ref in set(pool_keys):
+        if ref not in secret_keys and (pool_holders or ref[0] in rendered_secrets):
+            failed.append(f"{name}: no Secret holds GATEWAY_POOL_MASTER_KEY {ref}")
 
     # The Secret comes back with `helm rollback`.
     for secret in (d for d in docs if d["kind"] == "Secret"):
@@ -1333,6 +1547,56 @@ def check_overrides(bundled: list[dict], overrides: list[dict]) -> list[str]:
     }:
         failed.append("overrides: the MinIO Service does not publish downloadPort 9100")
 
+    # fiCollector.persistence: overrides turns it on, so the collector's data
+    # volume is the chart's own claim and that claim renders; the bundled
+    # render keeps it off, so the data volume is an emptyDir with a surge
+    # rollout. collector_volume_failures checks a claim only when one renders,
+    # so these pin that each render is the shape it should be.
+    for render, docs, persistent in (
+        ("bundled", bundled, False),
+        ("overrides", overrides, True),
+    ):
+        collector = next(
+            (
+                d
+                for d in docs
+                if d["kind"] == "Deployment" and component(d) == "fi-collector"
+            ),
+            None,
+        )
+        if collector is None:
+            failed.append(f"{render}: no fi-collector Deployment rendered")
+            continue
+        data = next(
+            (v for v in pod_spec(collector).get("volumes", []) if v["name"] == "data"),
+            {},
+        )
+        rolling = collector["spec"].get("strategy", {}).get("rollingUpdate", {})
+        claim = f"{collector['metadata']['name']}-data"
+        pvcs = {
+            d["metadata"]["name"] for d in docs if d["kind"] == "PersistentVolumeClaim"
+        }
+        if persistent:
+            if data.get("persistentVolumeClaim", {}).get("claimName") != claim:
+                failed.append(
+                    f"{render}: the collector's data volume is not the claim {claim}"
+                )
+            if claim not in pvcs:
+                failed.append(f"{render}: the collector claim {claim} does not render")
+        else:
+            if "emptyDir" not in data:
+                failed.append(
+                    f"{render}: the collector's data volume is not an emptyDir"
+                )
+            if claim in pvcs:
+                failed.append(
+                    f"{render}: a collector claim renders with persistence off"
+                )
+            if (rolling.get("maxSurge"), rolling.get("maxUnavailable")) != (1, 0):
+                failed.append(
+                    f"{render}: the collector without a volume does not roll out with surge 1/0"
+                )
+
     mounts = {
         component(d): {
             m["mountPath"] for m in pod_spec(d)["containers"][0].get("volumeMounts", [])
@@ -1357,22 +1621,34 @@ def check_gitops(docs: list[dict]) -> list[str]:
     for doc in (d for d in docs if d["kind"] in WORKLOADS):
         for container in containers(doc):
             for entry in container.get("env", []):
-                if entry["name"] != "AGENTCC_WEBHOOK_SECRET":
+                if entry["name"] not in (
+                    "AGENTCC_WEBHOOK_SECRET",
+                    "GATEWAY_POOL_MASTER_KEY",
+                ):
                     continue
                 ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
                 if (ref.get("name"), ref.get("key")) != (
                     "futureagi-app",
-                    "AGENTCC_WEBHOOK_SECRET",
+                    entry["name"],
                 ):
                     failed.append(
                         f"gitops: {doc['kind']} {doc['metadata']['name']} reads "
-                        f"AGENTCC_WEBHOOK_SECRET from {ref}, not secrets.existingSecret"
+                        f"{entry['name']} from {ref}, not secrets.existingSecret"
+                    )
+                if (
+                    entry["name"] == "GATEWAY_POOL_MASTER_KEY"
+                    and ref.get("optional") is not True
+                ):
+                    failed.append(
+                        f"gitops: {doc['kind']} {doc['metadata']['name']} must mark "
+                        "GATEWAY_POOL_MASTER_KEY optional: true when using secrets.existingSecret"
                     )
     for secret in (d for d in docs if d["kind"] == "Secret"):
-        if "AGENTCC_WEBHOOK_SECRET" in (secret.get("data") or {}):
-            failed.append(
-                f"gitops: Secret {secret['metadata']['name']} generates AGENTCC_WEBHOOK_SECRET"
-            )
+        for key in ("AGENTCC_WEBHOOK_SECRET", "GATEWAY_POOL_MASTER_KEY"):
+            if key in (secret.get("data") or {}):
+                failed.append(
+                    f"gitops: Secret {secret['metadata']['name']} generates {key}"
+                )
     return failed
 
 
@@ -1506,6 +1782,20 @@ def check_all_components(docs: list[dict]) -> list[str]:
     return failed
 
 
+def check_storage_bundled(name: str, docs: list[dict], bundled: bool) -> list[str]:
+    """STORAGE_BUNDLED follows objectStorage.mode, never the backend: the app
+    owns the bucket policy of the bundled MinIO only, not of an external one."""
+    expected = "true" if bundled else "false"
+    return [
+        f"{name}: {doc['metadata']['name']}/{container['name']} sets STORAGE_BUNDLED="
+        f"{env_values(container).get('STORAGE_BUNDLED')!r}, expected {expected!r}"
+        for doc in app_workloads(docs)
+        for container in containers(doc)
+        if "DJANGO_SETTINGS_MODULE" in env_values(container)
+        and env_values(container).get("STORAGE_BUNDLED") != expected
+    ]
+
+
 def check_dockerhub_mirror(docs: list[dict]) -> list[str]:
     """ci/dockerhub-mirror.yaml: a Docker Hub pull-through cache named per
     image; the bundled MinIO stays on ghcr.io; the digest pins stay."""
@@ -1526,6 +1816,41 @@ def check_dockerhub_mirror(docs: list[dict]) -> list[str]:
         ref, _, digest = image.partition("@")
         if ref in pins and digest != pins[ref]:
             failed.append(f"dockerhub-mirror: {image} lost its digest pin")
+    return failed
+
+
+def check_tls_key_mode(name: str, docs: list[dict]) -> list[str]:
+    """The gateway's and frontend's TLS private key Secret item: mode 0440
+    (root-owned, read through the pod's fsGroup) exactly when the rendered pod
+    has an fsGroup; otherwise no mode, so the Secret default 0644 keeps it
+    readable and the image warns about the mode."""
+    failed = []
+    for doc in docs:
+        if doc["kind"] != "Deployment" or component(doc) not in (
+            "agentcc-gateway",
+            "frontend",
+        ):
+            continue
+        pod = pod_spec(doc)
+        tls = next((v for v in pod.get("volumes", []) if v["name"] == "tls"), None)
+        if tls is None:
+            continue
+        modes = {
+            item["path"]: item.get("mode")
+            for item in tls.get("secret", {}).get("items", [])
+        }
+        fs_group = (pod.get("securityContext") or {}).get("fsGroup")
+        expected = 0o440 if fs_group else None
+        if modes.get("tls.key") != expected:
+            want = f"0440 (fsGroup {fs_group})" if fs_group else "unset (no fsGroup)"
+            failed.append(
+                f"{name}: {component(doc)} private key mode must be {want},"
+                f" not {modes.get('tls.key')!r}"
+            )
+        if modes.get("tls.crt") is not None:
+            failed.append(
+                f"{name}: {component(doc)} certificate keeps the Secret default mode"
+            )
     return failed
 
 
@@ -1593,6 +1918,10 @@ def check_native_tls(name: str, docs: list[dict]) -> list[str]:
             for item in volumes.get("tls", {}).get("secret", {}).get("items", [])
         } != {"tls.crt", "tls.key"}:
             failed.append(f"{name}: {comp} Secret must mount both files")
+        # The chart's default pod security context has an fsGroup, so the key
+        # mounts 0440 (check_tls_key_mode has the rule for every render).
+        if not (pod.get("securityContext") or {}).get("fsGroup"):
+            failed.append(f"{name}: {comp} pod must have an fsGroup by default")
         annotations = deployment["spec"]["template"]["metadata"].get("annotations", {})
         if any(
             "tls" in key.lower() and "checksum" in key.lower() for key in annotations
@@ -1666,6 +1995,7 @@ def main() -> int:
     for name, docs in renders.items():
         failed += check_render(name, docs) + check_health_check_policies(name, docs)
         failed += check_native_tls(name, docs)
+        failed += check_tls_key_mode(name, docs)
         failed += check_bootstrap_order(name, docs)
         failed += check_alb_health_checks(name, docs)
         # ci/all-components.yaml turns serviceAccount.automountServiceAccountToken on.
@@ -1705,6 +2035,10 @@ def main() -> int:
         failed += check_all_components(renders["all-components"])
     if "dockerhub-mirror" in renders:
         failed += check_dockerhub_mirror(renders["dockerhub-mirror"])
+    # ci/all-components.yaml is an external MinIO (backend minio, mode external).
+    for render, bundled in (("bundled", True), ("all-components", False)):
+        if render in renders:
+            failed += check_storage_bundled(render, renders[render], bundled)
     for render in ("bundled", "external", "local"):
         if render in renders:
             failed += check_defaults_opt_in(render, renders[render])
@@ -1717,7 +2051,23 @@ def main() -> int:
     ):
         if render in renders:
             failed += check(renders[render])
-    for render in ("openshift", "openshift-auto"):
+    if "tls-openshift" in renders:
+        # check_tls_key_mode's no-fsGroup branch: both TLS pods, no fsGroup.
+        tls_pods = [
+            pod_spec(d)
+            for d in renders["tls-openshift"]
+            if d["kind"] == "Deployment"
+            and component(d) in ("agentcc-gateway", "frontend")
+            and any(v["name"] == "tls" for v in pod_spec(d).get("volumes", []))
+        ]
+        if len(tls_pods) != 2 or any(
+            (pod.get("securityContext") or {}).get("fsGroup") for pod in tls_pods
+        ):
+            failed.append(
+                "tls-openshift: the gateway and frontend TLS pods must render"
+                " without an fsGroup"
+            )
+    for render in ("openshift", "openshift-auto", "tls-openshift"):
         if render in renders:
             failed += check_openshift(render, renders[render])
     if "bundled" in renders and "overrides" in renders:

@@ -1,7 +1,11 @@
+import ast
+import re
+from pathlib import Path
+
 import pytest
 
-from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult
-from ai_tools.registry import ToolRegistry, registry
+from ai_tools.base import BaseTool, EmptyInput, ToolResult
+from ai_tools.registry import registry
 
 
 class DummyTool(BaseTool):
@@ -113,7 +117,6 @@ class TestToolRegistry:
         assert registry.get("search") is not None
         assert registry.get("read_schema") is not None
         assert registry.get("list_users") is not None
-        assert registry.get("create_api_key") is not None
         # Catalog tools shared with the MCP server
         for name in ("whoami", "list_workspaces", "list_datasets", "search_traces"):
             assert isinstance(registry.get(name), GeneratedAPITool), name
@@ -160,7 +163,9 @@ class TestBaseTool:
         tool = FailingTool()
         result = tool.run({}, tool_context)
         assert result.is_error
-        assert "intentional error" in result.content
+        assert result.error_code == "INTERNAL_ERROR"
+        assert "INTERNAL_ERROR" in result.content
+        assert "intentional error" not in result.content
 
     def test_run_validates_input(self, tool_context):
         from pydantic import BaseModel, Field
@@ -195,3 +200,89 @@ class TestToolResult:
         assert result.is_error
         assert "Dataset" in result.content
         assert "abc-123" in result.content
+
+
+class TestNoToolIssuesApiKeys:
+    """No assistant or MCP tool can mint, rotate or reveal an API key.
+
+    Org API keys are created only on the Keys page and its authenticated API,
+    where the user sees the new key once. A tool call would let the model, or a
+    prompt injected into it, create a credential for the organization.
+    """
+
+    ISSUING_VERBS = {
+        "add",
+        "create",
+        "generate",
+        "issue",
+        "mint",
+        "regenerate",
+        "reset",
+        "reveal",
+        "rotate",
+    }
+    KEY_WORDS = re.compile(r"api_?key|secret|credential")
+    KEY_ROUTES = re.compile(r"^/(accounts/keys?/|agentcc/api-keys/)")
+
+    def test_no_registered_tool_issues_a_key(self):
+        assert registry.get("create_api_key") is None
+        issuing = [
+            tool.name
+            for tool in registry.list_all()
+            if tool.name.split("_", 1)[0] in self.ISSUING_VERBS
+            and self.KEY_WORDS.search(tool.name)
+        ]
+        assert issuing == []
+
+    def test_no_catalog_tool_calls_a_key_endpoint(self):
+        from ai_tools.generated import GeneratedAPITool
+
+        catalog = [t for t in registry.list_all() if isinstance(t, GeneratedAPITool)]
+        assert catalog, "the generated catalog did not load"
+        on_key_routes = [
+            (tool.name, tool.generated.request["path"])
+            for tool in catalog
+            if self.KEY_ROUTES.match(tool.generated.request["path"])
+        ]
+        assert on_key_routes == []
+
+    def test_no_native_tool_creates_a_key_or_reads_its_secret(self):
+        """Only revoke_api_key may read a secret, to publish the revocation."""
+        import ai_tools.tools
+
+        tools_dir = Path(ai_tools.tools.__file__).parent
+        backend = tools_dir.parents[1]
+        roots = [tools_dir, backend / "ee" / "falcon_ai" / "tools"]
+        sources = [p for root in roots if root.is_dir() for p in root.rglob("*.py")]
+        found = []
+        for path in sorted(sources):
+            relative = path.relative_to(backend).as_posix()
+            for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+                if isinstance(node, ast.Call):
+                    func = node.func
+                    if isinstance(func, ast.Name) and func.id == "OrgApiKey":
+                        found.append((relative, "OrgApiKey()"))
+                    elif (
+                        isinstance(func, ast.Attribute)
+                        and func.attr
+                        in {
+                            "create",
+                            "bulk_create",
+                            "get_or_create",
+                            "update_or_create",
+                        }
+                        and "OrgApiKey" in ast.unparse(func.value)
+                    ):
+                        found.append((relative, f"OrgApiKey.{func.attr}()"))
+                elif isinstance(node, ast.Attribute) and node.attr in {
+                    "generate_api_key",
+                    "generate_secret_key",
+                }:
+                    found.append((relative, node.attr))
+                elif (
+                    isinstance(node, ast.Attribute)
+                    and node.attr == "secret_key"
+                    and relative != "ai_tools/tools/users/revoke_api_key.py"
+                ):
+                    found.append((relative, "secret_key"))
+        assert found == []
