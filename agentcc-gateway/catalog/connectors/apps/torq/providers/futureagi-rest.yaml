@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "torq"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/torq/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Torq API key"
+      help: "API credential from your Torq developer settings."
+      helpUrl: "https://docs.torq.io/en/articles/5047717-torq-api"
+  verify:
+    tool: "list_torq_workflows"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.torq.io/en/articles/5047717-torq-api"
+    format: "openapi-3"
+    sha256: "5f19ab558469411067f29bdd00a4bc5749e301d7bc51976dbdf04b461920f1df"
+    licence: "Vendor API specification at torq.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.torq.io/en/articles/5047717-torq-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

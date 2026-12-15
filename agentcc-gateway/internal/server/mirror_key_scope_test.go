@@ -55,6 +55,9 @@ func TestMirrorFollowsKeyAllowLists(t *testing.T) {
 					Name: "synthetic-internal-scoped", Key: mirrorScopeKey, KeyType: "internal",
 					Providers: tc.providers, Models: tc.models, Metadata: metadata,
 				})
+				aCfg := cfg.Providers["a"]
+				aCfg.Models = append(aCfg.Models, "backup-model")
+				cfg.Providers["a"] = aCfg
 				cfg.Providers["mirror"] = config.ProviderConfig{BaseURL: mirror.URL, APIFormat: "openai", APIKey: "synthetic-operator-mirror", Models: []string{"synthetic-mirror-model"}}
 				cfg.Routing.Mirror = config.MirrorConfig{Enabled: true, Rules: []config.MirrorRule{{SourceModel: "*", TargetProvider: "mirror", TargetModel: tc.targetModel, SampleRate: 1}}}
 			})

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "keycdn"
+version: "1.0.0"
+name: "KeyCDN"
+description: "Configure KeyCDN pull and push zones, zone aliases, referrers, and instant cache purges."
+vendor:
+  name: "proinity"
+  domains:
+    - "keycdn.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cdn"
+  - "edge-networking"
+  - "caching"
+tags:
+  - "keycdn"
+  - "zones"
+  - "purge"
+  - "analytics"
+docsUrl: "https://www.keycdn.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.keycdn.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -28,6 +28,24 @@ SUPPLY_CHAIN_VARIABLES = [
 ]
 
 
+_PROVIDER_ENV_VARS = (
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "OPENROUTER_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+)
+
+
+@pytest.fixture(autouse=True)
+def vertex_platform_env(monkeypatch):
+    """A hosted deployment: platform Vertex credentials and no other provider keys."""
+    for var in _PROVIDER_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/fake-gcp-sa.json")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "fake-gcp-project")
+
+
 def _reply(content: str):
     return SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
@@ -228,7 +246,9 @@ def test_lazy_embedding_and_llm_properties_defer_init_until_accessed():
         patch(f"{SyntheticDataAgent.__module__}.SyntheticTaskManager") as task_mgr,
     ):
         embed_mgr.return_value.get_syn_embedding.return_value = "cached-embedder"
-        agent = SyntheticDataAgent(provider="openai", model_name="gpt-4o")
+        agent = SyntheticDataAgent(
+            provider="openai", model_name="gpt-4o", api_key="test-only-key"
+        )
 
         embed_mgr.assert_not_called()
         task_mgr.assert_not_called()
@@ -243,3 +263,44 @@ def test_lazy_embedding_and_llm_properties_defer_init_until_accessed():
         assert llm_first is llm_second
         assert llm_first.model_name == "gpt-4o"
         assert init_client.call_count == 1
+
+
+def test_prompt_variables_use_the_resolved_provider_without_vertex(monkeypatch):
+    # A self-hosted deployment has no platform Vertex credentials: the fast path
+    # must use the resolved provider, never switch to the platform Vertex model.
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    with (
+        patch.object(LLM, "_init_client"),
+        patch.object(LLM, "_requires_managed_transport", return_value=False),
+        patch.object(LLM, "_try_gateway_completion_async", return_value=None),
+        patch(
+            "agentic_eval.core.llm.llm.litellm.acompletion",
+            new_callable=AsyncMock,
+            return_value=_reply(
+                json.dumps({"rows": [{"topic": "Refunds", "tone": "Warm"}]})
+            ),
+        ) as acompletion,
+        patch(f"{SyntheticDataAgent.__module__}.EmbeddingManager") as embed_mgr,
+        patch(f"{SyntheticDataAgent.__module__}.SyntheticTaskManager"),
+    ):
+        agent = SyntheticDataAgent(
+            provider="openai", model_name="gpt-4o", api_key="test-only-key"
+        )
+        df = agent.generate_and_validate(
+            {
+                "prompt_name": "Support Reply",
+                "variable_names": ["topic", "tone"],
+                "batch_size": 1,
+                "generation_type": "prompt",
+            }
+        )
+
+    assert df.to_dict("records") == [{"topic": "Refunds", "tone": "Warm"}]
+    assert acompletion.await_count == 1
+    call_kwargs = acompletion.await_args.kwargs
+    assert call_kwargs["model"] != ModelConfigs.VERTEX_GEMINI_3_1_FLASH_LITE.model_name
+    assert "gpt-4o" in call_kwargs["model"]
+    assert "thinking" not in call_kwargs
+    assert agent.llm.provider == "openai"
+    embed_mgr.assert_not_called()

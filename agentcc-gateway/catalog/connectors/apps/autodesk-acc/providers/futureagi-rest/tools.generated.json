@@ -1,0 +1,749 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://aps.autodesk.com/developer/overview/autodesk-construction-cloud-api",
+    "sha256": "26ca5f222452e1b460e3165b0ac1bdd17aa2e765f2b70f659be227bae97a6b4f"
+  },
+  "tools": [
+    {
+      "name": "list_acc_projects",
+      "title": "List Autodesk Construction Cloud acc projects",
+      "description": "Retrieve a paginated list of acc projects from Autodesk Construction Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/construction/admin/v1/accounts/{account_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Autodesk BIM account UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acc projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acc_project",
+      "title": "Get Autodesk Construction Cloud acc project",
+      "description": "Fetch full details for one Autodesk Construction Cloud acc project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/construction/admin/v1/accounts/{account_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Autodesk BIM account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Autodesk Construction Cloud acc project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "account_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acc_project",
+      "title": "Create Autodesk Construction Cloud acc project",
+      "description": "Create a new acc project record in Autodesk Construction Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/construction/admin/v1/accounts/{account_id}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Autodesk BIM account UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "ACC construction project title"
+          },
+          "type": {
+            "type": "string",
+            "description": "Commercial, Healthcare, or Infrastructure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "account_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_acc_project",
+      "title": "Update Autodesk Construction Cloud acc project",
+      "description": "Update fields on an existing Autodesk Construction Cloud acc project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/construction/admin/v1/accounts/{account_id}/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Autodesk BIM account UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Autodesk Construction Cloud acc project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "ACC construction project title"
+          },
+          "type": {
+            "type": "string",
+            "description": "Commercial, Healthcare, or Infrastructure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "account_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bim_issues",
+      "title": "List Autodesk Construction Cloud bim issues",
+      "description": "Retrieve a paginated list of bim issues from Autodesk Construction Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/construction/issues/v1/projects/{project_id}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bim issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bim_issue",
+      "title": "Get Autodesk Construction Cloud bim issue",
+      "description": "Fetch full details for one Autodesk Construction Cloud bim issue by issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/construction/issues/v1/projects/{project_id}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "Autodesk Construction Cloud bim issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bim_issue",
+      "title": "Create Autodesk Construction Cloud bim issue",
+      "description": "Create a new bim issue record in Autodesk Construction Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/construction/issues/v1/projects/{project_id}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "BIM clash or field issue summary"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, answered, or closed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id",
+          "title",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bim_issue",
+      "title": "Update Autodesk Construction Cloud bim issue",
+      "description": "Update fields on an existing Autodesk Construction Cloud bim issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/construction/issues/v1/projects/{project_id}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "Autodesk Construction Cloud bim issue identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "BIM clash or field issue summary"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, answered, or closed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acc_submittals",
+      "title": "List Autodesk Construction Cloud acc submittals",
+      "description": "Retrieve a paginated list of acc submittals from Autodesk Construction Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/construction/submittals/v2/projects/{project_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acc submittals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acc_submittal",
+      "title": "Get Autodesk Construction Cloud acc submittal",
+      "description": "Fetch full details for one Autodesk Construction Cloud acc submittal by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/construction/submittals/v2/projects/{project_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Autodesk Construction Cloud acc submittal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acc_submittal",
+      "title": "Create Autodesk Construction Cloud acc submittal",
+      "description": "Create a new acc submittal record in Autodesk Construction Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/construction/submittals/v2/projects/{project_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Shop drawing submittal title"
+          },
+          "spec_id": {
+            "type": "string",
+            "description": "CSI spec section ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id",
+          "title",
+          "spec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_acc_submittal",
+      "title": "Update Autodesk Construction Cloud acc submittal",
+      "description": "Update fields on an existing Autodesk Construction Cloud acc submittal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/construction/submittals/v2/projects/{project_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Autodesk Construction Cloud acc submittal identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Shop drawing submittal title"
+          },
+          "spec_id": {
+            "type": "string",
+            "description": "CSI spec section ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acc_forms",
+      "title": "List Autodesk Construction Cloud acc forms",
+      "description": "Retrieve a paginated list of acc forms from Autodesk Construction Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/construction/forms/v1/projects/{project_id}/forms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acc forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acc_form",
+      "title": "Get Autodesk Construction Cloud acc form",
+      "description": "Fetch full details for one Autodesk Construction Cloud acc form by form_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/construction/forms/v1/projects/{project_id}/forms/{form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "form_id": {
+            "type": "string",
+            "description": "Autodesk Construction Cloud acc form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id",
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acc_form",
+      "title": "Create Autodesk Construction Cloud acc form",
+      "description": "Create a new acc form record in Autodesk Construction Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/construction/forms/v1/projects/{project_id}/forms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "form_template_id": {
+            "type": "string",
+            "description": "Safety or QA checklist template UUID"
+          },
+          "form_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD inspection date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id",
+          "form_template_id",
+          "form_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_acc_form",
+      "title": "Update Autodesk Construction Cloud acc form",
+      "description": "Update fields on an existing Autodesk Construction Cloud acc form.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/construction/forms/v1/projects/{project_id}/forms/{form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ACC project UUID"
+          },
+          "form_id": {
+            "type": "string",
+            "description": "Autodesk Construction Cloud acc form identifier"
+          },
+          "form_template_id": {
+            "type": "string",
+            "description": "Safety or QA checklist template UUID"
+          },
+          "form_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD inspection date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "project_id",
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "translate_revit_model",
+      "title": "Translate Revit/DWG via Derivative",
+      "description": "Convert an uploaded RVT, IFC, or DWG CAD model to SVF2 web viewer format.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/modelderivative/v2/designdata/job"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "urn": {
+            "type": "string",
+            "description": "Base64 OSS object URN"
+          },
+          "output_format": {
+            "type": "string",
+            "description": "svf2, ifc, or obj"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "urn",
+          "output_format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_model_properties",
+      "title": "Query BIM object properties",
+      "description": "Extract Revit element material takeoff and room schedules from a translated model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/modelderivative/v2/designdata/{urn}/metadata/{guid}/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "urn": {
+            "type": "string",
+            "description": "Base64 model URN"
+          },
+          "guid": {
+            "type": "string",
+            "description": "3D view GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.api.autodesk.com",
+        "required": [
+          "urn",
+          "guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

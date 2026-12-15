@@ -32,6 +32,7 @@ import {
   toVersion,
   useAgentDetail,
   useAgentVersion,
+  useAgentVersionValues,
   useBuildPreflight,
   useRetryVersion,
 } from "src/api/agents/agentDetail";
@@ -67,6 +68,10 @@ import {
   sentence,
 } from "./preflightFixes";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
+import {
+  missingChoiceText,
+  normaliseChoices,
+} from "src/sections/agent-playground/connect/envChoices";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const DEFAULT_PARALLELISM = 1;
@@ -441,6 +446,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           id: detail.data.id,
           label: detail.data.label,
           isActive: detail.data.isActive,
+          check: detail.data.check,
           source: detail.data.source,
         }
       : null);
@@ -448,6 +454,16 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const preflight = useBuildPreflight(agent.id, chosen || null, {
     enabled: !!chosen || !list.isLoading,
   });
+  const checkStatus = version?.check;
+  const refetchPreflight = preflight.refetch;
+  const seenCheck = useRef(checkStatus);
+  useEffect(() => {
+    const was = seenCheck.current;
+    seenCheck.current = checkStatus;
+    if (was === "pending" && checkStatus && checkStatus !== "pending") {
+      refetchPreflight();
+    }
+  }, [checkStatus, refetchPreflight]);
   const blocked = !preflight.data?.ok;
   // The version the preflight checked, read on its own: its failure says what fixes it.
   const checkedId = preflight.data?.version_id ?? null;
@@ -472,8 +488,15 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     refusedAtBuild?.versionId === chosen
       ? refusedAtBuild.names
       : preflight.data?.invalid ?? [];
+  const chosenValues = useAgentVersionValues(agent.id, chosen || null);
+  const missingChoices = normaliseChoices(
+    chosenValues.data?.missingRequiredChoices,
+  );
+  const choiceNameSet = new Set(missingChoices.flatMap((group) => group.names));
   const keyRows = valuesToUpdate(
-    [...(preflight.data?.missing ?? []), ...(keyFailure?.missing ?? [])],
+    [...(preflight.data?.missing ?? []), ...(keyFailure?.missing ?? [])].filter(
+      (name) => !choiceNameSet.has(String(name)),
+    ),
     [...rejectedKeys, ...(keyFailure?.invalid ?? [])],
     [...(preflight.data?.credential_files ?? []), ...(keyFailure?.files ?? [])],
   );
@@ -501,7 +524,10 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     agent.managedByEnvironment === undefined &&
     Boolean(agentDetailQuery.isLoading || agentDetailQuery.isPending);
   const showKeys =
-    keyRows.length > 0 && !managed && !waitingForManaged && canEdit;
+    (keyRows.length > 0 || missingChoices.length > 0) &&
+    !managed &&
+    !waitingForManaged &&
+    canEdit;
   const keysNode = useRef(null);
   const keysRef = useCallback((node) => {
     keysNode.current = node;
@@ -606,7 +632,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   // Nothing stops the build, so the person chooses: the button says so.
   const preflightChecks = preflight.data?.checks ?? [];
   const warned =
-    !blocked && preflightChecks.some((check) => check.status === "warning");
+    !blocked &&
+    (preflightChecks.some((check) => check.status === "warning") ||
+      missingChoices.length > 0);
   const preflightHasFailure = preflightChecks.some(
     (check) =>
       check.status !== "ok" &&
@@ -664,7 +692,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     !rejectedKeys.length &&
     !sources.blocked;
 
-  const build = async () => {
+  const build = async (buildVersion, { holdUntilChecked = false } = {}) => {
     if (inFlight.current) return;
     inFlight.current = true;
     if (!buildKey.current) buildKey.current = harnessIdempotencyKey();
@@ -674,12 +702,13 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const dto = await createHarnessJob(
         buildFromAgentPayload({
           agent,
-          version,
+          version: buildVersion,
           name: name.trim(),
           scenarioCount,
           parallelism: DEFAULT_PARALLELISM,
           testFocus,
           sourceSelection: sources.selection,
+          holdUntilChecked,
         }),
         buildKey.current,
       );
@@ -692,10 +721,14 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const spent = e?.error === "idempotency_conflict";
       if (spent) buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
+      if (buildVersion.id !== chosen) {
+        setRefusedAtBuild(null);
+        setVersionId(buildVersion.id);
+      }
       const refused = refusedKeysOf(e);
       if (refused.length) {
         buildKey.current = harnessIdempotencyKey();
-        setRefusedAtBuild({ versionId: chosen, names: refused });
+        setRefusedAtBuild({ versionId: buildVersion.id, names: refused });
         return;
       }
       setError(spent ? SPENT_KEY_TEXT : errorMessage(e));
@@ -703,6 +736,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     } finally {
       inFlight.current = false;
     }
+  };
+  const buildOnSaved = (data) => {
+    const savedId = data?.version?.id ?? data?.result?.version?.id;
+    if (!savedId) return;
+    buildKey.current = harnessIdempotencyKey();
+    build({ ...version, id: savedId }, { holdUntilChecked: true });
   };
 
   return (
@@ -913,15 +952,32 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
             // Scrolled into view with room to spare above the footer's line.
             <Box ref={keysRef} sx={{ scrollMarginBottom: "16px" }}>
               <AgentKeysForm
-                key={keyRows.map((row) => row.name).join(",")}
+                key={[
+                  ...keyRows.map((row) => row.name),
+                  ...missingChoices.map((group) => group.label),
+                ].join(",")}
                 agentId={agent.id}
                 rows={keyRows}
+                choiceGroups={missingChoices}
                 onReady={keysSaved}
+                onSaved={
+                  refusedAtBuild?.versionId === chosen
+                    ? buildOnSaved
+                    : undefined
+                }
                 disabled={building}
                 savesOn={savesOn}
                 missingOptional
               />
             </Box>
+          )}
+
+          {!showKeys && missingChoices.length > 0 && (
+            <Alert severity="warning" data-testid="build-env-missing-choices">
+              {`This version has no value for: ${missingChoices
+                .map(missingChoiceText)
+                .join("; ")}. You can still build.`}
+            </Alert>
           )}
 
           <Collapse
@@ -968,7 +1024,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               color="primary"
               size="small"
               disabled={!canBuild}
-              onClick={build}
+              onClick={() => build(version)}
             >
               {warned ? "Build anyway" : "Build environment"}
             </LoadingButton>

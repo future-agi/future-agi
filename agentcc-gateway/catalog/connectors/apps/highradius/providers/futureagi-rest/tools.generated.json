@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.highradius.com/",
+    "sha256": "51f83fb5636a93ef284c2b13b90b79a4cd48200bdfd82e523f7f1f8924e01069"
+  },
+  "tools": [
+    {
+      "name": "list_hr_remittances",
+      "title": "List HighRadius hr remittances",
+      "description": "Retrieve a paginated list of hr remittances from HighRadius.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cash-application/remittances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "AUTO_MATCHED/EXCEPTION/POSTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hr remittances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hr_remittance",
+      "title": "Get HighRadius hr remittance",
+      "description": "Fetch full details for one HighRadius hr remittance by hr_remittance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cash-application/remittances/{hr_remittance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "AUTO_MATCHED/EXCEPTION/POSTED"
+          },
+          "hr_remittance_id": {
+            "type": "string",
+            "description": "HighRadius hr remittance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "hr_remittance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hr_remittance",
+      "title": "Create HighRadius hr remittance",
+      "description": "Create a new hr remittance record in HighRadius.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cash-application/remittances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "AUTO_MATCHED/EXCEPTION/POSTED"
+          },
+          "customer_account": {
+            "type": "string",
+            "description": "ERP customer account"
+          },
+          "payment_amount": {
+            "type": "number",
+            "description": "Remitted total"
+          },
+          "payment_date": {
+            "type": "string",
+            "description": "Value date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "customer_account",
+          "payment_amount",
+          "payment_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hr_remittance",
+      "title": "Update HighRadius hr remittance",
+      "description": "Update fields on an existing HighRadius hr remittance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/cash-application/remittances/{hr_remittance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "AUTO_MATCHED/EXCEPTION/POSTED"
+          },
+          "hr_remittance_id": {
+            "type": "string",
+            "description": "HighRadius hr remittance identifier"
+          },
+          "customer_account": {
+            "type": "string",
+            "description": "ERP customer account"
+          },
+          "payment_amount": {
+            "type": "number",
+            "description": "Remitted total"
+          },
+          "payment_date": {
+            "type": "string",
+            "description": "Value date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "hr_remittance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hr_deductions",
+      "title": "List HighRadius hr deductions",
+      "description": "Retrieve a paginated list of hr deductions from HighRadius.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deductions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/RESEARCHING/RESOLVED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hr deductions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hr_deduction",
+      "title": "Get HighRadius hr deduction",
+      "description": "Fetch full details for one HighRadius hr deduction by hr_deduction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deductions/{hr_deduction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/RESEARCHING/RESOLVED"
+          },
+          "hr_deduction_id": {
+            "type": "string",
+            "description": "HighRadius hr deduction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "hr_deduction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hr_deduction",
+      "title": "Create HighRadius hr deduction",
+      "description": "Create a new hr deduction record in HighRadius.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deductions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/RESEARCHING/RESOLVED"
+          },
+          "customer_account": {
+            "type": "string",
+            "description": "Customer account"
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "Shortage/Pricing/Damaged"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Disputed deduction amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "customer_account",
+          "reason_code",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hr_deduction",
+      "title": "Update HighRadius hr deduction",
+      "description": "Update fields on an existing HighRadius hr deduction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/deductions/{hr_deduction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/RESEARCHING/RESOLVED"
+          },
+          "hr_deduction_id": {
+            "type": "string",
+            "description": "HighRadius hr deduction identifier"
+          },
+          "customer_account": {
+            "type": "string",
+            "description": "Customer account"
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "Shortage/Pricing/Damaged"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Disputed deduction amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "hr_deduction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hr_credit_reviews",
+      "title": "List HighRadius hr credit reviews",
+      "description": "Retrieve a paginated list of hr credit reviews from HighRadius.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/credit/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_class": {
+            "type": "string",
+            "description": "LOW/MEDIUM/HIGH"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hr credit reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hr_credit_review",
+      "title": "Get HighRadius hr credit review",
+      "description": "Fetch full details for one HighRadius hr credit review by hr_credit_review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/credit/reviews/{hr_credit_review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_class": {
+            "type": "string",
+            "description": "LOW/MEDIUM/HIGH"
+          },
+          "hr_credit_review_id": {
+            "type": "string",
+            "description": "HighRadius hr credit review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "hr_credit_review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hr_credit_review",
+      "title": "Create HighRadius hr credit review",
+      "description": "Create a new hr credit review record in HighRadius.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/credit/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_class": {
+            "type": "string",
+            "description": "LOW/MEDIUM/HIGH"
+          },
+          "customer_account": {
+            "type": "string",
+            "description": "Customer account"
+          },
+          "requested_limit": {
+            "type": "number",
+            "description": "Proposed credit limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "customer_account",
+          "requested_limit"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hr_credit_review",
+      "title": "Update HighRadius hr credit review",
+      "description": "Update fields on an existing HighRadius hr credit review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/credit/reviews/{hr_credit_review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_class": {
+            "type": "string",
+            "description": "LOW/MEDIUM/HIGH"
+          },
+          "hr_credit_review_id": {
+            "type": "string",
+            "description": "HighRadius hr credit review identifier"
+          },
+          "customer_account": {
+            "type": "string",
+            "description": "Customer account"
+          },
+          "requested_limit": {
+            "type": "number",
+            "description": "Proposed credit limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "hr_credit_review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hr_worklists",
+      "title": "List HighRadius hr worklists",
+      "description": "Retrieve a paginated list of hr worklists from HighRadius.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/collections/worklists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "priority": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hr worklists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hr_worklist",
+      "title": "Get HighRadius hr worklist",
+      "description": "Fetch full details for one HighRadius hr worklist by hr_worklist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/collections/worklists/{hr_worklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "priority": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "hr_worklist_id": {
+            "type": "string",
+            "description": "HighRadius hr worklist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "hr_worklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hr_worklists",
+      "title": "Search HighRadius hr worklists",
+      "description": "Search and filter HighRadius hr worklists by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/collections/worklists/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "priority": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for hr worklists"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_hr_credit_limit",
+      "title": "Approve HighRadius Credit Limit",
+      "description": "Approve and sync an updated B2B customer credit limit to ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/credit/reviews/{review_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Credit review UUID"
+          },
+          "approved_limit": {
+            "type": "number",
+            "description": "Approved USD limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "review_id",
+          "approved_limit"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "writeoff_hr_deduction",
+      "title": "Write Off HighRadius Deduction",
+      "description": "Resolve and write off a valid small-balance customer deduction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deductions/{deduction_id}/writeoff"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deduction_id": {
+            "type": "string",
+            "description": "Deduction UUID"
+          },
+          "gl_reason": {
+            "type": "string",
+            "description": "Write-off GL reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.highradius.com",
+        "required": [
+          "deduction_id",
+          "gl_reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
