@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-import pytest
 from django.apps import apps
 from django.db.migrations.autodetector import MigrationAutodetector
 from django.db.migrations.loader import MigrationLoader
@@ -55,7 +54,7 @@ def _entry(
         error_message=error_message,
         skipped_reason=skipped_reason,
         output_metadata=output_metadata,
-        updated_at=updated_at or datetime(2026, 12, 15, 10, 0, tzinfo=dt_timezone.utc),
+        updated_at=updated_at or datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
     )
 
 
@@ -219,7 +218,7 @@ class TestTemplateAndUnsubscribeUnit:
     def test_rate_limit_template_rendering_with_and_without_limit(self):
         t1_id = str(uuid.uuid4())
         t2_id = str(uuid.uuid4())
-        now = datetime(2026, 12, 15, 10, 0, tzinfo=dt_timezone.utc)
+        now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
         tasks = [
             TaskBlockSummary(
                 task_id=t1_id,
@@ -361,7 +360,7 @@ class TestRecipientsAndLimitExtractionUnit:
         ]
 
     def test_format_rate_limit_summary_parses_json_and_omits_when_missing(self):
-        now = datetime(2026, 12, 15, 10, 0, tzinfo=dt_timezone.utc)
+        now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
         log = SimpleNamespace(config=json.dumps({"window": "minute", "limit": 50}))
         with patch("ee.usage.models.usage.APICallLog.all_objects") as mock_mgr:
             mock_mgr.filter.return_value = _qs([log])
@@ -404,7 +403,7 @@ class TestSweepOrchestrationUnit:
         settings.FRONTEND_BASE_URL = "https://ui.example.test"
         settings.APP_BASE_URL = "https://fallback.example.test"
         settings.EVAL_BLOCK_EMAIL_CUTOFF = None
-        t0 = datetime(2026, 12, 15, 10, 0, tzinfo=dt_timezone.utc)
+        t0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
         blocked_at = t0 - timedelta(minutes=10)
 
         t_fail_lookup, ws_fail_lookup, _ = self._make_task_obj("OrgA", "FailLookup")
@@ -519,7 +518,7 @@ class TestSweepOrchestrationUnit:
 
     def test_dedupe_7day_renotify_separate_causes_and_cutoff(self, settings):
         settings.APP_BASE_URL = "https://app.futureagi.com"
-        t0 = datetime(2026, 12, 15, 10, 0, tzinfo=dt_timezone.utc)
+        t0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
         settings.EVAL_BLOCK_EMAIL_CUTOFF = (t0 - timedelta(minutes=5)).isoformat()
         task, ws, _ = self._make_task_obj("Acme", "Prod", "Guard")
 
@@ -618,7 +617,7 @@ class TestSweepOrchestrationUnit:
     def test_internal_org_and_enterprise_custom_exclusions(self, settings):
         settings.APP_BASE_URL = "https://app.futureagi.com"
         settings.EVAL_BLOCK_EMAIL_CUTOFF = None
-        now = datetime(2026, 12, 15, 10, 0, tzinfo=dt_timezone.utc)
+        now = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 
         # Internal org by name
         assert bn._is_internal_org(SimpleNamespace(id=uuid.uuid4(), name="Future AGI", display_name="Future AGI"))

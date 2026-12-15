@@ -20,6 +20,8 @@ from ee.usage.models.usage import (
     APICallType,
     OrganizationSubscription,
     PlanChoices,
+    SubscriptionTier,
+    SubscriptionTierChoices,
 )
 from model_hub.models.ai_model import AIModel
 from tfc.constants.api_calls import APICallStatusChoices
@@ -49,8 +51,7 @@ pytestmark = pytest.mark.django_db
 def _make_user(email: str, *, is_active: bool = True, optouts: list[str] | None = None) -> User:
     user = User.objects.create(
         email=email,
-        first_name="Test",
-        last_name="User",
+        name="Test User",
         is_active=is_active,
         config={USER_CONFIG_KEY: optouts} if optouts else {},
     )
@@ -87,9 +88,13 @@ def _make_org_and_workspace(
         organization_membership=org_mem,
         is_active=True,
     )
+    tier, _ = SubscriptionTier.objects.get_or_create(
+        name=SubscriptionTierChoices.FREE.value,
+        defaults={"wallet_refill_amount": 0},
+    )
     OrganizationSubscription.objects.update_or_create(
         organization=org,
-        defaults={"plan": plan},
+        defaults={"plan": plan, "subscription_tier": tier},
     )
     return org, ws, owner
 
