@@ -473,9 +473,14 @@ class TestWorkspaceCreateAPI:
         assert list(ws_seats.all()) == ws_before
         send_invite.assert_not_called()
 
-    def test_owner_can_invite_new_owner_at_creation(self, auth_client):
+    def test_owner_can_invite_new_owner_at_creation(
+        self, auth_client, django_capture_on_commit_callbacks
+    ):
         email = "new-owner@example.invalid"
-        with patch("accounts.views.workspace.email_helper") as send_invite:
+        with (
+            patch("accounts.views.workspace.email_helper") as send_invite,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
             response = auth_client.post(
                 "/accounts/workspaces/",
                 {
@@ -1771,11 +1776,17 @@ class TestWorkspaceMembersAddAPI:
 class TestWorkspaceMembersRemoveAPI:
     """Tests for DELETE /accounts/workspaces/<workspace_id>/members/<member_id>/ endpoint."""
 
-    def test_remove_member_as_owner(self, auth_client, workspace, member_user):
-        """Owner can remove members from workspace."""
-        # Ensure member is in workspace
+    def test_remove_member_as_owner(
+        self, auth_client, workspace, second_workspace, member_user
+    ):
+        """Owner can remove members from a workspace when another workspace remains."""
         WorkspaceMembership.no_workspace_objects.get_or_create(
             workspace=workspace,
+            user=member_user,
+            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            workspace=second_workspace,
             user=member_user,
             defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
         )
@@ -1786,11 +1797,17 @@ class TestWorkspaceMembersRemoveAPI:
         assert response.status_code == status.HTTP_200_OK
         assert "removed" in response.json()["result"]["message"].lower()
 
-    def test_remove_member_as_admin(self, admin_client, workspace, member_user):
-        """Admin can remove members from workspace."""
-        # Ensure member is in workspace
+    def test_remove_member_as_admin(
+        self, admin_client, workspace, second_workspace, member_user
+    ):
+        """Admin can remove members from a workspace when another workspace remains."""
         WorkspaceMembership.no_workspace_objects.get_or_create(
             workspace=workspace,
+            user=member_user,
+            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            workspace=second_workspace,
             user=member_user,
             defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
         )

@@ -5,6 +5,12 @@
 // phantom successes. Read the real counts, accumulate across batched requests,
 // and on `added === 0` surface the reason instead of a false "N added".
 
+export function formatAddItemError(err) {
+  if (!err) return "";
+  if (typeof err === "string") return err;
+  return err.error || err.message || err.detail || JSON.stringify(err);
+}
+
 export function summarizeAddResults(responses) {
   return responses.reduce(
     (acc, resp) => {
@@ -42,8 +48,9 @@ export function addResultToast({
     };
   }
   if (errorCount) {
+    const firstError = formatAddItemError(errors[0]);
     return {
-      message: `Couldn't add ${n(errorCount)}: ${errors[0] || "Some items could not be added"}`,
+      message: `Couldn't add ${n(errorCount)}: ${firstError || "Some items could not be added"}`,
       variant: "error",
     };
   }

@@ -23,6 +23,7 @@ from ee.usage.services.emitter import emit
 from ee.usage.services.metering import check_usage
 from sockets.membership import (
     MEMBERSHIP_CLOSE_CODE,
+    TOKEN_REVOKED_CLOSE_CODE,
     MembershipSocketGuard,
     user_socket_group,
 )
@@ -43,6 +44,17 @@ logger = structlog.get_logger(__name__)
 # cluster-analysis step. Each is sent only once the run's access check
 # (FalconAIConsumer._run_may_continue) passes; otherwise the run stops.
 _RUN_STEP_FRAMES = frozenset({"tool_call_start", "rca_step_start"})
+# Frames that deliver tool output, widgets, or synthesis to the client.
+# Each requires live session and workspace access before delivery or buffering.
+_RUN_DELIVERY_FRAMES = frozenset(
+    {
+        "tool_call_result",
+        "rca_step_result",
+        "widget_render",
+        "completion",
+        "rca_synthesis",
+    }
+)
 
 # Close codes for a refused connection. A refusal is delivered after accepting
 # the handshake: a browser reports a close before acceptance as a dropped
@@ -479,7 +491,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     # An unresolved slug silently downgrades the turn to a plain
                     # chat, so a skill that failed to seed looks like a feature
                     # that quietly does nothing. Debug hides that in prod.
-                    logger.warning("unknown_slash_command", slug=slug)
+                    # Never log the raw token after "/": it is user-controlled
+                    # input and can carry URL credentials or tokens.
+                    logger.warning(
+                        "unknown_slash_command",
+                        slug="[REDACTED]",
+                        slug_len=len(slug),
+                    )
 
         # Every error below carries conversation_id: clients route inbound frames
         # by it, so an untagged error matches no handler and is dropped. The run
@@ -880,6 +898,23 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         may hold.
         """
 
+        revoked_token_ids = event.get("revoked_token_ids")
+        if revoked_token_ids is not None:
+            token_id = self.scope.get("auth_token_id")
+            if token_id is not None and str(token_id) in revoked_token_ids:
+                # Logout retired this token before the notice was sent: the
+                # guard's recheck marks the sign-in refused, closes the socket
+                # and stops its runs, which outlive a plain disconnect.
+                self._guard.expire()
+                await self._guard.ensure_token_live()
+                if not self._access_refused():
+                    # The recheck could not confirm it; the notice is enough.
+                    if not self._socket_closed():
+                        await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
+                    self._detached_access_ended = True
+                    await self._stop_all_agent_runs()
+            return
+
         organization_id = event.get("organization_id")
         self._guard.expire()
         # Membership first for this socket's organization: a removal that
@@ -1003,9 +1038,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         async def buffered_send(event):
             """Send to WebSocket AND buffer in Redis for reconnection."""
-            if isinstance(event, dict) and event.get("type") in _RUN_STEP_FRAMES:
-                # The tool batch or step starts once this frame is sent,
-                # whether or not it is delivered: check the run's access first.
+            if isinstance(event, dict) and event.get("type") in (
+                _RUN_STEP_FRAMES | _RUN_DELIVERY_FRAMES
+            ):
+                # Re-check session and workspace access before starting a step
+                # or delivering tool results, widgets, or synthesis frames.
                 await self._stop_run_unless_allowed()
             # Tag every event with conversation_id so frontend can filter
             if (
@@ -1019,6 +1056,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         async def live_only_send(event):
             """Send to this WebSocket only; never buffered for replay."""
+            # One-time credentials and live-only output require live access right
+            # before delivery so revoking access after issuance withholds them.
+            await self._stop_run_unless_allowed()
             if (
                 isinstance(event, dict)
                 and "data" in event
@@ -1054,11 +1094,16 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
 
         try:
-            # Build ToolContext
+            # Build ToolContext. Only the organization id of a bound
+            # credential is passed on, never the credential.
+            auth_scope = (getattr(self, "scope", None) or {}).get("auth_scope")
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
+                scoped_organization_id=(
+                    auth_scope.org_id if auth_scope is not None else None
+                ),
                 support_session=bool(getattr(self, "scope", {}).get("support_session")),
             )
             cast(Any, tool_context).interactive_falcon_socket = True
@@ -1124,12 +1169,18 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 await database_sync_to_async(stream_buffer.set_status)("error")
                 return
 
+            async def _recheck_usage():
+                return await database_sync_to_async(check_usage)(
+                    self.organization_id, BillingEventType.FALCON_AI_CHAT
+                )
+
             # Create AgentLoop instance. Each tool call re-checks the socket's
             # workspace: it can be deleted, or access lost, during a turn.
             agent = AgentLoop(
                 tool_context=tool_context,
                 conversation=conversation,
                 workspace_check=self._workspace_still_allowed,
+                usage_check=_recheck_usage,
             )
 
             # Pre-check usage before the LLM call
@@ -1262,6 +1313,28 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return
         except Exception as e:
             logger.exception("falcon_ai_agent_error", error=str(e))
+            if agent is not None:
+                reported_in = int(getattr(agent, "total_input_tokens", 0) or 0)
+                reported_out = int(getattr(agent, "total_output_tokens", 0) or 0)
+                reported_cost = float(
+                    getattr(getattr(agent, "llm_client", None), "_gateway_cost", 0.0)
+                    or 0.0
+                )
+                if reported_in > 0 or reported_out > 0 or reported_cost > 0:
+                    failed_turn = {
+                        "id": getattr(agent, "assistant_message_id", None)
+                        or str(uuid.uuid4()),
+                        "model_used": getattr(agent, "model_used", ""),
+                        "input_tokens": reported_in,
+                        "output_tokens": reported_out,
+                    }
+                    try:
+                        await bill_once(failed_turn)
+                    except Exception:  # noqa: BLE001
+                        logger.warning(
+                            "falcon_ai_failed_turn_usage_emit_error",
+                            conversation_id=conversation_id,
+                        )
             await database_sync_to_async(stream_buffer.set_status)("error")
             try:
                 await self.send_json(
@@ -1322,7 +1395,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
 
     async def _deliver_json(self, content, close=False) -> bool:
-        if self._workspace_closed:
+        if self._access_refused():
             return False
         if not await self._ensure_live(inbound=False):
             return False
@@ -1565,6 +1638,27 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             files=files_metadata or [],
         )
         message.save()
+        if files_metadata:
+            from ee.falcon_ai.models import FalconFile
+
+            attached_ids = [
+                entry["id"]
+                for entry in files_metadata
+                if isinstance(entry, dict) and entry.get("id")
+            ]
+            if attached_ids:
+                file_filters = {
+                    "id__in": attached_ids,
+                    "user": self.user,
+                    "organization": conversation.organization,
+                    "conversation__isnull": True,
+                }
+                if self.workspace is not None:
+                    file_filters["workspace"] = self.workspace
+                FalconFile.objects.filter(**file_filters).update(
+                    conversation=conversation,
+                    message=message,
+                )
         return message
 
     @database_sync_to_async
@@ -1665,45 +1759,23 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     def _get_files_metadata(self, file_ids):
         """Get file metadata for storing on messages (not content, just display info)."""
         from ee.falcon_ai.models import FalconFile
-        from tfc.settings.settings import UPLOAD_BUCKET_NAME
-        from tfc.utils import storage_client
 
-        files = FalconFile.objects.filter(id__in=file_ids, user=self.user)
-        result = []
-        for f in files:
-            url = f.storage_url
-            if f.storage_key and f.storage_key.startswith(
-                storage_client.PRIVATE_PREFIXES
-            ):
-                from minio.error import MinioException
-
-                try:
-                    url = storage_client.get_presigned_object_url(
-                        UPLOAD_BUCKET_NAME,
-                        f.storage_key,
-                        response_headers={
-                            "response-content-disposition": f'attachment; filename="{f.name}"',
-                            "response-content-type": f.content_type
-                            or "application/octet-stream",
-                        },
-                    )
-                except (MinioException, OSError, RuntimeError, ValueError):
-                    logger.warning(
-                        "falcon_file_presign_failed",
-                        storage_key=f.storage_key,
-                        exc_info=True,
-                    )
-                    url = f.storage_url
-            result.append(
-                {
-                    "id": str(f.id),
-                    "name": f.name,
-                    "size": f.size,
-                    "content_type": f.content_type,
-                    "url": url,
-                }
-            )
-        return result
+        file_filters = {"id__in": file_ids, "user": self.user}
+        if self.organization_id:
+            file_filters["organization_id"] = self.organization_id
+        if self.workspace is not None:
+            file_filters["workspace"] = self.workspace
+        files = FalconFile.objects.filter(**file_filters)
+        return [
+            {
+                "id": str(f.id),
+                "name": f.name,
+                "size": f.size,
+                "content_type": f.content_type,
+                "url": f"/falcon-ai/files/{f.id}/",
+            }
+            for f in files
+        ]
 
     @database_sync_to_async
     def _load_file_contents(self, file_ids):
@@ -1714,14 +1786,21 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         import base64
 
         from ee.falcon_ai.models import FalconFile
+        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils import storage_client
 
         if not file_ids:
             return {"text": "", "images": []}
 
-        files = FalconFile.objects.filter(
-            id__in=file_ids,
-            user=self.user,
-        )
+        file_filters = {
+            "id__in": file_ids,
+            "user": self.user,
+        }
+        if self.organization_id:
+            file_filters["organization_id"] = self.organization_id
+        if self.workspace is not None:
+            file_filters["workspace"] = self.workspace
+        files = FalconFile.objects.filter(**file_filters)
 
         text_parts = []
         images = []
@@ -1733,47 +1812,45 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     f"```\n{f.text_content[:20000]}\n```"
                 )
             elif f.content_type and f.content_type.startswith("image/"):
-                # Read private image via authenticated storage client and convert to base64
+                # Read private image via the backend storage client and encode for vision
+                storage_resp = None
                 try:
-                    img_bytes = None
-                    if f.storage_key:
-                        from tfc.settings.settings import UPLOAD_BUCKET_NAME
-                        from tfc.utils import storage_client
+                    from tfc.utils.redaction import http_client_span_url_scope
 
+                    with http_client_span_url_scope(redact_path=True):
                         client = storage_client.get_storage_client()
-                        obj = client.get_object(UPLOAD_BUCKET_NAME, f.storage_key)
-                        try:
-                            img_bytes = obj.read()
-                        finally:
-                            obj.close()
-                            obj.release_conn()
-                    else:
-                        import httpx
-
-                        resp = httpx.get(f.storage_url, timeout=10)
-                        if resp.status_code == 200:
-                            img_bytes = resp.content
-                    if img_bytes:
-                        img_b64 = base64.b64encode(img_bytes).decode("utf-8")
-                        images.append(
-                            {
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": f.content_type,
-                                    "data": img_b64,
-                                },
-                            }
+                        storage_resp = client.get_object(
+                            UPLOAD_BUCKET_NAME, f.storage_key
                         )
-                        text_parts.append(f"[Attached image: {f.name}]")
+                        img_bytes = storage_resp.read()
+                    img_b64 = base64.b64encode(img_bytes).decode("utf-8")
+                    images.append(
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": f.content_type,
+                                "data": img_b64,
+                            },
+                        }
+                    )
+                    text_parts.append(f"[Attached image: {f.name}]")
                 except Exception:
                     text_parts.append(
                         f"[Attached image: {f.name} — could not load for vision]"
                     )
+                finally:
+                    if storage_resp is not None:
+                        try:
+                            storage_resp.close()
+                        finally:
+                            release_conn = getattr(storage_resp, "release_conn", None)
+                            if callable(release_conn):
+                                release_conn()
             else:
                 text_parts.append(
                     f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)] "
-                    f"— Binary file, content not readable as text. URL: {f.storage_url}"
+                    f"— Binary file, content not readable as text. URL: /falcon-ai/files/{f.id}/"
                 )
 
         return {"text": "\n\n".join(text_parts), "images": images}

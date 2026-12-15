@@ -18,6 +18,7 @@ from simulate.services.hosted_sandbox import (
     SandboxFileNotFoundError,
     SandboxProviderError,
 )
+from simulate.tests.sandbox_reads import reading_exec
 
 SHA = "a" * 40
 CHUNK = 64 * 1024
@@ -52,24 +53,24 @@ REFUSAL = {
 def _sandbox(files, read=None):
     read = read if read is not None else []
 
-    def download_file(path, _timeout=None):
+    def download_file_stream(path, _timeout=None):
+        assert path in {AGENTS_FILE, CONTRACT_FILE, AGENT_FILE}
         if path not in files:
             raise SandboxFileNotFoundError(path)
         body = files[path]
         if isinstance(body, Exception):
             raise body
-        return body if isinstance(body, bytes) else json.dumps(body).encode()
-
-    def download_file_stream(path, _timeout=None):
-        body = download_file(path)
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
         for start in range(0, len(body), CHUNK):
             read.append(path)
             yield body[start : start + CHUNK]
 
+    # The failure record alone is served by the capped shell read, not the stream.
+    failures = {path: body for path, body in files.items() if path == FAILURE_FILE}
     return SimpleNamespace(
-        fs=SimpleNamespace(
-            download_file=download_file, download_file_stream=download_file_stream
-        )
+        fs=SimpleNamespace(download_file_stream=download_file_stream),
+        process=SimpleNamespace(exec=reading_exec(failures)),
     )
 
 
@@ -163,6 +164,7 @@ def test_every_agreed_shape_is_accepted(scan):
         _agent(evidence=["x" * 201]),
         _agent(env_names=["OPENAI_API_KEY=sk-123"]),
         _agent(estimates={"tools": -1, "prompt_files": 0}),
+        _agent(instrumentation="datadog"),
     ],
     ids=[
         "unknown_schema",
@@ -182,6 +184,7 @@ def test_every_agreed_shape_is_accepted(scan):
         "evidence_too_long",
         "env_value_not_name",
         "negative_estimate",
+        "unknown_instrumentation",
     ],
 )
 def test_a_scan_outside_the_format_is_a_retryable_failure(scan):
@@ -537,6 +540,64 @@ def test_scan_body_answers_the_stored_choices(monkeypatch):
     assert body["agents"][0]["required_env_choices"] == [
         ["AGENTCC_API_KEY", "OPENAI_API_KEY"]
     ]
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        ("traceai", "traceai"),
+        ("opentelemetry", "opentelemetry"),
+        ("none", "none"),
+        (None, "none"),
+    ],
+    ids=["traceai", "opentelemetry", "none", "omitted"],
+)
+def test_collect_scan_accepts_and_defaults_instrumentation(raw_value, expected):
+    payload = _agent(instrumentation=raw_value) if raw_value is not None else _agent()
+
+    result = collect_scan(_sandbox({AGENTS_FILE: payload}))
+
+    assert result.failure is None
+    assert result.scan["agents"][0]["instrumentation"] == expected
+
+
+@pytest.mark.parametrize(
+    ("stored_agent", "expected"),
+    [
+        (_agent(instrumentation="traceai")["agents"][0], "traceai"),
+        (_agent(instrumentation="opentelemetry")["agents"][0], "opentelemetry"),
+        (copy.deepcopy(SUPPORT), "none"),
+    ],
+    ids=["traceai", "opentelemetry", "legacy_missing"],
+)
+def test_scan_body_preserves_instrumentation_and_defaults_legacy_rows(
+    monkeypatch, stored_agent, expected
+):
+    from simulate.serializers.response.agent_connect import (
+        AgentScanResponseSerializer,
+    )
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+    scan = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000004",
+        organization_id=1,
+        workspace_id=1,
+        status="found",
+        source={"kind": "archive", "archive_artifact_id": "arch-1"},
+        report=_scan(commit_sha=None, agents=[stored_agent]),
+        failure=None,
+    )
+
+    body = views._scan_body(scan)
+
+    assert body["agents"][0]["instrumentation"] == expected
+    serialized = AgentScanResponseSerializer(body).data
+    assert serialized["agents"][0]["instrumentation"] == expected
 
 
 OPTIONS = [

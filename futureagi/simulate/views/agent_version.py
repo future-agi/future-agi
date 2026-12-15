@@ -11,6 +11,10 @@ from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
+from simulate.serializers.requests.agent_definition import (
+    stored_livekit_url,
+    validate_livekit_url_value,
+)
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
 )
@@ -35,7 +39,7 @@ from simulate.services.agent_definition import (
     validate_agent_knowledge_base,
 )
 from simulate.services.agent_overview import version_list_context
-from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.harness_agent_versions import connected_agent, environment_owned
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
@@ -80,9 +84,21 @@ def _error_response(message, status_code, *, code=None):
     )
 
 
+def _managed_by_environment(agent):
+    # Its environment decides which version is in use; a change here would move or
+    # rewrite the environment's checked version.
+    if not environment_owned(agent.id):
+        return None
+    return _error_response(
+        "An environment manages this agent; change it from there",
+        status.HTTP_409_CONFLICT,
+        code="managed_by_environment",
+    )
+
+
 def _agents_page_only(agent):
     if not connected_agent(agent.id):
-        return None
+        return _managed_by_environment(agent)
     return Response(
         build_error_envelope(
             "This agent's versions are managed on its agent page",
@@ -185,6 +201,29 @@ class CreateAgentVersionView(APIView):
                 if refused is not None:
                     return refused
                 validated = dict(request.validated_data)
+                if "livekit_url" in validated:
+                    cleaned_url = str(validated.get("livekit_url") or "").strip()
+                    if cleaned_url:
+                        is_unchanged = cleaned_url == stored_livekit_url(agent)
+                        try:
+                            validated["livekit_url"] = validate_livekit_url_value(
+                                cleaned_url,
+                                allow_legacy_schemes=is_unchanged,
+                            )
+                        except serializers.ValidationError as exc:
+                            messages = (
+                                [str(item) for item in exc.detail]
+                                if isinstance(exc.detail, list)
+                                else [str(exc.detail)]
+                            )
+                            return Response(
+                                build_error_envelope(
+                                    "Invalid data for agent update",
+                                    status_code=status.HTTP_400_BAD_REQUEST,
+                                    details={"livekit_url": messages},
+                                ),
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
                 commit_message = validated.get("commit_message", "")
                 observability_enabled = validated.get("observability_enabled")
                 source = writer_source(
@@ -408,6 +447,7 @@ class RestoreAgentVersionView(APIView):
             200: AgentVersionRestoreResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -420,6 +460,9 @@ class RestoreAgentVersionView(APIView):
         try:
             with transaction.atomic():
                 agent, workspace = lock_request_agent(request, agent_id)
+                refused = _managed_by_environment(agent)
+                if refused is not None:
+                    return refused
                 version = AgentVersion.objects.get(
                     id=version_id, agent_definition=agent
                 )

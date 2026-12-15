@@ -4608,3 +4608,15 @@ class HarnessSecretCompareResponseSerializer(serializers.Serializer):
 
     def to_representation(self, instance):
         return self.to_internal_value(instance)
+
+
+class HarnessEnvironmentObservabilityRequestSerializer(StrictInputSerializer):
+    """Turn observability on/off or link an Observe project for an environment's own agent."""
+
+    observability_enabled = serializers.BooleanField(required=False)
+    production_project_id = serializers.UUIDField(required=False, allow_null=True)
+    production_project_name = serializers.CharField(
+        required=False, allow_blank=False, trim_whitespace=True, max_length=255
+    )
+    reserve_project = serializers.BooleanField(required=False, default=False)
+    confirm_move = serializers.BooleanField(required=False, default=False)

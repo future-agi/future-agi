@@ -37,7 +37,10 @@ from agent_playground.serializers.graph_version import (
     VersionMetadataUpdateSerializer,
     prefetch_version_detail,
 )
-from agent_playground.services.dataset_bridge import activate_version_and_sync
+from agent_playground.services.dataset_bridge import (
+    activate_version_locked,
+    sync_dataset_columns_after_activation,
+)
 from agent_playground.utils.cascade_delete import (
     cascade_soft_delete_graph,
     cascade_soft_delete_version_content,
@@ -57,6 +60,7 @@ from common.utils.pagination import paginate_queryset
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
 from tfc.routers import primary_required
+from tfc.utils.base_viewset import reads_every_workspace_of
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -129,19 +133,36 @@ class GraphViewSet(ModelViewSet):
                 return Graph.no_workspace_objects.none()
             return Graph.no_workspace_objects.filter(is_template=True)
 
-        organization = self.request.organization
-        workspace = self.request.workspace
+        organization = getattr(self.request, "organization", None)
+        workspace = getattr(self.request, "workspace", None)
 
-        queryset = (
-            Graph.no_workspace_objects.filter(
-                organization=organization, is_template=False
+        if organization is None:
+            queryset = Graph.no_workspace_objects.none()
+        elif workspace is not None:
+            if getattr(workspace, "organization_id", None) != getattr(
+                organization, "pk", None
+            ):
+                queryset = Graph.no_workspace_objects.none()
+            else:
+                queryset = (
+                    Graph.no_workspace_objects.filter(
+                        organization=organization,
+                        workspace=workspace,
+                        is_template=False,
+                    )
+                    .select_related("created_by")
+                    .prefetch_related("collaborators")
+                )
+        elif reads_every_workspace_of(self.request, organization):
+            queryset = (
+                Graph.no_workspace_objects.filter(
+                    organization=organization, is_template=False
+                )
+                .select_related("created_by")
+                .prefetch_related("collaborators")
             )
-            .select_related("created_by")
-            .prefetch_related("collaborators")
-        )
-
-        if workspace:
-            queryset = queryset.filter(workspace=workspace)
+        else:
+            queryset = Graph.no_workspace_objects.none()
 
         if (
             self.action == "retrieve_version"
@@ -564,6 +585,8 @@ class GraphViewSet(ModelViewSet):
             return self._gm.create_response(response_serializer.data)
         except Graph.DoesNotExist:
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
+        except GraphVersion.DoesNotExist:
+            return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except ValidationError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -595,6 +618,7 @@ class GraphViewSet(ModelViewSet):
                 get_error_message("FAILED_TO_RETRIEVE_VERSION")
             )
 
+    @primary_required
     def update_version(self, request, pk=None, version_id=None):
         """
         Metadata-only update endpoint (PUT/PATCH).
@@ -603,29 +627,36 @@ class GraphViewSet(ModelViewSet):
         Content changes (nodes, ports, edges) are done via granular CRUD or create_version.
         """
         try:
-            graph = self.get_object()
-            version = GraphVersion.no_workspace_objects.get(id=version_id, graph=graph)
-
-            if version.status != GraphVersionStatus.DRAFT:
-                return self._gm.bad_request(
-                    get_error_message("ONLY_DRAFT_VERSIONS_UPDATABLE")
+            with transaction.atomic():
+                graph = self.get_object(for_update=True)
+                version = (
+                    GraphVersion.no_workspace_objects.using("default")
+                    .select_for_update()
+                    .get(id=version_id, graph=graph)
                 )
 
-            serializer = VersionMetadataUpdateSerializer(data=request.data)
-            if not serializer.is_valid():
-                return self._gm.bad_request(serializer.errors)
+                if version.status != GraphVersionStatus.DRAFT:
+                    return self._gm.bad_request(
+                        get_error_message("ONLY_DRAFT_VERSIONS_UPDATABLE")
+                    )
 
-            new_status = serializer.validated_data.get(
-                "status", GraphVersionStatus.DRAFT
-            )
-            commit_message = serializer.validated_data.get("commit_message")
+                serializer = VersionMetadataUpdateSerializer(data=request.data)
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
 
-            with transaction.atomic():
+                new_status = serializer.validated_data.get(
+                    "status", GraphVersionStatus.DRAFT
+                )
+                commit_message = serializer.validated_data.get("commit_message")
+
                 if new_status == GraphVersionStatus.ACTIVE:
-                    activate_version_and_sync(graph, version, commit_message)
+                    activate_version_locked(graph, version, commit_message)
                 elif commit_message:
                     version.commit_message = commit_message
                     version.save()
+
+            if new_status == GraphVersionStatus.ACTIVE:
+                sync_dataset_columns_after_activation(graph, version)
 
             version.refresh_from_db()
             version = prefetch_version_detail(version)
@@ -682,6 +713,7 @@ class GraphViewSet(ModelViewSet):
                 get_error_message("FAILED_TO_DELETE_VERSION")
             )
 
+    @primary_required
     def activate_version(self, request, pk=None, version_id=None):
         """
         POST /graphs/{graph_id}/versions/{version_id}/activate/
@@ -690,16 +722,24 @@ class GraphViewSet(ModelViewSet):
         The currently active version (if any) is set to inactive.
         """
         try:
-            graph = self.get_object()
-            version = GraphVersion.no_workspace_objects.get(id=version_id, graph=graph)
-
-            if version.status != GraphVersionStatus.INACTIVE:
-                return self._gm.bad_request(
-                    get_error_message("ONLY_INACTIVE_VERSIONS_ACTIVATABLE")
+            with transaction.atomic():
+                graph = self.get_object(for_update=True)
+                version = (
+                    GraphVersion.no_workspace_objects.using("default")
+                    .select_for_update()
+                    .get(id=version_id, graph=graph)
                 )
 
-            activate_version_and_sync(graph, version)
+                if version.status != GraphVersionStatus.INACTIVE:
+                    return self._gm.bad_request(
+                        get_error_message("ONLY_INACTIVE_VERSIONS_ACTIVATABLE")
+                    )
 
+                activate_version_locked(graph, version)
+
+            sync_dataset_columns_after_activation(graph, version)
+
+            version.refresh_from_db()
             prefetched = prefetch_version_detail(version)
             return self._gm.success_response(
                 GraphVersionDetailSerializer(prefetched).data
@@ -730,12 +770,16 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             current_graph = self.get_object()
-            workspace_id = getattr(request.workspace, "pk", None)
-            if (
-                not current_graph.is_template
-                and current_graph.workspace_id != workspace_id
-            ):
-                raise Graph.DoesNotExist
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "pk", None)
+            if not current_graph.is_template:
+                if workspace is not None:
+                    if current_graph.workspace_id != workspace_id:
+                        raise Graph.DoesNotExist
+                elif not reads_every_workspace_of(
+                    request, getattr(request, "organization", None)
+                ):
+                    raise Graph.DoesNotExist
 
             # Use the same live version scope as saving a reference. Templates
             # can reference other system templates, never private graphs.

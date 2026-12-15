@@ -517,6 +517,9 @@ class Command(BaseCommand):
                         "billing_consumer_worker_auto_start_failed",
                         error=str(exc),
                     )
+            from tfc.temporal.common.worker import prewarm_workflow_input_types
+
+            prewarm_workflow_input_types(workflows)
 
             def create_worker_kwargs(queue_name: str) -> dict:
                 """Create worker configuration for a specific queue."""

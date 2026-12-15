@@ -1,7 +1,7 @@
 import ipaddress
 import math
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import structlog
 from cryptography.fernet import InvalidToken
@@ -70,6 +70,39 @@ UNREADABLE_CREDENTIALS = getattr(
     "UNREADABLE_CREDENTIALS",
     "This connection's saved credentials can't be read. Reconnect it to use it again.",
 )
+
+HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE = (
+    "Re-enter the connection credentials to change the host URL."
+)
+HOST_URL_CHANGE_RECONNECT_MESSAGE = "Reconnect this integration to change its host URL."
+
+_UPDATE_CREDENTIAL_FIELDS = ("public_key", "secret_key")
+
+
+def _host_url_destination_key(
+    url: str,
+) -> tuple[str, str, int | str | None, str, str, str, str]:
+    """Canonical destination identity for comparing integration host URLs.
+
+    Treats trailing slash differences, scheme/hostname case, and explicit
+    default ports (80/443) as equivalent while treating any change to scheme,
+    host, port, userinfo, path, query, or fragment as a destination change.
+    """
+    raw = (url or "").strip()
+    parts = urlsplit(raw)
+    scheme = parts.scheme.lower()
+    hostname = (parts.hostname or "").rstrip(".").lower()
+    try:
+        port: int | str | None = parts.port
+    except ValueError:
+        port = parts.netloc.rsplit(":", 1)[-1]
+    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        port = None
+    userinfo = parts.netloc.rpartition("@")[0] if "@" in parts.netloc else ""
+    path = parts.path.rstrip("/")
+    return (scheme, hostname, port, userinfo, path, parts.query, parts.fragment)
+
+
 UnreadableCredentials = getattr(_credentials_mod, "UnreadableCredentials", ValueError)
 
 
@@ -755,30 +788,36 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             keys_changed = (
                 "public_key" in data or "secret_key" in data or bool(replaced)
             )
-            # A new key, host or certificate is checked with the platform, as the
-            # Add Integration wizard checks them, before it is saved; a new host
-            # or certificate is checked with the stored keys.
-            endpoint_changed = (
-                "host_url" in data and data["host_url"] != instance.host_url
-            ) or (
-                "ca_certificate" in data
-                and (data["ca_certificate"] or None)
-                != (instance.ca_certificate or None)
-            )
+            ca_cert_changed = "ca_certificate" in data and (
+                data["ca_certificate"] or None
+            ) != (instance.ca_certificate or None)
 
-            # If keys or the endpoint are being updated, re-validate
-            if keys_changed or endpoint_changed:
+            host_changed = False
+            resolved_host_url = instance.host_url
+            service = None
+            if "host_url" in data:
+                ensure_services_loaded()
+                service = get_integration_service(instance.platform)
+                resolved_current_host = _resolve_host_url(service, instance.host_url)
+                resolved_host_url = _resolve_host_url(service, data["host_url"])
+                current_dest = _host_url_destination_key(resolved_current_host)
+                new_dest = _host_url_destination_key(resolved_host_url)
+                host_changed = new_dest != current_dest
+
+            # Re-validate when credentials, certificate, or destination host change.
+            # Changing host_url requires re-entering every stored credential so no
+            # previously saved secret is reused or sent to a different destination.
+            if host_changed or keys_changed or ca_cert_changed:
                 current_creds: dict | None
                 try:
-                    current_creds = CredentialManager.decrypt(
+                    raw_creds: object = CredentialManager.decrypt(
                         bytes(instance.encrypted_credentials)
                     )
                 except UnreadableCredentials:
-                    # Saved credentials that cannot be read. Keys entered
-                    # again reconnect the connection, checked with the rest
-                    # of what it stored as read back from where it delivers.
-                    # Without new keys, or where that rest cannot be read
-                    # back, there is nothing to check with.
+                    if host_changed:
+                        return _error_response(
+                            HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE
+                        )
                     required = RECONNECT_CREDENTIALS.get(instance.platform, ())
                     current_creds = settings_from_destination(
                         instance.platform, instance.host_url
@@ -797,6 +836,21 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                             f"{field}: Enter {' and '.join(required)} to "
                             "reconnect this connection."
                         )
+                except (ValueError, TypeError):
+                    if host_changed:
+                        return _error_response(
+                            HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE
+                        )
+                    raise
+                else:
+                    if not isinstance(raw_creds, dict):
+                        if host_changed:
+                            return _error_response(
+                                HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE
+                            )
+                        raise ValueError("Stored credentials are invalid.")
+                    current_creds = raw_creds
+
                 if (
                     instance.platform == IntegrationPlatform.CLOUD_STORAGE
                     and replaced
@@ -806,20 +860,42 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                         "credentials: Only an Amazon S3 connection replaces its "
                         "keys here."
                     )
-                new_creds = {**current_creds, **replaced}
-                if "public_key" in data:
-                    new_creds["public_key"] = data["public_key"]
-                if "secret_key" in data:
-                    new_creds["secret_key"] = data["secret_key"]
 
-                host_url = data.get("host_url", instance.host_url)
+                if host_changed:
+                    stored_keys = {
+                        key
+                        for key, value in current_creds.items()
+                        if value is not None and str(value).strip() != ""
+                    }
+                    if not stored_keys.issubset(_UPDATE_CREDENTIAL_FIELDS):
+                        return _error_response(HOST_URL_CHANGE_RECONNECT_MESSAGE)
+                    provided_creds = {
+                        field: data[field]
+                        for field in _UPDATE_CREDENTIAL_FIELDS
+                        if field in data and str(data[field]).strip() != ""
+                    }
+                    if not provided_creds or not stored_keys.issubset(provided_creds):
+                        return _error_response(
+                            HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE
+                        )
+                    new_creds = dict(provided_creds)
+                else:
+                    new_creds = {**current_creds, **replaced}
+                    if "public_key" in data:
+                        new_creds["public_key"] = data["public_key"]
+                    if "secret_key" in data:
+                        new_creds["secret_key"] = data["secret_key"]
+
+                validation_host_url = (
+                    resolved_host_url if host_changed else instance.host_url
+                )
                 ca_cert = data.get("ca_certificate", instance.ca_certificate) or None
 
-                ensure_services_loaded()
-
-                service = get_integration_service(instance.platform)
+                if service is None:
+                    ensure_services_loaded()
+                    service = get_integration_service(instance.platform)
                 validation = service.validate_credentials(
-                    host_url=host_url,
+                    host_url=validation_host_url,
                     credentials=new_creds,
                     ca_certificate=ca_cert,
                 )
@@ -841,8 +917,8 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     instance.status_message = ""
                     update_fields.extend(["status", "status_message"])
 
-            if "host_url" in data:
-                instance.host_url = data["host_url"]
+            if host_changed:
+                instance.host_url = resolved_host_url
                 update_fields.append("host_url")
             if "ca_certificate" in data:
                 instance.ca_certificate = data["ca_certificate"]

@@ -20,6 +20,7 @@ from tfc.utils.lazy_extras import soundfile as sf
 import structlog
 from PIL import Image
 from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 
 # from pydub import AudioSegment
 from requests.exceptions import ChunkedEncodingError, ConnectionError, RequestException
@@ -127,7 +128,7 @@ def _ssrf_safe_get(url, *, headers=None, timeout=20, max_bytes=None):
     except SsrfBlocked:
         raise
     except ValueError as e:
-        raise RequestException(str(e)) from e
+        raise RequestException(redact_media_error(e, raw_url=url)) from None
 
 
 def get_compare_local_root():
@@ -431,10 +432,16 @@ def download_document_from_url(doc_url, max_retries=5, timeout=20):
         except SsrfBlocked as e:
             # Permanent rejection (private IP, bad scheme, redirect to blocked
             # target). Retrying will not help — surface immediately.
-            logger.warning(f"SSRF-blocked URL, not retrying: {e}")
-            raise ValueError(f"ERROR_DOWNLOADING_DOCUMENT: {e}") from e
+            safe_err = redact_media_error(e, raw_url=doc_url)
+            logger.warning("document_download_ssrf_blocked", error=safe_err)
+            raise ValueError(f"ERROR_DOWNLOADING_DOCUMENT: {safe_err}") from e
         except RequestException as e:
-            logger.error(f"Attempt {attempt + 1} failed with error: {e}")
+            safe_err = redact_media_error(e, raw_url=doc_url)
+            logger.error(
+                "document_download_attempt_failed",
+                attempt=attempt + 1,
+                error=safe_err,
+            )
             if attempt < max_retries - 1:
                 time.sleep(2**attempt)
 
@@ -1034,12 +1041,16 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
         )
     }
 
-    logger.info(f"[DEBUG] download_image_from_url called with URL: {image_url}")
+    redacted_url = redact_media_url(image_url)
+    logger.info("download_image_from_url_started", url=redacted_url)
 
     for attempt in range(max_retries):
         try:
             logger.info(
-                f"[DEBUG] Attempt {attempt + 1}/{max_retries} for URL: {image_url}"
+                "download_image_attempt",
+                attempt=attempt + 1,
+                max_retries=max_retries,
+                url=redacted_url,
             )
             with _ssrf_safe_get(
                 image_url,
@@ -1048,7 +1059,9 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
                 max_bytes=MAX_IMAGE_FILE_SIZE,
             ) as response:
                 logger.info(
-                    f"[DEBUG] Response status: {response.status_code}, URL: {image_url}"
+                    "download_image_response",
+                    status_code=response.status_code,
+                    url=redacted_url,
                 )
 
                 if response.status_code == 200:
@@ -1073,23 +1086,29 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
                     time.sleep(2**attempt)
                 else:
                     logger.error(
-                        f"[DEBUG] Unexpected status code {response.status_code} for URL: {image_url}"
+                        "download_image_unexpected_status",
+                        status_code=response.status_code,
+                        url=redacted_url,
                     )
-                    logger.error(f"[DEBUG] Response headers: {dict(response.headers)}")
                     raise ValueError(
                         f"Unable to process link. Status Code: {response.status_code}"
                     )
 
         except SsrfBlocked as e:
-            logger.warning(f"SSRF-blocked URL, not retrying: {e}")
-            raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {e}") from e
+            safe_err = redact_media_error(e, raw_url=image_url)
+            logger.warning("image_download_ssrf_blocked", error=safe_err)
+            raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {safe_err}") from e
         except RequestException as e:
+            safe_err = redact_media_error(e, raw_url=image_url)
             logger.error(
-                f"[DEBUG] Attempt {attempt + 1} failed with RequestException: {e}, URL: {image_url}"
+                "download_image_attempt_failed",
+                attempt=attempt + 1,
+                error=safe_err,
+                url=redacted_url,
             )
             time.sleep(2**attempt)  # Exponential backoff
 
-    logger.error(f"[DEBUG] Max retries exceeded for URL: {image_url}")
+    logger.error("download_image_max_retries_exceeded", url=redacted_url)
     raise ValueError("ERROR_DOWNLOADING_IMAGE: Max retries exceeded")
 
 
@@ -1129,10 +1148,16 @@ def convert_image_from_url_to_base64(image_url, max_retries=5, timeout=120):
                 )
 
         except SsrfBlocked as e:
-            logger.warning(f"SSRF-blocked URL, not retrying: {e}")
-            raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {e}") from e
+            safe_err = redact_media_error(e, raw_url=image_url)
+            logger.warning("image_base64_download_ssrf_blocked", error=safe_err)
+            raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {safe_err}") from e
         except RequestException as e:
-            logger.error(f"Attempt {attempt + 1} failed with error: {e}")
+            safe_err = redact_media_error(e, raw_url=image_url)
+            logger.error(
+                "image_base64_download_attempt_failed",
+                attempt=attempt + 1,
+                error=safe_err,
+            )
             time.sleep(2**attempt)  # Exponential backoff
 
     raise ValueError("ERROR_DOWNLOADING_IMAGE: Max retries exceeded")
@@ -1524,6 +1549,8 @@ def audio_bytes_from_url_or_base64(
     min_duration_seconds: float | None = 1.0,
     pad_silence: bool = True,
     timeout: int = 60,
+    *,
+    organization_id: str | None = None,
 ):
     """
     Opens an audio file from a URL, a base64-encoded string, or a dict payload,
@@ -1546,6 +1573,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
         elif isinstance(audio_input, str):
             s = audio_input.strip()
@@ -1555,6 +1583,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
             elif s.startswith("data:"):
                 try:
@@ -1603,7 +1632,34 @@ def audio_bytes_from_url_or_base64(
     return audio_bytes
 
 
-def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
+def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None:
+    """Refuse reading an own-bucket object key unless it resolves to ``organization_id``."""
+    parts = [part for part in object_key.strip("/").split("/") if part]
+    if "\\" in object_key or any(part in (".", "..") for part in parts):
+        raise PermissionError("Storage object key contains invalid path segments.")
+    org_str = str(organization_id)
+    if len(parts) < 2:
+        raise PermissionError("Storage object key does not identify an organization.")
+    if parts[1] == org_str:
+        return
+    if parts[0] == "call-recordings":
+        try:
+            from tracer.models.project import Project
+
+            if Project.no_workspace_objects.filter(
+                id=parts[1], organization_id=org_str
+            ).exists():
+                return
+        except (ValueError, TypeError):
+            logger.debug("Invalid project identifier in storage object key.")
+    raise PermissionError(
+        "Storage object does not belong to the caller's organization."
+    )
+
+
+def _read_own_storage_object(
+    file_url: str, bucket_name: str, *, organization_id: str | None = None
+) -> bytes:
     """Read a verified first-party object without making an HTTP request.
 
     Internal object-store hostnames correctly fail the generic SSRF guard.
@@ -1618,6 +1674,8 @@ def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
     object_key = extract_object_key(file_url, bucket_name)
     if not object_key:
         raise ValueError("Storage URL does not contain an object key")
+    if organization_id is not None:
+        _verify_own_storage_key_owner(object_key, organization_id)
 
     response = get_storage_client().get_object(bucket_name, object_key)
     chunks = []
@@ -1647,9 +1705,12 @@ def _audio_bytes_from_url(
     min_duration_seconds: float | None,
     pad_silence: bool,
     timeout: int,
+    organization_id: str | None = None,
 ) -> bytes:
     if is_own_storage_url(audio_url, UPLOAD_BUCKET_NAME):
-        return _read_own_storage_object(audio_url, UPLOAD_BUCKET_NAME)
+        return _read_own_storage_object(
+            audio_url, UPLOAD_BUCKET_NAME, organization_id=organization_id
+        )
     return download_audio_from_url(
         audio_url=audio_url,
         min_duration_seconds=min_duration_seconds,
@@ -1678,6 +1739,7 @@ def download_audio_from_url(
         VapiRecordingService,
     )
 
+    redacted_url = redact_media_url(audio_url)
     if VapiRecordingService.is_authenticated_download(
         provider, api_key, call_id, artifact_type
     ):
@@ -1693,10 +1755,10 @@ def download_audio_from_url(
         except Exception as exc:
             logger.warning(
                 "vapi_authenticated_download_failed_falling_back",
-                audio_url=audio_url,
+                audio_url=redacted_url,
                 call_id=call_id,
                 artifact_type=artifact_type,
-                error=str(exc),
+                error=redact_media_error(exc, raw_url=audio_url),
             )
 
     for attempt in range(max_retries):
@@ -1718,14 +1780,18 @@ def download_audio_from_url(
                                     )
                     except (ConnectionError, ChunkedEncodingError) as stream_error:
                         # Connection aborted during streaming - log and re-raise to trigger retry
+                        safe_err = redact_media_error(stream_error, raw_url=audio_url)
                         logger.warning(
-                            f"connection_error_during_streaming - Attempt {attempt + 1}, audio_url={audio_url}, error={stream_error}"
+                            "connection_error_during_streaming",
+                            attempt=attempt + 1,
+                            audio_url=redacted_url,
+                            error=safe_err,
                         )
                         # Reset audio_data since streaming was incomplete
                         audio_data = b""
                         raise RequestException(
-                            f"Connection error during streaming: {stream_error}"
-                        ) from stream_error
+                            f"Connection error during streaming: {safe_err}"
+                        ) from None
 
                     # Check if the file is already in MP3 format
                     is_mp3 = False
@@ -1758,7 +1824,7 @@ def download_audio_from_url(
                                 if is_mp3:
                                     logger.debug(
                                         "audio_already_mp3",
-                                        audio_url=audio_url,
+                                        audio_url=redacted_url,
                                         content_type=response.headers.get(
                                             "Content-Type"
                                         ),
@@ -1854,11 +1920,17 @@ def download_audio_from_url(
                     )
 
         except SsrfBlocked as e:
-            logger.warning(f"SSRF-blocked audio URL, not retrying: {e}")
-            raise ValueError(f"ERROR_DOWNLOADING_AUDIO: {e}") from e
+            safe_err = redact_media_error(e, raw_url=audio_url)
+            logger.warning("audio_download_ssrf_blocked", error=safe_err)
+            raise ValueError(f"ERROR_DOWNLOADING_AUDIO: {safe_err}") from e
         except RequestException as e:
-            logger.exception(
-                f"download_audio_retry - Attempt {attempt + 1}/{max_retries}, audio_url={audio_url}, error={e}"
+            safe_err = redact_media_error(e, raw_url=audio_url)
+            logger.error(
+                "download_audio_retry",
+                attempt=attempt + 1,
+                max_retries=max_retries,
+                audio_url=redacted_url,
+                error=safe_err,
             )
             # Don't sleep on the last attempt
             if attempt < max_retries - 1:
@@ -2222,7 +2294,10 @@ def open_image_from_url(image_url, save_as=None):
         return Image.open(img)
 
     except Exception as e:
-        logger.error(f"Error opening image from URL: {e}")
+        logger.error(
+            "open_image_from_url_failed",
+            error=redact_media_error(e, raw_url=image_url),
+        )
         return None
 
 
@@ -2258,8 +2333,11 @@ def open_audio_from_url(audio_url):
 
         return audio_waveform, sampling_rate
 
-    except Exception as e:
-        logger.exception(f"Error opening audio from URL: {e}")
+    except Exception as e:  # noqa: BLE001 - best-effort open; no URL traceback
+        logger.error(
+            "open_audio_from_url_failed",
+            error=redact_media_error(e, raw_url=audio_url),
+        )
         return None
 
 

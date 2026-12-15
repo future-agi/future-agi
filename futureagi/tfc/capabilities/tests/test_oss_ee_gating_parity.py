@@ -355,6 +355,7 @@ class TestBackendViewAndMiddlewareEnforcement:
         with (
             patch("rest_framework.views.APIView.initial", return_value=None),
             patch("simulate.views.agent_fix.request_organization", return_value=org),
+            patch("simulate.views.agent_fix.check_ee_feature", check_ee_feature),
         ):
             with pytest.raises(FeatureUnavailable) as exc_info:
                 view.initial(req)
@@ -368,6 +369,7 @@ class TestBackendViewAndMiddlewareEnforcement:
         with (
             patch("rest_framework.views.APIView.initial", return_value=None),
             patch("simulate.views.agent_fix.request_organization", return_value=org),
+            patch("simulate.views.agent_fix.check_ee_feature", check_ee_feature),
         ):
             view.initial(req)  # must not raise
 

@@ -9,7 +9,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
 import AudioErrorCard from "src/components/custom-audio/AudioErrorCard";

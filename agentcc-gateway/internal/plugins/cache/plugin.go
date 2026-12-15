@@ -91,6 +91,12 @@ func (p *Plugin) Name() string { return "cache" }
 // the cached answer.
 func (p *Plugin) Priority() int { return 37 }
 
+// IsPostCommit makes the cache a publisher: the engine stores a response only
+// after every sequential response-side plugin, the output guardrails and the
+// accounting plugins among them, has accepted it, so the next identical
+// request is never served a response one of them refused.
+func (p *Plugin) IsPostCommit() bool { return true }
+
 // ProcessRequest checks the cache for a hit before the provider call, and
 // sets HeaderCacheStatus on every request it does not refuse. The internal
 // cache_status values are unchanged: the pipeline's cache-hit skip and the

@@ -7,7 +7,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [main, develop, dev]
+    branches: [main, develop, dev, "release/*"]
     paths:
       - "api_contracts/**"
       - "frontend/src/api/contracts/**"
@@ -108,7 +108,7 @@ concurrency:
 jobs:
   changes:
     name: API contract changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -343,7 +343,7 @@ jobs:
   frontend-contracts:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: frontend
@@ -424,7 +424,7 @@ jobs:
   backend-contracts:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     outputs:
       # "true" when the committed Swagger schema is stale; frontend-contracts-regen
       # then regenerates the frontend contracts from the regenerated schema.
@@ -795,7 +795,7 @@ jobs:
     name: API Contracts Pass
     if: ${{ always() }}
     needs: [changes, frontend-contracts, backend-contracts]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - name: Require both contract checks unless the gate skipped them

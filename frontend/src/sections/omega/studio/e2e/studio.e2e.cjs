@@ -14,6 +14,7 @@ const {
   attachSink,
   recordContains,
 } = require("../../embed/e2e/sink.cjs");
+const { gotoWithKey, holdsKey } = require("./key-safe.cjs");
 const { deadPort, killAllOmegaDev, startOmegaDev } = require("./omega-dev.cjs");
 const {
   parentSurfaces,
@@ -76,7 +77,7 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
 }) => {
   const records = await attachSink(context, { mainPage: () => page });
   await page.emulateMedia({ colorScheme: "light" });
-  await page.goto(embedded.futureAgiLink);
+  await gotoWithKey(page, embedded.futureAgiLink);
 
   await expect(status(page)).toHaveAttribute("data-state", "connected", {
     timeout: 60_000,
@@ -89,7 +90,9 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
   );
   const frame = await studioFrame(page, embedded.url);
   expect(frame.url().startsWith(`${embedded.url}/?embed=1`)).toBe(true);
-  expect(frame.url()).not.toContain(embedded.token);
+  expect(holdsKey(frame.url(), embedded.token), "key in the frame URL").toBe(
+    false,
+  );
 
   // A scripted run inside the frame.
   const runId = await runRouterInFrame(frame);
@@ -154,7 +157,7 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
   // URL, history, storage, cookies, window.name: no key anywhere.
   const surfaces = await parentSurfaces(page);
   for (const [where, value] of Object.entries(surfaces)) {
-    expect(String(value), `token in ${where}`).not.toContain(embedded.token);
+    expect(holdsKey(value, embedded.token), `token in ${where}`).toBe(false);
   }
   // The saved connection is an address and a label.
   expect(
@@ -196,7 +199,10 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
       session: { ...sessionStorage },
     }),
   );
-  expect(childStorage).not.toContain(embedded.token);
+  expect(
+    holdsKey(childStorage, embedded.token),
+    "key in Studio's storage",
+  ).toBe(false);
   await frame.evaluate(() => window.location.reload());
   await expect(gate(page)).toHaveAttribute("data-state", "needs-key", {
     timeout: 30_000,
@@ -206,7 +212,7 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
     "needs-key",
   );
   // Explicitly reopening the genuine printed link supplies a fresh handoff.
-  await page.goto(embedded.futureAgiLink);
+  await gotoWithKey(page, embedded.futureAgiLink);
   await expect(status(page)).toHaveAttribute("data-state", "connected", {
     timeout: 60_000,
   });
@@ -244,7 +250,7 @@ test("stage 2: the printed link frames Studio, a run inside the frame is omega d
         session: { ...sessionStorage },
       }),
     );
-    expect(storage).not.toContain(embedded.token);
+    expect(holdsKey(storage, embedded.token), "key in storage").toBe(false);
   }
   expect(tokenLeaks(records, embedded.token, embedded.url)).toEqual([]);
 });
@@ -268,7 +274,7 @@ test("pasting the local link omega dev printed connects too, and keeps the key o
   });
   const surfaces = await parentSurfaces(page);
   for (const [where, value] of Object.entries(surfaces)) {
-    expect(String(value), `token in ${where}`).not.toContain(embedded.token);
+    expect(holdsKey(value, embedded.token), `token in ${where}`).toBe(false);
   }
 });
 
@@ -282,7 +288,8 @@ test("stage 1: a running omega dev that was not started for Future AGI is named 
     "frame-ancestors 'none'",
   );
 
-  await page.goto(
+  await gotoWithKey(
+    page,
     `${PARENT}/dashboard/studio#connect=${plain.url}&t=${plain.token}`,
   );
   await expect(page.getByTestId("omega-embed-frame")).toBeAttached();

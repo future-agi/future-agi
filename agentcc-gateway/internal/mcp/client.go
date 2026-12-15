@@ -378,10 +378,7 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]inte
 		return nil, fmt.Errorf("tools/call: %w", err)
 	}
 	if resp.Error != nil {
-		return &ToolCallResult{
-			Content: []ContentPart{{Type: "text", Text: resp.Error.Message}},
-			IsError: true,
-		}, nil
+		return nil, fmt.Errorf("tools/call: %s", resp.Error.Message)
 	}
 
 	selected, err := contentpolicy.SelectResult(resp.Result, contentpolicy.ByteLimit(c.CallSettings().MaxResultBytes, 0))

@@ -101,6 +101,9 @@ def test_discover_tools_sync_refuses_without_outbound_call():
     assert save_mock.call_args.kwargs == {"discard_stale": True}
 
 
+# The refusal is saved through database_sync_to_async, whose thread checks
+# the connection before the (patched) save runs.
+@pytest.mark.django_db
 def test_discover_tools_async_refuses_without_outbound_call():
     proxy = MCPConnectorProxy()
     connector = _connector("Proxy-Authorization")

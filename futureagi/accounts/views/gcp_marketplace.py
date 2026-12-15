@@ -99,6 +99,7 @@ def gcp_marketplace_verify_token(request):
                 "gcp_marketplace_token_invalid",
                 token_aud=_unverified_audience(token),
                 accepted=token_audiences(),
+                cause=getattr(token_error, "cause", type(token_error).__name__),
                 error_type=type(token_error).__name__,
             )
             return _gm.bad_request("Invalid or expired GCP Marketplace token")

@@ -548,6 +548,14 @@ _RUN_SOURCE_KINDS = (
 )
 
 
+# The clone's own webhook wiring; a connected version never stores these.
+_PROVIDER_IMPORT_CONFIG = (
+    "tool_path",
+    "event_path",
+    "public_capability",
+    "lifecycle_manifest",
+)
+
 _REDACTED = "[redacted]"
 _ABSENT = object()
 
@@ -657,16 +665,29 @@ def apply_agent_version(
         requested_connector=requested_connector,
     )
     metadata = payload.get("metadata") or {}
-    # A ready-world binding imports a provider copy so its tools reach the world.
-    # Keep that execution mode while taking the connected version's own settings.
+    # A ready-world binding, or a repo-backed clone of a connected agent, imports a
+    # provider copy so its tools reach the world. Keep that execution mode (and the
+    # clone's webhook settings) while taking the connected version's own settings.
+    source_kind = (payload.get("source") or {}).get("kind")
+    # A repo build on a connected provider agent, not on a code version.
+    repo_backed = (
+        source_kind in {"github", "archive"}
+        and runtime.source_kind not in _RUN_SOURCE_KINDS
+    )
     keep_provider_import = (
-        bool(metadata.get("adaptation") or metadata.get("release_composition"))
-        and agent.get("mode") == "provider_import"
+        agent.get("mode") == "provider_import"
         and stored.get("mode") == "connect_only"
         and connector == requested_connector
-        and (connector, "provider_import") in COMPOSABLE
+        and (
+            repo_backed
+            or (
+                bool(metadata.get("adaptation") or metadata.get("release_composition"))
+                and (connector, "provider_import") in COMPOSABLE
+            )
+        )
     )
     own_config = agent.get("config") or {}
+    own_refs = agent.get("secret_refs") or {}
     for name in _RUN_AGENT_FIELDS:
         if name in stored or name in agent:
             agent[name] = copy.deepcopy(stored.get(name))
@@ -675,6 +696,14 @@ def apply_agent_version(
         agent["mode"] = "provider_import"
     agent["config"] = copy.deepcopy(stored.get("config") or {})
     _restore_redacted(agent["config"], own_config, runtime, environment_id)
+    if keep_provider_import:
+        agent["config"].update(
+            {
+                name: copy.deepcopy(own_config[name])
+                for name in _PROVIDER_IMPORT_CONFIG
+                if name in own_config
+            }
+        )
     from simulate.services.harness_credentials import infer_credential_purpose
 
     agent["secret_refs"] = {
@@ -683,6 +712,10 @@ def apply_agent_version(
         )
         for name in version_credential_names(runtime)
     }
+    if keep_provider_import and repo_backed:
+        # The repo's own keys (its tool server's), as the build restores them.
+        for name, ref in own_refs.items():
+            agent["secret_refs"].setdefault(name, copy.deepcopy(ref))
     payload["agent"] = runtime_connection(runtime, agent)
     if runtime.source_kind not in _RUN_SOURCE_KINDS:
         return
@@ -3875,7 +3908,6 @@ class CreationCheck:
 
 def environment_owned(definition_id: Any) -> bool:
     """Whether an agent was made by and for environments, rather than connected."""
-    # TODO: refuse Agents-page and MCP edits with managed_by_environment (step 11).
     return HarnessAgentVersionRuntime._base_manager.filter(
         agent_definition_id=definition_id,
         agent_payload__definition_owner="environment",
@@ -6058,7 +6090,7 @@ def ensure_environment_agent(
     if raw_id:
         found, reason = _requested_definition(job, raw_id, connector)
         if found is not None:
-            if not environment_owned(found.id):
+            if connected_agent(found.id):
                 # The version admission read, when it read this agent's.
                 version_id = (
                     admitted.version_id
@@ -6069,7 +6101,7 @@ def ensure_environment_agent(
                 return _bind_connected_agent(
                     job, found, metadata, version_id=version_id
                 )
-            if metadata.get("agent_version_id"):
+            if environment_owned(found.id) and metadata.get("agent_version_id"):
                 return _bind_environment_agent(job, found, metadata)
             elif key is not None and key == _definition_key(found):
                 definition = found
@@ -6100,7 +6132,7 @@ def ensure_environment_agent(
             requested_id = str(raw_id)
     if definition is None and key is not None:
         definition = _shared_definition(job, key)
-        if definition is not None and not environment_owned(definition.id):
+        if definition is not None and connected_agent(definition.id):
             return _bind_connected_agent(job, definition, metadata, reused=True)
     if definition is None and requested_id is None:
         bound = _bind_source_agent(

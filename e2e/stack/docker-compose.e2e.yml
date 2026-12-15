@@ -125,6 +125,7 @@ services:
       # Request logs reach Django over this shared secret; without it the
       # webhook rejects every batch the gateway sends.
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-e2e-agentcc-webhook-secret}
+      AGENTCC_ADMIN_URL: http://agentcc-gateway:8080
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       E2E_SKILLS_FIXTURES: "1"
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
@@ -208,6 +209,7 @@ services:
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      AGENTCC_ADMIN_URL: http://agentcc-gateway:8080
       TEMPORAL_WORKER_RELOAD: "false"
     # Stagger Temporal workers behind backend readiness so Granian does not
     # compete with 4 cold Django worker imports on 4-vCPU runners.
@@ -322,6 +324,7 @@ services:
       DAYTONA_USE_DEPRECATED_POLLING: "true"
       ALK_DAYTONA_SNAPSHOT: e2e-mock
       AGENTCC_BASE_URL: http://agentcc-gateway:8080
+      AGENTCC_ADMIN_URL: http://agentcc-gateway:8080
       AGENTCC_HARNESS_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
     depends_on:
       backend:
@@ -396,6 +399,7 @@ services:
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
   agentcc-gateway:
     environment:
+      AGENTCC_ADMIN_LISTEN_ADDR: ""
       AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
       AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
   peerdb-init:

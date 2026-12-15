@@ -128,7 +128,7 @@ while (pending.length) {
   if (definitions[name]) continue;
   const definition = swagger.definitions?.[name];
   if (!definition) {
-    danglingDefinitions.push(`#/definitions/${name}`);
+    danglingDefinitions.push(name);
     continue;
   }
   definitions[name] = definition;
@@ -147,7 +147,7 @@ while (pending.length) {
 
 if (danglingDefinitions.length > 0) {
   console.error(
-    `OpenAPI contract contains ${danglingDefinitions.length} dangling $ref(s): ${danglingDefinitions.slice(0, 20).join(", ")}`,
+    `api_contracts/openapi/swagger.json contains ${danglingDefinitions.length} dangling #/definitions/ reference(s): ${danglingDefinitions.sort().join(", ")}`,
   );
   process.exit(1);
 }

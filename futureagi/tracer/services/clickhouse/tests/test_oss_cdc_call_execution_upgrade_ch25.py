@@ -137,7 +137,7 @@ def test_bootstrap_call_execution_and_eval_logger_fields(organization, retained)
         # Idempotent second run issues no changes and records receipts for cdc_004 and cdc_005.
         assert bootstrap() == core.BootstrapResult((), False)
         for filename in (
-            "cdc_004_call_execution_surface_measurement_status.sql",
+            "cdc_004_call_execution_fields.sql",
             "cdc_005_eval_logger_retry_fields.sql",
         ):
             assert filename in upgrade.MIGRATIONS

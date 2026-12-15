@@ -5,6 +5,7 @@
  *   - Basic tab: dashboard-style property picker + checkbox value picker
  *   - Query tab: inline token builder (shared FilterPanel's QueryInput)
  */
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   Checkbox,
   Radio,
@@ -147,10 +148,23 @@ const filterValueAdapterMetricName = (source, propertyId, metricType) => {
   );
 };
 
-const filterValueTransportSource = (source, metricType) =>
-  source === "sessions" && metricType === "custom_attribute"
-    ? "traces"
-    : source;
+// eslint-disable-next-line react-refresh/only-export-components
+export const filterValueTransportSource = (source, metricType, registryId) => {
+  if (
+    (source === "sessions" || source === "users") &&
+    typeof registryId === "string" &&
+    registryId.startsWith("system_attribute:traces:")
+  ) {
+    return "traces";
+  }
+  if (
+    (source === "sessions" || source === "users") &&
+    metricType === "custom_attribute"
+  ) {
+    return "traces";
+  }
+  return source;
+};
 
 const defaultPropertyNamespace = (tab, source) => {
   if (tab === "voiceCalls") return "voice_calls";
@@ -3406,7 +3420,11 @@ function ValuePicker({
 
   const isSessionFreeTextField =
     !hasStaticChoices && SESSION_FREE_TEXT_FIELDS.has(propertyId);
-  const filterValueSource = filterValueTransportSource(source, metricType);
+  const filterValueSource = filterValueTransportSource(
+    source,
+    metricType,
+    property?.registryId,
+  );
   const filterValueMetricName = filterValueAdapterMetricName(
     filterValueSource,
     propertyId,
@@ -3996,6 +4014,7 @@ function ValuePicker({
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
+                {...replayBlockProps()}
                 data-filter-value-option={String(optionValue)}
                 role={singleSelect ? "radio" : "checkbox"}
                 aria-checked={isSelected}
@@ -4059,6 +4078,7 @@ function ValuePicker({
             <>
               {filtered.length > 0 && <Divider />}
               <Box
+                {...replayBlockProps()}
                 data-filter-value-option={customSearchValue}
                 // Match regular options: keep focus in the search input on
                 // pointer press so picking a custom value does not drop focus
@@ -5386,6 +5406,7 @@ const TraceFilterPanel = ({
   const queryValueSource = filterValueTransportSource(
     source === "dataset" ? "dataset_column" : source,
     queryMetricType,
+    queryFieldProp?.registryId,
   );
   const queryValueMetricName = filterValueAdapterMetricName(
     queryValueSource,

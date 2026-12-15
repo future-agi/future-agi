@@ -119,8 +119,7 @@ export const WORKSPACE_COPY = {
   needsChangesTooltip:
     "This design can't be approved as it is. Discard it and create the environment again.",
   parkedLabel: "Paused",
-  parkedTooltip:
-    "This review paused while waiting. Select Continue to resume.",
+  parkedTooltip: "This review paused while waiting. Select Continue to resume.",
   readingLabel: "Reading the agent",
   readingTooltip:
     "Reading the agent to plan its environment. Nothing is built yet.",
@@ -1006,8 +1005,8 @@ const affectedWord = (n) => `${n} affected scenario${n === 1 ? "" : "s"}`;
 export const REVIEW_COPY = {
   title: "Review changes",
   // `named` is the version's number and name; its number alone is enough the second time.
-  subtitle: (n, rejected, piece, named, label) =>
-    `${n} unsaved edit${n === 1 ? "" : "s"}${rejected ? ` · ${rejected} rejected` : ""} since ${named ? `${SAVE_TARGET[piece]} ${named}` : "the saved version"}. Accept or reject each one, then save. Runs use ${label || "the saved version"} until they're saved.`,
+  subtitle: (n, piece, named, label) =>
+    `${n} edit${n === 1 ? "" : "s"} since ${named ? `${SAVE_TARGET[piece]} ${named}` : "the saved version"}. Untick any you don't want. Runs use ${label || "the saved version"} until you save.`,
   emptyTitle: "Nothing waiting",
   emptyBody: "Every edit is saved.",
   loadError: "Couldn't load the changes",
@@ -1020,6 +1019,8 @@ export const REVIEW_COPY = {
     rejected: (summary) => `Rejected: ${summary}`,
     restored: (summary) => `Restored: ${summary}`,
     undecided: (summary) => `Undecided: ${summary}`,
+    bulk: (decision, n) =>
+      `${decision === "accepted" ? "Accepted" : "Rejected"} ${n} change${n === 1 ? "" : "s"}`,
   },
   allAccepted: "Accepted all remaining changes",
   groupTitle: (label, n) => `${label} · ${n}`,
@@ -1037,10 +1038,7 @@ export const REVIEW_COPY = {
   accepted: "Accepted",
   rejected: "Rejected",
   change: "Reject instead",
-  validateFirst: (n) =>
-    n > 0
-      ? `Validate the ${scenarioWord(n)} affected before you save.`
-      : "Validate the accepted changes before you save.",
+  validateFirst: "Checks the changes before you save.",
   restore: "Restore",
   rejectBlocked: (title) => `"${title}" needs this. Reject that one first.`,
   restoreBlocked: (title) =>
@@ -1048,6 +1046,21 @@ export const REVIEW_COPY = {
   acceptAll: "Accept all",
   acceptRemaining: "Accept all remaining",
   accepting: "Accepting…",
+  pending: "Pending",
+  includedLine: (included, total) => `${included} of ${total} included`,
+  // The control that shows where a change stands and opens its menu.
+  decisionLabel: (state, summary) =>
+    summary
+      ? `${state}: ${summary}. Change decision`
+      : `${state}. Change decision`,
+  includeChange: (summary) => `Include ${summary}`,
+  includeGroup: (label) => `Include all ${label}`,
+  moreActions: "More actions",
+  discardAllMenu: "Discard all changes…",
+  heldInGroup: (n, decision) =>
+    decision === "rejected"
+      ? `${n} stay${n === 1 ? "s" : ""} in: another change needs ${n === 1 ? "it" : "them"}.`
+      : `${n} stay${n === 1 ? "s" : ""} out: ${n === 1 ? "it needs" : "they need"} a change that is rejected.`,
   progress: ({ total, accepted, rejected, undecided }) =>
     [
       `${total - undecided} of ${total} decided`,
@@ -1064,8 +1077,7 @@ export const REVIEW_COPY = {
   showChange: "Show the change",
   hideChange: "Hide the change",
   andMore: (n) => `and ${n} more`,
-  rechecked: (n) =>
-    `These change what's graded, so ${scenarioWord(n)} get${n === 1 ? "s" : ""} rechecked when you save`,
+  rechecked: (n) => `Re-tests ${scenarioWord(n)}.`,
   showWhich: "Show which",
   hide: "Hide",
   // A plain save names the version only if asked; a validated one needs a name.
@@ -1091,6 +1103,7 @@ export const REVIEW_COPY = {
     `${SAVE_KIND[kind]} → new version · ${scenarioWord(rechecked)} rechecked`,
   save: "Save version",
   validate: "Validate",
+  validateCount: (n) => `Validate ${n} change${n === 1 ? "" : "s"}`,
   validating: "Validating…",
   saved: "Saved as a new version.",
   notActive: (n) =>
@@ -1157,6 +1170,13 @@ export const HELD_END_COPY = {
   failed: "Never started: the agent version failed its check",
 };
 
+export const REPLACED_ENV_COPY = {
+  title: "Delete the stopped environment?",
+  body: "stopped, and this build replaces it. Deleting it removes it and everything derived from it (scenarios, personas, evals, and run history). This cannot be undone.",
+  keep: "Keep it",
+  confirm: "Delete",
+};
+
 export const FAILURE_ATTRIBUTION_COPY = {
   badge: "Build stopped",
   needsInputBadge: "Needs input",
@@ -1181,6 +1201,14 @@ export const FAILURE_ATTRIBUTION_COPY = {
   whatWeSupportHref: SUPPORTED_AGENTS_DOCS_HREF,
   toolShapes: "Supported tool shapes",
   toolShapesHref: TOOL_SHAPES_DOCS_HREF,
+  // A Clone & rewire repo with more than one HTTP service. A resume reuses the same settings,
+  // so the fix is a new build with the field set.
+  capabilityHint: {
+    before: "Start a new build with ",
+    field: "Public HTTP capability",
+    after: " set to the one that serves your tools.",
+  },
+  newBuild: "New build",
   answerQuestion: "Answer question",
   copyRef: "Copy reference",
   copiedRef: "Copied",

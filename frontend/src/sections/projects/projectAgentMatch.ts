@@ -9,6 +9,7 @@ export interface ConnectedAgentRow {
   source?: string | null;
   agentKind?: string | null;
   observeProject?: { id: string; name: string } | null;
+  managedByEnvironment?: boolean;
 }
 
 export interface RankedAgentRow {
@@ -32,8 +33,13 @@ const meaningfulTokens = (tokens: string[]): string[] => {
   return filtered.length ? filtered : tokens;
 };
 
+export const MANAGED_BY_ENVIRONMENT_REASON =
+  "An environment manages this agent; change it from there.";
+
+// An agent an environment manages is linked from that environment, so the
+// edit route refuses it (409 managed_by_environment).
 export const isLinkableAgent = (agent: ConnectedAgentRow): boolean =>
-  agent.agentKind === "source";
+  agent.agentKind === "source" && !agent.managedByEnvironment;
 
 /**
  * Rank workspace agents for a tracing project so linkable code agents appear

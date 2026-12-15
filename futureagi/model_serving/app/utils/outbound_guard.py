@@ -12,6 +12,7 @@ import io
 import ipaddress
 import math
 import os
+import re
 import socket
 import threading
 import time
@@ -57,6 +58,8 @@ _MINIO_URL_DEFAULT = "http://localhost:9005"
 _DEFAULT_PORTS: dict[str, int] = {"http": 80, "https": 443}
 _ENDPOINT_ERROR = "Storage endpoint must be a host[:port] or an HTTP(S) URL"
 _SENSITIVE_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
+_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]+")
+_URLLIB3_PATH_RE = re.compile(r"(with url:\s*)\S+", re.IGNORECASE)
 
 _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -298,11 +301,17 @@ def _endpoint_settings() -> tuple[tuple[str, bool], ...]:
     )
 
 
+_AWS_SHARED_S3_HOST_RE = re.compile(
+    r"^s3(?:(?:-fips)?(?:\.dualstack)?\.[a-z0-9-]+)?\.amazonaws\.com$"
+)
+
+
 def _shared_provider_host(host: str) -> bool:
     """Shared cloud storage hosts serve every customer's buckets."""
-    if host in ("amazonaws.com", "storage.googleapis.com"):
+    lower = host.lower()
+    if lower == "storage.googleapis.com":
         return True
-    return host.endswith(".amazonaws.com")
+    return bool(_AWS_SHARED_S3_HOST_RE.fullmatch(lower))
 
 
 def _own_endpoints() -> list[tuple[str, frozenset[tuple[str, int]]]]:
@@ -329,14 +338,18 @@ def _own_endpoints() -> list[tuple[str, frozenset[tuple[str, int]]]]:
     return endpoints
 
 
-def _storage_endpoint_addresses() -> set[tuple[_Address, int]]:
-    addresses: set[tuple[_Address, int]] = set()
+def _storage_endpoint_addresses() -> set[tuple[_Address | None, int]]:
+    addresses: set[tuple[_Address | None, int]] = set()
     for host, listeners in _own_endpoints():
         if _shared_provider_host(host):
             continue
         try:
             answers = socket.getaddrinfo(host.strip("[]"), None)
         except (OSError, UnicodeError):
+            # Fail closed when a configured storage endpoint cannot be resolved:
+            # record a wildcard sentinel for its listener ports so outbound
+            # fetches to those ports are refused instead of failing open.
+            addresses.update((None, port) for _, port in listeners)
             continue
         for answer in answers:
             address = _address_value(answer[4][0])
@@ -351,7 +364,8 @@ def storage_endpoint_address(address: str, port: int) -> bool:
     value = _address_value(address)
     if value is None:
         return False
-    return (value, port) in _storage_endpoint_addresses()
+    endpoints = _storage_endpoint_addresses()
+    return (value, port) in endpoints or (None, port) in endpoints
 
 
 def _refusing(
@@ -615,6 +629,35 @@ def _reject_disallowed_encoding(response: Any, host: str) -> None:
         raise SsrfBlocked(_BLOCKED_URL_MESSAGE)
 
 
+def _redact_url_match(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    trimmed = raw.rstrip(".,;:)")
+    suffix = raw[len(trimmed) :]
+    try:
+        parsed = urlsplit(trimmed)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return "[redacted-url]" + suffix
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not host:
+        return "[redacted-url]" + suffix
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None:
+        authority = f"{authority}:{port}"
+    if parsed.path and parsed.path != "/":
+        return f"{scheme}://{authority}/[redacted]{suffix}"
+    return f"{scheme}://{authority}{suffix}"
+
+
+def _redact_transport_error(exc: object) -> str:
+    text = str(exc)
+    if not text:
+        return ""
+    text = _URL_RE.sub(_redact_url_match, text)
+    return _URLLIB3_PATH_RE.sub(r"\1/[redacted]", text)
+
+
 def _exchange(
     open_pool: Callable[[], Any],
     scheme: str,
@@ -658,7 +701,12 @@ def _exchange(
         return SsrfResponse(response.status, response.headers, content, url)
     except urllib3.exceptions.HTTPError as e:
         _remaining(deadline)
-        logger.warning("outbound_fetch_transport_error", host=host, error=str(e))
+        logger.warning(
+            "outbound_fetch_transport_error",
+            host=host,
+            error_type=type(e).__name__,
+            error=_redact_transport_error(e),
+        )
         raise FetchError(_FETCH_FAILED_MESSAGE) from None
     finally:
         if response is not None:

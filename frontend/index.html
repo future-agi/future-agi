@@ -105,8 +105,8 @@
         // One-time sign-in names: copies of ONE_TIME_PARAMS and
         // ONE_TIME_PARAM_PREFIXES in src/utils/analytics-url.js, which a test
         // compares. Names are compared in lower case. A marketplace sign-up
-        // name (onboarding_*) also needs a fresh document.
-        var oneTimeParams = ["sso_token", "access_token", "refresh_token", "id_token", "is_new_user", "saml_code", "oauth_code", "onboarding_token", "onboarding_gcp_token", "code_challenge", "samlresponse", "samlrequest", "relaystate"];
+        // name (onboarding_* / aws_link_code) also needs a fresh document.
+        var oneTimeParams = ["sso_token", "access_token", "refresh_token", "id_token", "is_new_user", "saml_code", "oauth_code", "onboarding_token", "onboarding_gcp_token", "aws_link_code", "code_challenge", "connect", "t", "samlresponse", "samlrequest", "relaystate"];
         var oneTimePrefixes = ["onboarding_"];
         // Names that keep tags off on every page as well: a copy of
         // TAG_MANAGER_PARAMS in analytics-url.js, which a test compares.
@@ -152,7 +152,7 @@
             }
             function marketplace() {
               return names.some(function (name) {
-                return oneTimePrefixes.some(function (prefix) { return name.indexOf(prefix) === 0; });
+                return name === "aws_link_code" || oneTimePrefixes.some(function (prefix) { return name.indexOf(prefix) === 0; });
               });
             }
             var path;
@@ -366,6 +366,7 @@
     <script id="google-tag-manager">(function(){
       var GTM_ID = "%VITE_GTM_ID%";
       if (!GTM_ID || GTM_ID === "%" + "VITE_GTM_ID%") return;
+      if (/^\/auth\/jwt\/(?:login|sso|two-factor)(?:\/|$)/i.test(window.location.pathname)) return;
       if (window.__analyticsAllowedAtLoad !== true ||
           typeof window.__analyticsUrlAllowed !== "function" ||
           window.__analyticsUrlAllowed(window.location.href) !== true) return;
