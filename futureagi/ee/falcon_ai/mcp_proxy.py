@@ -651,7 +651,8 @@ class MCPConnectorProxy:
     def _sse_events(lines, deadline):
         """Yield ``(event, data)`` from event-stream lines, until ``deadline``
         (a ``time.monotonic()`` value; keepalives cannot extend it)."""
-        name, data = "message", []
+        name = "message"
+        data: list[str] = []
         for line in lines:
             if time.monotonic() > deadline:
                 raise httpx.ReadTimeout("event stream deadline passed")
@@ -862,7 +863,9 @@ class MCPConnectorProxy:
 
     def _list_tools_sync(self, connector, headers):
         """Every page of the server's tool catalog, following ``nextCursor``."""
-        tools, cursor, cursors = [], None, set()
+        tools: list[dict[str, Any]] = []
+        cursor: str | None = None
+        cursors: set[str] = set()
         while True:
             payload = self._tools_list_payload(cursor)
             _url, data = self._post_with_fallback(
@@ -875,7 +878,9 @@ class MCPConnectorProxy:
 
     async def _list_tools(self, connector, headers):
         """Async version of ``_list_tools_sync``."""
-        tools, cursor, cursors = [], None, set()
+        tools: list[dict[str, Any]] = []
+        cursor: str | None = None
+        cursors: set[str] = set()
         while True:
             payload = self._tools_list_payload(cursor)
             _url, data = await self._async_post_with_fallback(
