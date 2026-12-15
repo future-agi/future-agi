@@ -168,8 +168,10 @@ local total = redis.call('INCRBY', KEYS[5], string.len(ARGV[4]))
 local evicted = 0
 local max = tonumber(ARGV[7])
 while total > max do
-  local oldest = redis.call('ZRANGE', KEYS[2], 0, 0)[1]
-  if not oldest or oldest == id then break end
+  local candidates = redis.call('ZRANGE', KEYS[2], 0, 1)
+  local oldest = candidates[1]
+  if oldest == id then oldest = candidates[2] end
+  if not oldest then break end
   evicted = evicted + evict(oldest, 1)
   total = tonumber(redis.call('GET', KEYS[5]) or '0')
 end
