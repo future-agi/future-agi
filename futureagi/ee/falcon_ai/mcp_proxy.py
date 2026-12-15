@@ -1007,9 +1007,11 @@ class MCPConnectorProxy:
     _MAX_CATALOG_BYTES = 262_144
 
     @classmethod
-    def _validate_discovered_tools_catalog(cls, tools: list[dict]) -> list[dict]:
+    def _validate_discovered_tools_catalog(
+        cls, tools: list[Any] | None
+    ) -> list[dict[str, Any]]:
         """Enforce per-tool and aggregate serialized catalog size limits."""
-        validated: list[dict] = []
+        validated: list[dict[str, Any]] = []
         total_bytes = 0
         for tool in tools or []:
             if not isinstance(tool, dict):

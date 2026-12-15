@@ -12,6 +12,8 @@ Flow:
   4. Build final message list: system + summary + recent messages + user message
 """
 
+import json
+
 import structlog
 from channels.db import database_sync_to_async
 
@@ -257,7 +259,7 @@ class ContextManager:
             serialized = json.dumps(openai_tools, default=str)
         except (TypeError, ValueError):
             serialized = str(openai_tools)
-        return self._estimate_tokens(serialized)
+        return int(self._estimate_tokens(serialized))
 
     def _build_compaction_text(self, conversation, old_messages):
         """Build the text to send to the summarization LLM."""

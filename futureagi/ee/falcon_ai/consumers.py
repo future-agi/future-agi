@@ -1314,7 +1314,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     }
                     try:
                         await bill_once(failed_turn)
-                    except Exception:
+                    except Exception:  # noqa: BLE001
                         logger.warning(
                             "falcon_ai_failed_turn_usage_emit_error",
                             conversation_id=conversation_id,
