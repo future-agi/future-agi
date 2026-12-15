@@ -86,3 +86,24 @@ def test_the_self_hosted_opt_out_keeps_the_omega_products_dark(monkeypatch):
             features[feature_id]["reason_code"]
             == DenialReason.PRODUCT_NOT_ADMITTED.value
         )
+
+
+def test_check_or_raise_passes_a_workspace_only_when_one_is_given(monkeypatch):
+    """Existing callers (jev_models, optimization, ...) still call
+    check(feature_id, org_id=...) exactly; the workspace goes through only when
+    a caller names one."""
+    calls = []
+
+    def check(feature_id, **options):
+        calls.append((feature_id, options))
+        return service.CapabilityDecision(allowed=True, feature_id=feature_id)
+
+    monkeypatch.setattr(service, "check", check)
+
+    service.check_or_raise("jev_models", org_id="org-a")
+    service.check_or_raise("omega_hub", org_id="org-a", workspace_id="ws-1")
+
+    assert calls == [
+        ("jev_models", {"org_id": "org-a"}),
+        ("omega_hub", {"org_id": "org-a", "workspace_id": "ws-1"}),
+    ]
