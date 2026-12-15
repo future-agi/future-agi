@@ -365,6 +365,7 @@ def _ensure_workflows_registered() -> None:
         workflows=[
             drain.TopicSweepWorkflow,
             drain.TopicDrainWorkflow,
+            drain.TopicWarmExploreWorkflow,
             enable.TopicEnableWorkflow,
             enable.TopicLensBackfillWorkflow,
             enable.TopicLensGroupsPreviewWorkflow,
@@ -376,6 +377,7 @@ def _ensure_workflows_registered() -> None:
             drain.topics_drain_batch,
             drain.topics_advance_watermark,
             drain.topics_mark_paused,
+            drain.topics_warm_explore,
             enable.topics_enable_discover,
             enable.topics_enable_backfill_ids,
             enable.topics_enable_progress,

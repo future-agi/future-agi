@@ -140,6 +140,17 @@ class WhyExplanation(BaseModel):
     # A later return has its own measurements. Never rewrite the saved answer.
     recovery_evidence = models.JSONField(null=True, blank=True)
     error = models.TextField(blank=True, default="")
+    # Pinned to the project's list of changes: a saved explanation stays
+    # listed past the newest ones. Not part of the snapshot, so a completed
+    # row can be pinned and unpinned.
+    saved_at = models.DateTimeField(null=True, blank=True)
+    saved_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="saved_why_explanations",
+    )
 
     # django-stubs makes BaseModel's managers ClassVars; overriding them is intended.
     objects = WhyExplanationManager()  # type: ignore[misc]

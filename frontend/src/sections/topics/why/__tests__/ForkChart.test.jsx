@@ -17,6 +17,7 @@ import ForkChart, {
   END_LABEL_ROOM,
   MARKED_NOTE,
   chartLabel,
+  cohortDays,
   evalBreaks,
   forkChartModel,
   labelInk,
@@ -1191,6 +1192,410 @@ describe("ForkChart", () => {
       offsetX: 6,
       offsetY: -4,
     });
+  });
+});
+
+describe("Each version's days", () => {
+  const HOUR = 3600 * 1000;
+  const DAY = 24 * HOUR;
+  // One group's point on a day of November.
+  const day = (d, value, n) => ({
+    t: `2026-11-${d}T00:00:00+00:00`,
+    value,
+    n,
+    items: n,
+  });
+  // Each group's own days after the onset: the change at 60% then 56%, the
+  // other versions at 92% then 90%. Their averages stay 55% and 91%.
+  const DAYS = {
+    with: [day(25, 60, 100), day(26, 56, 110)],
+    without: [day(25, 92, 20), day(26, 90, 22)],
+  };
+
+  // The fixture with `days` on either side of the lead's comparison, and
+  // with `label` as the change's own label when given.
+  const withDays = (days = DAYS, label = null) => {
+    const base = explanation().result;
+    const cmp = base.comparisons[PROMPT_EVENT];
+    const side = (group, daily) => (daily ? { ...group, daily } : group);
+    return {
+      ...base,
+      events: base.events.map((event) =>
+        label && event.id === PROMPT_EVENT ? { ...event, label } : event,
+      ),
+      comparisons: {
+        ...base.comparisons,
+        [PROMPT_EVENT]: {
+          ...cmp,
+          with: side(cmp.with, days.with),
+          without: side(cmp.without, days.without),
+        },
+      },
+    };
+  };
+
+  const byRole = (model) =>
+    Object.fromEntries(model.series.map((line) => [line.role, line]));
+  const ys = (line) => line.data.map((point) => point.y);
+  const renderDaily = (result) =>
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={result} worse bucket="day" />
+      </ThemeProvider>,
+    );
+
+  it("reads a group's days oldest first, each at its UTC day's start, leaving out points it cannot draw", () => {
+    expect(
+      cohortDays({
+        daily: [
+          { t: "2026-11-26T00:00:00+00:00", value: 56, n: 110 },
+          { t: "not a time", value: 50, n: 90 },
+          { t: "2026-11-25T00:00:00+00:00", value: null, n: 80 },
+          { t: "2026-11-24T06:00:00+00:00", value: 60, n: 100 },
+        ],
+      }),
+    ).toEqual([
+      { x: at(24), y: 60 },
+      { x: at(26), y: 56 },
+    ]);
+    // A side saved before the days were kept has none.
+    expect(cohortDays({ value: 55, n: 1200 })).toEqual([]);
+    expect(cohortDays(null)).toEqual([]);
+  });
+
+  it("draws each version's days on a daily chart, branching off the overall line's last day before the change", () => {
+    const model = forkChartModel(withDays(), { bucket: "day" });
+    const lines = byRole(model);
+    // One grid: each line has a vertex at each of the overall line's.
+    expect(model.path).toHaveLength(8);
+    for (const role of ["overall", "with", "without"]) {
+      expect(lines[role].data.map((point) => point.x)).toEqual(
+        model.path.map((point) => point.x),
+      );
+    }
+    // The overall line gives way after the change; both versions start on
+    // its last day before it, Nov 24 at 91%.
+    expect(ys(lines.overall)).toEqual([92, 92, 91, 91, null, null, null, null]);
+    expect(ys(lines.with)).toEqual([null, null, null, 91, 60, 60, 56, 56]);
+    expect(ys(lines.without)).toEqual([null, null, null, 91, 92, 92, 90, 90]);
+    // Each band follows its line's days at the comparison's half-width.
+    const after = [at(25), at(25) + DAY, at(26), at(26) + DAY];
+    expect(lines.withRange.data.map((point) => point.x)).toEqual(after);
+    expect(lines.withoutRange.data.map((point) => point.x)).toEqual(after);
+    const [lo, hi] = lines.withRange.data[0].y;
+    expect(lo).toBeCloseTo(58.1);
+    expect(hi).toBeCloseTo(61.9);
+    const [lastLo, lastHi] = lines.withoutRange.data[3].y;
+    expect(lastLo).toBeCloseTo(88.6);
+    expect(lastHi).toBeCloseTo(91.4);
+    // The labels keep the compared days' averages and sit at the lines'
+    // last days.
+    expect(
+      model.forkLines.map((line) => [
+        line.role,
+        line.name,
+        line.value,
+        line.at,
+        line.from,
+        line.to,
+      ]),
+    ).toEqual([
+      ["with", "Prompt v2.4", 55, 56, at(25), at(26) + DAY],
+      ["without", "Other versions", 91, 90, at(25), at(26) + DAY],
+    ]);
+    expect(model.series.map((line) => line.name)).toEqual([
+      "This change range",
+      "Other versions range",
+      "Overall",
+      "This change",
+      "Other versions",
+    ]);
+    expect(
+      model.cohorts.map((cohort) => [
+        cohort.role,
+        cohort.name,
+        [...cohort.byDay],
+      ]),
+    ).toEqual([
+      [
+        "with",
+        "This change",
+        [
+          [at(25), 60],
+          [at(26), 56],
+        ],
+      ],
+      [
+        "without",
+        "Other versions",
+        [
+          [at(25), 92],
+          [at(26), 90],
+        ],
+      ],
+    ]);
+  });
+
+  it("reads each version's value on the hovered day after the change", () => {
+    const model = forkChartModel(withDays(), { bucket: "day" });
+    const labels = (t) =>
+      readoutAt(model, t, "%").rows.map((row) => [row.label, row.text]);
+    expect(labels(at(25) + 2 * HOUR)).toEqual([
+      ["Overall", "64%"],
+      ["This change", "60%"],
+      ["Other versions", "92%"],
+    ]);
+    // Before the change there is the overall line only.
+    expect(labels(at(24) + 20 * HOUR)).toEqual([["Overall", "91%"]]);
+  });
+
+  it("draws an hourly chart's versions as day-long steps from the change's hour", () => {
+    const model = forkChartModel(withDays(), { bucket: "hour" });
+    const lines = byRole(model);
+    expect(ys(lines.overall)).toEqual([92, 91, null, null]);
+    expect(ys(lines.with)).toEqual([null, 91, 60, 56]);
+    expect(ys(lines.without)).toEqual([null, 91, 92, 90]);
+    expect(
+      model.forkLines.map((line) => [line.from, line.to, line.at]),
+    ).toEqual([
+      [ONSET, at(26), 56],
+      [ONSET, at(26), 90],
+    ]);
+    // The readout says the versions' values are the day's.
+    const rows = readoutAt(model, at(26), "%").rows;
+    expect(rows.map((row) => [row.label, row.text])).toEqual([
+      ["Overall", "61%"],
+      ["This change (day)", "56%"],
+      ["Other versions (day)", "90%"],
+    ]);
+    expect(readoutAt(model, at(24), "%").rows.map((row) => row.key)).toEqual([
+      "overall",
+    ]);
+    // Each hour from the change's on takes its UTC day's value: the hours
+    // left of the change's own day, then the next day's.
+    const hourAt = (h) => Date.parse("2026-11-24T20:00:00+00:00") + h * HOUR;
+    const base = withDays({
+      with: [day(24, 70, 40), day(25, 58, 120)],
+      without: [day(24, 91, 30), day(25, 90, 30)],
+    });
+    const hourly = byRole(
+      forkChartModel(
+        {
+          ...base,
+          series: {
+            unit: "%",
+            points: [92, 92, 80, 75, 62, 61].map((value, h) => ({
+              t: new Date(hourAt(h)).toISOString(),
+              value,
+              n: 40,
+            })),
+          },
+        },
+        { bucket: "hour" },
+      ),
+    );
+    expect(ys(hourly.overall)).toEqual([92, 92, null, null, null, null]);
+    expect(ys(hourly.with)).toEqual([null, 92, 70, 70, 58, 58]);
+    expect(ys(hourly.without)).toEqual([null, 92, 91, 91, 90, 90]);
+  });
+
+  it.each([
+    ["no days", {}],
+    ["one group's days only", { with: DAYS.with }],
+    [
+      "days before the change only",
+      {
+        with: [day(23, 90, 50), day(24, 88, 60)],
+        without: [day(23, 92, 40), day(24, 91, 40)],
+      },
+    ],
+    [
+      "days past the chart only",
+      { with: [day(27, 50, 50)], without: [day(27, 90, 40)] },
+    ],
+  ])("draws the flat levels as before with %s", (_, days) => {
+    for (const [bucket, onset, end] of [
+      ["day", at(25), at(26) + DAY],
+      ["hour", ONSET, at(26)],
+    ]) {
+      const model = forkChartModel(withDays(days), { bucket });
+      expect(model.cohorts).toBeNull();
+      const lines = byRole(model);
+      expect(lines.overall.data).toBe(model.path);
+      expect(lines.with.data).toEqual([
+        { x: onset, y: 55 },
+        { x: end, y: 55 },
+      ]);
+      expect(lines.without.data).toEqual([
+        { x: onset, y: 91 },
+        { x: end, y: 91 },
+      ]);
+      expect(lines.withRange.data.map((point) => point.x)).toEqual([
+        onset,
+        end,
+      ]);
+      expect(
+        model.forkLines.map((line) => [line.from, line.to, line.at]),
+      ).toEqual([
+        [onset, end, undefined],
+        [onset, end, undefined],
+      ]);
+      // The readout has no version rows for flat levels.
+      expect(readoutAt(model, at(26), "%").rows.map((row) => row.key)).toEqual([
+        "overall",
+      ]);
+    }
+  });
+
+  it("starts a version with no point on the first day after the change on its own first day", () => {
+    const model = forkChartModel(
+      withDays({ with: DAYS.with, without: [DAYS.without[1]] }),
+      { bucket: "day" },
+    );
+    const lines = byRole(model);
+    expect(ys(lines.with)).toEqual([null, null, null, 91, 60, 60, 56, 56]);
+    expect(ys(lines.without)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      90,
+      90,
+    ]);
+    // The overall line gives way on any day either version holds.
+    expect(ys(lines.overall)).toEqual([92, 92, 91, 91, null, null, null, null]);
+  });
+
+  it("brings the overall line back after the versions' last day", () => {
+    const base = withDays();
+    const model = forkChartModel(
+      {
+        ...base,
+        series: {
+          ...base.series,
+          points: [
+            ...base.series.points,
+            { t: "2026-11-27T00:00:00+00:00", value: 60, n: 120 },
+          ],
+        },
+      },
+      { bucket: "day" },
+    );
+    expect(ys(byRole(model).overall)).toEqual([
+      92,
+      92,
+      91,
+      91,
+      null,
+      null,
+      null,
+      null,
+      60,
+      60,
+    ]);
+    // The versions stop at their last day, short of the plot's end.
+    expect(model.forkLines.map((line) => line.to)).toEqual([at(27), at(27)]);
+    expect(model.to).toBe(at(28));
+  });
+
+  it("labels each version where its line ends with its compared days' average, and reads all three lines", () => {
+    renderDaily(withDays());
+    const { options, series } = state.apex.at(-1);
+    const names = series.map((line) => line.name);
+    // The other versions' line is solid, as the overall line it continues.
+    expect(options.stroke.dashArray).toEqual(series.map(() => 0));
+    const read = ["Overall", "This change", "Other versions"];
+    expect(options.tooltip.enabledOnSeries).toEqual(
+      read.map((name) => names.indexOf(name)),
+    );
+    measure();
+    const labels = screen.getAllByTestId("why-fork-end-label");
+    const label = (role) =>
+      labels.find((element) => element.dataset.role === role);
+    // At the last days, 56 and 90, on an axis from 50 to 100, 160px tall
+    // from 20px down; the text is still each group's average.
+    expect(px(label("with"), "top")).toBeCloseTo(20 + (44 / 50) * 160);
+    expect(px(label("without"), "top")).toBeCloseTo(20 + (10 / 50) * 160);
+    expect(
+      within(label("with")).getByTestId("why-fork-end-name").textContent,
+    ).toBe("Prompt v2.4");
+    expect(
+      within(label("with")).getByTestId("why-fork-end-value").textContent,
+    ).toBe("55%");
+    expect(
+      within(label("without")).getByTestId("why-fork-end-value").textContent,
+    ).toBe("91%");
+    expect(screen.queryByTestId("why-fork-legend")).toBeNull();
+    // The plot's right end: the last day, each line's own value that day.
+    fireEvent.mouseMove(screen.getByTestId("why-fork-hover"), {
+      clientX: 360,
+    });
+    const readout = screen.getByTestId("why-fork-readout");
+    expect(readout).toHaveTextContent("Nov 26, 00:00 UTC · After");
+    const rows = within(readout).getAllByTestId("why-fork-readout-row");
+    expect(rows.map((row) => row.dataset.row)).toEqual([
+      "overall",
+      "with",
+      "without",
+    ]);
+    for (const row of rows) {
+      expect(wordsIn(row)).toBeLessThanOrEqual(6);
+    }
+    expect(rows[1]).toHaveTextContent("This change56%");
+    expect(screen.getByRole("slider")).toHaveAttribute(
+      "aria-valuetext",
+      "Nov 26, 00:00 UTC, After, Overall 61%, This change 56%, Other versions 90%",
+    );
+  });
+
+  it("keeps the flat levels' dash and the overall line's tooltip without days", () => {
+    renderDaily(explanation().result);
+    const { options, series } = state.apex.at(-1);
+    const names = series.map((line) => line.name);
+    expect(options.stroke.dashArray[names.indexOf("Other versions")]).toBe(4);
+    expect(options.stroke.dashArray[names.indexOf("This change")]).toBe(0);
+    expect(options.tooltip.enabledOnSeries).toEqual([names.indexOf("Overall")]);
+  });
+
+  it("names a version whose days end early in the legend, labelling the other at the plot's end", () => {
+    // The other versions have no point on the last day.
+    renderDaily(withDays({ with: DAYS.with, without: [DAYS.without[0]] }));
+    measure();
+    const labels = screen.getAllByTestId("why-fork-end-label");
+    expect(labels.map((element) => element.dataset.role)).toEqual(["with"]);
+    const legend = screen.getByTestId("why-fork-legend");
+    expect(within(legend).getByText("Other versions")).toBeInTheDocument();
+    expect(within(legend).getByText("91%")).toBeInTheDocument();
+    expect(within(legend).queryByText("Prompt v2.4")).toBeNull();
+  });
+
+  it("keeps the change's own label out of the series and the readout", () => {
+    const hostile = "<img src=x onerror=alert(1)>";
+    const result = withDays(DAYS, hostile);
+    const model = forkChartModel(result, { bucket: "day" });
+    expect(model.cohorts.map((cohort) => cohort.name)).toEqual([
+      "This change",
+      "Other versions",
+    ]);
+    const { container } = renderDaily(result);
+    measure();
+    for (const { name } of state.apex.at(-1).series) {
+      expect(name).not.toMatch(/[<>]/);
+    }
+    // The end label writes it as text.
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "with");
+    expect(within(label).getByText(hostile)).toBeInTheDocument();
+    fireEvent.mouseMove(screen.getByTestId("why-fork-hover"), {
+      clientX: 360,
+    });
+    const readout = screen.getByTestId("why-fork-readout");
+    expect(within(readout).queryByText(hostile)).toBeNull();
+    expect(readout).not.toHaveTextContent("onerror");
+    expect(container.querySelector("img")).toBeNull();
   });
 });
 

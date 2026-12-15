@@ -7,6 +7,7 @@ import {
   CONFIDENCE,
   CONFIDENCE_WORD,
   OPEN_STATUSES,
+  metricLabel,
   questionOf,
   shouldRetry,
   shownConfidence,
@@ -30,7 +31,8 @@ export const whyListKeys = {
 export const LIST_POLL_MS = 5000;
 
 // The server lists at most this many explanations, newest first, with no
-// further pages; a list this long may have left older ones out.
+// further pages; a list this long may have left older ones out. Saved
+// explanations older than those follow them.
 export const LIST_CAP = 50;
 
 /**
@@ -114,19 +116,56 @@ export const START_WINDOWS = [
 export const DEFAULT_WINDOW_DAYS = 14;
 
 /**
+ * The window an explanation is started on: `days` whole days before the
+ * next full hour, as ISO times `{ start, end }`. The end is exclusive.
+ */
+export function startWindow({ days, now = Date.now() }) {
+  const end = Math.ceil(now / HOUR_MS) * HOUR_MS;
+  const start = end - days * 24 * HOUR_MS;
+  return {
+    start: new Date(start).toISOString(),
+    end: new Date(end).toISOString(),
+  };
+}
+
+/**
  * The body that starts an explanation: the metric over the whole days
  * before the next full hour, read by the hour. The window's end is
  * exclusive.
  */
 export function startBody({ projectId, metricId, days, now = Date.now() }) {
-  const end = Math.ceil(now / HOUR_MS) * HOUR_MS;
-  const start = end - days * 24 * HOUR_MS;
+  const { start, end } = startWindow({ days, now });
   return {
     project_id: projectId,
     metric: { type: "system_metric", id: metricId },
-    start: new Date(start).toISOString(),
-    end: new Date(end).toISOString(),
+    start,
+    end,
     bucket: "hour",
+  };
+}
+
+/**
+ * What a list row or an explanation is about, for the crumb of the page
+ * it opens while that page loads: `{ topic, name, lens }`. A topic's
+ * explanation is named by its topic, any other by its number, as its card
+ * names it ("Error rate"). Null when neither is known.
+ */
+export function subjectHint(row) {
+  const metric = row?.request?.metric ?? row?.metric;
+  if (metric?.type === "topic_measure") {
+    if (!isText(metric.name)) return null;
+    return {
+      topic: true,
+      name: metric.name.trim(),
+      lens: isText(metric.lens) ? metric.lens : null,
+    };
+  }
+  const label = metricLabel(row).trim();
+  if (!label) return null;
+  return {
+    topic: false,
+    name: `${label.charAt(0).toUpperCase()}${label.slice(1)}`,
+    lens: null,
   };
 }
 

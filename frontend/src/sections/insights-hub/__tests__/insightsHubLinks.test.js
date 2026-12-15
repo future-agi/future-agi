@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { paths } from "src/routes/paths";
 import {
   HUB_TABS,
+  PROJECT_KIND_LABELS,
   defaultHubTab,
   hubPath,
   hubTabsFor,
@@ -35,10 +36,8 @@ describe("Insights hub links", () => {
     expect(root.startsWith(paths.dashboard.observe)).toBe(false);
   });
 
-  it("gives voice projects Ask only, and opens other projects on Reports", () => {
-    expect(hubTabsFor("simulator")).toEqual([HUB_TABS.ASK]);
-    expect(defaultHubTab("simulator")).toBe(HUB_TABS.ASK);
-    for (const source of ["observe", undefined, null]) {
+  it("gives voice projects Ask and Reports, and opens them on Reports like any project", () => {
+    for (const source of ["simulator", "observe", undefined, null]) {
       expect(hubTabsFor(source)).toEqual([HUB_TABS.ASK, HUB_TABS.REPORTS]);
       expect(defaultHubTab(source)).toBe(HUB_TABS.REPORTS);
     }
@@ -56,10 +55,11 @@ describe("Insights hub links", () => {
     expect(defaultHubTab("observe", true)).toBe(HUB_TABS.TOPICS);
   });
 
-  it("gives voice projects Topics and Ask with the Topics flag on, still no Reports", () => {
+  it("gives voice projects Topics, Ask and Reports with the Topics flag on, opening on Topics", () => {
     expect(hubTabsFor("simulator", true)).toEqual([
       HUB_TABS.TOPICS,
       HUB_TABS.ASK,
+      HUB_TABS.REPORTS,
     ]);
     expect(defaultHubTab("simulator", true)).toBe(HUB_TABS.TOPICS);
   });
@@ -104,10 +104,27 @@ describe("Insights hub links", () => {
     );
   });
 
-  it("names a voice project's kind and nothing for a source it cannot tell", () => {
-    expect(projectKindLabel("simulator")).toBe("Voice");
-    for (const source of ["observe", undefined, null, ""]) {
-      expect(projectKindLabel(source)).toBeNull();
+  it("names each kind the server gives", () => {
+    expect(PROJECT_KIND_LABELS).toEqual({
+      chat: "Chat",
+      agent: "Agent",
+      voice: "Voice",
+    });
+    expect(projectKindLabel("chat", "prototype")).toBe("Chat");
+    expect(projectKindLabel("agent", "prototype")).toBe("Agent");
+    expect(projectKindLabel("voice", "simulator")).toBe("Voice");
+    // The server's kind wins over the source.
+    expect(projectKindLabel("chat", "simulator")).toBe("Chat");
+  });
+
+  it("falls back to Voice for a simulator source, and nothing it cannot tell", () => {
+    for (const kind of [null, undefined, "", "robot", "toString"]) {
+      expect(projectKindLabel(kind, "simulator")).toBe("Voice");
     }
+    for (const source of ["observe", "prototype", undefined, null, ""]) {
+      expect(projectKindLabel(null, source)).toBeNull();
+      expect(projectKindLabel("constructor", source)).toBeNull();
+    }
+    expect(projectKindLabel()).toBeNull();
   });
 });

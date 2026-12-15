@@ -13,32 +13,46 @@ export const HUB_TABS = Object.freeze({
   REPORTS: "reports",
 });
 
-// Voice (simulator) projects have no Insights reports: the Observe tab bar
-// hides that tab for them (components/observe-tabs/ObserveTabBar.jsx).
-// Topics sorts their calls like any other project's sessions.
+// The source of a voice project. Voice projects have every hub tab: Topics
+// sorts their calls and Reports reads them as traces, like any other
+// project's units. Only the Observe tab bar keeps its own Insights tab from
+// them (components/observe-tabs/ObserveTabBar.jsx).
 export const SIMULATOR_SOURCE = "simulator";
 
 export const isHubTab = (value) => Object.values(HUB_TABS).includes(value);
 
 /**
- * The tabs a project's hub shows, in order. Topics needs its flag on; a
- * voice project has no Reports.
+ * The tabs a project's hub shows, in order: Topics (with its flag on), Ask
+ * and Reports. Every project has the same tabs; `source` is unused, kept so
+ * the callers need not change.
  */
 export const hubTabsFor = (source, topics = false) => [
   ...(topics ? [HUB_TABS.TOPICS] : []),
   HUB_TABS.ASK,
-  ...(source === SIMULATOR_SOURCE ? [] : [HUB_TABS.REPORTS]),
+  HUB_TABS.REPORTS,
 ];
+
+// The word for each kind list_projects names a project by.
+export const PROJECT_KIND_LABELS = Object.freeze({
+  chat: "Chat",
+  agent: "Agent",
+  voice: "Voice",
+});
 
 /**
  * A short word for what kind of project this is, shown beside its name in
- * the hub's project menu, or null when the source does not say.
+ * the hub's project menu and on its pick card: the server's kind, else Voice
+ * for a simulator source, else null when neither says.
  */
-export const projectKindLabel = (source) =>
-  source === SIMULATOR_SOURCE ? "Voice" : null;
+export const projectKindLabel = (kind, source) => {
+  if (Object.hasOwn(PROJECT_KIND_LABELS, kind)) {
+    return PROJECT_KIND_LABELS[kind];
+  }
+  return source === SIMULATOR_SOURCE ? PROJECT_KIND_LABELS.voice : null;
+};
 
 /** The tab a project opens on when the link names none. */
-// Topics where it is on; else Reports, or Ask on a voice project.
+// Topics where it is on, else Reports.
 export const defaultHubTab = (source, topics = false) =>
   hubTabsFor(source, topics).find((tab) => tab !== HUB_TABS.ASK) ??
   HUB_TABS.ASK;

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
@@ -24,6 +24,7 @@ import {
 } from "src/sections/projects/runPermission";
 import {
   SYSTEM_MEASURES,
+  forwardedState,
   isCurrentMeasure,
   isFinalError,
   measureRequest,
@@ -122,6 +123,7 @@ MeasureList.propTypes = {
 
 export default function MeasureMenu({ explanation, projectId, busy, setBusy }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const canRun = useCanStartRuns();
   const [anchorEl, setAnchorEl] = useState(null);
   const [refusal, setRefusal] = useState("");
@@ -149,7 +151,15 @@ export default function MeasureMenu({ explanation, projectId, busy, setBusy }) {
         { upgradeRefusalHandled: true },
       );
       if (started?.id && stillHere()) {
-        navigate(paths.dashboard.insightsHub.why(projectId, started.id));
+        // The page it opens keeps this page's way back, and names the
+        // number picked while it loads.
+        navigate(paths.dashboard.insightsHub.why(projectId, started.id), {
+          state: forwardedState(location.state, {
+            topic: false,
+            name: measure.label,
+            lens: null,
+          }),
+        });
       }
     } catch (err) {
       if (!stillHere()) return;

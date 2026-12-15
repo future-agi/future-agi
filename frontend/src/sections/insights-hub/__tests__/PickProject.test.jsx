@@ -201,16 +201,40 @@ describe("PickProject", () => {
     expect(menu.parentElement).toBe(document.body);
   });
 
-  it("tags a voice project's card with its kind, outside the card's name", () => {
+  it("tags each card with the project's kind, outside the card's name", () => {
+    state.projects.data[0] = { ...state.projects.data[0], kind: "chat" };
+    state.projects.data[1] = {
+      ...state.projects.data[1],
+      source: "simulator",
+      kind: "voice",
+    };
+    state.projects.data[2] = { ...state.projects.data[2], kind: "agent" };
+    renderAt("/dashboard/insights/reports");
+    for (const [name, kind] of [
+      ["Alpha", "Chat"],
+      ["Beta", "Voice"],
+      ["Gamma", "Agent"],
+    ]) {
+      expect(within(card(name)).getByText(kind)).toHaveAttribute(
+        "aria-hidden",
+        "true",
+      );
+      expect(card(name)).toHaveAttribute("aria-label", name);
+      expect(card(name)).toHaveAccessibleName(name);
+    }
+  });
+
+  it("tags a simulator project Voice when the list gives no kind, and leaves the rest untagged", () => {
     state.projects.data[1] = { ...state.projects.data[1], source: "simulator" };
     renderAt("/dashboard/insights/reports");
     expect(within(card("Beta")).getByText("Voice")).toHaveAttribute(
       "aria-hidden",
       "true",
     );
-    expect(card("Beta")).toHaveAttribute("aria-label", "Beta");
     // No tag where the list does not say the kind.
-    expect(within(card("Alpha")).queryByText("Voice")).toBeNull();
+    for (const word of ["Chat", "Agent", "Voice"]) {
+      expect(within(card("Alpha")).queryByText(word)).toBeNull();
+    }
   });
 
   it("explains beside the heading that the tab reads one project at a time", async () => {
@@ -455,6 +479,10 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
       expect(link).toHaveAttribute("aria-disabled", "true");
       expect(link).not.toHaveAttribute("href");
     });
+    // How Topics counts needs a project: none on the pick page.
+    expect(
+      within(dialog).queryByRole("heading", { name: /^How Topics counts/ }),
+    ).toBeNull();
     fireEvent.click(links[2]);
     expect(location()).toBe("/dashboard/insights/topics");
     fireEvent.mouseOver(links[2]);

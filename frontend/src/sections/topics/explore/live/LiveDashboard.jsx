@@ -707,6 +707,12 @@ function ReadyDashboard({
     if (action === "why" && opensSavedWhy(topic, narrowed)) {
       navigate(
         paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id),
+        {
+          state: {
+            from: "topics",
+            subject: { topic: true, name: topic.name, lens: lensId },
+          },
+        },
       );
       return;
     }

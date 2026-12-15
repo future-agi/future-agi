@@ -15,6 +15,10 @@ The checked attributes are, in order: the Split by attribute when one is set
 (``params["attributes"]``, F160), else the default set (fields with 12 values
 or fewer and number fields, without evals, annotations, results such as
 Status, user ids and fields that repeat another one).
+
+The landing's default read (live, Past 7D, no filters, no topic, the default
+attributes) is worked out ahead by the topic sweep and served from
+``hurt_snapshot`` when the exact cache misses.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from django.db.models.functions import Cast
 
 from tracer.models.topics import Topic
 from tracer.services.topics import measures, split, stats, store
+from tracer.services.topics.explore import hurt_snapshot
 from tracer.services.topics.explore.moved import (
     BRIDGE,
     OFF_NOTE,
@@ -844,6 +849,23 @@ def pick_measure(project, row_lens: str, measure_id: str) -> tuple[dict, bool]:
 # --------------------------------------------------------------------------
 
 
+def default_scope(
+    *, unit_ids: object, topic_id: object, params: dict, source: str
+) -> bool:
+    """Whether a read is the landing's own: live Topics, no hub filters, no
+    topic, and no attributes, Split by or grid of its own. Only these are
+    worked out ahead (hurt_snapshot)."""
+    return (
+        source == "live"
+        and unit_ids is None
+        and not topic_id
+        and not params.get("attributes")
+        and not params.get("split")
+        and not params.get("grid")
+        and not params.get("filters")
+    )
+
+
 def compute(
     project, *, lens, window, compare, measure_id, unit_ids, topic_id, params, source
 ) -> dict:
@@ -865,6 +887,17 @@ def compute(
     cached = cache.get(key)
     if cached is not None:
         return cast(dict, cached)
+    # The landing's window ends on a new stamp every 30 s, so the exact key
+    # above misses on a cold open: the sweep's copy of the default read
+    # serves it instead, and nothing is written to the cache for it.
+    if default_scope(
+        unit_ids=unit_ids, topic_id=topic_id, params=params, source=source
+    ):
+        served = hurt_snapshot.lookup(
+            project, row_lens=rows_lens(lens), measure_id=measure_id, window=window
+        )
+        if served is not None:
+            return served
     result = _compute(
         project,
         lens=lens,
@@ -880,8 +913,46 @@ def compute(
     return result
 
 
+def precompute(
+    project,
+    *,
+    row_lens: str,
+    measure_id: str,
+    window,
+    budget_s: float,
+    deadline: float | None = None,
+) -> dict:
+    """The landing's default read, worked out ahead by the topic sweep
+    (hurt_snapshot): live, no filters, no topic, the default attributes, with
+    ``budget_s`` seconds for the splits. No split starts after ``deadline``
+    (a ``time.monotonic()`` value), however much of the budget is left.
+    Nothing is cached here."""
+    return _compute(
+        project,
+        lens=row_lens,
+        window=window,
+        measure_id=measure_id,
+        unit_ids=None,
+        topic_id=None,
+        params={"filters": []},
+        source="live",
+        budget_s=budget_s,
+        deadline=deadline,
+    )
+
+
 def _compute(
-    project, *, lens, window, measure_id, unit_ids, topic_id, params, source
+    project,
+    *,
+    lens,
+    window,
+    measure_id,
+    unit_ids,
+    topic_id,
+    params,
+    source,
+    budget_s: float | None = None,
+    deadline: float | None = None,
 ) -> dict:
     if source == BRIDGE:
         return envelope(title=TITLE, state="bridge_unavailable", extra={})
@@ -952,10 +1023,16 @@ def _compute(
         topic_ids=list(names),
     )
     # The budget is for the splits, so it starts after the one read: a slow
-    # read on a large scope must still leave time to check an attribute.
+    # read on a large scope must still leave time to check an attribute. The
+    # sweep's read ahead gets a longer one, cut at the deadline its warm
+    # shares between reads.
+    limit = BUDGET_S if budget_s is None else budget_s
     started = time.monotonic()
+    stop_at = started + limit
+    if deadline is not None:
+        stop_at = min(stop_at, deadline)
     for prop in props:
-        if time.monotonic() - started > BUDGET_S:
+        if time.monotonic() > stop_at:
             extra["partial"] = True
             break
         checked += 1

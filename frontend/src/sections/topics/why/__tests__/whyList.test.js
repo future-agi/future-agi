@@ -12,6 +12,8 @@ import {
   shareLines,
   shareText,
   startBody,
+  startWindow,
+  subjectHint,
   truthNote,
 } from "../whyList";
 import { snapshotNotes, windowText } from "../whyApi";
@@ -333,6 +335,65 @@ describe("startBody", () => {
     const body = startBody({ projectId: "p1", metricId: "cost", days: 7, now });
     expect(body.end).toBe("2026-12-05T10:00:00.000Z");
     expect(body.start).toBe("2026-11-28T10:00:00.000Z");
+  });
+});
+
+describe("startWindow", () => {
+  it("is the window a start's body asks about, for a topic's too", () => {
+    const now = Date.parse("2026-12-05T10:20:00Z");
+    expect(startWindow({ days: 7, now })).toEqual({
+      start: "2026-11-28T11:00:00.000Z",
+      end: "2026-12-05T11:00:00.000Z",
+    });
+    const body = startBody({ projectId: "p1", metricId: "cost", days: 7, now });
+    expect({ start: body.start, end: body.end }).toEqual(
+      startWindow({ days: 7, now }),
+    );
+  });
+});
+
+describe("subjectHint", () => {
+  it("names a topic's explanation by its topic and lens", () => {
+    const topic = {
+      type: "topic_measure",
+      id: "escalation_rate",
+      topic_id: "t1",
+      lens: "want",
+      name: "Refund status",
+    };
+    expect(subjectHint({ metric: topic, label: "x" })).toEqual({
+      topic: true,
+      name: "Refund status",
+      lens: "want",
+    });
+    // The page's own read names it the same way.
+    expect(subjectHint({ request: { metric: topic } })).toEqual({
+      topic: true,
+      name: "Refund status",
+      lens: "want",
+    });
+  });
+
+  it("names any other by its number, as its card does", () => {
+    expect(
+      subjectHint({
+        metric: { type: "system_metric", id: "error_rate" },
+        label: "error rate",
+      }),
+    ).toEqual({ topic: false, name: "Error rate", lens: null });
+    expect(subjectHint(explanation())).toEqual({
+      topic: false,
+      name: "Task completion",
+      lens: null,
+    });
+  });
+
+  it("names nothing it does not know", () => {
+    expect(subjectHint(null)).toBeNull();
+    expect(subjectHint({ metric: { type: "topic_measure" } })).toBeNull();
+    expect(
+      subjectHint({ metric: { type: "eval_metric", id: "c1" }, label: "" }),
+    ).toBeNull();
   });
 });
 

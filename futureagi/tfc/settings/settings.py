@@ -898,6 +898,10 @@ TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() 
     "true",
     "1",
 )
+# The test-only switch that fails a Topics read on purpose to record its
+# error states (tracer/services/topics/faults.py). Always off here and never
+# read from the environment: only the E2E settings module can turn it on.
+TOPICS_FAULT_SWITCH = False
 
 # The Insights hub on a self-hosted install: the reads only the hub makes
 # (recent Instant eval questions across projects) answer 404 unless this is

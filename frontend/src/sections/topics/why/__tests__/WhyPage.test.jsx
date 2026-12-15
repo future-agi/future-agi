@@ -33,6 +33,10 @@ const state = vi.hoisted(() => ({
   releaseCalls: [],
   // A flag answer to use instead of the real one, e.g. still pending.
   flag: null,
+  // Topics' reads: the project's settings, and a lens's measures and topics.
+  topicsConfig: { data: undefined, isLoading: false },
+  liveReads: [],
+  liveAnswers: {},
 }));
 
 vi.mock("react-apexcharts", () => ({
@@ -73,6 +77,7 @@ vi.mock("../whyApi", async (importOriginal) => ({
     return state.promptVersion;
   },
   markExpected: vi.fn(),
+  saveExplanation: vi.fn(),
 }));
 // Mark as expected reports through the app's snackbar module.
 vi.mock("src/components/snackbar", async (importOriginal) => ({
@@ -86,14 +91,30 @@ vi.mock("../releaseMarkers", async (importOriginal) => ({
     return state.releases;
   },
 }));
+vi.mock(
+  "src/sections/topics/explore/api/configApi",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useTopicsConfig: (projectId) => (projectId ? state.topicsConfig : {}),
+  }),
+);
+vi.mock("src/sections/topics/explore/live/liveApi", () => ({
+  readLiveTopics: vi.fn(),
+  useLiveRead: (kind, params, enabled) => {
+    state.liveReads.push({ kind, params, enabled });
+    return state.liveAnswers[kind] ?? { isPending: true };
+  },
+}));
 
+import axios from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { enqueueSnackbar as enqueueAppSnackbar } from "src/components/snackbar";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
-import { countWords, markExpected } from "../whyApi";
+import { countWords, markExpected, saveExplanation } from "../whyApi";
 import {
   CONFIDENCE_MEANING,
   METHOD_STEPS,
@@ -139,44 +160,60 @@ function TemplatePage() {
   return <div>{`prompt template ${id}`}</div>;
 }
 
+// Where the page and its links lead.
+function PageRoutes() {
+  return (
+    <Routes>
+      <Route
+        path="/dashboard/insights/:observeId/reports/why/:explanationId"
+        element={<WhyPage />}
+      />
+      <Route path="/404" element={<div>not found page</div>} />
+      {/* Where the crumb and the verdict's link lead. */}
+      <Route
+        path="/dashboard/insights/:observeId/ask"
+        element={<div>ask tab page</div>}
+      />
+      <Route
+        path="/dashboard/insights/:observeId/reports/why"
+        element={<div>changes page</div>}
+      />
+      <Route
+        path="/dashboard/insights/:observeId/topics"
+        element={<div>topics overview</div>}
+      />
+      <Route path="/dashboard/workbench" element={<div>prompts list</div>} />
+      <Route
+        path="/dashboard/workbench/create/:id"
+        element={<TemplatePage />}
+      />
+    </Routes>
+  );
+}
+
 // `url` is a path, or `{ pathname, state }` for a page opened with state.
-const pageTree = (url = URL) => (
-  <QueryClientProvider client={queryClient}>
-    <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[url]}>
-        <Routes>
-          <Route
-            path="/dashboard/insights/:observeId/reports/why/:explanationId"
-            element={<WhyPage />}
-          />
-          <Route path="/404" element={<div>not found page</div>} />
-          {/* Where the crumb and the verdict's link lead. */}
-          <Route
-            path="/dashboard/insights/:observeId/ask"
-            element={<div>ask tab page</div>}
-          />
-          <Route
-            path="/dashboard/insights/:observeId/reports/why"
-            element={<div>changes page</div>}
-          />
-          <Route
-            path="/dashboard/insights/:observeId/topics"
-            element={<div>topics overview</div>}
-          />
-          <Route
-            path="/dashboard/workbench"
-            element={<div>prompts list</div>}
-          />
-          <Route
-            path="/dashboard/workbench/create/:id"
-            element={<TemplatePage />}
-          />
-        </Routes>
-      </MemoryRouter>
-    </ThemeProvider>
-  </QueryClientProvider>
-);
-const renderPage = (url = URL) => render(pageTree(url));
+// `role`, when given, is the signed-in person's workspace role.
+function pageTree(url = URL, { role = null } = {}) {
+  const page = (
+    <MemoryRouter initialEntries={[url]}>
+      <PageRoutes />
+    </MemoryRouter>
+  );
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider theme={theme}>
+        {role ? (
+          <AuthContext.Provider value={{ authenticated: true, role }}>
+            {page}
+          </AuthContext.Provider>
+        ) : (
+          page
+        )}
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+}
+const renderPage = (url = URL, options = {}) => render(pageTree(url, options));
 
 // Words in an element as the budget counts them, text node by text node, so
 // words in sibling elements are not run together.
@@ -220,10 +257,14 @@ beforeEach(() => {
   state.releases = [];
   state.releaseCalls = [];
   state.flag = null;
+  state.topicsConfig = { data: undefined, isLoading: false };
+  state.liveReads = [];
+  state.liveAnswers = {};
   vi.mocked(trackEvent).mockClear();
   vi.mocked(copyToClipboard).mockClear().mockResolvedValue(true);
   vi.mocked(enqueueSnackbar).mockClear();
   vi.mocked(markExpected).mockReset();
+  vi.mocked(saveExplanation).mockReset();
   vi.mocked(enqueueAppSnackbar).mockClear();
 });
 
@@ -1393,6 +1434,15 @@ const crumbs = () => {
     .map((item) => item.textContent);
 };
 
+// Topics on, with its built-in lens named as the project names it.
+const LIVE_TOPICS = {
+  data: {
+    status: "live",
+    lenses: [{ id: "want", name: "What users want" }],
+  },
+  isLoading: false,
+};
+
 describe("The breadcrumb", () => {
   it("starts at Insights and names the project's changes, with the question under it", () => {
     renderPage();
@@ -1463,6 +1513,10 @@ describe("The breadcrumb", () => {
 
   it("returns a weekly card to its project list and shows a compact question", () => {
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
+    // The list first, then the number it explains, as its card names it.
+    expect(crumbs()).toEqual(["What changed this week", "Task completion"]);
+    expect(screen.queryByRole("link", { name: "Insights" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Task completion" })).toBeNull();
     expect(
       screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
@@ -1514,10 +1568,17 @@ describe("The breadcrumb", () => {
     },
   );
 
-  it("returns to the standalone overview when opened from Topics", () => {
+  it("returns to the standalone overview when opened from Topics, through the topic's lens", () => {
+    state.topicsConfig = LIVE_TOPICS;
     state.query = loaded(topicExplanation());
     renderPage({ pathname: URL, state: { from: "topics" } });
-    expect(crumbs()).toEqual(["Topics", "Refund status"]);
+    expect(crumbs()).toEqual(["Topics", "What users want", "Refund status"]);
+    // The lens opens the overview on that lens, as the topic's page does.
+    const lens = screen.getByRole("link", { name: "What users want" });
+    expect(lens).toHaveAttribute(
+      "href",
+      `${paths.dashboard.insightsHub.overview("p1")}?lens=want`,
+    );
     const back = screen.getByRole("link", { name: "Topics" });
     expect(back).toHaveAttribute(
       "href",
@@ -1525,6 +1586,59 @@ describe("The breadcrumb", () => {
     );
     fireEvent.click(back);
     expect(screen.getByText("topics overview")).toBeInTheDocument();
+  });
+
+  it("names a report topic's lens by the built-in name without Topics settings", () => {
+    state.query = loaded(topicExplanation({ run_id: "r1" }));
+    renderPage({ pathname: URL, state: { from: "topics" } });
+    expect(crumbs()).toEqual(["Topics", "What users want", "Refund status"]);
+  });
+
+  it("holds the lens's place while the Topics settings are read", () => {
+    state.topicsConfig = { data: undefined, isLoading: true };
+    state.query = loaded(topicExplanation());
+    renderPage({ pathname: URL, state: { from: "topics" } });
+    expect(screen.getByTestId("why-crumb-lens-loading")).toBeInTheDocument();
+    expect(crumbs()).toEqual(["Topics", "", "Refund status"]);
+  });
+
+  it("names no lens when not opened from Topics", () => {
+    state.topicsConfig = LIVE_TOPICS;
+    state.query = loaded(topicExplanation());
+    renderPage({ pathname: URL, state: { from: "weekly-changes" } });
+    expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    expect(screen.queryByText("What users want")).toBeNull();
+  });
+
+  it("keeps the way back on the page a Measure pick opens", async () => {
+    const get = vi.spyOn(axios, "get").mockResolvedValue({
+      data: { result: { metrics: [], has_more: false } },
+    });
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: { result: { id: "e2", status: "pending" } },
+    });
+    try {
+      renderPage({ pathname: URL, state: { from: "ask" } });
+      fireEvent.click(screen.getByTestId("why-scope-measure"));
+      const menu = await screen.findByRole("menu");
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Cost" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+      // The page it opens still starts at Ask.
+      await waitFor(() =>
+        expect(trackEvent).toHaveBeenCalledWith(
+          Events.whyExplainerViewed,
+          expect.objectContaining({ explanation_id: "e2" }),
+        ),
+      );
+      expect(crumbs()[0]).toBe("Ask");
+      expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute(
+        "href",
+        "/dashboard/insights/p1/ask",
+      );
+    } finally {
+      get.mockRestore();
+      post.mockRestore();
+    }
   });
 
   it("goes back to Observe from its graph, in history", () => {
@@ -1560,7 +1674,7 @@ describe("The breadcrumb", () => {
 });
 
 describe("A topic's toolbar", () => {
-  it("shows Measure, Scope and Compare as set, with no menu that would lose the topic", async () => {
+  it("opens Measure, Scope and Compare as menus that keep the topic", async () => {
     state.query = loaded(topicExplanation());
     renderPage();
     expect(screen.getByTestId("why-scope-measure")).toHaveTextContent(
@@ -1571,25 +1685,27 @@ describe("A topic's toolbar", () => {
     );
     const compare = screen.getByTestId("why-scope-compare");
     expect(compare).toHaveTextContent(/^Compare When it started: Nov 25$/);
-    // Set by the explanation: none of the three opens a menu.
+    // Each is a button that opens its menu, with the menu's chevron.
     for (const id of [
       "why-scope-measure",
       "why-scope-scope",
       "why-scope-compare",
     ]) {
       const control = screen.getByTestId(id);
-      expect(control.tagName).not.toBe("BUTTON");
-      expect(control).not.toHaveAttribute("aria-haspopup");
-      expect(control).toHaveAttribute("tabindex", "0");
+      expect(control.tagName).toBe("BUTTON");
+      expect(control).toHaveAttribute("aria-haspopup", "menu");
+      expect(control).toBeEnabled();
+      expect(control.querySelector("svg")).not.toBeNull();
     }
-    expect(screen.queryByRole("button", { name: /^Compare/ })).toBeNull();
     fireEvent.mouseOver(compare);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Before Nov 18–24 · After Nov 25–Dec 1",
     );
+    // A topic's own menus read Topics only once opened.
+    expect(state.liveReads).toEqual([]);
   });
 
-  it("keeps a topic's other measure in Measure and the question, with no saved label", () => {
+  it("names a topic's other measure by itself, and keeps the topic in the question", () => {
     const saved = topicExplanation({
       id: "escalation_rate",
       measure_label: "Escalation rate",
@@ -1599,7 +1715,7 @@ describe("A topic's toolbar", () => {
     state.query = loaded(saved);
     renderPage();
     expect(screen.getByTestId("why-scope-measure")).toHaveTextContent(
-      /^Measure Refund status · Escalation rate$/,
+      /^Measure Escalation rate$/,
     );
     expect(
       screen.getByRole("heading", {
@@ -1616,6 +1732,88 @@ describe("A topic's toolbar", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       /^Live topic$/,
     );
+  });
+
+  it("lists the lens's measures from Topics once Measure opens", async () => {
+    state.liveAnswers = {
+      measures: {
+        isPending: false,
+        isSuccess: true,
+        data: {
+          default: "resolution_rate",
+          groups: [
+            {
+              id: "builtin",
+              label: "Measures",
+              items: [
+                { id: "resolution_rate", label: "Resolution rate" },
+                { id: "escalation_rate", label: "Escalation rate" },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    state.query = loaded(topicExplanation());
+    renderPage();
+    fireEvent.click(screen.getByTestId("why-scope-measure"));
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Resolution rate", "Escalation rate"]);
+    expect(state.liveReads[0]).toMatchObject({
+      kind: "measures",
+      params: { project_id: "p1", lens: "want" },
+    });
+  });
+
+  it("shows a report sample's controls as set values while Topics is off", async () => {
+    // Topics' settings answer 404 as its lens reads would; the report
+    // sample is still shown under its own switch.
+    state.topicsConfig = {
+      data: undefined,
+      error: { statusCode: 404 },
+      isError: true,
+      isLoading: false,
+    };
+    state.query = loaded(topicExplanation({ run_id: "r1" }));
+    renderPage();
+    expect(screen.getByTestId("why-scope-measure")).toHaveTextContent(
+      /^Measure Resolution rate$/,
+    );
+    expect(screen.getByTestId("why-scope-scope")).toHaveTextContent(
+      /^Scope Refund status$/,
+    );
+    for (const id of [
+      "why-scope-measure",
+      "why-scope-scope",
+      "why-scope-compare",
+    ]) {
+      const control = screen.getByTestId(id);
+      expect(control.tagName).not.toBe("BUTTON");
+      expect(control).not.toHaveAttribute("aria-haspopup");
+      fireEvent.click(control);
+    }
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(state.liveReads).toEqual([]);
+    fireEvent.mouseOver(screen.getByTestId("why-scope-scope"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Topic · report sample$/,
+    );
+  });
+
+  it("keeps a report sample's menus while Topics answers", () => {
+    state.topicsConfig = LIVE_TOPICS;
+    state.query = loaded(topicExplanation({ run_id: "r1" }));
+    renderPage();
+    for (const id of ["why-scope-measure", "why-scope-scope"]) {
+      const control = screen.getByTestId(id);
+      expect(control.tagName).toBe("BUTTON");
+      expect(control).toHaveAttribute("aria-haspopup", "menu");
+      expect(control).toBeEnabled();
+    }
   });
 });
 
@@ -1859,6 +2057,158 @@ describe("The verdict's action", () => {
     );
     renderPage();
     expect(action()).toHaveAttribute("data-action", "add_marker");
+  });
+});
+
+describe("Restore", () => {
+  const TEMPLATE = "9a0b1c2d-0000-4000-8000-000000000007";
+  const PLAN = {
+    template_id: TEMPLATE,
+    template_name: "Support",
+    cause: {
+      id: "3f1c9a52-0000-4000-8000-000000000024",
+      version: "v2.4",
+      is_default: true,
+    },
+    restore: {
+      id: "9a8b7c6d-0000-4000-8000-000000000023",
+      version: "v2.3",
+      is_default: false,
+    },
+  };
+  const action = () => screen.getByTestId("why-verdict-action");
+  const openMenu = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    return screen.findByRole("menu");
+  };
+
+  it("offers the version before the prompt as the one primary action", async () => {
+    state.query = loaded(explanation({ prompt_restore: PLAN }));
+    renderPage();
+    expect(action()).toHaveTextContent(/^Restore v2\.3$/);
+    expect(action()).toHaveAttribute("data-action", "restore_prompt");
+    expect(screen.queryByRole("button", { name: "Open prompt" })).toBeNull();
+    expect(document.querySelectorAll(".MuiButton-contained")).toHaveLength(1);
+    // The prompt is still one click away, in Prompts.
+    const menu = await openMenu();
+    expect(
+      within(menu).getByRole("menuitem", { name: "Open in Prompts" }),
+    ).toHaveAttribute("href", `/dashboard/workbench/create/${TEMPLATE}`);
+  });
+
+  it("asks first, in its drawer, and Cancel changes nothing", () => {
+    const post = vi.spyOn(axios, "post");
+    try {
+      state.query = loaded(explanation({ prompt_restore: PLAN }));
+      renderPage();
+      fireEvent.click(action());
+      const drawer = screen.getByRole("dialog", { name: "Restore v2.3" });
+      expect(
+        within(drawer).getByText("Prompts · Support"),
+      ).toBeInTheDocument();
+      fireEvent.click(within(drawer).getByRole("button", { name: "Cancel" }));
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  it("keeps Open prompt for those who cannot change Prompts", async () => {
+    state.query = loaded(explanation({ prompt_restore: PLAN }));
+    renderPage(URL, { role: "workspace_viewer" });
+    expect(action()).toHaveTextContent(/^Open prompt$/);
+    const menu = await openMenu();
+    expect(
+      within(menu).queryByRole("menuitem", { name: "Open in Prompts" }),
+    ).toBeNull();
+  });
+
+  it("keeps Open prompt when the server offers no earlier version", async () => {
+    state.query = loaded(explanation({ prompt_restore: null }));
+    renderPage();
+    expect(action()).toHaveTextContent(/^Open prompt$/);
+    const menu = await openMenu();
+    expect(
+      within(menu).queryByRole("menuitem", { name: "Open in Prompts" }),
+    ).toBeNull();
+  });
+});
+
+describe("Save", () => {
+  it("sits right of Share for a completed explanation", () => {
+    renderPage();
+    const share = screen.getByRole("button", { name: "Share" });
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(
+      share.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(save).toHaveAttribute("aria-pressed", "false");
+    expect(save).toHaveClass("MuiButton-outlined");
+  });
+
+  it("reads Saved for an explanation already saved", () => {
+    state.query = loaded(
+      explanation({ saved_at: "2026-12-02T09:00:00+00:00" }),
+    );
+    renderPage();
+    expect(screen.getByRole("button", { name: "Saved" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("starts as Save on the next explanation, though the last was saved as it left", async () => {
+    function OpenNext() {
+      const navigate = useNavigate();
+      return (
+        <button
+          type="button"
+          onClick={() => navigate("/dashboard/insights/p1/reports/why/e2")}
+        >
+          Open e2
+        </button>
+      );
+    }
+    let answer;
+    vi.mocked(saveExplanation).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={[URL]}>
+            <OpenNext />
+            <Routes>
+              <Route
+                path="/dashboard/insights/:observeId/reports/why/:explanationId"
+                element={<WhyPage />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveExplanation).toHaveBeenCalledWith("e1"));
+
+    // The next one, already read and never saved, opens before the save
+    // of the last one answers.
+    state.query = loaded(explanation({ id: "e2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open e2" }));
+    await act(async () => {
+      answer({ id: "e1", saved_at: "2026-12-02T09:00:00+00:00" });
+    });
+    const save = screen.getByTestId("why-save");
+    expect(save).toHaveTextContent(/^Save$/);
+    expect(save).toHaveAttribute("aria-pressed", "false");
+    expect(save).toBeEnabled();
+    // Nothing is said about the last one over this one.
+    expect(enqueueAppSnackbar).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^Saved to/),
+      expect.anything(),
+    );
   });
 });
 
@@ -2130,15 +2480,56 @@ describe("States", () => {
     expect(screen.getByTestId("why-title-loading")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     expect(screen.queryByText("Why did this number change?")).toBeNull();
-    expect(crumbs()).toEqual(["Insights"]);
+    expect(crumbs()).toEqual(["Insights", ""]);
+    expect(screen.getByTestId("why-crumb-loading")).toBeInTheDocument();
   });
 
-  it("shows the loader, reads nothing and stays off the 404, while the flag is pending", () => {
+  const reading = () => ({
+    data: undefined,
+    error: null,
+    isError: false,
+    isPending: true,
+    refetch: vi.fn(),
+  });
+
+  it("names, while it loads, only what the link that opened it said", () => {
+    state.query = reading();
+    renderPage({
+      pathname: URL,
+      state: {
+        from: "weekly-changes",
+        subject: { topic: true, name: "Refund status", lens: "want" },
+      },
+    });
+    // The first crumb is where it was opened from, so it never changes.
+    expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    expect(screen.queryByText("Insights")).toBeNull();
+    expect(screen.queryByTestId("why-crumb-loading")).toBeNull();
+    // The page never guesses whether the number dropped or rose.
+    expect(screen.getByTestId("why-title-loading")).toBeInTheDocument();
+    expect(screen.queryByText("Why did this number change?")).toBeNull();
+    expect(screen.queryByText(/drop|rise/)).toBeNull();
+  });
+
+  it("keeps the first crumb it opened with once the explanation is read", () => {
+    const opened = { pathname: URL, state: { from: "weekly-changes" } };
+    state.query = reading();
+    const { rerender } = renderPage(opened);
+    expect(crumbs()[0]).toBe("What changed this week");
+    expect(screen.getByTestId("why-crumb-loading")).toBeInTheDocument();
+    state.query = loaded(explanation());
+    rerender(pageTree(opened));
+    expect(crumbs()).toEqual(["What changed this week", "Task completion"]);
+  });
+
+  it("shows the crumbs and the loader, reads nothing and stays off the 404, while the flag is pending", () => {
     state.flag = { enabled: false, ready: false };
-    renderPage();
+    renderPage({ pathname: URL, state: { from: "ask" } });
     expect(
       screen.getByRole("progressbar", { name: "Loading" }),
     ).toBeInTheDocument();
+    expect(crumbs()[0]).toBe("Ask");
+    expect(screen.getByTestId("why-crumb-loading")).toBeInTheDocument();
     expect(state.fetches).toBe(0);
     expect(screen.queryByText("not found page")).toBeNull();
     expect(screen.queryByRole("list", { name: "Sources checked" })).toBeNull();

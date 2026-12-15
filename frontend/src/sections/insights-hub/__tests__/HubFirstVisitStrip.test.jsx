@@ -363,7 +363,7 @@ describe("the hub's first-visit strip", () => {
     expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
   });
 
-  it("shows a voice project its two tabs, Topics and Ask", () => {
+  it("shows a voice project its three tabs, Topics, Ask and Reports", () => {
     state.details.p1 = {
       ...loaded(),
       data: { id: "p1", name: "Alpha", source: "simulator" },
@@ -379,6 +379,7 @@ describe("the hub's first-visit strip", () => {
     ).toEqual([
       ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
       ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
+      ["Reports, Why is it happening?", "/dashboard/insights/p1/reports"],
     ]);
     expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
   });

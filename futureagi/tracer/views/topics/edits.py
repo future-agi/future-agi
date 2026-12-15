@@ -16,6 +16,10 @@ queue a re-sort of the lens's sessions (``TopicResortWorkflow``); a build
 without it refuses those changes with a 409. Each change can be undone for
 24 hours, unless a newer change touched the same topics.
 
+The hourly alert sweep mutes the alerts of hidden and merged topics. A topic
+shown again (unhide, unmerge, or undoing a hide, merge or split) turns those
+alerts back on in the same transaction; a mute a person chose stays.
+
 Every view needs the topics entitlement, answers 404 while Topics is off for
 the caller's organization, and reads only projects in the caller's
 organization and workspace. Changes need write access to the workspace.
@@ -54,6 +58,7 @@ from tracer.serializers.topics_edit_tools import (
     TopicEditV2RequestSerializer,
     TopicEditV2ResponseSerializer,
 )
+from tracer.services.topics import alerts as topic_alerts
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
@@ -93,6 +98,8 @@ KEEP_VERSION_OPS = ("reorder", "move_session")
 NOT_UNDOABLE_OPS = ("undo", "accept", "ignore")
 # Changes that may act on a merged topic.
 MERGED_OK_OPS = ("unmerge", "undo")
+# Changes whose undo shows their topics again (a split's source among them).
+SHOWN_BY_UNDO_OPS = ("hide", "merge", "split")
 
 
 def _edit_item(edit: TopicEdit) -> dict:
@@ -115,12 +122,14 @@ class _Refused(Exception):
 @dataclass
 class _Done:
     """What a change did: its edit's payload, the topics it made or acted
-    on, and the topics to sort again (none when nothing needs sorting)."""
+    on, the topics to sort again (none when nothing needs sorting), and the
+    topics shown again, whose alerts a hide or merge muted."""
 
     payload: dict
     topic_ids: list[str]
     version: int
     resort_ids: list[str] = field(default_factory=list)
+    restore: list[str] = field(default_factory=list)
 
 
 def _conflict(gm, message: str, code: str):
@@ -236,6 +245,20 @@ class _Change:
         if not merged_ok and any(t.status == TopicStatus.MERGED for t in topics):
             raise _Refused(self.gm.bad_request("A merged topic can't be changed."))
         return topics
+
+    def shown(self, ids) -> list[str]:
+        """Of ``ids``, the lens's topics shown now, read after this change
+        saved them: only those may have their alerts back."""
+        wanted = {str(topic_id) for topic_id in ids or [] if topic_id}
+        if not wanted:
+            return []
+        rows = Topic.objects.filter(
+            project=self.project,
+            lens=self.lens,
+            id__in=wanted,
+            status__in=OPEN_TOPICS,
+        ).values_list("id", flat=True)
+        return sorted(str(topic_id) for topic_id in rows)
 
     def open_target(self, topic_id, message: str) -> Topic:
         target: Topic | None = (
@@ -355,7 +378,13 @@ class _Change:
             "names": _names(topics),
             "removed": removed,
         }
-        return _Done(payload, payload["topic_ids"], self.next_version(), removed)
+        return _Done(
+            payload,
+            payload["topic_ids"],
+            self.next_version(),
+            removed,
+            restore=list(payload["topic_ids"]),
+        )
 
     def merge(self) -> _Done:
         topics = self.lock(self.data["topic_ids"])
@@ -411,7 +440,14 @@ class _Change:
             "into_name": targets.get(first, ""),
             "into_by": into_by,
         }
-        return _Done(payload, payload["topic_ids"], self.next_version())
+        # A topic hidden before its merge goes back to hidden, so its alerts
+        # stay off.
+        return _Done(
+            payload,
+            payload["topic_ids"],
+            self.next_version(),
+            restore=self.shown(payload["topic_ids"]),
+        )
 
     def add(self) -> _Done:
         if self.lens not in lens_ids(self.config):
@@ -653,7 +689,16 @@ class _Change:
             else self.next_version()
         )
         record = {"edit_id": str(target.id), "op": target.op, "applied": applied}
-        return _Done(record, sorted(_touched(payload)), version, resort_ids)
+        # Undoing a hide, merge or split shows its topics again (a split's
+        # source); those back on the list get their alerts back.
+        restore = (
+            self.shown(payload.get("topic_ids") or [])
+            if target.op in SHOWN_BY_UNDO_OPS
+            else []
+        )
+        return _Done(
+            record, sorted(_touched(payload)), version, resort_ids, restore=restore
+        )
 
     def _undo_rename(self, payload):
         (topic,) = self.lock(payload.get("topic_ids") or [])
@@ -839,6 +884,10 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
                 done = getattr(change, op)()
                 if done.resort_ids and start_resort is None:
                     raise _Refused(self._needs_sorting())
+                if done.restore:
+                    # Only mutes the sweep made for a hidden or merged topic
+                    # are lifted; a mute a person chose stays.
+                    topic_alerts.restore_for_topics(project, done.restore)
                 edit = TopicEdit.objects.create(
                     project=project,
                     lens=change.lens,

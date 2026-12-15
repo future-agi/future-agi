@@ -1,13 +1,22 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { MemoryRouter, useSearchParams } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
 const h = vi.hoisted(() => ({
   save: vi.fn(),
+  remove: vi.fn(),
   sessions: vi.fn(),
   post: vi.fn(),
   linked: vi.fn(),
@@ -33,6 +42,7 @@ vi.mock("../../api/topicSessionsApi", () => ({
 }));
 vi.mock("../../api/alertsApi", () => ({
   useSaveTopicAlert: () => ({ mutateAsync: h.save }),
+  useDeleteTopicAlert: () => ({ mutateAsync: h.remove }),
 }));
 // The project's Simulate environments, as the hand-off reads them.
 vi.mock("src/api/simulate-environments/evidenceReview", () => ({
@@ -120,7 +130,175 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.sessions.mockReturnValue({ data: undefined, isLoading: false });
   h.save.mockResolvedValue({ alert: { id: "a1" } });
+  h.remove.mockResolvedValue({ deleted: true });
   h.linked.mockReturnValue({ data: undefined, isSuccess: false });
+});
+
+// The page's address, and the ways other parts of the page change it: the
+// ⋯ menu's Alert me asks for the Watch dialog, a card opens a conversation.
+function Address() {
+  const [params, setParams] = useSearchParams();
+  return (
+    <>
+      <output data-testid="address">{params.toString()}</output>
+      <button type="button" onClick={() => setParams({ action: "watch" })}>
+        Ask for the alert
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          setParams((current) => {
+            const next = new URLSearchParams(current);
+            next.set("example", "u1");
+            return next;
+          })
+        }
+      >
+        Open a conversation
+      </button>
+    </>
+  );
+}
+
+function mountWithAddress(props = {}) {
+  return render(
+    <ThemeProvider theme={theme}>
+      <MemoryRouter initialEntries={["/topic"]}>
+        <TopicFixPlan
+          projectId="p1"
+          topic={topic}
+          lens="want"
+          window={range}
+          goal={0.9}
+          onEval={vi.fn()}
+          {...props}
+        />
+        <Address />
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+}
+
+const address = () =>
+  new URLSearchParams(screen.getByTestId("address").textContent);
+
+describe("the alert editor, asked for from elsewhere on the page", () => {
+  it("opens Watch after release when Alert me asks after the card mounted, and Cancel leaves the address", async () => {
+    mountWithAddress();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ask for the alert" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Watch after release",
+    });
+    expect(address().get("action")).toBe("watch");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(address().has("action")).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Moving on never opens it again.
+    fireEvent.click(screen.getByText("Open a conversation"));
+    expect(address().get("example")).toBe("u1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves the address once the alert is saved", async () => {
+    mountWithAddress();
+    fireEvent.click(screen.getByRole("button", { name: "Ask for the alert" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Watch after release",
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    expect(h.save).toHaveBeenCalledTimes(1);
+    expect(address().has("action")).toBe(false);
+  });
+
+  it("stays shut with filters on, as alerts watch the whole topic", () => {
+    mountWithAddress({ window: { ...range, filters: [{ field: "tenant" }] } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask for the alert" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("an alert already on the topic", () => {
+  const existing = {
+    id: "a1",
+    measure: "resolution_rate",
+    threshold: 0.85,
+    kind: "measure_above",
+  };
+
+  it("can be removed from the Watch dialog", async () => {
+    mount({ alert: { ...existing, status: "on" } });
+    const dialog = await openWatch();
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Remove alert" }),
+      );
+    });
+    expect(h.remove).toHaveBeenCalledWith({ alertId: "a1", project_id: "p1" });
+    expect(h.save).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Alert removed", {
+      variant: "success",
+    });
+    // It no longer reads as done, before the topic reads back without it.
+    expect(tile("Watch after release · Lands in Alerts")).toHaveAttribute(
+      "data-done",
+      "false",
+    );
+    expect(screen.getByText("0/2 saved")).toBeInTheDocument();
+  });
+
+  it("keeps the dialog open and says so when the removal fails", async () => {
+    h.remove.mockRejectedValue({ statusCode: 403 });
+    mount({ alert: existing });
+    const dialog = await openWatch();
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Remove alert" }),
+      );
+    });
+    expect(
+      within(dialog).getByText("Could not remove the alert. Try again."),
+    ).toBeInTheDocument();
+  });
+
+  it("offers no Remove alert when no alert watches the topic", async () => {
+    mount();
+    const dialog = await openWatch();
+    expect(
+      within(dialog).queryByRole("button", { name: "Remove alert" }),
+    ).toBeNull();
+  });
+
+  it("does not count a muted alert as done, and a save turns it back on", async () => {
+    mount({ alert: { ...existing, status: "muted" } });
+    expect(step("Watch after release")).toHaveTextContent("Alert off");
+    expect(step("Watch after release")).toHaveAttribute("data-done", "false");
+    expect(within(card()).getByText("0/2 saved")).toBeVisible();
+    const dialog = await openWatch();
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    expect(h.save).toHaveBeenCalledWith({
+      alertId: "a1",
+      body: expect.objectContaining({ is_mute: false }),
+    });
+    expect(tile("Watch after release · Done · alert on")).toHaveAttribute(
+      "data-done",
+      "true",
+    );
+  });
+
+  it("does not count an alert that is off with its hidden topic as done", () => {
+    mount({ alert: { ...existing, status: "disabled" } });
+    expect(step("Watch after release")).toHaveAttribute("data-done", "false");
+    expect(within(card()).getByText("0/2 saved")).toBeVisible();
+  });
 });
 
 describe("watchKind", () => {

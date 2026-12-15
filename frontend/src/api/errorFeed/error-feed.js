@@ -93,10 +93,17 @@ export const useUpdateErrorFeedEscalationSettings = () => {
   });
 };
 
+// The kinds list_projects names a project by ("chat", "agent", "voice"),
+// from its source or the unit Topics reads for it.
+export const PROJECT_KINDS = Object.freeze(["chat", "agent", "voice"]);
+const projectKind = (project) =>
+  PROJECT_KINDS.includes(project.kind) ? project.kind : null;
+
 /**
  * Fetch the list of observe projects the user has access to.
  * Used to populate the Project filter dropdown. `source` is the project's
- * kind ("simulator" for voice), null where the list does not say.
+ * source ("simulator" for voice) and `kind` its kind ("chat", "agent" or
+ * "voice"), each null where the list does not say.
  */
 export const useObserveProjectList = (options = {}) => {
   return useQuery({
@@ -110,6 +117,7 @@ export const useObserveProjectList = (options = {}) => {
         last30DaysVol: project.last_30_days_vol ?? null,
         lastActive: project.last_active ?? null,
         source: project.source ?? null,
+        kind: projectKind(project),
       })),
     staleTime: 5 * 60 * 1000,
     retry: false,
@@ -175,14 +183,15 @@ const toCatalogRow = (project) => ({
     : null,
   last_active: project.last_active ?? null,
   source: project.source ?? null,
+  kind: projectKind(project),
 });
 const selectProjectCatalog = (rows) => rows.map(toCatalogRow);
 
 /**
  * The same observe projects as useObserveProjectList (one cache entry, one
  * request), with each project's 30-day trace count, daily counts, last
- * activity and kind:
- * `{ id, name, last_30_days_vol, daily_volume, last_active, source }`.
+ * activity, source and kind:
+ * `{ id, name, last_30_days_vol, daily_volume, last_active, source, kind }`.
  */
 export const useObserveProjectCatalog = (options = {}) => {
   return useQuery({

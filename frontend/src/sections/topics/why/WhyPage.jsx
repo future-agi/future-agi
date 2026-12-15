@@ -49,14 +49,15 @@ import BehaviourSection from "./BehaviourSection";
 import CauseRows from "./CauseRows";
 import ChangeJourney from "./ChangeJourney";
 import ChipPopover from "./ChipPopover";
-import { SelectText, compareTip, compareValue } from "./CompareMenu";
-import ScopeMenus from "./ScopeMenus";
+import ScopeMenus, { FixedControl } from "./ScopeMenus";
 import TopicEvidence from "./TopicEvidence";
 import Hero from "./Hero";
 import MarkExpectedButton from "./MarkExpectedButton";
 import MethodPopover, { METHOD_TITLE } from "./MethodPopover";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
+import RestorePromptDrawer, { useCanEditPrompts } from "./RestorePromptDrawer";
 import RuledOut from "./RuledOut";
+import SaveExplanationButton from "./SaveExplanationButton";
 import VerdictAction from "./VerdictAction";
 import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
@@ -64,7 +65,8 @@ import WhyDelta from "./WhyDelta";
 import { useReleaseMarkers } from "./releaseMarkers";
 import { alertOnOffer, alertPlan, useAlertEvals } from "./whyAlerts";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
-import { shareText } from "./whyList";
+import { shareText, subjectHint } from "./whyList";
+import { topicScopeText, useLensName } from "./whyTopics";
 import {
   ACTION,
   ASK_ANSWER,
@@ -104,8 +106,8 @@ import {
 // change explanation. The Topics workspace checks the project and
 // holds the page's title, so the question here is a section heading.
 // From the top: the breadcrumb, the question with the change as numbers,
-// one toolbar row (Measure, Scope, Compare, then Share), and the answer
-// with its action. Under the answer: what caused how much, where it
+// one toolbar row (Measure, Scope, Compare, then Share and Save), and the
+// answer with its action. Under the answer: what caused how much, where it
 // dropped, what the agent does differently, and the row to ask about the
 // change.
 //
@@ -124,43 +126,79 @@ const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isTopic = (explanation) =>
   explanation?.request?.metric?.type === "topic_measure";
 
+// Where the page was opened from, as the link that opened it says
+// (location.state.from).
+const FROM_CHANGES = "weekly-changes";
+
 // The first crumb: the screen that opened the page, and the way back to it.
-// With no known origin it is the hub itself, whose home is Topics. A topic's
-// explanation opened from the project's changes goes back to them: its
-// second crumb is the topic, so the changes would be out of reach otherwise.
-function rootCrumb(from, observeId, explanation = null) {
-  if (from === "weekly-changes" && isTopic(explanation)) {
+// With no known origin it is the hub itself, whose home is Topics. It never
+// depends on the explanation, so it does not change once that is read.
+function rootCrumb(from, observeId) {
+  if (from === FROM_CHANGES) {
     return {
+      key: "changes",
       label: CHANGES_TITLE,
       to: paths.dashboard.insightsHub.whyList(observeId),
     };
   }
   if (from === "observe-graph") {
-    return { label: "Observe", to: paths.dashboard.observe, back: true };
+    return {
+      key: "observe",
+      label: "Observe",
+      to: paths.dashboard.observe,
+      back: true,
+    };
   }
   if (from === "topics") {
     return {
+      key: "topics",
       label: "Topics",
       to: paths.dashboard.insightsHub.overview(observeId),
     };
   }
   if (from === "ask") {
     return {
+      key: "ask",
       label: "Ask",
       to: paths.dashboard.insightsHub.tab(observeId, "ask"),
     };
   }
   return {
+    key: "insights",
     label: "Insights",
     to: paths.dashboard.insightsHub.overview(observeId),
   };
 }
 
-// The second crumb: what the explanation is about. A topic's explanation
-// names the topic and opens its page as "Inside this topic" does: on the
-// saved run it was read from, or live over the same measure and days.
-// Any other one goes to the project's saved changes.
-function subjectCrumb(explanation, observeId) {
+const changesCrumb = (observeId) => ({
+  key: "subject",
+  label: CHANGES_TITLE,
+  to: paths.dashboard.insightsHub.whyList(observeId),
+});
+
+// The lens's crumb, under Topics: its name and the overview on that lens,
+// or a placeholder while the project's Topics settings are read. Null when
+// nothing names the lens.
+function lensCrumb(lensId, lensName, projectId) {
+  if (lensName.pending) {
+    return { key: "lens", label: "", loading: true, testId: "lens-loading" };
+  }
+  if (!isText(lensName.name)) return null;
+  const query = new URLSearchParams({ lens: lensId });
+  return {
+    key: "lens",
+    label: lensName.name,
+    to: `${paths.dashboard.insightsHub.overview(projectId)}?${query}`,
+  };
+}
+
+// The crumbs after the first: what the explanation is about. A topic's
+// explanation names the topic and opens its page as "Inside this topic"
+// does: on the saved run it was read from, or live over the same measure
+// and days; under Topics its lens comes first, as on the topic's own page.
+// Any other one names its number when opened from the project's changes,
+// and else goes to them.
+function subjectCrumbs(explanation, observeId, { root, lens = null }) {
   if (isTopic(explanation)) {
     const metric = explanation.request.metric;
     const projectId = explanation.project_id ?? observeId;
@@ -181,19 +219,59 @@ function subjectCrumb(explanation, observeId) {
           ...(isText(start) ? { start } : {}),
           ...(isText(end) ? { end } : {}),
         };
-    return {
+    const topic = {
+      key: "subject",
       label: isText(metric.name) ? metric.name : "Topic",
       to: topicPath && `${topicPath}?${new URLSearchParams(query)}`,
     };
+    return root.key === "topics" && lens ? [lens, topic] : [topic];
+  }
+  if (root.key === "changes") {
+    // Its number, as the card that opened it names it.
+    const label = subjectHint(explanation)?.name;
+    return label ? [{ key: "subject", label }] : [];
+  }
+  return [changesCrumb(observeId)];
+}
+
+// While the explanation is read: only what the link that opened the page
+// said it is about (`subject`, `{ topic, name, lens }`), else a
+// placeholder. The page never guesses.
+function hintCrumbs(subject, observeId, { root, lens = null }) {
+  if (!subject) return [{ key: "subject", label: "", loading: true }];
+  const named = { key: "subject", label: subject.name };
+  if (subject.topic) {
+    return root.key === "topics" && lens ? [lens, named] : [named];
+  }
+  if (root.key === "changes") return [named];
+  return [changesCrumb(observeId)];
+}
+
+// location.state.subject when it names something, else null.
+function subjectOf(locationState) {
+  const subject = locationState?.subject;
+  if (!subject || typeof subject !== "object" || !isText(subject.name)) {
+    return null;
   }
   return {
-    label: CHANGES_TITLE,
-    to: paths.dashboard.insightsHub.whyList(observeId),
+    topic: subject.topic === true,
+    name: subject.name,
+    lens: isText(subject.lens) ? subject.lens : null,
   };
 }
 
 function Crumb({ crumb }) {
   const navigate = useNavigate();
+  if (crumb.loading) {
+    return (
+      <Skeleton
+        variant="text"
+        width={120}
+        data-testid={`why-crumb-${crumb.testId ?? "loading"}`}
+        sx={{ typography: "s1" }}
+      />
+    );
+  }
   if (!crumb.to) {
     return (
       <Typography variant="s1" sx={{ color: "text.secondary" }}>
@@ -239,23 +317,75 @@ Crumb.propTypes = {
     label: PropTypes.string.isRequired,
     to: PropTypes.string,
     back: PropTypes.bool,
+    /** Not known yet: a placeholder. */
+    loading: PropTypes.bool,
+    testId: PropTypes.string,
   }).isRequired,
+};
+
+// The crumbs: the first, then what the page is about. `lens` is the lens's
+// crumb, which a topic's explanation opened from Topics has.
+function Crumbs({ root, crumbsAfter, lens = null }) {
+  const rest = crumbsAfter(lens);
+  return (
+    <Breadcrumbs
+      aria-label="Breadcrumb"
+      separator="/"
+      sx={{
+        typography: "s1",
+        color: "text.disabled",
+        "& .MuiBreadcrumbs-separator": { mx: 0.75 },
+      }}
+    >
+      <Crumb crumb={root} />
+      {rest.map((crumb) => <Crumb key={crumb.key} crumb={crumb} />)}
+    </Breadcrumbs>
+  );
+}
+
+Crumbs.propTypes = {
+  root: PropTypes.object.isRequired,
+  /** The crumbs after the first, given the lens's crumb or null. */
+  crumbsAfter: PropTypes.func.isRequired,
+  lens: PropTypes.object,
+};
+
+// The same crumbs with the lens's own, whose name the project's Topics
+// settings give: read only for a topic's explanation opened from Topics.
+function LensCrumbs({ projectId, lensId, ...rest }) {
+  const lensName = useLensName(projectId, lensId);
+  return <Crumbs {...rest} lens={lensCrumb(lensId, lensName, projectId)} />;
+}
+
+LensCrumbs.propTypes = {
+  projectId: PropTypes.string,
+  lensId: PropTypes.string.isRequired,
 };
 
 function Frame({
   observeId,
   from,
   explanation = null,
+  subject = null,
   title,
   fullTitle,
   badge,
   loading = false,
   children,
 }) {
-  const root = rootCrumb(from, observeId, explanation);
-  // While the explanation is read, nothing says what it is about yet: no
-  // second crumb, and a placeholder for the question.
-  const subject = loading ? null : subjectCrumb(explanation, observeId);
+  const root = rootCrumb(from, observeId);
+  const projectId = explanation?.project_id ?? observeId;
+  // Under Topics, a topic's crumb follows its lens's, as on its own page.
+  const lensId = loading
+    ? subject?.topic && subject.lens
+    : isTopic(explanation) && explanation.request.metric.lens;
+  const showsLens = root.key === "topics" && isText(lensId);
+  // While the explanation is read, only what the link that opened the page
+  // knows: a placeholder for the rest, and for the question.
+  const crumbsAfter = (lens) =>
+    loading
+      ? hintCrumbs(subject, observeId, { root, lens })
+      : subjectCrumbs(explanation, observeId, { root, lens });
   return (
     <Box
       sx={{
@@ -267,18 +397,16 @@ function Frame({
         containerType: "inline-size",
       }}
     >
-      <Breadcrumbs
-        aria-label="Breadcrumb"
-        separator="/"
-        sx={{
-          typography: "s1",
-          color: "text.disabled",
-          "& .MuiBreadcrumbs-separator": { mx: 0.75 },
-        }}
-      >
-        <Crumb crumb={root} />
-        {subject && <Crumb crumb={subject} />}
-      </Breadcrumbs>
+      {showsLens ? (
+        <LensCrumbs
+          projectId={projectId ? String(projectId) : undefined}
+          lensId={lensId}
+          root={root}
+          crumbsAfter={crumbsAfter}
+        />
+      ) : (
+        <Crumbs root={root} crumbsAfter={crumbsAfter} />
+      )}
       <Stack
         direction="row"
         alignItems="center"
@@ -314,13 +442,22 @@ function Frame({
 Frame.propTypes = {
   observeId: PropTypes.string,
   /**
-   * location.state.from: "topics", "ask" or "observe-graph" names the first
-   * crumb, and "weekly-changes" does for a topic's explanation; any other
-   * origin starts at the hub.
+   * location.state.from: "weekly-changes", "topics", "ask" or
+   * "observe-graph" names the first crumb; any other origin starts at the
+   * hub.
    */
   from: PropTypes.string,
-  /** The explanation on the page, for the second crumb; null while unread. */
+  /** The explanation on the page, for the crumbs after the first. */
   explanation: PropTypes.object,
+  /**
+   * location.state.subject, `{ topic, name, lens }`: what the link that
+   * opened the page says it is about, named while it loads.
+   */
+  subject: PropTypes.shape({
+    topic: PropTypes.bool,
+    name: PropTypes.string,
+    lens: PropTypes.string,
+  }),
   title: PropTypes.node.isRequired,
   fullTitle: PropTypes.string.isRequired,
   badge: PropTypes.node,
@@ -363,7 +500,9 @@ const OUTLINED_ICON = { border: "1px solid", borderColor: "divider" };
 
 // The page's ⋯ menu, and the method popover it opens. `alertOffer` is the
 // alert the verdict may offer (`{ candidate, projectId, onPick }`), or null.
-function PageMenu({ onAddMarker, alertOffer = null }) {
+// `promptLink` is the cause's template in Prompts while Restore is the
+// primary action, which then takes the place of "Open prompt".
+function PageMenu({ onAddMarker, alertOffer = null, promptLink = null }) {
   const [anchorEl, setAnchorEl] = useState(null);
   // The popover opens from the ⋯ button, which outlives the closed menu.
   const [methodAnchor, setMethodAnchor] = useState(null);
@@ -397,6 +536,18 @@ function PageMenu({ onAddMarker, alertOffer = null }) {
           </ListItemIcon>
           Add a release marker
         </MenuItem>
+        {promptLink && (
+          <MenuItem
+            component={RouterLink}
+            to={promptLink}
+            onClick={() => setAnchorEl(null)}
+          >
+            <ListItemIcon>
+              <Iconify icon={LANE_ICON.prompt} width={16} />
+            </ListItemIcon>
+            Open in Prompts
+          </MenuItem>
+        )}
         {/* After the first item, which takes the menu's focus. */}
         {alertOffer && (
           <AlertMenuItem
@@ -435,6 +586,7 @@ PageMenu.propTypes = {
     projectId: PropTypes.string.isRequired,
     onPick: PropTypes.func.isRequired,
   }),
+  promptLink: PropTypes.string,
 };
 
 // Copies the question, the headline with how sure, and the link: three
@@ -575,115 +727,31 @@ function scopeItems(explanation, filtered) {
 // run answered, which can be a filtered or sampled part of the project.
 function scopeText(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
-  if (metric?.type === "topic_measure")
-    return metric.run_id
-      ? "Topic · report sample"
-      : explanation?.request?.scope?.filter_count
-        ? `Live topic · ${explanation.request.scope.filter_count} active filter${explanation.request.scope.filter_count === 1 ? "" : "s"}`
-        : "Live topic";
+  if (metric?.type === "topic_measure") return topicScopeText(explanation);
   return metric?.type === ASK_ANSWER
     ? "Ask run's answered rows"
     : "Whole project";
 }
 
-// A toolbar value that is set by the explanation and cannot be changed
-// here, drawn like the Measure and Compare buttons ("Scope Whole project")
-// but with no menu; its tooltip says what it holds.
-function FixedControl({ label, value, tip, testId }) {
-  return (
-    // describeChild keeps the control's text as its name.
-    <Tooltip title={tip || ""} describeChild>
-      <Box
-        component="span"
-        tabIndex={0}
-        data-testid={testId}
-        sx={{
-          display: "inline-flex",
-          alignItems: "center",
-          maxWidth: "100%",
-          minWidth: 0,
-          height: 30,
-          px: 1.25,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "4px",
-          typography: "s1",
-          "&:focus-visible": {
-            outline: (theme) => `2px solid ${theme.palette.border.focus}`,
-            outlineOffset: 1,
-          },
-        }}
-      >
-        <SelectText label={label} value={value} />
-      </Box>
-    </Tooltip>
-  );
-}
-
-FixedControl.propTypes = {
-  label: PropTypes.string.isRequired,
-  value: PropTypes.string.isRequired,
-  tip: PropTypes.string,
-  testId: PropTypes.string,
-};
-
-// Topic measures in the words the Topics pages use.
-const TOPIC_MEASURE_WORD = { resolution_rate: "Resolution rate" };
-
-// The number a topic's explanation explains, e.g. "Resolution rate".
-function topicMeasureWord(explanation) {
-  const metric = explanation?.request?.metric ?? {};
-  if (TOPIC_MEASURE_WORD[metric.id]) return TOPIC_MEASURE_WORD[metric.id];
-  if (isText(explanation?.request?.label)) return explanation.request.label;
-  return metricLabel(explanation) || "Measure";
-}
-
-// A topic's explanation keeps its topic, its measure and its days: the
-// project-wide menus would lose the topic, so the three are shown as set.
-function TopicControls({ explanation }) {
-  const metric = explanation.request.metric;
-  return (
-    <>
-      <FixedControl
-        label="Measure"
-        value={topicMeasureWord(explanation)}
-        tip="The number explained. Explain another one from its topic page."
-        testId="why-scope-measure"
-      />
-      <FixedControl
-        label="Scope"
-        value={isText(metric.name) ? metric.name : "Topic"}
-        tip={scopeText(explanation)}
-        testId="why-scope-scope"
-      />
-      <FixedControl
-        label="Compare"
-        value={compareValue(explanation)}
-        tip={compareTip(explanation)}
-        testId="why-scope-compare"
-      />
-    </>
-  );
-}
-
-TopicControls.propTypes = { explanation: PropTypes.object.isRequired };
-
 // One toolbar row: Measure, Scope and Compare (with any filter the
 // explanation was asked inside, and "Unfiltered" when the page was opened
 // from a filtered view), what a comparison around a release was read
 // against; then on the right, as small text, when its numbers are from and
-// whether the change has recovered since, and Share. The days before and
-// after the change sit in Compare's tooltip.
+// whether the change has recovered since, Share and Save. The days before
+// and after the change sit in Compare's tooltip. A topic's Measure, Scope
+// and Compare are its own menus, or set values while Topics is off; a
+// whole-project Scope is set.
 function ScopeRow({
   explanation,
   projectId,
   onAddMarker,
   filtered = false,
   link,
+  onSaved,
 }) {
   const topic = isTopic(explanation);
   const items = scopeItems(explanation, filtered).filter(
-    // A topic shows its scope among its three controls.
+    // A topic's Scope is its own control.
     (item) => !(topic && item.key === "scope"),
   );
   const baseline = baselineWord(explanation);
@@ -696,14 +764,13 @@ function ScopeRow({
       gap={1}
       sx={{ mb: 3 }}
     >
-      {/* Measure, then the scope, then Compare; the two menus share one
-          start at a time. */}
+      {/* Measure, then the scope, then Compare; the menus share one start
+          at a time. */}
       <ScopeMenus
         explanation={explanation}
         projectId={projectId}
         onAddMarker={onAddMarker}
       >
-        {topic && <TopicControls explanation={explanation} />}
         {items.map((item) =>
           item.key === "scope" ? (
             <FixedControl
@@ -768,6 +835,16 @@ function ScopeRow({
           </Tooltip>
         ))}
         <ShareButton explanation={explanation} link={link} />
+        {explanation.status === "completed" && (
+          // A fresh button per explanation, so a save made on the one left,
+          // or still answering, does not carry over to the next.
+          <SaveExplanationButton
+            key={`save-${explanation.id ?? ""}`}
+            explanation={explanation}
+            projectId={projectId}
+            onChanged={onSaved}
+          />
+        )}
       </Stack>
     </Stack>
   );
@@ -782,6 +859,8 @@ ScopeRow.propTypes = {
   filtered: PropTypes.bool,
   /** The page's own link, which Share copies. */
   link: PropTypes.string.isRequired,
+  /** Called once Save keeps it in the project's changes, or stops. */
+  onSaved: PropTypes.func,
 };
 
 // The change once, as numbers: "61% ↓31 points". Colour on the change only.
@@ -938,6 +1017,8 @@ export default function WhyPage() {
   const { currentWorkspaceId } = useWorkspace();
   // Creating an alert takes the same role as adding one in Alerts.
   const canAlert = useCanStartRuns();
+  // Restore changes Prompts, so it takes the role Prompts asks for.
+  const canEditPrompts = useCanEditPrompts();
   const licenseAction = isCloud ? undefined : <LicenseSettings />;
   const query = useWhyExplanation(explanationId, {
     enabled: flag.enabled && !preview,
@@ -1007,12 +1088,16 @@ export default function WhyPage() {
   // read's `marked_expected` covers a mark made before the page opened.
   const [markedHere, setMarkedHere] = useState(null);
   const marked = explanation?.marked_expected === true || markedHere === shown;
+  // The explanation Restore's drawer was opened on, or null while closed.
+  const [openRestore, setOpenRestore] = useState(null);
+  const restoreOpen = openRestore === shown;
   // Closed for good once the page moves on, so coming back does not reopen
   // them.
   useEffect(() => {
     setChip(null);
     setOpenMarker(null);
     setOpenAlert(null);
+    setOpenRestore(null);
   }, [shown]);
 
   // One view per explanation, once its answer shows. Ids and fixed words
@@ -1070,15 +1155,12 @@ export default function WhyPage() {
     [sources, openChip],
   );
 
-  if (!flag.ready) return <Loading label="Loading" />;
-  // The flag turned out off while the route was still registered.
-  if (!flag.enabled) return <Navigate to="/404" replace />;
-
   const frame = (content, badge = null, loading = false) => (
     <Frame
       observeId={observeId}
       from={typeof from === "string" ? from : undefined}
       explanation={refused ? null : explanation}
+      subject={subjectOf(location.state)}
       title={shortQuestionOf(refused ? null : explanation)}
       fullTitle={questionOf(refused ? null : explanation)}
       badge={badge}
@@ -1087,6 +1169,11 @@ export default function WhyPage() {
       {content}
     </Frame>
   );
+
+  // The crumbs already say where the page was opened from.
+  if (!flag.ready) return frame(<Loading label="Loading" />, null, true);
+  // The flag turned out off while the route was still registered.
+  if (!flag.enabled) return <Navigate to="/404" replace />;
   const retry = () => query.refetch();
   const notInProject = () => {
     const name = workspace?.project?.name;
@@ -1170,9 +1257,19 @@ export default function WhyPage() {
   if (!completed) return frame(<NothingToExplain />);
 
   const addMarker = () => setMarkerFrom("menu");
+  // The server's plan to restore the version before a prompt cause, for
+  // those who can change Prompts; otherwise the prompt opens in Prompts.
+  const restorePlan = canEditPrompts ? explanation.prompt_restore : null;
   const action = primaryAction(result, {
     worse: actionWorse(explanation.request, changeOf(result)?.delta),
+    restore: restorePlan,
   });
+  const restoring = action?.id === ACTION.RESTORE_PROMPT ? action : null;
+  // While Restore is the primary action, the ⋯ menu still opens the prompt.
+  const promptLink = restoring
+    ? `${paths.dashboard.workbench}/create/${encodeURIComponent(restoring.plan.template_id)}`
+    : null;
+  const reread = () => query.refetch();
   // Ids and fixed words only, as for the view.
   const actionClicked = (id) =>
     trackEvent(Events.whyActionClicked, {
@@ -1211,6 +1308,7 @@ export default function WhyPage() {
             : action
         }
         onAddMarker={() => setMarkerFrom("action")}
+        onRestore={() => setOpenRestore(shown)}
         onClicked={actionClicked}
       />
       {markable && (
@@ -1230,6 +1328,7 @@ export default function WhyPage() {
         key={`menu-${shown}`}
         onAddMarker={addMarker}
         alertOffer={alertMenu}
+        promptLink={promptLink}
       />
     </Stack>
   );
@@ -1244,6 +1343,7 @@ export default function WhyPage() {
         projectId={projectId ?? undefined}
         onAddMarker={addMarker}
         link={link}
+        onSaved={reread}
       />
       {/* Keep the chart visible while switching between the regression
           and recovery. Narrow windows retain the same reading order. */}
@@ -1350,6 +1450,17 @@ export default function WhyPage() {
           setOpenAlert((current) => current && { ...current, open: false })
         }
       />
+      {restoring && (
+        <RestorePromptDrawer
+          key={`restore-${shown}`}
+          open={restoreOpen}
+          onClose={() => setOpenRestore(null)}
+          plan={restoring.plan}
+          explanation={explanation}
+          projectId={projectId ?? undefined}
+          onRestored={reread}
+        />
+      )}
     </>,
     <DeltaBadge explanation={explanation} worse={worse} />,
   );

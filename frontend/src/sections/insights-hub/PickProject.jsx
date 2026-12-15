@@ -60,8 +60,9 @@ function lastActiveText(project) {
 function ProjectCard({ project, tab, workspaceId }) {
   const statsId = useId();
   const count = project.last_30_days_vol;
-  // The project's kind where the list says it (Voice), as the picker shows it.
-  const kind = projectKindLabel(project.source);
+  // The project's kind where the list says it (Chat, Agent or Voice), as the
+  // picker shows it.
+  const kind = projectKindLabel(project.kind, project.source);
   return (
     <ButtonBase
       component={RouterLink}
@@ -160,6 +161,7 @@ ProjectCard.propTypes = {
     daily_volume: PropTypes.arrayOf(PropTypes.number),
     last_active: PropTypes.string,
     source: PropTypes.string,
+    kind: PropTypes.oneOf(["chat", "agent", "voice"]),
   }).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   workspaceId: PropTypes.string,

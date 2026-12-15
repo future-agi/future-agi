@@ -456,6 +456,18 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
     next_size = (
         min(remaining, run.sample_size or DEFAULT_SAMPLE, under_cap) if is_sample else 0
     )
+    # A topic's run asked about the topic, not its ids: the reference is
+    # echoed instead of up to a run's rows of ids on every read.
+    topic = (task.filters or {}).get("instant_topic")
+    if not isinstance(topic, dict):
+        topic = None
+    asked_ids: list[str] | None = None
+    if topic is None:
+        asked_ids = (
+            (task.filters or {}).get("instant_ids")
+            or _task_ids(task, view.unit)
+            or None
+        )
     return {
         "status": status,
         "unit": view.unit,
@@ -507,9 +519,8 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
             "label": run.label,
             "search": run.search or None,
             "sample_size": run.sample_size,
-            "ids": (task.filters or {}).get("instant_ids")
-            or _task_ids(task, view.unit)
-            or None,
+            "ids": asked_ids,
+            "topic": topic,
         },
         "questions": questions,
     }

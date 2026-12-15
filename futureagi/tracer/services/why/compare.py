@@ -16,10 +16,16 @@ balance check gives each dimension's largest standardised mean difference
 (SMD) over its levels. The interaction grid shows each group's value by the
 largest levels of the other lane, so a reader can see which axis moves, and
 the sides give what each group ran on the candidate's own lane.
+
+Each side also carries ``daily``, its value on each UTC day compared, so a
+chart can draw both groups day by day after the change. A group's day with
+under MIN_TRACES traces is left out of its own days, as a day of a few traces
+reads 0% or 100% and would draw noise as a move.
 """
 
 import math
 from datetime import UTC, datetime
+from typing import TypedDict
 
 from model_hub.models.run_prompt import PromptVersion
 from tracer.services.clickhouse.v2.query_builders import why_compare
@@ -80,6 +86,19 @@ OTHER_MEASURES = (
 )
 # The interaction grid shows this many levels of the other lane.
 GRID_LEVELS = 2
+# What each group's own days are read from.
+DAILY_SUMS = ("traces", "m_sum", "y_sum")
+
+
+class DailyPoint(TypedDict):
+    """One group's value on one UTC day: ``t`` the day's midnight as ISO
+    text, ``value`` the mean of its items, ``n`` its traces and ``items``
+    the eval rows or spans the value is the mean of."""
+
+    t: str
+    value: float
+    n: int
+    items: int
 
 
 class SessionsOnly(Exception):
@@ -155,6 +174,35 @@ def _side(sums: dict[str, float]) -> dict:
     items, traces = sums["m_sum"], int(sums["traces"])
     value = sums["y_sum"] / items if items else None
     return {"value": value, "n": traces, "items": round(items), "ci": None}
+
+
+def daily_sides(rows) -> dict[bool, list[DailyPoint]]:
+    """Each group's value on each UTC day of ``rows``, oldest first, keyed
+    by whether the group had the change. A group's day whose rows hold no
+    item or under MIN_TRACES traces is left out of its days only; the other
+    group keeps that day. Only ``day``, ``had``, ``traces``, ``m_sum`` and
+    ``y_sum`` are read, so cells built by hand in that shape work too."""
+    totals: dict[tuple[str, bool], dict[str, float]] = {}
+    for row in rows:
+        key = (_day(row), bool(row["had"]))
+        cell = totals.setdefault(key, dict.fromkeys(DAILY_SUMS, 0.0))
+        for name in DAILY_SUMS:
+            cell[name] += float(row[name])
+    daily: dict[bool, list[DailyPoint]] = {True: [], False: []}
+    for day, had in sorted(totals):
+        cell = totals[(day, had)]
+        if cell["m_sum"] <= 0 or cell["traces"] < MIN_TRACES:
+            continue
+        midnight = datetime.fromisoformat(day).replace(tzinfo=UTC)
+        daily[had].append(
+            {
+                "t": midnight.isoformat(),
+                "value": cell["y_sum"] / cell["m_sum"],
+                "n": int(cell["traces"]),
+                "items": round(cell["m_sum"]),
+            }
+        )
+    return daily
 
 
 def _control_series(rows, items) -> list[dict]:
@@ -444,6 +492,13 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     The without side also carries ``series``, its hourly points
     ``[{t, value, n}]``, when the hourly control observations account for
     all its items; each hour keeps its item count as its weight.
+
+    Both sides always carry ``daily``, the group's value on each of the same
+    days (``daily_sides``): ``[{t, value, n, items}]`` oldest first, ``t``
+    the day's UTC midnight. A day the group ran under MIN_TRACES traces on
+    is left out of that group's days, and with no day on which both groups
+    ran both are empty. Weighted by ``items``, a side's daily values average
+    to its ``value`` when none of its days is left out.
     """
     run = run or events.connected_rows
     dims = list(balance_on)
@@ -461,6 +516,10 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
         had: _sums([row for row in kept if bool(row["had"]) is had]) for had in SIDES
     }
     got, other = _side(sums[True]), _side(sums[False])
+    daily: dict[bool, list[DailyPoint]] = (
+        daily_sides(kept) if days else {True: [], False: []}
+    )
+    got["daily"], other["daily"] = daily[True], daily[False]
     effect: float | None = None
     p: float | None = None
     share: float | None = None

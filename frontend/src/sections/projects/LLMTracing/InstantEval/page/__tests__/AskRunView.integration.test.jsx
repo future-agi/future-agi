@@ -1,6 +1,7 @@
 import React from "react";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -30,8 +31,38 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureDenied: () => false,
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+// The Topics flag and settings Track as topic reads: off unless a test
+// turns them on, as on a deployment without Topics.
+const topics = vi.hoisted(() => ({ tab: false, mode: "live", reads: [] }));
+vi.mock("src/sections/topics/topicsTabFlag", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useTopicsTabEnabled: () => topics.tab,
+}));
+vi.mock(
+  "src/sections/topics/explore/api/configApi",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useTopicsMode: (projectId) => {
+      if (projectId) topics.reads.push(projectId);
+      return projectId ? topics.mode : null;
+    },
+    useTopicsConfig: (projectId) => ({
+      data: projectId
+        ? {
+            status: topics.mode,
+            unit_label: { one: "session", many: "sessions" },
+            lenses: [
+              { id: "want", name: "What users want", enabled: true },
+              { id: "short", name: "Where it falls short", enabled: true },
+            ],
+          }
+        : undefined,
+    }),
+  }),
+);
 
 import AskRunView from "../AskRunView";
+import { forgetTrackedTopics } from "src/sections/topics/explore/track/TrackAsTopicMenuItems";
 import { ROWS_PAGE } from "../useAskRows";
 
 const CONFIG = "config-1";
@@ -948,6 +979,85 @@ describe("many questions at phone width", () => {
     // At the start: nothing to the left, more to the right.
     expect(arrows[0]).toHaveClass("Mui-disabled");
     expect(arrows[1]).not.toHaveClass("Mui-disabled");
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+});
+
+describe("Track as topic on a run in the hub", () => {
+  const done = (extra = {}) => runOf({ status: "done", ...extra });
+  const trackButton = () =>
+    screen.queryByRole("button", { name: "Track as topic" });
+
+  beforeEach(() => {
+    topics.tab = true;
+    topics.mode = "live";
+    topics.reads = [];
+    forgetTrackedTopics();
+    http.get.mockResolvedValue(response([], 0));
+  });
+
+  afterEach(() => {
+    topics.tab = false;
+  });
+
+  it("opens a menu that tracks the run's answer as a topic", async () => {
+    renderRun(done(), {}, { hub: true });
+    const button = trackButton();
+    expect(button).toHaveAttribute("aria-haspopup", "menu");
+    fireEvent.click(button);
+    const item = await screen.findByRole("menuitem", {
+      name: "Track as topic",
+    });
+    expect(item).toHaveAttribute(
+      "title",
+      "Adds the “No” sessions (the problem answer) as “No: Was the issue resolved” in Where it falls short.",
+    );
+    expect(topics.reads).toContain("project-1");
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("names a run asked about a topic after that topic", async () => {
+    const run = done();
+    run.summary = {
+      ...run.summary,
+      scope: {
+        filters: [],
+        ids: null,
+        topic: {
+          lens: "want",
+          topic_id: "topic-1",
+          name: "Refund status",
+        },
+      },
+    };
+    renderRun(run, {}, { hub: true });
+    fireEvent.click(trackButton());
+    const item = await screen.findByRole("menuitem", {
+      name: "Track as topic",
+    });
+    expect(item).toHaveAttribute(
+      "title",
+      "Adds the “No” sessions (the problem answer) as “Refund status: answered No” in Where it falls short.",
+    );
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("isn't offered on Observe, nor with Topics off or not live", async () => {
+    renderRun(done());
+    expect(trackButton()).toBeNull();
+    // Observe reads no Topics settings for it.
+    expect(topics.reads).toEqual([]);
+    cleanup();
+
+    topics.tab = false;
+    renderRun(done(), {}, { hub: true });
+    expect(trackButton()).toBeNull();
+    cleanup();
+
+    topics.tab = true;
+    topics.mode = "backfilling";
+    renderRun(done(), {}, { hub: true });
+    expect(trackButton()).toBeNull();
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 });

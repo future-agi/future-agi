@@ -26,13 +26,13 @@ import {
 } from "./whyApi";
 
 // The hero chart. The metric over the window; from where it started to move,
-// the change that leads forks off as two levels on the same days: the
-// sessions that had it and the sessions that did not, each with a faint band
-// for its likely range. A faint band under the plot marks the change's
-// rollout, from its first hour to the hour it reached its peak share. With
-// nothing that moved, the line sits in its normal range instead, named
-// under the chart with the days it was read from, and the last day is a dot
-// with its value.
+// the change that leads forks off as two lines over the same days: the
+// sessions that had it, in the change's colour, and the sessions that did
+// not, muted, each with a faint band for its likely range. A faint band
+// under the plot marks the change's rollout, from its first hour to the hour
+// it reached its peak share. With nothing that moved, the line sits in its
+// normal range instead, named under the chart with the days it was read
+// from, and the last day is a dot with its value.
 //
 // A daily series is drawn as steps: each day flat from its start to its end,
 // so the line moves at the midnight between two days, and a day with no
@@ -42,26 +42,36 @@ import {
 // into the first after day is at their line. Other releases stay at their
 // own times.
 //
-// The two levels are the two groups' averages over the comparison window
-// (from 3 days before the change to 7 days after the onset): the snapshot
-// holds no per-hour split, so they are drawn flat from the onset to the end
-// of that window.
+// The two lines are each group's value on each UTC day the comparison read
+// (the snapshot's `daily` on each side). Both branch off the overall line's
+// last point before the change, and after it the overall line gives way to
+// them on the days they have, coming back after their last day. On a daily
+// chart they step at midnight as the overall line does; on an hourly chart
+// each of their days is a day-long step from the change's hour. Each band
+// follows its line with the comparison's own half-width. A snapshot without
+// both groups' days (one saved before they were kept, or a comparison with
+// one group only) draws the two groups' averages over the comparison window
+// instead (from 3 days before the change to 7 days after the onset), flat
+// from the onset to the end of that window, the group without dashed.
 //
 // On a chart of an eval, each change to that eval (a new version or new
 // settings) is a dashed break line, and a change marked as expected says so
 // beside the onset.
 //
 // Series names can reach ApexCharts' tooltip as HTML, so they are fixed
-// words; the end labels, the legend and the marker
-// row render the change's own label as React text. Annotation labels are
-// fixed words too, with at most a version number.
+// words, and so are the readout's rows for the two groups; the end labels,
+// the legend and the marker row render the change's own label as React
+// text. Annotation labels are fixed words too, with at most a version
+// number.
 //
 // Once the chart reports where its plot sits, "Before" and "After" sit either
 // side of the onset where there is room, and a readout of the point under the
 // pointer, or picked with the arrow keys, takes ApexCharts' tooltip's place.
-// Levels that run to the plot's end are labelled there once the axis ends are
-// known (their range and the days they average in the tooltip); until then,
-// or when they end early, a legend under the chart names them.
+// Lines that run to the plot's end are labelled there, at their last value,
+// once the axis ends are known; the label's number is the group's average
+// over the compared days, whichever way the line is drawn (its range and
+// the days it averages in the tooltip). Until then, or for a line that ends
+// early, a legend under the chart names them.
 //
 // Under the plot, the changes near the onset get labelled dots (see
 // ChangeMarkers), and the project's releases in view are dashed lines.
@@ -119,7 +129,8 @@ export function evalBreaks(result, metric, from, to) {
     }));
 }
 
-// A level is one average over the compared days, never a value at a time.
+// A label's number is its group's average over the compared days, never one
+// day's value, even where the line draws each day.
 const WINDOW_AVERAGE = "Compared days' average";
 // Room right of the plot for the end labels, and their least gap, in px. The
 // chart's box reaches 8px past the content on each side, so a label stays
@@ -175,15 +186,111 @@ function dayPath(points, offset) {
 }
 
 /**
+ * One group's own days from its side of the comparison (`side.daily`),
+ * oldest first: `{ x, y }`, `x` the start of the UTC day the point holds
+ * and `y` its value. Points with no time or no finite value are left out;
+ * a side with no days (a snapshot saved before they were kept) gives [].
+ */
+export function cohortDays(side) {
+  return (Array.isArray(side?.daily) ? side.daily : [])
+    .map((point) => {
+      const t = timeOf(point?.t);
+      return {
+        x: t === null ? null : Math.floor(t / DAY_MS) * DAY_MS,
+        y: point?.value,
+      };
+    })
+    .filter((point) => point.x !== null && isNumber(point.y))
+    .sort((a, b) => a.x - b.x);
+}
+
+/**
+ * Both groups' days on the overall line's grid (`path`), or null when
+ * either group has no day after the onset on the chart: no days saved, one
+ * group's only, or only days before the change or past the line's end.
+ *
+ * A vertex is after the change when its day starts at the onset or later on
+ * a daily chart (`daily`), else when it is at the onset or later. Its day
+ * is the one it draws on a daily chart, the end of a day included, else the
+ * UTC day that holds it. A group keeps only the days some vertex after the
+ * change holds.
+ *
+ * `{ overall, with, without }`: `overall` is the overall line with no value
+ * where either group has the vertex's day after the change. Each group is
+ * `{ data, after, byDay, last }`: `data` holds the group's value at each
+ * vertex after the change whose day it has, and the overall line's last
+ * point before the change when the group has the first after vertex's day,
+ * so both lines branch off it; every other vertex has no value. `after` is
+ * its vertices with a value after the change, `byDay` its value by the
+ * day's start, and `last` its last vertex with a value.
+ */
+function cohortGrid(path, daily, onset, comparison) {
+  const dayOf = (i) =>
+    daily ? path[i - (i % 2)].x : Math.floor(path[i].x / DAY_MS) * DAY_MS;
+  const isAfter = (i) => (daily ? dayOf(i) : path[i].x) >= onset;
+  const shown = new Set();
+  path.forEach((point, i) => {
+    if (isAfter(i)) shown.add(dayOf(i));
+  });
+  const daysOf = (side) =>
+    new Map(
+      cohortDays(side)
+        .filter((point) => shown.has(point.x))
+        .map((point) => [point.x, point.y]),
+    );
+  const byDay = {
+    with: daysOf(comparison?.with),
+    without: daysOf(comparison?.without),
+  };
+  if (!byDay.with.size || !byDay.without.size) return null;
+  const first = path.findIndex((point, i) => isAfter(i));
+  const anchor = first > 0 && isNumber(path[first - 1].y) ? first - 1 : -1;
+  const group = (days) => {
+    const branches = days.has(dayOf(first));
+    const data = path.map((point, i) => {
+      if (i === anchor && branches) return { x: point.x, y: point.y };
+      const day = dayOf(i);
+      return {
+        x: point.x,
+        y: isAfter(i) && days.has(day) ? days.get(day) : null,
+      };
+    });
+    const after = data.filter((point, i) => isAfter(i) && point.y !== null);
+    return { data, after, byDay: days, last: after[after.length - 1] };
+  };
+  return {
+    overall: path.map((point, i) =>
+      isAfter(i) && (byDay.with.has(dayOf(i)) || byDay.without.has(dayOf(i)))
+        ? { ...point, y: null }
+        : point,
+    ),
+    with: group(byDay.with),
+    without: group(byDay.without),
+  };
+}
+
+/**
  * What the chart draws, from the snapshot, or null with no points:
- * `{ series, points, path, forkLines, onset, rollout, ramp, band, from, to }`,
- * where `from` and `to` are where the line starts and ends, `points` the
- * observations' `{ x, y }` (one a bucket, which the readout steps through),
- * `path` the overall line as drawn and `ramp` the change's hourly share. Every
- * series is `{ name, type: "line" | "rangeArea", role, data }`; `role` names
- * what it is (overall, with, without, withRange, withoutRange, normal). Each
- * fork line is `{ role, name, value, ci, from, to }`, its group's average
- * over the compared days, drawn flat from `from` to `to`; the side without
+ * `{ series, points, path, forkLines, cohorts, onset, rollout, ramp, band,
+ * from, to }`, where `from` and `to` are where the line starts and ends,
+ * `points` the observations' `{ x, y }` (one a bucket, which the readout
+ * steps through), `path` the overall line's vertices and `ramp` the
+ * change's hourly share. Every series is `{ name, type: "line" |
+ * "rangeArea", role, data }`; `role` names what it is (overall, with,
+ * without, withRange, withoutRange, normal).
+ * When the lead's comparison has both groups' days after the onset on the
+ * chart (cohortGrid), each group's line is its value on each of those days
+ * on the overall line's grid, branching off the overall line's last point
+ * before the change, and the overall line has no value on the days they
+ * hold; each range is `{ x, y: [lo, hi] }` at the group's vertices after
+ * the change, its value ± the comparison's half-width. `cohorts` is then
+ * `[{ role, name, byDay }]`, each group's fixed series word and its value by
+ * the day's start, which the readout reads. Otherwise `cohorts` is null and
+ * each group is drawn flat at its average from the onset to where the
+ * comparison ended, as are its ranges. Each fork line is `{ role, name,
+ * value, ci, from, to }`: `value` is its group's average over the compared
+ * days, and the line runs from `from` to `to`; a line drawn day by day also
+ * has `at`, its value at `to`, where its end label goes. The side without
  * also has `baseline`, the project's level before the onset when that group
  * sits outside its likely range of it, else null. `band` is `{ lo, hi, at }`:
  * `at` is the last point's time for a range read at that point's weekday and
@@ -243,7 +350,72 @@ export function forkChartModel(
   // The levels end where the comparison ended, not at the series' end.
   const compareEnd =
     onset === null ? null : Math.min(end, onset + COMPARE_AFTER_MS);
-  if (onset !== null && cmp && end > onset) {
+  // Each group's own days, when the snapshot has both groups' after the
+  // onset on the chart; else the flat levels below.
+  const grid =
+    onset !== null && cmp && end > onset
+      ? cohortGrid(path, daily, onset, result?.comparisons?.[leadId])
+      : null;
+  let cohorts = null;
+  if (grid) {
+    // The labels' name; the chart's series and the readout take the fixed
+    // words.
+    const name = event?.label || LEAD_NAME;
+    const other = OTHERS[event?.kind] ?? "The rest";
+    // The overall line gives way to the groups on the days they hold.
+    lines[0] = { ...lines[0], data: grid.overall };
+    const groups = [
+      {
+        word: LEAD_NAME,
+        line: { role: "with", name, value: cmp.withValue, ci: cmp.withCi },
+      },
+      {
+        word: other,
+        line: {
+          role: "without",
+          name: other,
+          value: cmp.withoutValue,
+          ci: cmp.withoutCi,
+          // The snapshot has no earlier level of this group, so this is no
+          // movement: the project's level before, beside the group's.
+          baseline:
+            isNumber(cmp.withoutCi) &&
+            Math.abs(cmp.withoutValue - change.before) > cmp.withoutCi
+              ? change.before
+              : null,
+        },
+      },
+    ];
+    cohorts = groups.map(({ word, line }) => {
+      const drawn = grid[line.role];
+      lines.push({
+        name: word,
+        type: "line",
+        role: line.role,
+        data: drawn.data,
+      });
+      if (line.ci !== null) {
+        // The band follows the day's value with the comparison's own
+        // half-width.
+        ranges.push({
+          name: `${word} range`,
+          type: "rangeArea",
+          role: `${line.role}Range`,
+          data: drawn.after.map((point) => ({
+            x: point.x,
+            y: [point.y - line.ci, point.y + line.ci],
+          })),
+        });
+      }
+      forkLines.push({
+        ...line,
+        from: onset,
+        to: drawn.last.x,
+        at: drawn.last.y,
+      });
+      return { role: line.role, name: word, byDay: drawn.byDay };
+    });
+  } else if (onset !== null && cmp && end > onset) {
     const span = (value) => [
       { x: onset, y: value },
       { x: compareEnd, y: value },
@@ -342,6 +514,7 @@ export function forkChartModel(
     points,
     path,
     forkLines,
+    cohorts,
     onset,
     rollout,
     // A daily point holds a whole day; the ramp's shares are hours.
@@ -428,9 +601,13 @@ function shareAt(ramp, t) {
  * the point nearest `t` is the day that holds it, and `when` is the day's
  * own start. `side` is "Before" or "After" the onset (null
  * with no onset), and each row is `{ key, label, text }`: the overall value
- * at that point, the normal range where it holds at that point, and the
- * change's share measured in that hour. The levels are averages over the
- * compared days, not values at a time, so they are not rows here.
+ * at that point; after the change, where the chart draws the groups' own
+ * days (`model.cohorts`), each group's value on the UTC day that holds the
+ * point, keyed by its role and named by its fixed series word, with "(day)"
+ * added when the chart's points are not days; the normal range where it
+ * holds at that point; and the change's share measured in that hour. The
+ * groups' averages over the compared days are not values at a time, so
+ * they are never rows here, and a chart of flat levels has no group rows.
  */
 export function readoutAt(model, t, unit) {
   const points = Array.isArray(model?.points) ? model.points : [];
@@ -439,6 +616,24 @@ export function readoutAt(model, t, unit) {
   const rows = [
     { key: "overall", label: "Overall", text: formatValue(point.y, unit) },
   ];
+  const offset = model.offset ?? 0;
+  const cohorts = Array.isArray(model.cohorts) ? model.cohorts : [];
+  if (cohorts.length && isNumber(model.onset)) {
+    // A daily point is its own day; any other point reads the UTC day that
+    // holds it.
+    const day = offset
+      ? point.x - offset
+      : Math.floor(point.x / DAY_MS) * DAY_MS;
+    const after = offset ? day >= model.onset : point.x >= model.onset;
+    cohorts.forEach((cohort) => {
+      if (!after || !cohort.byDay.has(day)) return;
+      rows.push({
+        key: cohort.role,
+        label: offset ? cohort.name : `${cohort.name} (day)`,
+        text: formatValue(cohort.byDay.get(day), unit),
+      });
+    });
+  }
   // A same-weekday range holds only at the last point's weekday and hour.
   const at = model.band?.at;
   const held =
@@ -462,7 +657,7 @@ export function readoutAt(model, t, unit) {
       : point.x < model.onset
         ? "Before"
         : "After";
-  const when = tooltipWhen(point.x - (model.offset ?? 0));
+  const when = tooltipWhen(point.x - offset);
   return { t: point.x, when, side, rows };
 }
 
@@ -638,18 +833,22 @@ const sameScale = (a, b) =>
     a.max === b.max);
 
 /**
- * The fork lines with `y`, the px down the chart's box of their level's
- * middle, pushed apart so no two labels are closer than `gap`.
+ * The fork lines with `y`, the px down the chart's box of where each line
+ * ends: its last day's value (`at`) for a line drawn day by day, else its
+ * level. Labels are pushed apart so no two are closer than `gap`.
  */
 export function placeEndLabels(lines, scale, gap = LABEL_GAP) {
   if (!scale) return [];
   const span = scale.max - scale.min;
   const placed = lines
     .filter((line) => isNumber(line.value))
-    .map((line) => ({
-      ...line,
-      y: scale.top + ((scale.max - line.value) / span) * scale.height,
-    }))
+    .map((line) => {
+      const end = isNumber(line.at) ? line.at : line.value;
+      return {
+        ...line,
+        y: scale.top + ((scale.max - end) / span) * scale.height,
+      };
+    })
     .sort((a, b) => a.y - b.y);
   for (let pass = 0; pass < 6; pass += 1) {
     let moved = false;
@@ -1077,6 +1276,10 @@ export default function ForkChart({
   const unit = unitOf(result);
   const axis = chartAxisColors(theme);
   const ranges = series.some((s) => s.type === "rangeArea");
+  // The lines the stock tooltip reads: the measured ones, each group's days
+  // included where they are drawn.
+  const measured = ["overall", "movement", "recovery"];
+  const hovered = model.cohorts ? [...measured, "with", "without"] : measured;
   // A layout that no longer says where the plot is clears the last one, so
   // nothing is drawn where the plot used to be.
   const measure = (chartContext, config) => {
@@ -1104,6 +1307,12 @@ export default function ForkChart({
       ? []
       : model.forkLines.filter((line) => line.to >= model.to);
   const endLabels = placed ? placeEndLabels(reaching, placed) : [];
+  // The legend names every line not labelled at the plot's end: all of them
+  // until the labels can be placed, and any that ends early, as one group's
+  // days can end before the other's.
+  const unlabelled = model.forkLines.filter(
+    (line) => !endLabels.some((label) => label.role === line.role),
+  );
   const sides =
     down &&
     model.onset !== null &&
@@ -1188,7 +1397,11 @@ export default function ForkChart({
       width: series.map((s) =>
         s.type === "rangeArea" ? 0 : s.role === "overall" ? 1.5 : 2,
       ),
-      dashArray: series.map((s) => (s.role === "without" ? 4 : 0)),
+      // The group without is dashed only as a flat level; drawn day by day
+      // it is solid, as the overall line it continues.
+      dashArray: series.map((s) =>
+        s.role === "without" && !model.cohorts ? 4 : 0,
+      ),
     },
     // The ranges are the line's colour at 8%; the normal range a little more.
     fill: {
@@ -1229,10 +1442,11 @@ export default function ForkChart({
     // the stock tooltip stays.
     tooltip: {
       enabled: !down,
-      // The overall line only: the levels are averages over the compared
-      // days, not values at the hovered time.
+      // The overall line, and each group's line where it is drawn day by
+      // day; flat levels are averages over the compared days, not values
+      // at the hovered time.
       enabledOnSeries: series.flatMap((s, index) =>
-        ["overall", "movement", "recovery"].includes(s.role) ? [index] : [],
+        hovered.includes(s.role) ? [index] : [],
       ),
       intersect: false,
       // A daily point is drawn across its day; the tooltip names the day.
@@ -1420,15 +1634,15 @@ export default function ForkChart({
           plot={plot}
         />
       </Box>
-      {/* Until the end labels can be placed, the legend names the levels. */}
-      {model.forkLines.length > 0 && !endLabels.length && (
+      {/* The legend names the lines with no end label. */}
+      {unlabelled.length > 0 && (
         <Stack
           direction="row"
           flexWrap="wrap"
           sx={{ columnGap: 2, rowGap: 0.5, pl: 5 }}
           data-testid="why-fork-legend"
         >
-          {model.forkLines.map((line) => (
+          {unlabelled.map((line) => (
             <Stack
               key={line.role}
               direction="row"

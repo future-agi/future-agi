@@ -3,7 +3,7 @@ import { beforeEach, describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveBoundary from "../LiveBoundary";
@@ -43,6 +43,11 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 const theme = createTheme({ palette: palette("light"), typography });
 const ok = (result) => Promise.resolve({ data: { status: true, result } });
+function LocationProbe() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="location">{`${pathname}${search}`}</output>;
+}
+const location = () => screen.getByTestId("location").textContent;
 const setup = (entry = "/") => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
@@ -54,6 +59,7 @@ const setup = (entry = "/") => {
           <LiveBoundary projectId="one">
             <div>Saved report data</div>
           </LiveBoundary>
+          <LocationProbe />
         </MemoryRouter>
       </ThemeProvider>
     </QueryClientProvider>,
@@ -196,6 +202,31 @@ describe("Topics first visit", () => {
     expect(screen.queryByText("Run report")).toBeNull();
     expect(screen.queryByText("Set up live Topics")).toBeNull();
     expect(state.post).not.toHaveBeenCalled();
+  });
+  // The hub's "How Topics counts" links here with ?settings=1.
+  it("opens Settings once from ?settings=1 and takes it out of the URL", async () => {
+    state.reports = [{ unit: "sessions", lens: "usage" }];
+    setup("/?lens=want&settings=1");
+    expect(
+      await screen.findByRole("dialog", { name: "Live Topics" }),
+    ).toBeVisible();
+    await waitFor(() => expect(location()).toBe("/?lens=want"));
+    expect(state.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Live Topics" })).toBeNull(),
+    );
+    // Closed, it stays closed: the link opened it once.
+    expect(await screen.findByText("Saved report data")).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Live Topics" })).toBeNull();
+  });
+  it("ignores ?settings=1 for a viewer", async () => {
+    state.canWrite = false;
+    state.reports = [{ unit: "sessions", lens: "usage" }];
+    setup("/?settings=1");
+    expect(await screen.findByText("Saved report data")).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Live Topics" })).toBeNull();
+    expect(location()).toBe("/?settings=1");
   });
   it("serializes filters once and routes Explore and Split through generated contracts", async () => {
     const filters = [{ column_id: "provider" }];

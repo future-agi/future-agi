@@ -322,17 +322,24 @@ def pick_rows(
     return picked
 
 
+# Hand-over ids hashed in one statement. The ids go inline, about 40 bytes
+# each, and ClickHouse parses at most max_query_size (256 KiB) of a statement;
+# a topic's run holds up to max_rows() ids, so they are hashed a part at a time.
+ROW_HASH_BATCH = 5000
+_ROW_HASH_SQL = (
+    "SELECT x AS rid, cityHash64(x) AS h FROM (SELECT arrayJoin(%(ids)s) AS x)"
+)
+
+
 def row_hashes(ids: Iterable[str]) -> dict[str, int]:
     """cityHash64 of hand-over ids, so they are read in the same order a sample
-    would read them."""
+    would read them. ``ROW_HASH_BATCH`` ids are hashed per statement."""
     ids = [str(i) for i in ids if i]
-    if not ids:
-        return {}
-    rows = _ch(
-        "SELECT x AS rid, cityHash64(x) AS h FROM (SELECT arrayJoin(%(ids)s) AS x)",
-        {"ids": ids},
-    )
-    return {str(r["rid"]): int(r["h"]) for r in rows}
+    hashes: dict[str, int] = {}
+    for chunk in _chunks(ids, ROW_HASH_BATCH):
+        rows = _ch(_ROW_HASH_SQL, {"ids": chunk})
+        hashes.update((str(r["rid"]), int(r["h"])) for r in rows)
+    return hashes
 
 
 # Rows written at once past which the planner is told about them straight

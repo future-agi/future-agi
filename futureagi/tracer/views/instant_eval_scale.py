@@ -3,7 +3,8 @@ Instant eval at any size: from a view of 100 rows to one of 100,000.
 
 POST /tracer/instant-eval/estimate/  how many rows a view holds and what reading
                                      a sample or all of them would cost
-POST /tracer/instant-eval/start/     start a run over a view (or rows handed over)
+POST /tracer/instant-eval/start/     start a run over a view (or rows handed over,
+                                     or a topic's units)
 GET  /tracer/instant-eval/summary/   everything the charts draw, as counts
 GET/POST /tracer/instant-eval/rows/   one page of rows, filtered like the charts
 GET/POST /tracer/instant-eval/export/ every row the filter selects, as CSV
@@ -25,7 +26,7 @@ import json
 import math
 import time
 import uuid
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 import structlog
 from django.conf import settings
@@ -97,6 +98,10 @@ from tracer.services.instant_eval_run import (
     max_rows,
     summary_finished,
     with_primary_evals,
+)
+from tracer.services.instant_eval_topic_scope import (
+    TopicScopeError,
+    resolve_topic_scope,
 )
 from tracer.services.user_filter_capabilities import (
     validate_users_filter_capabilities,
@@ -216,7 +221,31 @@ LIMIT_ERRORS = {
 }
 
 
+# The units a topic is asked about by: the ones Topics counts.
+TOPIC_UNITS = ("sessions", "traces")
+WINDOW_COLUMNS = ("created_at", "start_time")
+
+
+def _is_window_filter(item) -> bool:
+    """The view's date window: a created_at (or start_time) "between"."""
+    if not isinstance(item, dict):
+        return False
+    config = item.get("filter_config")
+    return (
+        item.get("column_id") in WINDOW_COLUMNS
+        and isinstance(config, dict)
+        and config.get("filter_op") == "between"
+    )
+
+
 # ─── Serializers ─────────────────────────────────────────────────────────────
+class InstantEvalTopicScopeSerializer(serializers.Serializer):
+    # A topic of the project's Topics, in its lens. A merged topic is read as
+    # the topic it went into.
+    lens = serializers.CharField(max_length=64)
+    topic_id = serializers.UUIDField()
+
+
 class InstantEvalScopeSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     unit = serializers.ChoiceField(choices=UNITS)
@@ -249,9 +278,14 @@ class InstantEvalScopeSerializer(serializers.Serializer):
     # The Users view's search text: a user question reads only the users it
     # finds.
     search = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    # Every unit Topics put in this topic in the view's window, resolved here
+    # rather than handed over by id. Only the window applies to it.
+    topic = InstantEvalTopicScopeSerializer(required=False, allow_null=True)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        if attrs.get("topic"):
+            self._validate_topic(attrs)
         if attrs["unit"] != "users" and (attrs.get("search") or "").strip():
             raise serializers.ValidationError(
                 {"search": "Search text only narrows a question about users."}
@@ -267,6 +301,27 @@ class InstantEvalScopeSerializer(serializers.Serializer):
         if problem := rows_service.window_problem(attrs.get("filters") or []):
             raise serializers.ValidationError(problem)
         return attrs
+
+    @staticmethod
+    def _validate_topic(attrs) -> None:
+        """A topic is read whole in a date window: no rows handed over, no
+        search and no filter but the window, as Topics counts it."""
+        if attrs.get("ids"):
+            raise serializers.ValidationError(
+                {"ids": "Ask about a topic or about rows handed over, not both."}
+            )
+        if (attrs.get("search") or "").strip():
+            raise serializers.ValidationError(
+                {"search": "Search text doesn't narrow a topic."}
+            )
+        if attrs["unit"] not in TOPIC_UNITS:
+            raise serializers.ValidationError(
+                {"unit": "A topic is asked about by sessions or traces."}
+            )
+        if not all(_is_window_filter(item) for item in attrs.get("filters") or []):
+            raise serializers.ValidationError(
+                {"filters": "A topic's sessions are read by date only."}
+            )
 
 
 class InstantEvalEstimateRequestSerializer(InstantEvalScopeSerializer):
@@ -901,16 +956,45 @@ def _start_workflow_on_commit(task, *, replace: bool) -> None:
     transaction.on_commit(start)
 
 
+class ResolvedScope(NamedTuple):
+    population: rows_service.Population
+    # The rows read by id: handed over, or a topic's units.
+    ids: list[str] | None
+    # A topic's {lens, topic_id, name}, when the question is about one.
+    topic: dict[str, str] | None
+
+
 def _resolve_scope(
-    request, data, *, finish: bool = False
-) -> tuple[rows_service.Population, list[str] | None]:
-    """The view's population: the handed-over ids, or the grid's own count.
-    Users handed over keep the view's window: their sessions are read in it."""
+    request, data, project, *, finish: bool = False, topic_ids: bool = True
+) -> ResolvedScope:
+    """The view's population: the handed-over ids, a topic's units in the
+    view's window, or the grid's own count. Users handed over keep the view's
+    window: their sessions are read in it. ``topic_ids`` False counts a
+    topic's units without reading their ids."""
     from tracer.services.filter_principal_context import (
         bind_request_my_annotations_principal,
     )
 
     unit = data["unit"]
+    topic = data.get("topic")
+    if topic:
+        window, since, until = rows_service._frozen_filters(
+            list(data.get("filters") or []), rows_service.ROW_TYPE[unit]
+        )
+        scope = resolve_topic_scope(
+            request,
+            project,
+            unit,
+            lens=topic["lens"],
+            topic_id=str(topic["topic_id"]),
+            window=(since, until),
+            limit=max_rows() if topic_ids else 0,
+        )
+        return ResolvedScope(
+            rows_service.Population(scope.count, False, since, until, window),
+            scope.unit_ids,
+            scope.ref(),
+        )
     ids = data.get("ids")
     if ids:
         ids = list(dict.fromkeys(str(i) for i in ids if i))
@@ -919,7 +1003,9 @@ def _resolve_scope(
             pinned, start, end = rows_service._frozen_filters(
                 list(data.get("filters") or []), rows_service.ROW_TYPE[unit]
             )
-        return rows_service.Population(len(ids), False, start, end, pinned), ids
+        return ResolvedScope(
+            rows_service.Population(len(ids), False, start, end, pinned), ids, None
+        )
     filters = bind_request_my_annotations_principal(
         request, list(data.get("filters") or [])
     )
@@ -930,7 +1016,11 @@ def _resolve_scope(
         search=data.get("search"),
         finish=finish,
     )
-    return population, None
+    return ResolvedScope(population, None, None)
+
+
+def _topic_refusal(gm, refused: TopicScopeError):
+    return gm.custom_error_response(refused.status, str(refused), code=refused.code)
 
 
 def _window(population: rows_service.Population) -> dict:
@@ -960,7 +1050,12 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
             return self._gm.not_found("Project not found")
         unit = data["unit"]
         try:
-            population, ids = _resolve_scope(request, data)
+            # A topic is counted here; its ids are read when a run starts.
+            population, ids, topic = _resolve_scope(
+                request, data, project, topic_ids=False
+            )
+        except TopicScopeError as refused:
+            return _topic_refusal(self._gm, refused)
         except rows_service.PopulationUnavailable as exc:
             return self._gm.custom_error_response(
                 422, str(exc), code="population_unavailable"
@@ -970,6 +1065,8 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
             return self._gm.custom_error_response(
                 503, "The view can't be counted right now. Please retry."
             )
+        # Rows handed over are read whole; a topic, like a view, is sampled.
+        sampleable = not ids or topic is not None
         count, lower = population.count, population.lower_bound
         questions = data.get("questions") or 1
         size = data.get("sample_size")
@@ -991,8 +1088,8 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
         left = _credits_left(refused, ceiling)
         blocked = _blocked(refused, ceiling)
         fits = None if blocked else _fits(left, unit, questions, count, rate)
-        default = DEFAULT_SAMPLE if count > DEFAULT_SAMPLE and not ids else None
-        sizes = [s for s in SAMPLE_SIZES if s < count] if not ids else []
+        default = DEFAULT_SAMPLE if count > DEFAULT_SAMPLE and sampleable else None
+        sizes = [s for s in SAMPLE_SIZES if s < count] if sampleable else []
         choices = [
             _choice(unit, count, s, questions, rate, left, blocked) for s in sizes
         ] + [_choice(unit, count, None, questions, rate, left, blocked)]
@@ -1032,7 +1129,7 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
                 "credit_max_sample": fits,
                 "window": _window(population),
                 "sample_error": (
-                    None if ids else _sample_error(unit, size, count, lower)
+                    _sample_error(unit, size, count, lower) if sampleable else None
                 ),
             }
         )
@@ -1082,7 +1179,9 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             return _busy_response(self._gm, active)
         try:
             # Every user the view lists is counted before a run starts.
-            population, ids = _resolve_scope(request, data, finish=True)
+            population, ids, topic = _resolve_scope(request, data, project, finish=True)
+        except TopicScopeError as refused:
+            return _topic_refusal(self._gm, refused)
         except users_service.UsersCountIncomplete as exc:
             # What was counted is kept: starting again carries on from there.
             return self._gm.custom_error_response(
@@ -1098,7 +1197,10 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 503, "The view can't be read right now. Please retry."
             )
         count, lower = population.count, population.lower_bound
-        size = None if ids else data.get("sample_size")
+        # Rows handed over are read whole. A topic's units are read like a
+        # view's: a hash-ordered sample of them, or every one.
+        sampleable = not ids or topic is not None
+        size = data.get("sample_size") if sampleable else None
         requested = count if size is None else min(size, count)
         questions = len(wanted)
         rows = _rows_for(unit, requested)
@@ -1140,8 +1242,13 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             # The questions in the order they were asked.
             "instant_config_ids": [str(c.id) for c in ordered],
         }
-        if ids:
-            filters["instant_ids"] = ids
+        if ids or topic is not None:
+            filters["instant_ids"] = ids or []
+        label = (data.get("label") or "").strip()
+        if topic is not None:
+            # The run reads the topic as it stands now; it is named for it.
+            filters["instant_topic"] = topic
+            label = topic["name"]
         with transaction.atomic():
             # Two starts at once both passed the check above. The organization's
             # row lock serializes them, and the count is taken again under it.
@@ -1174,7 +1281,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 date_from=population.date_from,
                 date_to=population.date_to,
                 date_preset=data.get("date_preset"),
-                label=(data.get("label") or "").strip() or None,
+                label=label[:300] or None,
                 search=(data.get("search") or "").strip(),
                 population=count,
                 population_is_lower_bound=lower,

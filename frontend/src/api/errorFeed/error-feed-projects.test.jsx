@@ -32,6 +32,7 @@ describe("Error Feed observe project picker", () => {
         last_30_days_vol: 42,
         last_active: "2026-12-08T10:00:00Z",
         source: "simulator",
+        kind: "voice",
       },
       { id: "project-2", name: "Primary fixture" },
     ]);
@@ -42,8 +43,8 @@ describe("Error Feed observe project picker", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    // The kind rides along, so the hub's picker can tag a voice project;
-    // null where the list does not say.
+    // The source and kind ride along, so the hub's picker can tag each
+    // project; null where the list does not say.
     expect(result.current.data).toEqual([
       {
         value: "project-1",
@@ -51,6 +52,7 @@ describe("Error Feed observe project picker", () => {
         last30DaysVol: 42,
         lastActive: "2026-12-08T10:00:00Z",
         source: "simulator",
+        kind: "voice",
       },
       {
         value: "project-2",
@@ -58,12 +60,34 @@ describe("Error Feed observe project picker", () => {
         last30DaysVol: null,
         lastActive: null,
         source: null,
+        kind: null,
       },
     ]);
     expect(fetchAllObserveProjects).toHaveBeenCalledOnce();
     expect(fetchAllObserveProjects).toHaveBeenCalledWith({
       signal: expect.any(AbortSignal),
     });
+  });
+
+  it("keeps the chat, agent and voice kinds and drops any other", async () => {
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-chat", name: "support-agent", kind: "chat" },
+      { id: "p-agent", name: "coding-agent", kind: "agent" },
+      { id: "p-voice", name: "voice-concierge", kind: "voice" },
+      { id: "p-odd", name: "odd", kind: "robot" },
+    ]);
+
+    const { result } = renderHook(() => useObserveProjectList(), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data.map((option) => option.kind)).toEqual([
+      "chat",
+      "agent",
+      "voice",
+      null,
+    ]);
   });
 });
 
@@ -81,6 +105,7 @@ describe("Observe project catalog", () => {
         activity_query_complete: true,
         run_count: 3,
         source: "simulator",
+        kind: "voice",
       },
       {
         id: "project-2",
@@ -89,6 +114,15 @@ describe("Observe project catalog", () => {
         daily_volume: null,
         last_active: null,
         activity_query_complete: false,
+        kind: "agent",
+      },
+      {
+        id: "project-3",
+        name: "Unknown kind fixture",
+        last_30_days_vol: 0,
+        daily_volume: [0],
+        last_active: null,
+        kind: "spreadsheet",
       },
     ]);
 
@@ -106,6 +140,7 @@ describe("Observe project catalog", () => {
         daily_volume: [0, 2, 40],
         last_active: "2026-12-06T10:00:00+00:00",
         source: "simulator",
+        kind: "voice",
       },
       {
         id: "project-2",
@@ -114,6 +149,17 @@ describe("Observe project catalog", () => {
         daily_volume: null,
         last_active: null,
         source: null,
+        kind: "agent",
+      },
+      // A kind the hub does not know is no kind.
+      {
+        id: "project-3",
+        name: "Unknown kind fixture",
+        last_30_days_vol: 0,
+        daily_volume: [0],
+        last_active: null,
+        source: null,
+        kind: null,
       },
     ]);
   });
@@ -142,6 +188,7 @@ describe("Observe project catalog", () => {
         last30DaysVol: 0,
         lastActive: null,
         source: null,
+        kind: null,
       },
     ]);
     expect(result.current.catalog.data[0].last_30_days_vol).toBe(0);

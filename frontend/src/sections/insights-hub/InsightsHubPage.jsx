@@ -132,8 +132,8 @@ export default function InsightsHubPage() {
   }
   if (!project) return frame(shownTab, <Loader />);
 
-  // A link with no tab, or to a tab this project does not have (Reports on
-  // a voice project), opens the project's default tab with its query string.
+  // A link with no tab, or to a tab the hub does not show (Topics with its
+  // flag off), opens the project's default tab with its query string.
   if (!requestedTab || !tabs.includes(requestedTab)) {
     return (
       <Navigate

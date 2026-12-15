@@ -608,6 +608,42 @@ def test_filters_that_leave_the_release_out(observe_project, monkeypatch):
     assert first["value"]["before"] == pytest.approx(0.92)
 
 
+def test_filters_that_leave_the_release_out_name_a_worse_rise(
+    observe_project, monkeypatch
+):
+    # Lower is better on the unresolved rate: the worse change is a rise.
+    live(observe_project)
+    attributed(monkeypatch, name="v2.4")
+    refunds = topic(observe_project, "Refund status")
+    now_facts = many(
+        observe_project, refunds, 100, 61, attrs={"service_version": "v2.3"}
+    )
+    before = many(
+        observe_project,
+        refunds,
+        100,
+        92,
+        started_at=LAST_WEEK,
+        attrs={"service_version": "v2.3"},
+    )
+    kept = {f.unit_id for f in now_facts}
+    kept_before = {f.unit_id for f in before}
+    fake_scope(
+        monkeypatch, lambda window: kept if window[1] > WINDOW[0] else kept_before
+    )
+    result = cards(
+        observe_project, unit_ids=kept, filters=FILTER, measure_id="unresolved_rate"
+    )
+    first = result["cards"][0]
+    assert first["kind"] == "regression"
+    assert (
+        first["filtered_note"]
+        == "The filters leave out v2.4, so this rise is not in these sessions"
+    )
+    assert "drop" not in first["filtered_note"]
+    assert first["marker"] is None
+
+
 PROMPT_FILTER = [
     {
         "column_id": "prompt_version",

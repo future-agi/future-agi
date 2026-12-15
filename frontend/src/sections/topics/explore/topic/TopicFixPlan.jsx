@@ -21,7 +21,7 @@ import { useLinkedEnvironments } from "src/api/simulate-environments/evidenceRev
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { useRunUnits } from "../useRunUnits";
 import { useTopicSessions } from "../api/topicSessionsApi";
-import { useSaveTopicAlert } from "../api/alertsApi";
+import { useDeleteTopicAlert, useSaveTopicAlert } from "../api/alertsApi";
 import {
   formatCount,
   formatPercent,
@@ -50,6 +50,8 @@ const HTTPS = /^https:\/\/\S+$/i;
 // The topic alerts the Watch step saves, and so the ones it can change in
 // place. A growth alert on the topic is a different condition.
 const WATCH_KINDS = new Set(["measure_below", "measure_above"]);
+// The address actions that open a step's dialog, and leave with it.
+const DIALOG_ACTIONS = new Set(["simulate", "watch"]);
 // An environment takes the cases as the Simulate hand-off reads it: built,
 // or with no status. One still building or stopped does not.
 const READY_ENVIRONMENT = new Set(["completed", "ready"]);
@@ -194,7 +196,10 @@ export default function TopicFixPlan({
   // The alert this card saved, until the topic reads back with it: a second
   // save changes it too, rather than add another.
   const [savedAlertId, setSavedAlertId] = useState(null);
-  const alertId = editing?.id ?? savedAlertId;
+  // The alert this card removed, until the topic reads back without it.
+  const [removedAlertId, setRemovedAlertId] = useState(null);
+  const shownAlert = editing && editing.id !== removedAlertId ? editing : null;
+  const alertId = shownAlert?.id ?? savedAlertId;
   // The goal belongs to the window it came with, so when the window moves
   // and the goal changes or goes, an unsaved threshold follows it.
   const [goalSeen, setGoalSeen] = useState(goal);
@@ -215,6 +220,7 @@ export default function TopicFixPlan({
     enabled: canRun && !live && !askDenied,
   });
   const saveAlert = useSaveTopicAlert();
+  const deleteAlert = useDeleteTopicAlert();
   const picking = canRun && (active === "dataset" || active === "simulate");
   const saved = useRunUnits(run?.id, { enabled: picking && !live });
   const fresh = useTopicSessions(projectId, topic.id, {
@@ -239,7 +245,11 @@ export default function TopicFixPlan({
   const now =
     Number.isFinite(sampleRate) && total > 0 ? sampleRate / total : null;
   const hasGoal = Number.isFinite(goal);
-  const watching = live && !filtered && Boolean(alertId);
+  // An alert muted (or off while its topic is hidden) watches nothing, so
+  // it is not done; one this card just saved is back on.
+  const alertOff =
+    !savedAlertId && Boolean(shownAlert?.status) && shownAlert.status !== "on";
+  const watching = live && !filtered && Boolean(alertId) && !alertOff;
   // Only the steps that save something here can be read back, so only they
   // are counted: Build dataset, and Watch after release on the whole topic.
   // Check in Ask and Simulate fix hand off to another page.
@@ -252,21 +262,35 @@ export default function TopicFixPlan({
     };
   }, []);
   useEffect(() => {
-    if (params.get("action") === "fix" || params.get("action") === "simulate") {
+    const action = params.get("action");
+    if (action === "fix" || action === "simulate") {
       card.current?.scrollIntoView?.({ block: "center" });
       card.current?.focus?.({ preventScroll: true });
     }
-  }, [params]);
+    // Alert me, Edit alert and the Alert on chip ask for the Watch dialog
+    // by address, whenever they are used; an alert watches the whole topic,
+    // so not with filters on.
+    if (action === "watch" && live && !filtered && canRun) setActive("watch");
+  }, [params, live, filtered, canRun]);
   if (!canRun) return null;
+  // The dialog leaves the address it was opened by, so moving on (opening
+  // a conversation, a new time range) never opens it again.
+  const leaveAction = () => {
+    if (!DIALOG_ACTIONS.has(params.get("action"))) return;
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete("action");
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const close = () => {
     if (pending) return;
     setError(null);
     setActive(null);
-    if (params.get("action") === "simulate") {
-      const next = new URLSearchParams(params);
-      next.delete("action");
-      setParams(next, { replace: true });
-    }
+    leaveAction();
   };
   const title = {
     dataset: "Build dataset",
@@ -349,12 +373,34 @@ export default function TopicFixPlan({
         if (!result?.alert?.id) throw new Error("No alert");
         if (!mounted.current) return;
         setSavedAlertId(result.alert.id);
+        setRemovedAlertId(null);
         enqueueSnackbar("Topic alert saved", { variant: "success" });
       }
       setActive(null);
+      leaveAction();
     } catch {
       if (mounted.current)
         setError("Could not save. Check permissions and the selected data.");
+    } finally {
+      if (mounted.current) setPending(false);
+    }
+  };
+  // Removes the topic's alert (the prototype's "Stop tracking").
+  const removeAlert = async () => {
+    if (!alertId || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await deleteAlert.mutateAsync({ alertId, project_id: projectId });
+      if (!mounted.current) return;
+      setRemovedAlertId(alertId);
+      setSavedAlertId(null);
+      enqueueSnackbar("Alert removed", { variant: "success" });
+      setActive(null);
+      leaveAction();
+    } catch {
+      if (mounted.current)
+        setError("Could not remove the alert. Try again.");
     } finally {
       if (mounted.current) setPending(false);
     }
@@ -486,14 +532,18 @@ export default function TopicFixPlan({
                 ? "Alerts watch the whole topic. Clear filters to create one."
                 : watching
                   ? "An alert watches this topic. Click to change it."
-                  : "Review the threshold and where it is sent before saving an alert."
+                  : alertId
+                    ? "This topic’s alert is off. Save it to turn it back on."
+                    : "Review the threshold and where it is sent before saving an alert."
             }
             meta={
               filtered
                 ? "Whole topic only"
                 : watching
                   ? "Done · alert on"
-                  : "Lands in Alerts"
+                  : alertId
+                    ? "Alert off"
+                    : "Lands in Alerts"
             }
             onClick={() => setActive("watch")}
           />
@@ -629,6 +679,16 @@ export default function TopicFixPlan({
           </Stack>
         </DialogContent>
         <DialogActions>
+          {active === "watch" && live && alertId && (
+            <Button
+              color="error"
+              disabled={pending}
+              onClick={removeAlert}
+              sx={{ mr: "auto" }}
+            >
+              Remove alert
+            </Button>
+          )}
           <Button disabled={pending} onClick={close} color="inherit">
             Cancel
           </Button>

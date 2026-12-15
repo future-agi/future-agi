@@ -14,6 +14,15 @@ caps allow (``billing.resume_if_allowed``).
 succeeded moves the project's watermark. A project whose credits run out is
 paused and its watermark stays, so those units are read once it resumes.
 
+After a pass that finished, the drain starts ``TopicWarmExploreWorkflow``
+(id ``topics-warm-explore-{project_id}``) and returns without waiting for
+it, so the next pass is never held up. It works out the landing's "Who is
+hit hardest" ahead (``topics_warm_explore``, ``hurt_snapshot``). The
+candidates step says whether one is due: a live project, Explore on for its
+organization, a landing read in the last 7 days and no warm in the last 5
+minutes. Anything else starts nothing. A warm still running is left to go
+on, and one that fails leaves the read on request.
+
 Every activity checks the Topics licence and switch again. A model the
 organization may not use does not stop the drain: units are read in basic
 mode (CONTRACT C3). The workflows import only Temporal and this module's
@@ -26,7 +35,11 @@ from datetime import datetime, timedelta
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    WorkflowAlreadyStartedError,
+)
 
 with workflow.unsafe.imports_passed_through():
     import structlog
@@ -49,10 +62,22 @@ BATCH_TIMEOUT = timedelta(minutes=10)
 BATCH_HEARTBEAT = timedelta(minutes=2)
 BATCH_RETRY = RetryPolicy(maximum_attempts=3)
 DRAIN_RUN_TIMEOUT = timedelta(hours=2)
+# Who is hit hardest worked out ahead after a finished pass. Drains already
+# running replay without it; removing it later needs deprecate_patch first.
+WARM_PATCH = "topics-drain-warm-explore-v1"
+# The warm's one step; hurt_snapshot.WARM_DEADLINE_S stays well inside it.
+WARM_TIMEOUT = timedelta(minutes=5)
+WARM_RETRY = RetryPolicy(maximum_attempts=1)
+WARM_RUN_TIMEOUT = timedelta(minutes=10)
+LIVE = "live"
 
 
 def drain_workflow_id(project_id) -> str:
     return f"topics-drain-{project_id}"
+
+
+def warm_workflow_id(project_id) -> str:
+    return f"topics-warm-explore-{project_id}"
 
 
 def batches(unit_ids: list[str], size: int = BATCH) -> list[list[str]]:
@@ -188,7 +213,9 @@ def _scheduled_project(input):
 def run_sweep_candidates(input: dict) -> dict:
     """``{"unit_ids", "watermark"}``: the project's units to read now, and
     how far the watermark moves once they are read. A scan cut short gives
-    no watermark: the rest of the window is read on a later pass."""
+    no watermark: the rest of the window is read on a later pass. ``"warm":
+    True`` is added when a finished pass should start a warm (``_warm_due``).
+    """
     from tracer.services.topics import sweep
 
     project = _scheduled_project(input)
@@ -208,6 +235,10 @@ def run_sweep_candidates(input: dict) -> dict:
         "unit_ids": unit_ids,
         "watermark": hi.isoformat() if complete else None,
     }
+    # Decided here, in a step every pass runs anyway, so a project that will
+    # not be warmed starts nothing once its pass is done.
+    if _warm_due(project, config):
+        result["warm"] = True
     if unit_ids:
         from tracer.models.topics import TopicTaxonomyVersion
 
@@ -260,6 +291,55 @@ def run_advance_watermark(input: dict) -> dict:
     if config.last_swept_at and config.last_swept_at >= to:
         return {"advanced": False}
     return {"advanced": sweep.advance_watermark(config, to)}
+
+
+def _warm_due(project, config) -> bool:
+    """Whether the landing's Who is hit hardest should be worked out ahead
+    now: a live project whose organization has Explore on, whose landing was
+    read in the last 7 days and that was not warmed in the last 5 minutes
+    (``hurt_snapshot.warm_due``). Cheapest first: self-hosted, Explore off is
+    a setting and nothing else is read; hosted, the flag is asked only for a
+    landing read lately, and at most every 5 minutes while it is off. Never
+    raises: the drain never stops for it."""
+    from tracer.services.topics.explore import hurt_snapshot
+    from tracer.services.topics_bridge import gate as explore
+
+    if config is None or not config.enabled or config.status != LIVE:
+        return False
+    organization = project.organization
+    try:
+        # Self-hosted, the switch is a setting: read it before the cache.
+        if not explore.hosted() and not explore.enabled_for(organization):
+            return False
+        if not hurt_snapshot.warm_due(project.pk):
+            return False
+        if explore.enabled_for(organization):
+            return True
+        # Hosted with the flag off: not asked again for 5 minutes.
+        hurt_snapshot.note_warmed(project.pk, _now())
+        return False
+    except Exception:  # noqa: BLE001 - only the warm is skipped
+        logger.warning(
+            "topics_warm_check_failed", project_id=str(project.pk), exc_info=True
+        )
+        return False
+
+
+def run_warm_explore(input: dict) -> dict:
+    """``{"warmed"}``: the copies of the landing's Who is hit hardest worked
+    out ahead (``hurt_snapshot``). None for a project that is not live, whose
+    organization may not use Topics or its Explore views, whose landing was
+    not read in the last 7 days, or that was warmed in the last 5 minutes:
+    each is checked again, since the pass may have taken a while."""
+    from tracer.services.topics.explore import hurt_snapshot
+
+    project = _scheduled_project(input)
+    if project is None:
+        return {"warmed": 0}
+    config = _config(project)
+    if not _warm_due(project, config) or not topics_allowed(project.organization):
+        return {"warmed": 0}
+    return {"warmed": hurt_snapshot.warm_project(project, config, _now())}
 
 
 def run_mark_paused(input: dict) -> dict:
@@ -328,6 +408,11 @@ async def topics_mark_paused(input: dict) -> dict:
     return await _guarded("topics_mark_paused", run_mark_paused, input)
 
 
+@activity.defn
+async def topics_warm_explore(input: dict) -> dict:
+    return await _guarded("topics_warm_explore", run_warm_explore, input)
+
+
 # ─── Workflows ───────────────────────────────────────────────────────────────
 @workflow.defn(name="TopicSweepWorkflow")
 class TopicSweepWorkflow:
@@ -363,6 +448,26 @@ class TopicSweepWorkflow:
             # Bound child fanout, history and payload for every run.
             workflow.continue_as_new({"after": found["after"]})
         return {"started": started, "running": running}
+
+
+@workflow.defn(name="TopicWarmExploreWorkflow")
+class TopicWarmExploreWorkflow:
+    """Works the landing's Who is hit hardest out ahead for one project,
+    apart from its drain, so the drain's id is free for the next pass."""
+
+    @workflow.run
+    async def run(self, input: dict) -> dict:
+        try:
+            result = await workflow.execute_activity(
+                "topics_warm_explore",
+                input,
+                start_to_close_timeout=WARM_TIMEOUT,
+                retry_policy=WARM_RETRY,
+            )
+        except ActivityError:
+            # Who is hit hardest is then read on request, as before.
+            return {"warmed": 0, "status": "failed"}
+        return {"warmed": int((result or {}).get("warmed") or 0), "status": "done"}
 
 
 @workflow.defn(name="TopicDrainWorkflow")
@@ -440,4 +545,20 @@ class TopicDrainWorkflow:
                 start_to_close_timeout=STEP_TIMEOUT,
                 retry_policy=STEP_RETRY,
             )
+        if (found or {}).get("warm") and workflow.patched(WARM_PATCH):
+            try:
+                # Only its start is awaited, never its end: the warm goes on
+                # by itself and this drain ends now, so the sweep's next pass
+                # is not held up while it runs.
+                await workflow.start_child_workflow(
+                    TopicWarmExploreWorkflow.run,
+                    scope,
+                    id=warm_workflow_id(project_id),
+                    task_queue=QUEUE,
+                    parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+                    execution_timeout=WARM_RUN_TIMEOUT,
+                )
+            except WorkflowAlreadyStartedError:
+                # The last warm is still running; it goes on.
+                pass
         return {**totals, "status": "done", "units": len(found["unit_ids"])}

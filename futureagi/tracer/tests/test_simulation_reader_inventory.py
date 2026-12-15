@@ -1048,6 +1048,29 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.management.commands._insights_demo_spans": {
+        "_live_spans": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: reads the live span keys of a project it "
+                "created, before it writes, so a rerun writes no span twice"
+            ),
+        ),
+        "_live_ids": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: reads the live trace, session and end-user "
+                "ids of a project it created; its template names one of those tables"
+            ),
+        ),
+        "_bury": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: reads back rows of a project it created "
+                "that it no longer seeds, to write them again deleted"
+            ),
+        ),
+    },
     "tracer.management.commands.backfill_eval_score": {
         "_AFFECTED_COUNT": filed(
             NO_SPAN_TABLE,

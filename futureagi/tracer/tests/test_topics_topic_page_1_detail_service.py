@@ -21,6 +21,7 @@ reading:
 - incidence cards divide by every unit in scope with the value, never the
   topic's own, never call out Other, bucket numbers and fold long tails;
 - auto-picked cards skip model and provider;
+- the alert says whether it is on, muted, or off with its hidden topic;
 - story_of, and the page still opening without the optional modules.
 """
 
@@ -35,6 +36,7 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
+from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import (
     Topic,
     TopicAssignment,
@@ -43,7 +45,7 @@ from tracer.models.topics import (
     TopicSessionFact,
     TopicStatus,
 )
-from tracer.services.topics import topic_detail
+from tracer.services.topics import alerts, topic_detail
 
 pytestmark = pytest.mark.django_db
 
@@ -969,6 +971,38 @@ def test_a_merged_topic_names_its_target_and_nothing_else(observe_project, confi
     assert result["goal"] is None
     assert result["measure_average"] is None
     assert result["story"] == "default"
+
+
+def test_the_alert_says_whether_it_is_on_muted_or_off(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3)
+    monitor = alerts.save_alert(
+        observe_project,
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        user=None,
+        topic=refunds,
+        lens="want",
+        kind="measure_below",
+        measure="resolution_rate",
+        threshold=0.85,
+        emails=["owner@example.com"],
+    )
+
+    alert = read(observe_project, refunds)["alert"]
+    assert alert["id"] == str(monitor.id)
+    assert alert["kind"] == "measure_below"
+    assert alert["measure"] == "resolution_rate"
+    assert alert["threshold"] == pytest.approx(0.85)
+    assert alert["status"] == "on"
+
+    UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(is_mute=True)
+    assert read(observe_project, refunds)["alert"]["status"] == "muted"
+
+    # A hidden topic's alert is off whatever its mute says.
+    refunds.status = TopicStatus.HIDDEN
+    refunds.save(update_fields=["status"])
+    assert read(observe_project, refunds)["alert"]["status"] == "disabled"
 
 
 def test_the_page_opens_without_the_optional_modules(

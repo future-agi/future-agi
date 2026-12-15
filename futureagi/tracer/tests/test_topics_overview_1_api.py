@@ -16,6 +16,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from django.core.cache import cache
 from django.urls import include, path
 from django.utils import timezone
 from rest_framework import status
@@ -25,7 +26,8 @@ from accounts.models.user import OrgApiKey
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicConfig, TopicConfigStatus
-from tracer.services.topics import analytics, changes, scope, store
+from tracer.services.topics import analytics, changes, faults, scope, store
+from tracer.services.topics.explore import hurt_snapshot
 from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -416,6 +418,88 @@ def test_a_viewer_can_read(
     )
     response = read(viewer(organization, workspace), route, observe_project)
     assert response.status_code == status.HTTP_200_OK, response.content
+
+
+# ─── The E2E fault switch ───────────────────────────────────────────────────
+def _wipe_faults():
+    for name in faults.READS:
+        cache.delete(f"{faults.KEY_PREFIX}:{name}")
+
+
+@pytest.fixture
+def fault_switch(settings, monkeypatch):
+    """The fault switch with all four locks open, nothing armed before or
+    after the test."""
+    settings.TOPICS_FAULT_SWITCH = True
+    settings.ENV_TYPE = "local"
+    settings.CLOUD_DEPLOYMENT = ""
+    monkeypatch.setenv("ENV_TYPE", "test")
+    monkeypatch.setattr(
+        changes, "cards", lambda *a, **k: {"hero_id": None, "cards": []}
+    )
+    _wipe_faults()
+    yield settings
+    _wipe_faults()
+
+
+def test_an_armed_overview_answers_the_products_own_503(
+    auth_client, observe_project, fault_switch
+):
+    live(observe_project)
+    faults.arm("overview", seconds=60, project_id=observe_project.id)
+    response = read(auth_client, OVERVIEW, observe_project, lens="want")
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["code"] == "topics_data_unavailable"
+
+
+def test_armed_changes_fail_while_the_overview_still_reads(
+    auth_client, observe_project, fault_switch
+):
+    live(observe_project)
+    faults.arm("changes", seconds=60, project_id=str(observe_project.id))
+    failed = read(auth_client, CHANGES, observe_project)
+    assert failed.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert failed.json()["code"] == "topics_data_unavailable"
+    overview = read(auth_client, OVERVIEW, observe_project)
+    assert overview.status_code == status.HTTP_200_OK, overview.content
+
+
+def test_a_fault_armed_for_another_project_leaves_the_reads(
+    auth_client, observe_project, fault_switch
+):
+    live(observe_project)
+    for name in ("overview", "changes"):
+        faults.arm(name, seconds=60, project_id=uuid.uuid4())
+    for route in (OVERVIEW, CHANGES):
+        response = read(auth_client, route, observe_project)
+        assert response.status_code == status.HTTP_200_OK, response.content
+
+
+def test_a_shut_switch_ignores_a_read_armed_before_it_shut(
+    auth_client, observe_project, fault_switch
+):
+    live(observe_project)
+    for name in ("overview", "changes"):
+        faults.arm(name, seconds=60)
+    fault_switch.TOPICS_FAULT_SWITCH = False
+    for route in (OVERVIEW, CHANGES):
+        response = read(auth_client, route, observe_project)
+        assert response.status_code == status.HTTP_200_OK, response.content
+
+
+def test_a_live_overview_marks_the_landing_viewed(
+    auth_client, observe_project, fault_switch, monkeypatch
+):
+    # Who is hit hardest is worked out ahead only for a landing read lately.
+    seen = []
+    monkeypatch.setattr(hurt_snapshot, "mark_viewed", seen.append)
+    live(observe_project)
+    faults.arm("overview", seconds=60)
+    assert read(auth_client, OVERVIEW, observe_project).status_code == 503
+    assert seen == []
+    _wipe_faults()
+    assert read(auth_client, OVERVIEW, observe_project).status_code == 200
+    assert seen == [observe_project.id]
 
 
 def test_paused_project_keeps_its_last_overview_without_permitting_writes(

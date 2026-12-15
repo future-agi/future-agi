@@ -51,9 +51,12 @@ def _fresh_cache():
 
 
 def _run(organization, workspace, **options) -> str:
+    """Runs the seed. Without ``span_units`` it writes no spans, so these
+    cases need no ClickHouse (``test_seed_insights_demo_spans`` covers it)."""
     out = StringIO()
     options.setdefault("scale", SMALL_SCALE)
     options.setdefault("end", _end())
+    options.setdefault("span_units", 0)
     call_command(
         "seed_insights_demo",
         org_id=str(organization.id),
@@ -411,6 +414,30 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     # The same-days check writes the groups' levels as percentages.
     same_days = next(check for check in result["checks"] if check["id"] == "same_days")
     assert re.match(r"With it \d+% vs without \d+%, same days", same_days["text"])
+    # Each group carries its own days, as compare() stores them on each side:
+    # UTC midnights of this week, each over the floor of traces.
+    from tracer.services.why import compare
+
+    compared = result["comparisons"][result["cause_event_id"]]
+    midnight = end.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    for side in ("with", "without"):
+        points = compared[side]["daily"]
+        days = [datetime.fromisoformat(point["t"]) for point in points]
+        assert days == sorted(set(days))
+        for day in days:
+            assert day.utcoffset() == timedelta(0)
+            assert day == day.replace(hour=0, minute=0, second=0, microsecond=0)
+            assert midnight - timedelta(days=6) <= day <= end
+        assert all(point["n"] >= compare.MIN_TRACES for point in points)
+        assert sum(point["items"] for point in points) <= compared[side]["items"]
+    assert len(compared["with"]["daily"]) == 7
+    # At this scale a day off the release can fall under the floor, so only
+    # some of its days are drawn.
+    assert compared["without"]["daily"]
+    assert all(
+        point["value"] < compared["without"]["value"]
+        for point in compared["with"]["daily"]
+    )
 
     refs = lookup(
         project,
@@ -581,6 +608,7 @@ def test_email_finds_the_organization_and_its_default_workspace(
         email=user.email,
         scale=SMALL_SCALE,
         end=_end(),
+        span_units=0,
         stdout=out,
     )
     project = _project(organization, workspace)

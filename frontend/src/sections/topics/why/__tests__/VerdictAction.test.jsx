@@ -134,3 +134,67 @@ describe("The open prompt link", () => {
     expect(screen.queryByRole("link", { name: OPEN })).toBeNull();
   });
 });
+
+describe("Restore", () => {
+  const PLAN = {
+    template_id: TEMPLATE,
+    template_name: "Support",
+    cause: { id: VERSION, version: "v2.4", is_default: true },
+    restore: { id: "v23-id", version: "v2.3", is_default: false },
+  };
+  const RESTORE_ACTION = {
+    id: ACTION.RESTORE_PROMPT,
+    label: "Restore v2.3",
+    tip: "Makes v2.3 the default in Prompts",
+    plan: PLAN,
+    done: false,
+  };
+
+  function renderRestore(action, onRestore) {
+    const client = new QueryClient();
+    return render(
+      <ThemeProvider theme={theme}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <VerdictAction action={action} onRestore={onRestore} />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+  }
+
+  it("is the primary button and opens its confirmation, reading nothing", async () => {
+    const onRestore = vi.fn();
+    renderRestore(RESTORE_ACTION, onRestore);
+    const button = screen.getByRole("button", { name: "Restore v2.3" });
+    expect(button).toHaveClass("MuiButton-contained");
+    expect(button).toHaveAttribute("data-action", ACTION.RESTORE_PROMPT);
+    fireEvent.mouseOver(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Makes v2.3 the default in Prompts",
+    );
+    fireEvent.click(button);
+    expect(onRestore).toHaveBeenCalledTimes(1);
+    // Prompts is read by the drawer, not by the button.
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("stays a disabled Restored once the earlier version is the default", async () => {
+    const onRestore = vi.fn();
+    renderRestore({ ...RESTORE_ACTION, done: true }, onRestore);
+    const button = screen.getByRole("button", { name: "Restored v2.3" });
+    expect(button).toBeDisabled();
+    expect(button.querySelector("svg")).not.toBeNull();
+    fireEvent.click(button);
+    expect(onRestore).not.toHaveBeenCalled();
+    fireEvent.mouseOver(button.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "v2.3 is the default in Prompts",
+    );
+  });
+
+  it("shows nothing it cannot open", () => {
+    renderRestore(RESTORE_ACTION, undefined);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});

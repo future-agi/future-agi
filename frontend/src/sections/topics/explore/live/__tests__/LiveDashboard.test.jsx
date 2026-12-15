@@ -268,7 +268,7 @@ describe("Live Topics reads", () => {
     );
   });
 
-  it("shows the error page when nothing was read for the scope", async () => {
+  it("shows the error page when nothing was read for the scope, and retries", async () => {
     serve({ overview: fail });
     setup();
     expect(
@@ -276,6 +276,10 @@ describe("Live Topics reads", () => {
         timeout: 8000,
       }),
     ).toBeVisible();
+    serve();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await table();
+    expect(screen.queryByText("Could not read live topics")).toBeNull();
   });
 });
 
@@ -335,7 +339,7 @@ describe("Worth your attention", () => {
     ).toBeVisible();
   });
 
-  it("opens a rise's saved explanation, named as the topic page names it", async () => {
+  it("opens an improvement's saved explanation, named as an improvement", async () => {
     const rose = {
       ...REFUNDS,
       measure: { value: 0.92, previous: 0.61, delta: 0.31, significant: true },
@@ -347,8 +351,11 @@ describe("Worth your attention", () => {
     });
     setup();
     await lead(/^Refunds/);
+    expect(
+      within(attention()).queryByRole("button", { name: "Why it rose" }),
+    ).toBeNull();
     fireEvent.click(
-      within(attention()).getByRole("button", { name: "Why it rose" }),
+      within(attention()).getByRole("button", { name: "Why it improved" }),
     );
     expect(await landed()).toBe("/dashboard/insights/one/reports/why/e1");
   });

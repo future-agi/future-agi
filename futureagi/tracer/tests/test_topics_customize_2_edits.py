@@ -7,6 +7,10 @@ removing queue a re-sort through ``starters.start_resort`` after the change
 is saved; a build without it refuses them (409 needs_sorting). Viewers can't
 make changes, and topics of other projects are not found.
 
+The hourly sweep mutes the alerts of hidden and merged topics; showing a
+topic again (unhide, unmerge, or undoing a hide, merge or split) turns those
+alerts back on, but never a mute a person chose.
+
 The Topics store is stubbed: facts and assignments live in memory here.
 """
 
@@ -18,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 from rest_framework import status
 
+from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import (
     Topic,
     TopicConfig,
@@ -25,7 +30,7 @@ from tracer.models.topics import (
     TopicStatus,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import store
+from tracer.services.topics import alerts, store
 from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -484,6 +489,158 @@ def test_a_plain_hide_queues_nothing(auth_client, observe_project, resorts):
     assert "removed" not in done.origin_ref
     assert result["resort"] == "none"
     assert resorts.calls == []
+
+
+# ─── Alerts come back with the topic ─────────────────────────────────────────
+def alert_on(project, watched) -> UserAlertMonitor:
+    return alerts.save_alert(
+        project,
+        organization=project.organization,
+        workspace=project.workspace,
+        user=None,
+        topic=watched,
+        lens=watched.lens,
+        kind="measure_below",
+        measure="resolution_rate",
+        threshold=0.85,
+        emails=["owner@example.com"],
+    )
+
+
+def swept(project, watched, reason: str) -> None:
+    """Mutes the topic's alert as the hourly sweep does once the topic is
+    hidden or merged."""
+    assert alerts.disable_for_topics(project, [watched.id], reason) == 1
+
+
+def muted(monitor: UserAlertMonitor) -> bool:
+    monitor.refresh_from_db()
+    return bool(monitor.is_mute)
+
+
+def test_unhiding_turns_the_topics_alert_back_on(auth_client, observe_project):
+    refunds = topic(observe_project, "Refunds")
+    monitor = alert_on(observe_project, refunds)
+    ok(edit(auth_client, observe_project, "hide", topic_ids=ids(refunds)))
+    swept(observe_project, refunds, "topic_hidden")
+    assert muted(monitor)
+
+    ok(edit(auth_client, observe_project, "unhide", topic_ids=ids(refunds)))
+
+    assert not muted(monitor)
+    assert monitor.logs[-1]["event"] == "topic_restored"
+
+
+def test_undoing_a_hide_turns_the_alert_back_on(auth_client, observe_project):
+    refunds = topic(observe_project, "Refunds")
+    monitor = alert_on(observe_project, refunds)
+    hidden = ok(edit(auth_client, observe_project, "hide", topic_ids=ids(refunds)))
+    swept(observe_project, refunds, "topic_hidden")
+
+    ok(edit(auth_client, observe_project, "undo", edit_id=hidden["edit_id"]))
+
+    refunds.refresh_from_db()
+    assert refunds.status == TopicStatus.ACTIVE
+    assert not muted(monitor)
+
+
+def test_unmerging_turns_the_alert_back_on(auth_client, observe_project):
+    refunds = topic(observe_project, "Refunds")
+    orders = topic(observe_project, "Orders")
+    monitor = alert_on(observe_project, refunds)
+    ok(
+        edit(
+            auth_client,
+            observe_project,
+            "merge",
+            topic_ids=ids(refunds),
+            into=str(orders.id),
+        )
+    )
+    swept(observe_project, refunds, "topic_merged")
+
+    ok(edit(auth_client, observe_project, "unmerge", topic_ids=ids(refunds)))
+
+    assert not muted(monitor)
+
+
+def test_undoing_a_merge_turns_the_alert_back_on(auth_client, observe_project):
+    refunds = topic(observe_project, "Refunds")
+    orders = topic(observe_project, "Orders")
+    monitor = alert_on(observe_project, refunds)
+    merged = ok(
+        edit(
+            auth_client,
+            observe_project,
+            "merge",
+            topic_ids=ids(refunds),
+            into=str(orders.id),
+        )
+    )
+    swept(observe_project, refunds, "topic_merged")
+
+    ok(edit(auth_client, observe_project, "undo", edit_id=merged["edit_id"]))
+
+    refunds.refresh_from_db()
+    assert refunds.status == TopicStatus.ACTIVE
+    assert not muted(monitor)
+
+
+def test_undoing_a_split_turns_the_sources_alert_back_on(auth_client, observe_project):
+    source = topic(observe_project, "Refunds")
+    monitor = alert_on(observe_project, source)
+    split = ok(
+        edit(
+            auth_client,
+            observe_project,
+            "split",
+            topic_ids=ids(source),
+            parts=[{"name": "Late refunds"}, {"name": "Refund status"}],
+        )
+    )
+    swept(observe_project, source, "topic_hidden")
+
+    ok(edit(auth_client, observe_project, "undo", edit_id=split["edit_id"]))
+
+    source.refresh_from_db()
+    assert source.status == TopicStatus.ACTIVE
+    assert not muted(monitor)
+
+
+def test_an_unmerge_back_to_hidden_leaves_the_alert_off(auth_client, observe_project):
+    refunds = topic(observe_project, "Refunds", status=TopicStatus.HIDDEN)
+    orders = topic(observe_project, "Orders")
+    monitor = alert_on(observe_project, refunds)
+    ok(
+        edit(
+            auth_client,
+            observe_project,
+            "merge",
+            topic_ids=ids(refunds),
+            into=str(orders.id),
+        )
+    )
+    swept(observe_project, refunds, "topic_merged")
+
+    ok(edit(auth_client, observe_project, "unmerge", topic_ids=ids(refunds)))
+
+    refunds.refresh_from_db()
+    assert refunds.status == TopicStatus.HIDDEN
+    assert muted(monitor)
+
+
+def test_a_mute_a_person_chose_stays_after_unhiding(auth_client, observe_project):
+    refunds = topic(observe_project, "Refunds")
+    monitor = alert_on(observe_project, refunds)
+    # Muted by a person: no topic event in its log.
+    UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(
+        is_mute=True, logs=[]
+    )
+    ok(edit(auth_client, observe_project, "hide", topic_ids=ids(refunds)))
+
+    ok(edit(auth_client, observe_project, "unhide", topic_ids=ids(refunds)))
+
+    assert muted(monitor)
 
 
 # ─── Gates ───────────────────────────────────────────────────────────────────

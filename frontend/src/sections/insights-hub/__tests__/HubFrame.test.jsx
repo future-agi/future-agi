@@ -17,12 +17,21 @@ const state = vi.hoisted(() => ({
   // The project's changes this week: null while loading or unread.
   count: null,
   projects: { data: [], isLoading: false, isError: false },
+  // The project's Topics settings read (E01), for "How Topics counts".
+  topicsConfig: { data: undefined, isLoading: true, isError: false },
 }));
 
 vi.mock("src/sections/topics/why/useChangeCount", async (importOriginal) => ({
   ...(await importOriginal()),
   useChangeCount: () => ({ count: state.count, isLoading: false }),
 }));
+vi.mock(
+  "src/sections/topics/explore/api/configApi",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useTopicsConfig: () => state.topicsConfig,
+  }),
+);
 vi.mock("src/api/errorFeed/error-feed", () => ({
   useObserveProjectList: () => state.projects,
 }));
@@ -75,16 +84,43 @@ const renderFrame = ({
 const location = () => screen.getByTestId("location").textContent;
 const tabRow = () => screen.getByRole("navigation", { name: "Insights tabs" });
 
+// A live project's Topics settings: three groupings, a map-only lens and a
+// lens turned off, which "How Topics counts" leaves out.
+const LIVE_CONFIG = {
+  project_id: "p1",
+  status: "live",
+  unit_label: { one: "session", many: "sessions" },
+  coverage: { sessions_sorted: 184230, sessions_total: 184230 },
+  lenses: [
+    { id: "want", name: "What users want", enabled: true, map_only: false },
+    { id: "short", name: "Where AI falls short", enabled: true },
+    { id: "feel", name: "How users feel", enabled: true, map_only: false },
+    { id: "map", name: "Map", enabled: true, map_only: true },
+    { id: "refund", name: "Refund reason", enabled: false, map_only: false },
+  ],
+  topics_per_lens: { want: 14, short: 9, feel: 4, map: 50, refund: 7 },
+  readiness_s: 600,
+  review_count: 3,
+};
+
 beforeEach(() => {
   state.count = null;
   state.projects = {
     data: [
-      { value: "p1", label: "Alpha" },
-      { value: "p2", label: "Voice concierge", source: "simulator" },
+      { value: "p1", label: "Alpha", kind: "chat" },
+      {
+        value: "p2",
+        label: "Voice concierge",
+        source: "simulator",
+        kind: "voice",
+      },
+      { value: "p3", label: "Coder", kind: "agent" },
+      { value: "p4", label: "Untold" },
     ],
     isLoading: false,
     isError: false,
   };
+  state.topicsConfig = { data: undefined, isLoading: true, isError: false };
   setTopicsTabOverride(true);
   setWhyExplainerOverride(true);
 });
@@ -163,18 +199,38 @@ describe("the hub's project picker", () => {
     expect(
       all.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Alpha" }).textContent).toBe(
-      "Alpha",
+    // The kind comes from the server: Chat, Agent or Voice.
+    for (const [name, kind] of [
+      ["Alpha", "Chat"],
+      ["Voice concierge", "Voice"],
+      ["Coder", "Agent"],
+    ]) {
+      const option = screen.getByRole("option", { name });
+      expect(within(option).getByText(kind)).toHaveAttribute(
+        "aria-hidden",
+        "true",
+      );
+      expect(
+        projects.compareDocumentPosition(option) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    // No kind, no hint.
+    expect(screen.getByRole("option", { name: "Untold" }).textContent).toBe(
+      "Untold",
     );
+  });
+
+  it("falls back to Voice for a simulator project the list gives no kind", () => {
+    state.projects.data[1] = {
+      value: "p2",
+      label: "Voice concierge",
+      source: "simulator",
+    };
+    renderFrame();
+    openPicker();
     const voice = screen.getByRole("option", { name: "Voice concierge" });
-    expect(within(voice).getByText("Voice")).toHaveAttribute(
-      "aria-hidden",
-      "true",
-    );
-    expect(
-      projects.compareDocumentPosition(voice) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(voice.textContent).toBe("Voice conciergeVoice");
   });
 
   it("opens the tab's pick page for All projects", () => {
@@ -197,17 +253,21 @@ describe("the hub's project picker", () => {
     expect(within(listbox).queryByText("Projects")).toBeNull();
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Alpha", "Voice concierge"]);
+    ).toEqual(["Alpha", "Voice concierge", "Coder", "Untold"]);
   });
 });
 
 describe("the How they fit together popover", () => {
   const NAME = "How they fit together";
+  const HOW = /^How Topics counts/;
+  const openFit = () => {
+    fireEvent.click(screen.getByRole("button", { name: NAME }));
+    return screen.getByRole("dialog", { name: NAME });
+  };
 
   it("starts each tab's link at its left and closes from its Close button", async () => {
     renderFrame();
-    fireEvent.click(screen.getByRole("button", { name: NAME }));
-    const dialog = screen.getByRole("dialog", { name: NAME });
+    const dialog = openFit();
     const links = within(dialog).getAllByRole("link");
     expect(links).toHaveLength(3);
     links.forEach((link) =>
@@ -216,6 +276,72 @@ describe("the How they fit together popover", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(location()).toBe("/dashboard/insights/p1/topics");
+  });
+
+  it("lists three hand-offs, the last from Ask and Reports to Topics", () => {
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    const dialog = openFit();
+    const handOffs = within(
+      within(dialog).getByRole("list", { name: "Hand-offs" }),
+    ).getAllByRole("listitem");
+    expect(handOffs).toHaveLength(3);
+    expect(handOffs[0]).toHaveTextContent("Topics to Ask: Check one thing");
+    expect(handOffs[1]).toHaveTextContent("Topics to Reports: Explain a topic");
+    expect(handOffs[2]).toHaveTextContent(
+      "Ask / Reports to Topics: Track as a topic",
+    );
+  });
+
+  it("leaves out the hand-off to Topics while the project has no Topics tab", () => {
+    renderFrame({
+      url: "/dashboard/insights/p1/ask",
+      activeTab: "ask",
+      tabs: ["ask", "reports"],
+    });
+    const dialog = openFit();
+    expect(
+      within(dialog).queryByRole("list", { name: "Hand-offs" }),
+    ).toBeNull();
+  });
+
+  it("says how Topics counts on a project's Topics tab, in a wider popover", () => {
+    state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
+    renderFrame();
+    const dialog = openFit();
+    expect(
+      within(dialog).getByRole("heading", { name: "How Topics counts Alpha" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("184,230")).toBeInTheDocument();
+    expect(within(dialog).getByText("552,690")).toBeInTheDocument();
+    expect(within(dialog).getByText("27")).toBeInTheDocument();
+    expect(within(dialog).getByText("~10 min")).toBeInTheDocument();
+    expect(window.getComputedStyle(dialog).width).toBe("640px");
+  });
+
+  it.each([
+    ["Ask", "/dashboard/insights/p1/ask", "ask", "p1"],
+    ["Reports", "/dashboard/insights/p1/reports", "reports", "p1"],
+    ["the pick page", "/dashboard/insights/topics", "topics", null],
+  ])("keeps the narrow popover on %s", (_label, url, tab, id) => {
+    state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
+    renderFrame({ url, activeTab: tab, projectId: id });
+    const dialog = openFit();
+    expect(within(dialog).queryByRole("heading", { name: HOW })).toBeNull();
+    expect(window.getComputedStyle(dialog).width).toBe("420px");
+  });
+
+  it("opens the Topics settings from Open Settings and closes", async () => {
+    state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
+    renderFrame({ url: "/dashboard/insights/p1/topics?lens=short" });
+    const dialog = openFit();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Open Settings" }),
+    );
+    // The tab keeps its lens.
+    expect(location()).toBe(
+      "/dashboard/insights/p1/topics?lens=short&settings=1",
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
 

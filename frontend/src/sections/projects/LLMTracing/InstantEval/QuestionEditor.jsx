@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -143,16 +143,28 @@ export default function QuestionEditor({
   // A surface that holds questions to fewer categories than Jev takes (the
   // simulation run page: 8). Observe leaves it at the default.
   maxCategories = MAX_CATEGORIES,
+  // Inside a panel of its own (the Insights hub's composer): no border or
+  // padding here.
+  bare = false,
+  // Words before the answer type ("Answer as"), which then name it.
+  answerLabel,
+  // The heading, when not "Question N".
+  label,
 }) {
+  const answerLabelId = useId();
   const update = (patch) => onChange({ ...value, ...patch });
   return (
     <Box
-      sx={{
-        border: "1px solid",
-        borderColor: error ? "status.danger.solid" : "divider",
-        borderRadius: "8px",
-        p: 1.5,
-      }}
+      sx={
+        bare
+          ? undefined
+          : {
+              border: "1px solid",
+              borderColor: error ? "status.danger.solid" : "divider",
+              borderRadius: "8px",
+              p: 1.5,
+            }
+      }
     >
       <Stack
         direction="row"
@@ -161,7 +173,7 @@ export default function QuestionEditor({
         sx={{ mb: 1 }}
       >
         <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          Question {index + 1}
+          {label || `Question ${index + 1}`}
         </Typography>
         {onRemove && (
           <Tooltip title="Remove question">
@@ -194,12 +206,25 @@ export default function QuestionEditor({
         }}
       />
       <Stack direction="row" alignItems="center" spacing={1.5}>
+        {answerLabel && (
+          <Typography
+            id={answerLabelId}
+            variant="s1"
+            color="text.secondary"
+            component="span"
+          >
+            {answerLabel}
+          </Typography>
+        )}
         <ToggleButtonGroup
           exclusive
           size="small"
           value={value.answerType}
           onChange={(_, answerType) => answerType && update({ answerType })}
-          aria-label={`Answer type for question ${index + 1}`}
+          aria-label={
+            answerLabel ? undefined : `Answer type for question ${index + 1}`
+          }
+          aria-labelledby={answerLabel ? answerLabelId : undefined}
         >
           <ToggleButton value={ANSWER_TYPES.YES_NO} sx={answerTypeSx}>
             Yes / No
@@ -237,4 +262,7 @@ QuestionEditor.propTypes = {
   autoFocus: PropTypes.bool,
   placeholder: PropTypes.string,
   maxCategories: PropTypes.number,
+  bare: PropTypes.bool,
+  answerLabel: PropTypes.string,
+  label: PropTypes.string,
 };

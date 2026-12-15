@@ -21,6 +21,7 @@ vi.mock("src/utils/axios", () => ({
       getEvalTaskList: () => "/tasks",
       instantEvalRuns: () => "/runs",
       instantEvalStart: () => "/start",
+      instantEvalEstimate: () => "/estimate",
     },
     develop: { eval: { createEvalTemplateV2: "/template" } },
   },
@@ -32,6 +33,7 @@ import {
   askError,
   buildAnswerFilter,
   createContinuousTask,
+  estimateAsk,
   findContinuousTask,
   historyRefetchMs,
   historyRun,
@@ -383,6 +385,97 @@ describe("startAskRun", () => {
     expect(refused.questions).toEqual([
       expect.objectContaining({ configId: "c1" }),
     ]);
+  });
+});
+
+describe("asking about a topic", () => {
+  // A topic's scope, as the page keeps it.
+  const TOPIC = {
+    lens: "want",
+    topic_id: "topic-1",
+    name: "Refund status",
+    total: 12480,
+  };
+  const SAVED = {
+    configId: "c9",
+    question: QUESTION.question,
+    answerType: "yes_no",
+    labels: ["Yes", "No"],
+    reads: "transcript",
+  };
+
+  it("estimates every unit of the topic in the window, by its topic", async () => {
+    http.post.mockResolvedValue(ok({ population: 12480 }));
+    await estimateAsk({
+      projectId: "p1",
+      unit: "sessions",
+      filters: [DATE_ITEM],
+      topic: TOPIC,
+      datePreset: "7D",
+      label: "Refund status",
+      sampleSize: 1000,
+    });
+    expect(postBody("/estimate")).toEqual({
+      project_id: "p1",
+      unit: "sessions",
+      filters: [DATE_ITEM],
+      topic: { lens: "want", topic_id: "topic-1" },
+      date_preset: "7D",
+      label: "Refund status",
+      sample_size: 1000,
+      questions: 1,
+    });
+  });
+
+  it("starts a sample of the topic, never its rows by id", async () => {
+    http.post.mockImplementation((url) =>
+      url === "/start"
+        ? Promise.resolve(
+            ok({
+              task_id: "task-2",
+              rows_requested: 1000,
+              population: 12480,
+              is_sample: true,
+            }),
+          )
+        : Promise.reject(new Error(`unexpected POST ${url}`)),
+    );
+    const started = await startAskRun({
+      projectId: "p1",
+      unit: "sessions",
+      existingItems: [SAVED],
+      filters: [DATE_ITEM],
+      // Ids a page might still hold are not sent with a topic.
+      ids: ["s1", "s2"],
+      topic: TOPIC,
+      sampleSize: 1000,
+      datePreset: "7D",
+      label: "Refund status",
+    });
+    expect(postBody("/start")).toEqual({
+      project_id: "p1",
+      unit: "sessions",
+      filters: [DATE_ITEM],
+      topic: { lens: "want", topic_id: "topic-1" },
+      sample_size: 1000,
+      config_ids: ["c9"],
+      confirm: false,
+      date_preset: "7D",
+      label: "Refund status",
+    });
+    expect(started).toMatchObject({
+      taskId: "task-2",
+      rows: 1000,
+      population: 12480,
+      isSample: true,
+    });
+  });
+
+  it("sends no topic for a view or rows handed over", async () => {
+    http.post.mockResolvedValue(ok({ population: 3 }));
+    await estimateAsk({ projectId: "p1", unit: "sessions", ids: ["s1"] });
+    expect(postBody("/estimate")).not.toHaveProperty("topic");
+    expect(postBody("/estimate").ids).toEqual(["s1"]);
   });
 });
 

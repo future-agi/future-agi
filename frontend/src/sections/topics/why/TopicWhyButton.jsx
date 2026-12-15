@@ -113,6 +113,7 @@ export default function TopicWhyButton(props) {
         navigate(paths.dashboard.insightsHub.why(projectId, response.id), {
           state: {
             from: "topics",
+            subject: { topic: true, name, lens },
             ...(props.cohort
               ? { cohort: props.cohort, scopeId: response.id }
               : {}),

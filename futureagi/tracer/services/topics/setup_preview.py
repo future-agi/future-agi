@@ -45,6 +45,9 @@ DAILY_BUDGET_S = 20
 DAILY_LOCK_S = 120
 RECENT_TTL_S = 6 * 3600
 DEFAULT_UNIT_TTL_S = 3600
+# Where ``default_unit`` keeps a project's unit for DEFAULT_UNIT_TTL_S; the
+# project list reads the same key (``tracer.services.project_kind``).
+DEFAULT_UNIT_CACHE_KEY = "topics-default-unit:{project_id}"
 # A topic needs this many sessions in the sample before its rate is trusted.
 FIRST_FINDING_MIN = 30
 OTHER = "Other"
@@ -77,6 +80,11 @@ def _key(preview_id) -> str:
 
 def _recent_key(project_id, key: str) -> str:
     return f"topics-setup-preview:recent:{project_id}:{key}"
+
+
+def default_unit_cache_key(project_id) -> str:
+    """The cache key of a project's default unit (``default_unit``)."""
+    return DEFAULT_UNIT_CACHE_KEY.format(project_id=project_id)
 
 
 def start(
@@ -163,7 +171,7 @@ def default_unit(project) -> str:
     the database."""
     if _is_simulator(project):
         return TRACES
-    cache_key = f"topics-default-unit:{project.id}"
+    cache_key = default_unit_cache_key(project.id)
     cached = cache.get(cache_key)
     if cached in (SESSIONS, TRACES):
         return cast(str, cached)

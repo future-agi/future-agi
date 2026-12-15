@@ -38,6 +38,7 @@ import {
   useOpenFalconAI,
 } from "src/sections/falcon-ai/components/FalconAIFab";
 import HubFirstVisitStrip from "./HubFirstVisitStrip";
+import HubTopicsHow from "./HubTopicsHow";
 import { InsightsHubContext } from "./hubContext";
 import {
   HUB_TABS,
@@ -75,8 +76,8 @@ const HUB_INFO =
 
 // Each tab's question is its tooltip on the tab row. With Topics on, the ⓘ
 // beside the title opens "How they fit together" instead of HUB_INFO: the
-// project's tabs in order, each a link to it under its question, and the
-// hand-offs from Topics.
+// project's tabs in order, each a link to it under its question, the
+// hand-offs between them and, on a project's Topics tab, how Topics counts.
 const TAB_QUESTION = {
   [HUB_TABS.TOPICS]: "What's happening?",
   [HUB_TABS.ASK]: "Is this happening?",
@@ -87,10 +88,29 @@ const TAB_NOTE = {
   [HUB_TABS.ASK]: "Checked on every row",
   [HUB_TABS.REPORTS]: "A deep report on a sample",
 };
+// Each hand-off goes from one or more tabs to another. One shows where the
+// project has its destination and at least one of its sources.
 const HAND_OFFS = [
-  [HUB_TABS.TOPICS, HUB_TABS.ASK, "Check one thing"],
-  [HUB_TABS.TOPICS, HUB_TABS.REPORTS, "Explain a topic"],
+  { from: [HUB_TABS.TOPICS], to: HUB_TABS.ASK, label: "Check one thing" },
+  { from: [HUB_TABS.TOPICS], to: HUB_TABS.REPORTS, label: "Explain a topic" },
+  {
+    from: [HUB_TABS.ASK, HUB_TABS.REPORTS],
+    to: HUB_TABS.TOPICS,
+    label: "Track as a topic",
+  },
 ];
+// The popover is wider where it also shows how Topics counts.
+const FIT_WIDTH = 420;
+const FIT_WIDTH_WITH_HOW = 640;
+
+// The hand-offs a project's tabs allow, each from the tabs it has.
+function handOffsFor(tabs) {
+  return HAND_OFFS.flatMap(({ from, to, label }) => {
+    const sources = from.filter((tab) => tabs.includes(tab));
+    if (!tabs.includes(to) || sources.length === 0) return [];
+    return [{ from: sources, to, label }];
+  });
+}
 
 function FitTab({
   tab,
@@ -276,11 +296,7 @@ export function HubFitColumns({
   onPick,
   noHandOffs = false,
 }) {
-  const handOffs = noHandOffs
-    ? []
-    : HAND_OFFS.filter(
-        ([from, to]) => tabs.includes(from) && tabs.includes(to),
-      );
+  const handOffs = noHandOffs ? [] : handOffsFor(tabs);
 
   return (
     <>
@@ -337,10 +353,10 @@ export function HubFitColumns({
             rowGap: 0.5,
           }}
         >
-          {handOffs.map(([from, to, label]) => (
+          {handOffs.map(({ from, to, label }) => (
             <Box
               component="li"
-              key={`${from}-${to}`}
+              key={`${from.join("-")}-${to}`}
               sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}
             >
               <Typography
@@ -354,7 +370,7 @@ export function HubFitColumns({
                   color: "text.primary",
                 }}
               >
-                {TAB_META[from].label}
+                {from.map((tab) => TAB_META[tab].label).join(" / ")}
                 <Iconify
                   icon="solar:arrow-right-linear"
                   width={12}
@@ -397,6 +413,8 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
   const titleId = useId();
   const dialogId = useId();
   const open = Boolean(popover.open);
+  // On a project's Topics tab the popover also says how Topics counts.
+  const withHow = activeTab === HUB_TABS.TOPICS && Boolean(projectId);
   const pick = (tab) => {
     popover.onClose();
     onPick(tab);
@@ -421,7 +439,11 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
         onClose={popover.onClose}
         arrow="top-left"
         hiddenArrow
-        sx={{ p: 1.5, width: 420, maxWidth: "calc(100vw - 32px)" }}
+        sx={{
+          p: 1.5,
+          width: withHow ? FIT_WIDTH_WITH_HOW : FIT_WIDTH,
+          maxWidth: "calc(100vw - 32px)",
+        }}
         // The paper is what takes focus on open, so it is the named dialog.
         slotProps={{
           paper: {
@@ -466,6 +488,9 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
             denied={denied}
             onPick={pick}
           />
+          {withHow && (
+            <HubTopicsHow projectId={projectId} onClose={popover.onClose} />
+          )}
         </Box>
       </CustomPopover>
     </>
@@ -502,7 +527,7 @@ function ProjectPicker({ projectId, onChange }) {
       },
       ...rows.map((row) => ({
         ...row,
-        meta: projectKindLabel(row.source),
+        meta: projectKindLabel(row.kind, row.source),
         group: PROJECTS_GROUP,
       })),
     ];
@@ -594,19 +619,27 @@ ProjectPicker.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
+// The assistant's button in the tab row, on phones only: from sm up the
+// floating assistant button (FalconAIFab) shows instead, and it is hidden
+// below sm. Cmd+K opens the assistant everywhere.
 function AssistantButton() {
   const openAssistant = useOpenFalconAI();
   return (
-    <CustomTooltip title="Falcon AI (⌘K)" show placement="bottom" arrow>
-      <IconButton
-        aria-label="Ask Falcon AI"
-        onClick={openAssistant}
-        size="small"
-        sx={{ flexShrink: 0, color: "text.secondary" }}
-      >
-        <FalconIcon sx={{ fontSize: 20 }} />
-      </IconButton>
-    </CustomTooltip>
+    <Box
+      data-testid="hub-assistant-xs"
+      sx={{ display: { xs: "inline-flex", sm: "none" }, flexShrink: 0 }}
+    >
+      <CustomTooltip title="Falcon AI (⌘K)" show placement="bottom" arrow>
+        <IconButton
+          aria-label="Ask Falcon AI"
+          onClick={openAssistant}
+          size="small"
+          sx={{ flexShrink: 0, color: "text.secondary" }}
+        >
+          <FalconIcon sx={{ fontSize: 20 }} />
+        </IconButton>
+      </CustomTooltip>
+    </Box>
   );
 }
 

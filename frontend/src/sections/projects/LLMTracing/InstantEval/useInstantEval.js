@@ -187,15 +187,24 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
   );
 }
 
+// A topic as the server reads it: `{lens, topic_id}`.
+const topicBody = (topic) =>
+  topic?.topic_id
+    ? { topic: { lens: topic.lens, topic_id: topic.topic_id } }
+    : {};
+
 /**
  * The server's answer to "how many rows does this view hold, and what would
  * reading a sample or all of it cost": one count with the grid's own filters.
+ * With `topic` ({lens, topic_id}) it counts every unit of the topic in the
+ * filters' date window instead.
  */
 export async function estimateAsk({
   projectId,
   unit,
   filters = [],
   ids,
+  topic,
   search,
   datePreset,
   label,
@@ -210,6 +219,7 @@ export async function estimateAsk({
       unit,
       filters,
       ...(ids?.length ? { ids } : {}),
+      ...topicBody(topic),
       ...(search ? { search } : {}),
       ...(datePreset ? { date_preset: datePreset } : {}),
       ...(label ? { label: String(label).slice(0, 300) } : {}),
@@ -358,7 +368,8 @@ export function askError(error) {
  * hash-ordered sample of `sampleSize`, or all of them) or read the rows
  * handed over by id, and start the run. The view's date option and label
  * are kept with the run, so it can be asked again over a window moved to
- * now.
+ * now. With `topic` ({lens, topic_id}) the server reads every unit of the
+ * topic in the window, a sample of them or all.
  */
 export async function startAskRun({
   projectId,
@@ -368,6 +379,7 @@ export async function startAskRun({
   reads,
   filters = [],
   ids,
+  topic,
   search,
   sampleSize = null,
   confirm = false,
@@ -375,6 +387,8 @@ export async function startAskRun({
   datePreset,
   label,
 }) {
+  // A topic is read like a view, by its window alone: never rows by id.
+  const handed = topic?.topic_id ? null : ids;
   const runReads = normalizeReads(unit, reads || existingItems?.[0]?.reads);
   const saved = existingItems
     ? existingItems
@@ -387,10 +401,11 @@ export async function startAskRun({
       project_id: projectId,
       unit,
       // Users handed over by id are read inside the view's window.
-      filters: ids?.length && unit !== "users" ? [] : filters,
-      ...(ids?.length ? { ids } : {}),
-      ...(search && !ids?.length ? { search } : {}),
-      sample_size: ids?.length ? null : sampleSize,
+      filters: handed?.length && unit !== "users" ? [] : filters,
+      ...(handed?.length ? { ids: handed } : {}),
+      ...topicBody(topic),
+      ...(search && !handed?.length ? { search } : {}),
+      sample_size: handed?.length ? null : sampleSize,
       config_ids: saved.map((item) => item.configId),
       confirm,
       // What the person confirmed: the server asks again if it would read

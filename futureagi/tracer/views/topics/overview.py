@@ -36,7 +36,8 @@ from tracer.serializers.topics_overview import (
     TopicOverviewQuerySerializer,
     TopicOverviewResponseSerializer,
 )
-from tracer.services.topics import analytics, changes, measures
+from tracer.services.topics import analytics, changes, faults, measures
+from tracer.services.topics.explore import hurt_snapshot
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
@@ -185,6 +186,10 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
         unit_ids, refused = _unit_ids(self._gm, request, project, unit, filters, window)
         if refused is not None:
             return refused
+        # The E2E fault switch (locked everywhere else) fails this read on
+        # purpose, so its error and stale states can be recorded.
+        if faults.armed("overview", project.id):
+            return _data_unavailable(self._gm)
         try:
             result = analytics.overview(
                 project,
@@ -201,6 +206,9 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
             return _compare_refused(self._gm, exc)
         except ImportError:
             return _data_unavailable(self._gm)
+        # The landing was read: the topic sweep keeps its Who is hit hardest
+        # worked out ahead for the next 7 days.
+        hurt_snapshot.mark_viewed(project.id)
         return self._gm.success_response(result)
 
 
@@ -259,6 +267,8 @@ class TopicChangesView(TopicsLicenseRequired, APIView):
         unit_ids, refused = _unit_ids(self._gm, request, project, unit, filters, window)
         if refused is not None:
             return refused
+        if faults.armed("changes", project.id):
+            return _data_unavailable(self._gm)
         try:
             result = changes.cards(
                 project,

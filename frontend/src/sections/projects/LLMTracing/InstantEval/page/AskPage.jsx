@@ -404,6 +404,7 @@ export default function AskPage() {
     filters,
     search,
     ids,
+    topic,
     sampleSize,
     confirm,
     rows,
@@ -438,6 +439,7 @@ export default function AskPage() {
         filters,
         search,
         ids,
+        topic,
         sampleSize,
         confirm,
         confirmedRows: confirm ? rows : undefined,
@@ -506,10 +508,11 @@ export default function AskPage() {
     });
 
   // The same questions over the same filters and sample (the same
-  // hash-ordered rows), a date preset re-anchored to now, or the same rows
-  // handed over. A window moved to now can hold more rows than were
-  // confirmed (or than whoever started the run confirmed), so a run past
-  // the confirm size restates its credits here first, as the composer does.
+  // hash-ordered rows), a date preset re-anchored to now, the same rows
+  // handed over, or the same topic (read again by the server, as it stands
+  // now). A window moved to now can hold more rows than were confirmed (or
+  // than whoever started the run confirmed), so a run past the confirm size
+  // restates its credits here first, as the composer does.
   const runAgain = async (run, { confirm = false } = {}) => {
     if (run.questions.some(evaluatorGone)) {
       recreateQuestions(run.questions, run.unit);
@@ -529,7 +532,8 @@ export default function AskPage() {
         existingItems: run.questions,
         filters: again.filters,
         search: asked.search || undefined,
-        ids: asked.ids || undefined,
+        ids: again.topic ? undefined : asked.ids || undefined,
+        topic: again.topic || undefined,
         sampleSize: asked.sample_size ?? null,
         confirm,
         rows: confirmedRows ?? undefined,

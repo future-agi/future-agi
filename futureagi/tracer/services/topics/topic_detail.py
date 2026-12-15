@@ -40,6 +40,7 @@ from django.utils.dateparse import parse_datetime
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
+from tracer.services.topics.alerts import status_of as alert_status
 
 logger = structlog.get_logger(__name__)
 
@@ -1032,6 +1033,9 @@ def _alert(ctx):
         "threshold": chosen.critical_threshold_value,
         "measure": filters.get("measure"),
         "kind": filters.get("kind"),
+        # on, muted, or disabled while the topic is hidden, merged or gone:
+        # a muted alert is never read again, so the page must not call it on.
+        "status": alert_status(chosen, ctx.topic)[0],
     }
 
 

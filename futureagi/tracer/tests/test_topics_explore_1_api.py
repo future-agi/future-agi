@@ -20,12 +20,14 @@ import types
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from django.core.cache import cache
 from django.urls import include, path
 from django.utils import timezone
 from rest_framework import status
 
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicConfig, TopicConfigStatus
+from tracer.services.topics import faults
 from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -414,6 +416,43 @@ def test_filters_that_take_too_long_are_refused(
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert response.json()["code"] == "explore_too_slow"
     assert trends.calls == []
+
+
+# ─── The E2E fault switch ────────────────────────────────────────────────────
+@pytest.fixture
+def fault_switch(explore_on, monkeypatch):
+    """The fault switch with all four locks open, nothing armed before or
+    after the test."""
+    explore_on.TOPICS_FAULT_SWITCH = True
+    explore_on.ENV_TYPE = "local"
+    explore_on.CLOUD_DEPLOYMENT = ""
+    monkeypatch.setenv("ENV_TYPE", "test")
+    keys = [f"{faults.KEY_PREFIX}:{name}" for name in faults.READS]
+    cache.delete_many(keys)
+    yield explore_on
+    cache.delete_many(keys)
+
+
+def test_an_armed_view_cannot_draw_while_the_others_draw(
+    auth_client, observe_project, monkeypatch, fault_switch
+):
+    live(observe_project)
+    spend = fake_view(monkeypatch, "spend")
+    trends = fake_view(monkeypatch, "trends")
+    faults.arm("explore", seconds=60, project_id=observe_project.id, view="spend")
+
+    failed = read(auth_client, observe_project, "spend")
+    drawn = read(auth_client, observe_project, "trends")
+
+    # A failed calculation, not a failed request: the view says it could not
+    # be drawn and offers Retry.
+    assert failed.status_code == status.HTTP_200_OK, failed.content
+    assert failed.json()["result"]["state"] == "cannot_draw"
+    assert spend.calls == []
+    assert drawn.status_code == status.HTTP_200_OK, drawn.content
+    assert drawn.json()["result"]["state"] == "ok"
+    assert drawn.json()["result"]["items"] == [{"topic_id": "t1", "sessions": 4}]
+    assert len(trends.calls) == 1
 
 
 # ─── Report sample (the bridge) ──────────────────────────────────────────────

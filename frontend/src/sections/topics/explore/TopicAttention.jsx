@@ -74,6 +74,20 @@ const KEEP_IN_VIEW = {
 // no fix that a simulation can test.
 const NO_SIMULATION = new Set(["new", "unmet", "cost", "mix_changed"]);
 
+// The live lead's way into its saved explanation, by the measure's
+// direction. A worse move keeps its literal words: "Why it dropped" where
+// higher is better, "Why it rose" where lower is better. A better move reads
+// as the improvement it is. With no direction known, the move is named as
+// it went.
+function leadWhyLabel(delta, higherIsBetter) {
+  if (!Number.isFinite(delta) || delta === 0) return "Why it changed";
+  const fell = delta < 0;
+  if (higherIsBetter == null) return fell ? "Why it dropped" : "Why it rose";
+  const worse = higherIsBetter ? fell : !fell;
+  if (!worse) return "Why it improved";
+  return fell ? "Why it dropped" : "Why it rose";
+}
+
 // "Down 31 points from 92% (previous 7 days)": which way, how far and what
 // the change is measured against. `shown` is the chip's own amount ("31" on
 // a rate, "$0.012" on any other measure), so the two always agree.
@@ -1044,22 +1058,17 @@ export default function TopicAttention({
     (measure.higher_is_better
       ? lead.measure.delta < 0
       : lead.measure.delta > 0);
-  // The way into why the lead moved. A live card names the move by its
-  // direction ("Why it dropped", "Why it rose"), as the topic page does,
-  // exactly when its click opens the explanation saved for this window;
-  // with the page's filters on (dates included) it starts one instead. A
-  // saved report's card names only a decline, by the measure's direction.
+  // The way into why the lead moved. A live card names the move exactly
+  // when its click opens the explanation saved for this window: a worse
+  // move by its direction ("Why it dropped", "Why it rose"), a better one as
+  // "Why it improved". With the page's filters on (dates included) it
+  // starts one instead. A saved report's card names only a decline, by the
+  // measure's direction.
   const opensSaved =
     live && opensSavedWhy(lead, filtered ?? Boolean(lead.filtered));
-  const moveText =
-    lead.measure.delta < 0
-      ? "Why it dropped"
-      : lead.measure.delta > 0
-        ? "Why it rose"
-        : "Why it changed";
   const whyText = live
     ? opensSaved
-      ? moveText
+      ? leadWhyLabel(lead.measure.delta, measure.higher_is_better)
       : "Explain this change"
     : declining
       ? measure.higher_is_better

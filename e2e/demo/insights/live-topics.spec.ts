@@ -206,7 +206,14 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await expect(page.locator('a[href*="source=live"]').first()).toBeVisible();
     expect(premature).toEqual([]);
     await expect(page.getByRole('slider',{name:'Daily sessions'})).toHaveAttribute('aria-valuemax','7');
-    await expect(button('Ask Falcon AI')).toBeInViewport();
+    // On a wide screen the floating assistant button stands in for the tab
+    // row's, which shows on phones only. As on every page, an organization
+    // without Falcon AI gets no floating button.
+    const caps=await actor.api.get<{features:Record<string,{allowed:boolean}|undefined>}>('/api/capabilities/');
+    const fab=page.getByTestId('falcon-ai-fab');
+    if (caps.features.falcon_ai?.allowed) await expect(fab).toBeInViewport();
+    else await expect(fab).toHaveCount(0);
+    await expect(button('Ask Falcon AI')).toBeHidden();
     await snapshot('02-live-discovery');
   });
   await test.step('Send genuinely later sessions through the same collector',async()=>{
@@ -296,7 +303,10 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await slider.press('End');
     await expect(slider).toHaveValue('6');
     await slider.blur();
+    // On a phone the tab row's own assistant button stands in for the
+    // floating one, which is hidden there.
     await expect(button('Ask Falcon AI')).toBeInViewport();
+    await expect(page.getByTestId('falcon-ai-fab')).toBeHidden();
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
     await snapshot('07-live-mobile-map');
     const [row]=await probe.pg<{n:number}>(

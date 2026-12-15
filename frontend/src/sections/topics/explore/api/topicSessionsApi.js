@@ -84,18 +84,24 @@ export async function postRootCause({ projectId, topicId, refresh = false }) {
  * E11 for a topic: `{total, rows, next_cursor, daily}`. `opts` holds
  * `kind` (examples | all | ended_badly | ids), `start`, `end`, `filters`,
  * `sub_topic_id`, `outcome`, `cursor`, `page_size` and `enabled`.
+ * `refetch: false` stops the hub's refresh, so rows someone is reading
+ * don't swap under them.
  */
 export function useTopicSessions(pid, topicId, opts = {}) {
   const refetchInterval = useTopicsRefetchInterval(pid);
-  const { enabled = true, ...rest } = opts ?? {};
+  const { enabled = true, refetch = true, ...rest } = opts ?? {};
   const params = sessionsParams(pid, rest);
   delete params.project_id;
   return useQuery({
-    queryKey: topicsKeys.sessions(pid, topicId, cohortCacheParams(params, rest.filters)),
+    queryKey: topicsKeys.sessions(
+      pid,
+      topicId,
+      cohortCacheParams(params, rest.filters),
+    ),
     ...(rest.filters?.length ? { gcTime: 0 } : {}),
     queryFn: ({ signal }) => fetchTopicSessions(pid, topicId, rest, signal),
     enabled: Boolean(pid && topicId) && enabled !== false,
-    refetchInterval,
+    refetchInterval: refetch ? refetchInterval : false,
     staleTime: 30_000,
     retry: retryUnlessRefused,
     meta: { errorHandled: true },

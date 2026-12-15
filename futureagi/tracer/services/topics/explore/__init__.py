@@ -299,6 +299,11 @@ def run(
         logger.warning("topics_explore_view_missing", view=view)
         return _cannot_draw(base)
     try:
+        from tracer.services.topics import faults
+
+        # The E2E fault switch (locked everywhere else) fails the calculation
+        # on purpose, so "could not be drawn" can be recorded.
+        faults.trip("explore", project.id, view=view)
         result = compute(
             project,
             lens=lens,

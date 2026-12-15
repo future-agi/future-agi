@@ -62,6 +62,7 @@ import {
   rowChip,
   rowLine,
   runBadge,
+  subjectHint,
   truthNote,
   useWhyExplanations,
 } from "./whyList";
@@ -108,6 +109,30 @@ const FAMILY_ICON = {
 };
 const WEEKLY_ORIGIN = { from: "weekly-changes" };
 const FALLBACK_ICON = "solar:notes-linear";
+
+// The state a link to an explanation passes on: opened from this list, and
+// what it is about, which the page names while it loads.
+function weeklyState(row) {
+  const subject = subjectHint(row);
+  return subject ? { ...WEEKLY_ORIGIN, subject } : WEEKLY_ORIGIN;
+}
+
+// A saved explanation's mark beside its title: kept in this list past the
+// newest ones. The row is a link, so the mark is named, not hovered.
+function SavedMark() {
+  return (
+    <Tooltip title="Saved">
+      <Iconify
+        icon="solar:bookmark-bold"
+        width={14}
+        aria-label="Saved"
+        role="img"
+        data-testid="why-row-saved"
+        sx={{ flexShrink: 0, color: "text.secondary" }}
+      />
+    </Tooltip>
+  );
+}
 
 function LicenseSettings() {
   return (
@@ -321,7 +346,7 @@ function ExplanationRow({ row, observeId }) {
       <Box
         component={RouterLink}
         to={paths.dashboard.insightsHub.why(observeId, String(row.id))}
-        state={WEEKLY_ORIGIN}
+        state={weeklyState(row)}
         data-testid="why-list-row"
         sx={{
           display: "flex",
@@ -352,14 +377,22 @@ function ExplanationRow({ row, observeId }) {
               {eyebrow}
             </Typography>
           )}
-          <Typography
-            variant="s1"
-            component="div"
-            noWrap
-            sx={{ fontWeight: 500, color: "text.primary" }}
+          <Stack
+            direction="row"
+            alignItems="center"
+            gap={0.75}
+            sx={{ minWidth: 0 }}
           >
-            {questionOf(row)}
-          </Typography>
+            <Typography
+              variant="s1"
+              component="div"
+              noWrap
+              sx={{ fontWeight: 500, color: "text.primary", minWidth: 0 }}
+            >
+              {questionOf(row)}
+            </Typography>
+            {row.saved_at && <SavedMark />}
+          </Stack>
           {(line || span) && (
             <Typography
               variant="s3"
@@ -544,7 +577,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
       <Box
         component={RouterLink}
         to={paths.dashboard.insightsHub.why(observeId, String(row.id))}
-        state={WEEKLY_ORIGIN}
+        state={weeklyState(snapshot ?? row)}
         data-testid="why-list-row"
         data-grey={grey ? "true" : undefined}
         sx={{
@@ -630,6 +663,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
           >
             {title}
           </Typography>
+          {row.saved_at && <SavedMark />}
           {delta && <CardDelta delta={delta} grey={grey} />}
         </Stack>
         {snapshot && (
@@ -801,7 +835,7 @@ Group.propTypes = {
 
 // One change in "All changes": its lane's icon, its name, its day, then its
 // lane and role. A change an explanation names opens it.
-function AllChangesRow({ change, observeId, onOpen }) {
+function AllChangesRow({ change, observeId, onOpen, linkState = null }) {
   const role = [change.laneLabel, change.role].filter(Boolean).join(" · ");
   const linked = Boolean(change.explanationId);
   return (
@@ -810,7 +844,7 @@ function AllChangesRow({ change, observeId, onOpen }) {
         {...(linked
           ? {
               component: RouterLink,
-              state: WEEKLY_ORIGIN,
+              state: linkState?.(change.explanationId) ?? WEEKLY_ORIGIN,
               to: paths.dashboard.insightsHub.why(
                 observeId,
                 change.explanationId,
@@ -883,6 +917,8 @@ AllChangesRow.propTypes = {
   change: PropTypes.object.isRequired,
   observeId: PropTypes.string,
   onOpen: PropTypes.func,
+  /** The link state for an explanation's id. */
+  linkState: PropTypes.func,
 };
 
 /**
@@ -892,7 +928,14 @@ AllChangesRow.propTypes = {
  * days"), so it is not read as the week or as a card's days, and the days
  * it covers sit under it. Open while `anchorEl` is set.
  */
-function AllChanges({ changes, range, observeId, anchorEl, onClose }) {
+function AllChanges({
+  changes,
+  range,
+  observeId,
+  anchorEl,
+  onClose,
+  linkState = null,
+}) {
   const titleId = useId();
   const days = windowText(range);
   return (
@@ -943,6 +986,7 @@ function AllChanges({ changes, range, observeId, anchorEl, onClose }) {
             change={change}
             observeId={observeId}
             onOpen={onClose}
+            linkState={linkState}
           />
         ))}
       </Box>
@@ -956,6 +1000,7 @@ AllChanges.propTypes = {
   observeId: PropTypes.string,
   anchorEl: PropTypes.object,
   onClose: PropTypes.func.isRequired,
+  linkState: PropTypes.func,
 };
 
 // The ⋯ button carries a hairline border, so it reads as a button beside
@@ -969,7 +1014,13 @@ const OUTLINED_ICON = { border: "1px solid", borderColor: "divider" };
  * Viewer can read explanations but not start one, so for them that item is
  * disabled and says why. Nothing with neither.
  */
-function MoreMenu({ changes, range, observeId, onExplain = null }) {
+function MoreMenu({
+  changes,
+  range,
+  observeId,
+  onExplain = null,
+  linkState = null,
+}) {
   const canRun = useCanStartRuns();
   const [menuAnchor, setMenuAnchor] = useState(null);
   // All changes opens from the ⋯ button, which outlives the closed menu.
@@ -1041,6 +1092,7 @@ function MoreMenu({ changes, range, observeId, onExplain = null }) {
           observeId={observeId}
           anchorEl={allAnchor}
           onClose={() => setAllAnchor(null)}
+          linkState={linkState}
         />
       )}
     </>
@@ -1052,6 +1104,7 @@ MoreMenu.propTypes = {
   range: PropTypes.object,
   observeId: PropTypes.string,
   onExplain: PropTypes.func,
+  linkState: PropTypes.func,
 };
 
 function NoChanges({ title = NO_CHANGES, action }) {
@@ -1235,6 +1288,13 @@ export default function WhyListPage() {
       : [];
   // The header's actions: ⋯ (All changes, then Explain a number unless the
   // empty state offers it), and Add marker.
+  // A change's explanation opens as its card does, named while it loads.
+  const linkState = (explanationId) => {
+    const id = String(explanationId);
+    const row = (query.data ?? []).find((item) => String(item?.id) === id);
+    const saved = snapshots.byId.get(id) ?? row;
+    return saved ? weeklyState(saved) : WEEKLY_ORIGIN;
+  };
   const actions = ({ explain = true } = {}) => (
     <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1}>
       <MoreMenu
@@ -1242,6 +1302,7 @@ export default function WhyListPage() {
         range={recent.range}
         observeId={observeId}
         onExplain={explain ? open : null}
+        linkState={linkState}
       />
       {addMarker}
     </Stack>

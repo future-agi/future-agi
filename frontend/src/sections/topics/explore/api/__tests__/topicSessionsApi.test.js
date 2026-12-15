@@ -6,13 +6,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 const paths = vi.hoisted(() => ({ apiPath: vi.fn() }));
 const keys = vi.hoisted(() => ({ invalidateTopics: vi.fn() }));
+// The hub's refresh interval, as useTopicsRefetchInterval gives it.
+const hub = vi.hoisted(() => ({ interval: false }));
 
 vi.mock("src/utils/axios", () => ({
   default: { get: http.get, post: http.post },
 }));
 vi.mock("src/api/contracts/api-surface", () => ({ apiPath: paths.apiPath }));
 vi.mock("../../useTopicsRefetchInterval", () => ({
-  useTopicsRefetchInterval: () => false,
+  useTopicsRefetchInterval: () => hub.interval,
 }));
 vi.mock("../topicsKeys", async () => {
   const actual = await vi.importActual("../topicsKeys");
@@ -49,6 +51,7 @@ const wrapper = ({ children }) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  hub.interval = false;
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   paths.apiPath.mockImplementation((template, params = {}) =>
     Object.entries(params).reduce(
@@ -146,6 +149,37 @@ describe("useTopicSessions", () => {
       total: 1,
       rows: [],
     });
+  });
+
+  // The observer's options, as the hook asked for them.
+  const observed = () =>
+    client.getQueryCache().getAll()[0].observers[0].options;
+
+  it("keeps the hub's refresh by default", async () => {
+    hub.interval = 600_000;
+    const { result } = renderHook(
+      () => useTopicSessions("p1", "t1", { kind: "all" }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(observed().refetchInterval).toBe(600_000);
+  });
+
+  it("stops refreshing with refetch false, and sends no refetch param", async () => {
+    hub.interval = 600_000;
+    const { result } = renderHook(
+      () => useTopicSessions("p1", "t1", { kind: "examples", refetch: false }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(observed().refetchInterval).toBe(false);
+    expect(http.get.mock.calls[0][1].params).toEqual({
+      project_id: "p1",
+      kind: "examples",
+    });
+    expect(client.getQueryCache().getAll()[0].queryKey).toEqual(
+      topicsKeys.sessions("p1", "t1", { kind: "examples" }),
+    );
   });
 });
 

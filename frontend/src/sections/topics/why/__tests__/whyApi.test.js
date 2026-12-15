@@ -14,6 +14,7 @@ import {
   LANES,
   POLL_MS,
   SYSTEM_MEASURES,
+  TOPIC_REPORT_MEASURES,
   actionWorse,
   canMarkExpected,
   causeRows,
@@ -28,6 +29,7 @@ import {
   evalMeasures,
   familyWord,
   formatValue,
+  forwardedState,
   groupSources,
   headlineOf,
   isCurrentMeasure,
@@ -40,8 +42,11 @@ import {
   pollInterval,
   primaryAction,
   questionOf,
+  restorePromptAction,
   rolloutFor,
   rolloutOf,
+  saveExplanation,
+  setDefaultPromptVersion,
   shortQuestionOf,
   shouldRetry,
   shownChecks,
@@ -49,7 +54,10 @@ import {
   snapshotNotes,
   stripSources,
   templateIdOf,
+  topicExplanationRequest,
   topicMeasureName,
+  topicMeasureOptions,
+  unsaveExplanation,
   verdictCause,
   waterfallModel,
 } from "../whyApi";
@@ -126,6 +134,59 @@ describe("the API contract", () => {
       ),
     ).toEqual(expect.arrayContaining(["post"]));
   });
+
+  it("lists saving an explanation to the project's changes, both ways", () => {
+    expect(
+      getContractedApiMethods(
+        "/tracer/why/explanations/{explanation_id}/saved/",
+      ),
+    ).toEqual(expect.arrayContaining(["post", "delete"]));
+  });
+
+  it("lists Prompts' Set as default, which Restore calls", () => {
+    expect(
+      getContractedApiMethods("/model-hub/prompt-templates/{id}/set_default/"),
+    ).toEqual(expect.arrayContaining(["post"]));
+  });
+
+  it("saves and unsaves through the explanation's own route", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: { result: { id: "e1", saved_at: "2026-12-02T00:00:00+00:00" } },
+    });
+    const remove = vi.spyOn(axios, "delete").mockResolvedValue({
+      data: { result: { id: "e1", saved_at: null } },
+    });
+    try {
+      await expect(saveExplanation("e1")).resolves.toEqual({
+        id: "e1",
+        saved_at: "2026-12-02T00:00:00+00:00",
+      });
+      expect(post).toHaveBeenCalledWith("/tracer/why/explanations/e1/saved/");
+      await expect(unsaveExplanation("e1")).resolves.toEqual({
+        id: "e1",
+        saved_at: null,
+      });
+      expect(remove).toHaveBeenCalledWith("/tracer/why/explanations/e1/saved/");
+    } finally {
+      post.mockRestore();
+      remove.mockRestore();
+    }
+  });
+
+  it("makes a version the default by its id", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: { result: { id: "v23", is_default: true } },
+    });
+    try {
+      await setDefaultPromptVersion("t1", "v23");
+      expect(post).toHaveBeenCalledWith(
+        "/model-hub/prompt-templates/t1/set_default/",
+        { version_id: "v23" },
+      );
+    } finally {
+      post.mockRestore();
+    }
+  });
 });
 
 describe("canMarkExpected", () => {
@@ -180,6 +241,22 @@ describe("chipName", () => {
     expect(chipName(lane, state)).toBe(name);
   });
 });
+
+// The server's plan for the fixture's prompt cause, v2.4 of Support.
+const RESTORE_PLAN = {
+  template_id: "9a0b1c2d-0000-4000-8000-000000000007",
+  template_name: "Support",
+  cause: {
+    id: "3f1c9a52-0000-4000-8000-000000000024",
+    version: "v2.4",
+    is_default: true,
+  },
+  restore: {
+    id: "9a8b7c6d-0000-4000-8000-000000000023",
+    version: "v2.3",
+    is_default: false,
+  },
+};
 
 describe("primaryAction", () => {
   const resultWith = (over = {}) => explanation({ result: over }).result;
@@ -317,7 +394,11 @@ describe("primaryAction", () => {
       expect(primaryAction(result, options)?.id === id).toBe(false);
       expect(primaryAction(result, { ...options, built: every })?.id).toBe(id);
     }
-    expect(BUILT_ACTIONS).toEqual([ACTION.OPEN_PROMPT, ACTION.ADD_MARKER]);
+    expect(BUILT_ACTIONS).toEqual([
+      ACTION.OPEN_PROMPT,
+      ACTION.RESTORE_PROMPT,
+      ACTION.ADD_MARKER,
+    ]);
   });
 
   it("records a missing release for changes that landed together, whichever way it moved and whatever led", () => {
@@ -337,6 +418,7 @@ describe("primaryAction", () => {
   it("keeps every label within three words", () => {
     const labels = [
       primaryAction(resultWith(), { worse: true }),
+      primaryAction(resultWith(), { worse: true, restore: RESTORE_PLAN }),
       primaryAction(
         resultWith({ verdict: { kind: "unknown" }, cause_event_id: null }),
       ),
@@ -344,6 +426,260 @@ describe("primaryAction", () => {
     for (const label of labels) {
       expect(countWords(label)).toBeLessThanOrEqual(3);
     }
+  });
+});
+
+describe("Restore", () => {
+  const result = explanation().result;
+
+  it("restores the version before a prompt cause when the plan names one", () => {
+    expect(
+      primaryAction(result, { worse: true, restore: RESTORE_PLAN }),
+    ).toEqual({
+      id: ACTION.RESTORE_PROMPT,
+      label: "Restore v2.3",
+      tip: "Makes v2.3 the default in Prompts",
+      plan: RESTORE_PLAN,
+      done: false,
+    });
+  });
+
+  it("opens the prompt without a plan, as for those who cannot change Prompts", () => {
+    for (const restore of [null, undefined, {}]) {
+      expect(primaryAction(result, { worse: true, restore })?.id).toBe(
+        ACTION.OPEN_PROMPT,
+      );
+    }
+  });
+
+  it("is done once the earlier version is the default again", () => {
+    const restored = {
+      ...RESTORE_PLAN,
+      cause: { ...RESTORE_PLAN.cause, is_default: false },
+      restore: { ...RESTORE_PLAN.restore, is_default: true },
+    };
+    expect(restorePromptAction(result, restored)).toMatchObject({
+      label: "Restore v2.3",
+      done: true,
+    });
+  });
+
+  it("needs the plan to be for the cause the snapshot names", () => {
+    const withCause = (id) => ({
+      ...RESTORE_PLAN,
+      cause: { ...RESTORE_PLAN.cause, id },
+    });
+    const other = withCause("00000000-0000-4000-8000-000000000099");
+    expect(restorePromptAction(result, other)).toBeNull();
+    expect(primaryAction(result, { worse: true, restore: other })?.id).toBe(
+      ACTION.OPEN_PROMPT,
+    );
+    // The same id in other letters is the same version.
+    const upper = withCause(RESTORE_PLAN.cause.id.toUpperCase());
+    expect(restorePromptAction(result, upper)?.id).toBe(ACTION.RESTORE_PROMPT);
+  });
+
+  it("is never offered for a change for the better, or a model cause", () => {
+    expect(
+      primaryAction(result, { worse: false, restore: RESTORE_PLAN })?.id,
+    ).not.toBe(ACTION.RESTORE_PROMPT);
+    const model = explanation({ result: { cause_event_id: MODEL_EVENT } });
+    expect(restorePromptAction(model.result, RESTORE_PLAN)).toBeNull();
+  });
+});
+
+describe("A topic's explanation asked again", () => {
+  const TOPIC = {
+    type: "topic_measure",
+    id: "resolution_rate",
+    topic_id: "11111111-0000-4000-8000-000000000001",
+    lens: "want",
+    name: "Refund status",
+    measure_label: "Resolution rate",
+  };
+  const topicExplanation = ({ metric = {}, scope = {}, ...rest } = {}) => {
+    const base = explanation();
+    const asked = { ...TOPIC, ...metric };
+    return explanation({
+      metric: asked,
+      request: {
+        ...base.request,
+        metric: asked,
+        window: { ...base.request.window, bucket: "day" },
+        scope: {
+          topic_id: asked.topic_id,
+          lens: asked.lens,
+          name: asked.name,
+          ...scope,
+        },
+      },
+      ...rest,
+    });
+  };
+
+  it("asks the same topic about another measure over the same days", () => {
+    expect(
+      topicExplanationRequest(topicExplanation(), {
+        measureId: "escalation_rate",
+      }),
+    ).toEqual({
+      project_id: "p1",
+      metric: {
+        type: "topic_measure",
+        id: "escalation_rate",
+        topic_id: TOPIC.topic_id,
+        lens: "want",
+      },
+      start: "2026-11-18T00:00:00+00:00",
+      end: "2026-12-02T00:00:00+00:00",
+      bucket: "day",
+    });
+  });
+
+  it("asks the same measure of another topic, and keeps a report's run", () => {
+    const body = topicExplanationRequest(
+      topicExplanation({ metric: { run_id: "r1" } }),
+      { topicId: "a" },
+    );
+    expect(body.metric).toEqual({
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "a",
+      lens: "want",
+      run_id: "r1",
+    });
+    expect(body).not.toHaveProperty("filters_from");
+  });
+
+  it("copies a filtered topic's filters on the server, never sending them", () => {
+    const saved = topicExplanation({ scope: { filter_count: 2 } });
+    const body = topicExplanationRequest(saved, { measureId: "ended_badly" });
+    expect(body.filters_from).toBe("e1");
+    expect(body).not.toHaveProperty("topic_filters");
+    expect(
+      topicExplanationRequest(topicExplanation(), { measureId: "x" }),
+    ).not.toHaveProperty("filters_from");
+  });
+
+  it("compares a topic around a release, with one side's length", () => {
+    const body = topicExplanationRequest(topicExplanation(), {
+      markerId: "m1",
+    });
+    expect(body).toMatchObject({ compare: "before_marker", marker_id: "m1" });
+    const compared = topicExplanation();
+    compared.request.compare = RELEASE_COMPARE;
+    expect(topicExplanationRequest(compared, { markerId: "m1" })).toEqual({
+      project_id: "p1",
+      metric: {
+        type: "topic_measure",
+        id: "resolution_rate",
+        topic_id: TOPIC.topic_id,
+        lens: "want",
+      },
+      start: RELEASE_COMPARE.before.start,
+      end: RELEASE_COMPARE.before.end,
+      bucket: "day",
+      compare: "before_marker",
+      marker_id: "m1",
+    });
+    // Another measure keeps the release the comparison was read around.
+    expect(
+      topicExplanationRequest(compared, { measureId: "escalation_rate" }),
+    ).toMatchObject({ compare: "before_marker", marker_id: "m1" });
+    // "When it started" asks the saved window again, found in the series.
+    const auto = topicExplanationRequest(compared, { auto: true });
+    expect(auto).not.toHaveProperty("compare");
+    expect(auto).not.toHaveProperty("marker_id");
+    expect(auto.start).toBe(compared.request.window.start);
+  });
+});
+
+describe("A lens's measures", () => {
+  const CATALOG = {
+    default: "resolution_rate",
+    caption: "Explain another number",
+    groups: [
+      {
+        id: "builtin",
+        label: "Measures",
+        items: [
+          { id: "resolution_rate", label: "Task completed" },
+          { id: "escalation_rate", label: "Return rate" },
+          { id: "signal_reasked", label: "Re-asked" },
+          { id: "thumbs_down_rate", label: "Thumbs-down rate" },
+        ],
+      },
+      {
+        id: "evals",
+        label: "Evals",
+        items: [{ id: "eval:c1", label: "Eval · Tone" }],
+      },
+      {
+        id: "attributes",
+        label: "Attributes",
+        items: [{ id: "attr:plan_tier", label: "Plan tier" }],
+      },
+    ],
+  };
+
+  it("lists what a topic can be explained on, in the project's words", () => {
+    expect(topicMeasureOptions(CATALOG)).toEqual([
+      {
+        id: "resolution_rate",
+        label: "Task completed",
+        group: "Measures",
+        groupId: "builtin",
+      },
+      {
+        id: "escalation_rate",
+        label: "Return rate",
+        group: "Measures",
+        groupId: "builtin",
+      },
+      {
+        id: "signal_reasked",
+        label: "Re-asked",
+        group: "Measures",
+        groupId: "builtin",
+      },
+      { id: "eval:c1", label: "Eval · Tone", group: "Evals", groupId: "evals" },
+    ]);
+  });
+
+  it("keeps only a report's own readings for a report sample", () => {
+    expect(
+      topicMeasureOptions(CATALOG, { report: true }).map((item) => item.id),
+    ).toEqual(["resolution_rate", "escalation_rate"]);
+    expect(TOPIC_REPORT_MEASURES).toContain("resolution_rate");
+    expect(TOPIC_REPORT_MEASURES).not.toContain("thumbs_down_rate");
+  });
+
+  it("lists nothing from a catalog it cannot read", () => {
+    expect(topicMeasureOptions(null)).toEqual([]);
+    expect(topicMeasureOptions({ groups: [{ items: [null, {}] }] })).toEqual(
+      [],
+    );
+  });
+});
+
+describe("forwardedState", () => {
+  it("passes on where the page was opened from, and the new subject", () => {
+    const filters = [{ key: "attr:language", op: "eq", value: "Spanish" }];
+    expect(
+      forwardedState(
+        { from: "observe-graph", sourceProjectId: "p1", filters, other: 1 },
+        { topic: false, name: "Error rate", lens: null },
+      ),
+    ).toEqual({
+      from: "observe-graph",
+      sourceProjectId: "p1",
+      filters,
+      subject: { topic: false, name: "Error rate", lens: null },
+    });
+    expect(forwardedState(null)).toEqual({});
+    expect(forwardedState({ from: "ask" }, { name: "" })).toEqual({
+      from: "ask",
+    });
   });
 });
 

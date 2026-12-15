@@ -164,6 +164,10 @@ services:
       WHY_EXPLAINER: "on"
       TOPICS_EXPLORE: "on"
       TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      # Test-only: lets `manage.py topics_fault` fail a Topics read to record
+      # its error states (e2e/demo/insights/README.md). Off unless set to 1;
+      # only tfc.settings.e2e reads it.
+      TOPICS_FAULT_SWITCH: ${TOPICS_FAULT_SWITCH:-0}
       # Metrics (/dashboard/metrics, /tracer/derived-metrics/) is a deployment
       # rollout flag, off by default (tracer/services/derived_metrics/feature_flag.py).
       # Off, MetricsGate routes to /404 and the API 404s. The API and both workers

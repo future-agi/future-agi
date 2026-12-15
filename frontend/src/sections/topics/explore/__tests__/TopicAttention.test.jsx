@@ -242,7 +242,7 @@ describe("Worth your attention on live Topics", () => {
     ).toBeInTheDocument();
   });
 
-  it("names a rise that opens its saved explanation as the topic page does", () => {
+  it("names an improvement as one when it opens its saved explanation", () => {
     const better = {
       ...refund,
       why: { explanation_id: "e1" },
@@ -252,8 +252,48 @@ describe("Worth your attention on live Topics", () => {
     expect(
       screen.queryByRole("button", { name: "Explain this change" }),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Why it rose" }));
+    expect(screen.queryByRole("button", { name: "Why it rose" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Why it improved" }));
     expect(onWhy).toHaveBeenCalledWith(better);
+  });
+
+  it("names a fall as an improvement on a measure where lower is better", () => {
+    const fewer = {
+      ...refund,
+      why: { explanation_id: "e1" },
+      measure: { value: 0.08, previous: 0.31, delta: -0.23 },
+    };
+    const { onWhy } = renderCards({
+      ranked: [fewer, cancel, address],
+      measure: {
+        id: "ended_badly",
+        label: "Ended badly",
+        unit: "pct",
+        higher_is_better: false,
+      },
+    });
+    expect(screen.queryByRole("button", { name: "Why it dropped" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Why it improved" }));
+    expect(onWhy).toHaveBeenCalledWith(fewer);
+  });
+
+  it("names a fall as it went when the measure has no direction", () => {
+    const fell = { ...refund, why: { explanation_id: "e1" } };
+    renderCards({
+      ranked: [fell, cancel, address],
+      measure: {
+        id: "attr:wait_s",
+        label: "wait_s",
+        unit: "pct",
+        higher_is_better: null,
+      },
+    });
+    expect(
+      screen.getByRole("button", { name: "Why it dropped" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Why it improved" }),
+    ).toBeNull();
   });
 
   it("starts an explanation for a rise with none saved", () => {

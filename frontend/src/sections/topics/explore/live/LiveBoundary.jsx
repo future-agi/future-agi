@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
@@ -138,6 +138,21 @@ export default function LiveBoundary({ projectId, children }) {
   const [settings, setSettings] = useState(false);
   const [params, setParams] = useSearchParams();
   const canWrite = useCanStartRuns();
+  // ?settings=1 (the hub's "Open Settings") opens the settings once for
+  // someone who may change them, then leaves the URL. A viewer's is ignored.
+  const openSettings = params.get("settings") === "1" && canWrite;
+  useEffect(() => {
+    if (!openSettings) return;
+    setSettings(true);
+    setParams(
+      (before) => {
+        const next = new URLSearchParams(before);
+        next.delete("settings");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [openSettings, setParams]);
   const config = useTopicsConfig(projectId);
   const item = config.data;
   const active = ["live", "paused_credits", "backfilling"].includes(

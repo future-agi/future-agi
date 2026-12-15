@@ -247,6 +247,9 @@ class TopicAlertRefSerializer(serializers.Serializer):
     threshold = serializers.FloatField(allow_null=True)
     measure = serializers.CharField(allow_null=True)
     kind = serializers.CharField(allow_null=True)
+    # on; muted (by a person, or by the sweep while the topic was hidden or
+    # merged); disabled while the topic is hidden, merged or gone.
+    status = serializers.ChoiceField(choices=("on", "muted", "disabled"))
 
 
 class TopicSubtopicMeasureSerializer(serializers.Serializer):

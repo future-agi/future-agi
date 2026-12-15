@@ -25,10 +25,27 @@ Days follow the UTC calendar and end at ``--end`` (default: now). This week
 is the seven days up to ``--end`` and the week before is the seven days ahead
 of it. The sessions of the two partial days are placed so that each window
 holds exactly its own week until the next UTC midnight, so run it again with
-``--reset`` on the day of a demo.
+``--reset`` on the day of a demo. A unit's id is taken from ``--end`` as well,
+so each ``--end`` names its own sessions and traces.
 
-The data is synthetic. Nothing is written to ClickHouse, so drill-downs into
-Observe, conversation text and hub filters find no spans.
+The data is synthetic. Once the Topics rows are committed, ``--span-units``
+(default 2,000) also writes ClickHouse rows for this week's newest
+support-agent sessions of every topic, and a quarter as many coding-agent
+traces (``_insights_demo_spans``). The units the root causes and the report
+cite, and those each topic's example cards show, are always among them. Each
+unit's spans are built from its own reading: the same turns, quotes,
+attributes, cost and tokens. The transcript drawer, the hub filters, Split by
+and Observe then read them. Two completed Ask runs on support-agent are then
+seeded over those sessions (``_insights_demo_ask``). voice-concierge gets no
+spans: its call list needs call logs and recordings a seed cannot make.
+``--span-units 0`` writes the Topics rows only, and takes out the ClickHouse
+rows of an earlier run. Rerun with ``--reset`` after a ClickHouse failure:
+only the spans that are not already there are written again.
+
+Two steps stay with the operator, and the command prints both: the
+observed-catalog backfill that lists the new attribute keys in the filter
+and Split pickers, and the organization's own Jev key, which a new Ask run
+needs. No key or credential is written.
 """
 
 from __future__ import annotations
@@ -39,6 +56,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import accumulate
+from typing import Protocol
 
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
@@ -50,8 +68,13 @@ from accounts.models import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.eval_task import EvalTask
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
+from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow
+from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.topics import (
     Topic,
@@ -75,6 +98,12 @@ WEEK = 7
 DEFAULT_BATCH = 5000
 MIN_BATCH = 100
 MAX_SCALE = 2.0
+# Support-agent sessions written to ClickHouse; coding-agent gets a quarter
+# as many traces.
+DEFAULT_SPAN_UNITS = 2000
+MAX_SPAN_UNITS = 20_000
+# The seeded Ask runs on support-agent, by key.
+ASK_KEYS = ("resolve", "reason")
 # Day 13 (today) and day 6 are squeezed into the part of the day already
 # gone, so the run needs a little of today behind it.
 MIN_ELAPSED = timedelta(minutes=1)
@@ -146,7 +175,7 @@ REPORT_QUESTION = "What do customers need help with?"
 REPORT_ATTRIBUTES = [
     {"key": "prompt_version", "type": "string", "description": "Prompt version"},
     {"key": "channel", "type": "string", "description": "Support channel"},
-    {"key": "plan", "type": "string", "description": "Plan tier"},
+    {"key": "plan_tier", "type": "string", "description": "Plan tier"},
     {"key": "country", "type": "string", "description": "Country"},
     {"key": "language", "type": "string", "description": "Language"},
 ]
@@ -386,7 +415,7 @@ SUPPORT = ProjectSpec(
     ),
     attrs=(
         ("channel", ("web", "iOS", "Android", "email"), (0.46, 0.24, 0.21, 0.09)),
-        ("plan", ("free", "plus", "business"), (0.58, 0.30, 0.12)),
+        ("plan_tier", ("free", "plus", "business"), (0.58, 0.30, 0.12)),
         (
             "country",
             ("US", "UK", "Germany", "India", "Canada"),
@@ -1278,6 +1307,12 @@ def prompt_version_id(template_pk, version: str) -> uuid.UUID:
     return seed_id(template_pk, "prompt-version", version)
 
 
+def ask_id(project_pk, key: str, part: str) -> uuid.UUID:
+    """A seeded Ask run's own rows: ``part`` is template, config, task or
+    run."""
+    return seed_id(project_pk, "ask", key, part)
+
+
 def allocate(total: int, weights) -> list[int]:
     """Whole numbers in proportion to ``weights`` that add up to ``total``
     exactly: each share rounded down, then the largest remainders get one
@@ -1403,6 +1438,13 @@ def _topic_days(topic: TopicSpec, total: int, factor: float, weights) -> list[in
 
 
 # ── Writing one project ─────────────────────────────────────────────────────
+class UnitPicker(Protocol):
+    """What keeps this week's units that get spans: offered each one, as the
+    dict ``ProjectSeed`` builds for it."""
+
+    def offer(self, entry: dict) -> None: ...
+
+
 class ProjectSeed:
     """Writes one project's Topics rows, and keeps what the explanation and
     the report are built from."""
@@ -1436,7 +1478,14 @@ class ProjectSeed:
         }
         self.boosts = {want: dict(pairs) for want, pairs in spec.boost}
         self.short_cache: dict = {}
-        self.first_failed: dict[str, tuple[str, str]] = {}
+        # Unit ids are run-scoped: the same --end gives the same ids, another
+        # --end new ones, so a reset never re-sends the keys of a run before.
+        self.run_key = timeline.end.isoformat()
+        # Each topic's first failed unit this week, as the report keeps one.
+        self.first_failed: dict[str, dict] = {}
+        # Keeps the units that get spans (``_insights_demo_spans.Picker``);
+        # None writes no spans. Its offers draw nothing from ``rng``.
+        self.picker: UnitPicker | None = None
         # What the explanation of the release reads: per day, the release
         # topic's units and resolved units, on and off the release; per
         # channel, the units and values before and after it.
@@ -1612,7 +1661,7 @@ class ProjectSeed:
         release = spec.release
         story = release is not None and topic.key == release.topic
         release_failure = story and on_release and failed
-        unit_id = str(seed_id(pid, "unit", i))
+        unit_id = str(seed_id(pid, "unit", self.run_key, i))
         started = timeline.at(k, rng.random())
 
         outcome = FACT_OUTCOME[bucket]
@@ -1658,8 +1707,17 @@ class ProjectSeed:
                 sub = rng.choices(range(len(subs)), weights=weights)[0]
 
         ask = rng.choice(topic.asks)
-        turns = rng.randint(4, 9) if failed else rng.randint(2, 5)
+        steps = rng.randint(4, 9) if failed else rng.randint(2, 5)
+        turns = steps
         broke_turn = (2 if turns < 6 else 3) if failed else None
+        if spec.unit == "traces":
+            # A trace reads as one exchange (its [Turn 1]), so it broke on its
+            # only turn; what was drawn is how many steps it took.
+            turns = 1
+            broke_turn = 1 if failed else None
+            # Each error a run counts is one of its tool calls timing out, and
+            # its first step is a model call, so it counts at most the rest.
+            error_count = min(error_count, steps - 1)
         reply = ""
         pushback = ""
         failure_mode = ""
@@ -1684,16 +1742,18 @@ class ProjectSeed:
         spread = rng.uniform(0.7, 1.3) * (1.4 if failed else 1.0)
         cost = spec.cost * topic.cost * spread
         latency = rng.randint(*spec.latency) + (1400 if failed else 0)
-        duration = turns * turn_ms
+        duration = steps * turn_ms
         metrics = {
             "cost_usd": round(cost, 5),
             "latency_ms": latency,
-            "tokens": rng.randint(600, 1400) * turns,
+            "tokens": rng.randint(600, 1400) * steps,
             "error_count": error_count,
             "traces": turns,
             "turns": turns,
             "duration_ms": duration,
         }
+        if spec.unit == "traces":
+            metrics["steps"] = steps
         last_seen = min(started + timedelta(milliseconds=duration), timeline.end)
         read_at = min(last_seen + READ_DELAY, timeline.end)
 
@@ -1704,6 +1764,7 @@ class ProjectSeed:
         distance = round(rng.uniform(0.06, 0.34), 4)
 
         fact_pk = seed_id(pid, "fact", i)
+        want_pk = seed_id(pid, "assignment", "want", i)
         self.facts.append(
             TopicSessionFact(
                 id=fact_pk,
@@ -1741,7 +1802,7 @@ class ProjectSeed:
         )
         self.assignments.append(
             TopicAssignment(
-                id=seed_id(pid, "assignment", "want", i),
+                id=want_pk,
                 project_id=pid,
                 lens="want",
                 fact_id=fact_pk,
@@ -1777,36 +1838,46 @@ class ProjectSeed:
 
         if story:
             self._keep_story(k, on_release, bucket, attrs)
-        if failed and k >= WEEK and topic.key not in self.first_failed:
-            if not story or on_release:
-                self.first_failed[topic.key] = (unit_id, reply)
-        if spec.report and k >= WEEK:
-            self._keep_sample(
-                topic,
-                bucket,
-                on_release,
-                {
-                    "unit_id": unit_id,
-                    "user_id": user_id,
-                    "time": started,
-                    "topic": topic.key,
-                    "topic_name": topic.name,
-                    "sub": sub,
-                    "bucket": bucket,
-                    "outcome": outcome,
-                    "on_release": on_release,
-                    "sentiment": sentiment,
-                    "failed": failed,
-                    "attrs": attrs,
-                    "metrics": metrics,
-                    "ask": ask,
-                    "reply": reply,
-                    "summary": summary,
-                    "broke_turn": broke_turn,
-                    "pushback": pushback,
-                    "answer": topic.answer,
-                },
-            )
+        if k >= WEEK:
+            # This week's unit as the report, the root causes and the spans
+            # read it: built once, from the values the fact holds.
+            entry = {
+                "unit_id": unit_id,
+                "index": i,
+                # The topic page orders a topic's units by start, then by this.
+                "assignment_id": str(want_pk),
+                "user_id": user_id,
+                "time": started,
+                "last_seen": last_seen,
+                "topic": topic.key,
+                "topic_name": topic.name,
+                "sub": sub,
+                "bucket": bucket,
+                "outcome": outcome,
+                "on_release": on_release,
+                "release_failure": release_failure,
+                "sentiment": sentiment,
+                "failed": failed,
+                "attrs": attrs,
+                "metrics": metrics,
+                "ask": ask,
+                "reply": reply,
+                "summary": summary,
+                "broke_turn": broke_turn,
+                "pushback": pushback,
+                "answer": topic.answer,
+                "error_count": error_count,
+                "handoff": topic.handoff,
+                "short_key": short.key if short else "",
+                "no_tool": no_tool,
+            }
+            if failed and topic.key not in self.first_failed:
+                if not story or on_release:
+                    self.first_failed[topic.key] = entry
+            if spec.report:
+                self._keep_sample(topic, bucket, on_release, entry)
+            if self.picker is not None:
+                self.picker.offer(entry)
         if len(self.facts) >= self.batch:
             self._flush()
 
@@ -1867,7 +1938,7 @@ class ProjectSeed:
             evidence = []
             found = self.first_failed.get(topic.key)
             if found:
-                evidence.append({"quote": found[1], "unit_id": found[0]})
+                evidence.append({"quote": found["reply"], "unit_id": found["unit_id"]})
             pk = self.topic_ids[("want", topic.key)]
             cause = {"text": text, "evidence": evidence, "fix": fix, "as_of": as_of}
             Topic.no_workspace_objects.filter(pk=pk).update(root_cause=cause)
@@ -2020,6 +2091,8 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
                     "y_sq": 10_000 * won,
                 }
             )
+    # Each group's own days, as compare() stores them on each side.
+    daily = compare.daily_sides(cells)
     event = lanes.event(
         "prompt",
         f"{prompt['template']}:{release.version}",
@@ -2036,7 +2109,11 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
         sides = {}
         for had, side in ((True, "with"), (False, "without")):
             sums = compare._sums([cell for cell in cells if cell["had"] == had])
-            sides[side] = {**compare._side(sums), "ci": gap["ci_" + side]}
+            sides[side] = {
+                **compare._side(sums),
+                "ci": gap["ci_" + side],
+                "daily": daily[had],
+            }
         items = sum(side["items"] for side in sides.values())
         comparisons[event["id"]] = {
             **sides,
@@ -2136,11 +2213,12 @@ def _after_break(
     return customers, agents, None if entry["outcome"] == "abandoned" else ending
 
 
-def _transcript(entry: dict) -> str:
-    """The unit's conversation as ``[Turn N] Customer: ...`` and ``Agent:
-    ...`` lines, as many turns as its metrics count. A failed unit has its
-    own reply on its ``broke_turn``; a resolved one has the topic's answer on
-    the turn before the last, then the customer's thanks."""
+def _conversation(entry: dict) -> list[tuple[str, str]]:
+    """The unit's turns as ``(customer line, agent line)``, as many as its
+    metrics count. A failed unit has its own reply on its ``broke_turn``; a
+    resolved one has the topic's answer on the turn before the last, then
+    the customer's thanks. The report's text and the seeded spans both read
+    these turns."""
     turns = max(1, int(entry["metrics"]["turns"] or 1))
     customers: tuple[str, ...] = ()
     agents: tuple[str, ...] = ()
@@ -2168,9 +2246,15 @@ def _transcript(entry: dict) -> str:
     pairs.extend((_cycle(customers, i), _cycle(agents, i)) for i in range(rest))
     if ending is not None and len(pairs) < turns:
         pairs.append(ending)
+    return pairs
+
+
+def _transcript(entry: dict) -> str:
+    """The unit's conversation as ``[Turn N] Customer: ...`` and ``Agent:
+    ...`` lines (``_conversation``)."""
     return "\n\n".join(
         f"[Turn {n}] Customer: {customer}\nAgent: {agent}"
-        for n, (customer, agent) in enumerate(pairs, start=1)
+        for n, (customer, agent) in enumerate(_conversation(entry), start=1)
     )
 
 
@@ -2574,11 +2658,16 @@ def _seeded_extras(projects: list[Project]) -> dict:
         for spec, project in zip(PROJECTS, projects, strict=True)
         if spec.release is not None
     ]
+    # The Ask runs' task goes first: it takes its run, rows and answers with
+    # it, then the question's config and its template (and versions).
     return {
         ChangeMarker: markers,
         WhyExplanation: [explanation_id(support.id)],
         InsightConfig: [report_config_id(support.id)],
         PromptTemplate: [template],
+        EvalTask: [ask_id(support.id, key, "task") for key in ASK_KEYS],
+        CustomEvalConfig: [ask_id(support.id, key, "config") for key in ASK_KEYS],
+        EvalTemplate: [ask_id(support.id, key, "template") for key in ASK_KEYS],
     }
 
 
@@ -2596,9 +2685,18 @@ def already_seeded(projects: list[Project]) -> bool:
 
 def reset(projects: list[Project], batch: int) -> int:
     """Deletes what an earlier run wrote: every Topics row of the seeded
-    projects and the seed's own markers, explanation, report and prompt.
-    Returns how many rows went."""
+    projects and the seed's own markers, explanation, report, prompt and Ask
+    runs. Returns how many rows went. The ClickHouse rows are replaced after
+    the commit (``_insights_demo_spans``)."""
     removed = 0
+    # An Ask run's answers name their task by id only (no foreign key in the
+    # database), so they go by that id first.
+    tasks = [ask_id(projects[0].id, key, "task") for key in ASK_KEYS]
+    removed += EvalLogger._base_manager.filter(
+        eval_task_id__in=[str(task) for task in tasks]
+    ).delete()[0]
+    removed += InstantEvalAnswer.objects.filter(task_id__in=tasks).delete()[0]
+    removed += InstantEvalRow.objects.filter(task_id__in=tasks).delete()[0]
     for project in projects:
         pid = project.id
         removed += TopicMapPoint._base_manager.filter(project_id=pid).delete()[0]
@@ -2670,8 +2768,24 @@ class Command(BaseCommand):
             type=int,
             default=DEFAULT_BATCH,
         )
+        parser.add_argument(
+            "--span-units",
+            dest="span_units",
+            type=int,
+            default=DEFAULT_SPAN_UNITS,
+            help=(
+                "Support-agent sessions to write to ClickHouse, the newest of "
+                "each topic this week; coding-agent gets a quarter as many "
+                "traces. The units the root causes, the report and each "
+                "topic's example cards show come on top. 0 writes none "
+                f"(default {DEFAULT_SPAN_UNITS:,}, at most {MAX_SPAN_UNITS:,})."
+            ),
+        )
 
     def handle(self, *args, **options):
+        # Imported here: the spans module reads this one's specs.
+        from tracer.management.commands import _insights_demo_spans as demo_spans
+
         scale = options.get("scale")
         scale = 1.0 if scale is None else float(scale)
         if not 0 < scale <= MAX_SCALE:
@@ -2679,6 +2793,12 @@ class Command(BaseCommand):
         batch = int(options.get("batch_size") or DEFAULT_BATCH)
         if batch < MIN_BATCH:
             raise CommandError(f"--batch-size must be at least {MIN_BATCH}.")
+        span_units = options.get("span_units")
+        span_units = DEFAULT_SPAN_UNITS if span_units is None else int(span_units)
+        if not 0 <= span_units <= MAX_SPAN_UNITS:
+            raise CommandError(
+                f"--span-units must be from 0 to {MAX_SPAN_UNITS:,} (0 writes none)."
+            )
         organization, workspace, user = resolve_scope(options)
         try:
             timeline = Timeline(_end(options.get("end")))
@@ -2699,12 +2819,16 @@ class Command(BaseCommand):
                 seed = ProjectSeed(
                     spec, project, timeline, scale=scale, batch=batch, user=user
                 )
+                seed.picker = demo_spans.picker_for(seed, span_units)
                 seed.run()
                 seeds.append(seed)
             support = seeds[0]
             prompt = seed_prompt(support)
             seed_explanation(support, prompt)
             run = seed_report(support)
+            # Committed with the Topics rows, before ClickHouse is written: a
+            # later --reset then finds whatever this run leaves there.
+            demo_spans.note_run(seeds)
 
         if removed is not None:
             self.stdout.write(f"Removed {removed:,} rows of an earlier run.")
@@ -2723,3 +2847,27 @@ class Command(BaseCommand):
             f"Release markers: {markers}. Explanations: 1. Prompt versions: "
             f"{len(prompt) - 1}. Reports: 1 ({run.sample_size:,} units)."
         )
+        # The Topics rows are committed. ClickHouse comes after, so a refusal
+        # there leaves them in place, and a rerun with --reset writes only the
+        # spans that are missing. A project that gets no spans this run still
+        # has an earlier run's rows taken out, so none outlives its facts.
+        plans = demo_spans.plans(seeds, prompt)
+        if not plans:
+            self.stdout.write("ClickHouse: nothing written (--span-units 0).")
+            return
+        published = demo_spans.publish(plans, timeline)
+        for done in published:
+            self.stdout.write(done.summary())
+        if not span_units:
+            self.stdout.write(
+                "ClickHouse: nothing written (--span-units 0); the rows of an "
+                "earlier run were taken out."
+            )
+            return
+        from tracer.management.commands import _insights_demo_ask as demo_ask
+
+        for done in published:
+            self.stdout.write(done.backfill())
+        for line in demo_ask.seed_asks(plans, timeline, user):
+            self.stdout.write(line)
+        self.stdout.write(demo_ask.KEY_NOTE)

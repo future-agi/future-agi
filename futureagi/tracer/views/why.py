@@ -12,6 +12,8 @@ POST   /tracer/why/explanations/                start building a saved explanati
 GET    /tracer/why/explanations/                a project's saved explanations
 GET    /tracer/why/explanations/<id>/           one explanation, its run or snapshot
 POST   /tracer/why/explanations/<id>/expected/  mark the change it found as expected
+POST   /tracer/why/explanations/<id>/saved/     keep it in the project's changes
+DELETE /tracer/why/explanations/<id>/saved/     stop keeping it there
 POST   /tracer/why/markers/                     record a release, from CI or the app
 GET    /tracer/why/markers/                     a project's newest release markers
 DELETE /tracer/why/markers/<id>/                remove a marker
@@ -21,10 +23,11 @@ only projects in the caller's organization and workspace. Reading or
 explaining an Ask answer's share needs the Instant eval entitlement too:
 without it an Ask answer's explanation answers 402 when read or marked, and
 its list row keeps its run but none of its words.
-Starting an explanation, marking a change as expected and recording or
-removing a marker are the writes, so Viewers can read explanations but not
-change anything. Those writes, and the marker list, answer 404 while the
-explainer is off for the organization (``gate``).
+Starting an explanation, marking a change as expected, saving one to the
+project's changes and recording or removing a marker are the writes, so
+Viewers can read explanations but not change anything. Those writes, and the
+marker list, answer 404 while the explainer is off for the organization
+(``gate``).
 """
 
 import math
@@ -107,6 +110,7 @@ from tracer.services.why import (
     explanations,
     gate,
     pairs,
+    prompt_restore,
     series,
     topic_series,
 )
@@ -148,6 +152,11 @@ MAX_BEHAVIOUR_WINDOW = timedelta(days=31)
 # organization can start in an hour.
 EXPLANATIONS_PER_HOUR = 30
 MAX_LISTED = 50
+# Saved explanations older than the newest MAX_LISTED are listed after them,
+# the most recently saved first, up to this many.
+MAX_SAVED_LISTED = 50
+# Topic filters a saved explanation's own window and person replace.
+TOPIC_WINDOW_COLUMNS = ("created_at", "start_time", "my_annotations")
 START_FAILED = "The explanation could not be started. Try again shortly."
 # Markers one project can record in an hour: releases and changes marked as
 # expected together.
@@ -1255,6 +1264,7 @@ def _summary(explanation: WhyExplanation) -> dict:
         "truth_checked_at": explanation.truth_checked_at,
         "recovered_at": explanation.recovered_at,
         "snapshot_at": explanation.snapshot_at,
+        "saved_at": explanation.saved_at,
         "created_at": explanation.created_at,
     }
 
@@ -1397,6 +1407,10 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
     # Explain the change inside these filters only; system metrics only.
     scope = WhyScopeSerializer(required=False)
     topic_filters = SessionFilterListField(required=False, allow_empty=False)
+    # A live topic asked again from one of the project's explanations: the
+    # server copies that explanation's topic filters, so their values never
+    # reach the page. Not sent together with topic_filters.
+    filters_from = serializers.UUIDField(required=False)
     # For an Ask answer only: when the Ask page saw its share step, inside
     # the window. The change is read across it rather than searched for.
     split_at = serializers.DateTimeField(required=False)
@@ -1417,16 +1431,21 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
                     {"topic_filters": "Choose a live topic first."}
                 )
             for item in data["topic_filters"]:
-                if item.get("column_id") in (
-                    "created_at",
-                    "start_time",
-                    "my_annotations",
-                ):
+                if item.get("column_id") in TOPIC_WINDOW_COLUMNS:
                     raise serializers.ValidationError(
                         {
                             "topic_filters": "Use the topic window and shared filters only."
                         }
                     )
+        if "filters_from" in data and (
+            data["metric"]["type"] != topic_series.TYPE
+            or data["metric"].get("run_id")
+            or data.get("compare") != explanations.AUTO
+            or "topic_filters" in data
+        ):
+            raise serializers.ValidationError(
+                {"filters_from": "Choose a live topic first."}
+            )
         if "split_at" in data:
             if data["metric"]["type"] != series.ASK_ANSWER:
                 raise serializers.ValidationError(
@@ -1490,6 +1509,9 @@ class WhyExplanationSummarySerializer(serializers.Serializer):
     truth_checked_at = serializers.DateTimeField(allow_null=True)
     recovered_at = serializers.DateTimeField(allow_null=True)
     snapshot_at = serializers.DateTimeField(allow_null=True)
+    # When it was saved to the project's changes; null when it is not kept
+    # there.
+    saved_at = serializers.DateTimeField(allow_null=True)
     created_at = serializers.DateTimeField()
 
 
@@ -1500,6 +1522,22 @@ class WhyExplanationListResultSerializer(serializers.Serializer):
 class WhyExplanationListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = WhyExplanationListResultSerializer()
+
+
+class WhyPromptVersionRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    # The version's name in Prompts, e.g. "v2.3".
+    version = serializers.CharField()
+    is_default = serializers.BooleanField()
+
+
+class WhyPromptRestoreSerializer(serializers.Serializer):
+    template_id = serializers.UUIDField()
+    template_name = serializers.CharField(allow_blank=True)
+    # The version that caused the change, and the newest non-draft version
+    # of its template from before it, which Restore makes the default.
+    cause = WhyPromptVersionRefSerializer()
+    restore = WhyPromptVersionRefSerializer()
 
 
 class WhyExplanationDetailSerializer(WhyExplanationSummarySerializer):
@@ -1521,6 +1559,11 @@ class WhyExplanationDetailSerializer(WhyExplanationSummarySerializer):
     change_context = serializers.ListField(
         child=serializers.JSONField(), required=False
     )
+    # Read live, not part of the snapshot: the prompt version Restore would
+    # make the default again, for a completed explanation whose cause is a
+    # prompt version Prompts knows; null without one. Only sent while the
+    # explainer is on.
+    prompt_restore = WhyPromptRestoreSerializer(required=False, allow_null=True)
 
 
 class WhyExplanationDetailResponseSerializer(serializers.Serializer):
@@ -1576,14 +1619,22 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
         responses={200: WhyExplanationListResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        """A project's explanations, newest first. Without Instant eval an
-        Ask answer's explanation is still listed, by its id and run, but
-        without the answer, its label or its headline."""
+        """A project's explanations: the newest MAX_LISTED, newest first,
+        then the saved ones older than those, the most recently saved first
+        and at most MAX_SAVED_LISTED. Without Instant eval an Ask answer's
+        explanation is still listed, by its id and run, but without the
+        answer, its label or its headline."""
         project = _project(request, request.validated_query_data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
         found = WhyExplanation.no_workspace_objects.filter(project=project)
         rows = list(found.order_by("-created_at")[:MAX_LISTED])
+        kept = (
+            found.filter(saved_at__isnull=False)
+            .exclude(id__in=[row.id for row in rows])
+            .order_by("-saved_at")[:MAX_SAVED_LISTED]
+        )
+        rows += list(kept)
         asks = [_explains_ask_answer(row) for row in rows]
         # One entitlement check, and only when an Ask answer is listed.
         hidden = any(asks) and not _instant_eval_allowed(project)
@@ -1632,6 +1683,34 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             )
             if refusal is not None:
                 return refusal
+        topic_filters = data.get("topic_filters")
+        if data.get("filters_from") is not None:
+            # The detail serves only how many filters an explanation had, so
+            # asking its topic again copies them here, checked as if sent.
+            source = (
+                _scoped_explanations(request)
+                .filter(id=data["filters_from"], project=project)
+                .only("request")
+                .first()
+            )
+            if source is None:
+                return self._gm.not_found("Explanation not found")
+            carried = ((source.request or {}).get("scope") or {}).get("topic_filters")
+            if carried:
+                checked = SessionFilterListField(allow_empty=False)
+                try:
+                    topic_filters = checked.run_validation(carried)
+                except serializers.ValidationError:
+                    return self._gm.bad_request(
+                        "Use shared filters for a saved explanation."
+                    )
+                if any(
+                    item.get("column_id") in TOPIC_WINDOW_COLUMNS
+                    for item in topic_filters
+                ):
+                    return self._gm.bad_request(
+                        "Use the topic window and shared filters only."
+                    )
         start, end = data["start"], data["end"]
         compare: dict | None = None
         if data["compare"] == explanations.BEFORE_MARKER:
@@ -1655,11 +1734,11 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             filters,
             data.get("split_at"),
         )
-        if data.get("topic_filters"):
+        if topic_filters:
             from tracer.services.topics.scope import bound_filters
 
-            bound = bound_filters(request, data["topic_filters"])
-            if not bound or bound != data["topic_filters"]:
+            bound = bound_filters(request, topic_filters)
+            if not bound or bound != topic_filters:
                 return self._gm.bad_request(
                     "Use shared filters for a saved explanation."
                 )
@@ -1733,7 +1812,8 @@ class WhyExplanationDetailView(InsightsLicenseRequired, APIView):
     def get(self, request, explanation_id):
         """An explanation's progress while it runs, and its snapshot once
         completed. An Ask answer's explanation needs Instant eval as well, as
-        asking it did."""
+        asking it did. While the explainer is on, a completed one also says
+        which prompt version Restore would make the default again."""
         explanation = _scoped_explanations(request).filter(id=explanation_id).first()
         if explanation is None:
             return self._gm.not_found("Explanation not found")
@@ -1744,6 +1824,7 @@ class WhyExplanationDetailView(InsightsLicenseRequired, APIView):
             _require_instant_eval(project)
         detail = _detail(explanation)
         if explanation.status == COMPLETED and gate.why_enabled(request):
+            detail["prompt_restore"] = prompt_restore.plan(explanation)
             recorded = detail["result"].get("change_journey") or {}
             transitions = (recorded.get("transitions") or [])[:2]
             if explanation.recovery_evidence:
@@ -2164,3 +2245,84 @@ class WhyExplanationExpectedView(InsightsLicenseRequired, APIView):
             metadata=metadata,
         )
         return self._gm.create_response(_marker(marker))
+
+
+class WhyExplanationSavedSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    # When it was saved; null once it is no longer kept.
+    saved_at = serializers.DateTimeField(allow_null=True)
+
+
+class WhyExplanationSavedResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = WhyExplanationSavedSerializer()
+
+
+def _saved(request, explanation_id) -> WhyExplanation | None:
+    """The caller's explanation by id, with its project, or None."""
+    found: WhyExplanation | None = (
+        _scoped_explanations(request)
+        .filter(id=explanation_id)
+        .select_related("project")
+        .first()
+    )
+    return found
+
+
+# Not read-only: saving keeps the explanation in the project's changes for
+# everyone, so Viewers get the workspace write check's 403.
+class WhyExplanationSavedView(InsightsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @why_gated
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={200: WhyExplanationSavedResponseSerializer, **ERROR_RESPONSES},
+    )
+    @primary_required
+    def post(self, request, explanation_id):
+        """Keep a completed explanation in the project's changes: it stays
+        listed past the newest ones until unsaved. Saving it again returns
+        when it was first saved. Its snapshot does not change. An Ask
+        answer's explanation needs Instant eval as well, as reading it does.
+        Signed-in sessions only."""
+        if not is_browser_session(request):
+            return self._gm.forbidden_response(SESSION_ONLY)
+        explanation = _saved(request, explanation_id)
+        if explanation is None:
+            return self._gm.not_found("Explanation not found")
+        if _explains_ask_answer(explanation):
+            _require_instant_eval(explanation.project)
+        if explanation.status != COMPLETED:
+            return self._gm.bad_request("This explanation hasn't finished yet.")
+        if explanation.saved_at is None:
+            # Only an unsaved row is written, so a repeat keeps the first
+            # save's time and person.
+            WhyExplanation.no_workspace_objects.filter(
+                pk=explanation.pk, saved_at__isnull=True
+            ).update(saved_at=datetime.now(UTC), saved_by=request.user)
+            explanation.refresh_from_db(fields=["saved_at"])
+        return self._gm.success_response(
+            {"id": explanation.id, "saved_at": explanation.saved_at}
+        )
+
+    @why_gated
+    @validated_request(
+        responses={200: WhyExplanationSavedResponseSerializer, **ERROR_RESPONSES}
+    )
+    @primary_required
+    def delete(self, request, explanation_id):
+        """Stop keeping an explanation in the project's changes; it is
+        listed again only while among the newest. Signed-in sessions only."""
+        if not is_browser_session(request):
+            return self._gm.forbidden_response(SESSION_ONLY)
+        explanation = _saved(request, explanation_id)
+        if explanation is None:
+            return self._gm.not_found("Explanation not found")
+        if _explains_ask_answer(explanation):
+            _require_instant_eval(explanation.project)
+        WhyExplanation.no_workspace_objects.filter(pk=explanation.pk).update(
+            saved_at=None, saved_by=None
+        )
+        return self._gm.success_response({"id": explanation.id, "saved_at": None})

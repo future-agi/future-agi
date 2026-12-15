@@ -220,12 +220,14 @@ test('Inspect the refund regression across the Topics, Ask and Reports tabs in I
     await question.fill('Did the assistant check the refund status before asking for the order number again?');
     await expect(page.getByTestId('scope-choices-loading')).toBeHidden();
     await expect(page.getByRole('progressbar', { name: 'Counting the sessions' })).toBeHidden();
-    await expect(page.getByTestId('ask-actions').getByRole('button', { name: /^Ask Jev/ })).toBeVisible();
+    // In the hub the button reads "Ask"; what it reads is the size row picked.
+    const ask = page.getByTestId('ask-actions').getByRole('button', { name: /^Ask$/ });
+    await expect(ask).toBeVisible();
     if (process.env.E2E_INSIGHTS_TRACES === '1') {
-      await expect(page.getByRole('radiogroup', { name: 'How many to read' })).toBeVisible();
-      const ask = page.getByTestId('ask-actions').getByRole('button', {
-        name: /^Ask Jev about (a sample of )?[1-9][0-9,]* sessions$/,
-      });
+      const sizes = page.getByRole('radiogroup', { name: 'How many to read' });
+      await expect(sizes).toBeVisible();
+      await expect(sizes.getByRole('radio', { checked: true }))
+        .toHaveAccessibleName(/^(Every one of the|A random sample of) [1-9][0-9,]*$/);
       await expect(ask).toBeEnabled();
     }
     await capture('07-ask');

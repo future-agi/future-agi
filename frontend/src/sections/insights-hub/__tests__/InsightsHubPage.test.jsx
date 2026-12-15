@@ -31,6 +31,8 @@ const state = vi.hoisted(() => ({
   refetch: null,
   // Each project's Topics report, by project id, where a test gives one.
   topics: {},
+  // The project's Topics settings read (E01), for "How Topics counts".
+  topicsConfig: { data: undefined, isLoading: true, isError: false },
 }));
 
 vi.mock("src/api/project/project-detail", () => ({
@@ -83,6 +85,13 @@ vi.mock("src/sections/topics/explore/topicsApi", () => ({
       refetch: () => {},
     },
 }));
+vi.mock(
+  "src/sections/topics/explore/api/configApi",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useTopicsConfig: () => state.topicsConfig,
+  }),
+);
 // Records each tooltip's title, then renders the real tooltip: the header's
 // ⓘ is an icon jsdom does not draw, so hovering it is not a reliable check.
 const tooltipSpy = vi.hoisted(() => vi.fn());
@@ -231,6 +240,7 @@ beforeEach(() => {
   state.broken = new Set();
   state.refetch = vi.fn();
   state.topics = {};
+  state.topicsConfig = { data: undefined, isLoading: true, isError: false };
   vi.mocked(trackEvent).mockClear();
   vi.mocked(enqueueSnackbar).mockClear();
   window.localStorage.clear();
@@ -247,7 +257,11 @@ describe("InsightsHubPage", () => {
     expect(
       screen.getByRole("heading", { name: "Insights" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Ask Falcon AI" })).toBeVisible();
+    // The tab row's own assistant button is for phones only (the floating
+    // button stands in from sm up), so it sits in its xs-only wrapper. jsdom
+    // applies no media query, so the wrapper is what shows it.
+    const assistant = screen.getByRole("button", { name: "Ask Falcon AI" });
+    expect(screen.getByTestId("hub-assistant-xs")).toContainElement(assistant);
     const tabs = within(tabRow()).getAllByRole("button");
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
       "Ask",
@@ -324,21 +338,23 @@ describe("InsightsHubPage", () => {
     expect(state.mounted).toEqual([]);
   });
 
-  it("has no Reports tab for a voice project, and opens Ask for its Reports link", () => {
+  it("gives a voice project its Reports tab, and keeps its Reports link there", () => {
     state.details.p1 = loaded("simulator");
     renderHub("/dashboard/insights/p1/reports");
-    expect(location()).toBe("/dashboard/insights/p1/ask");
-    expect(screen.getByText("ask page")).toBeInTheDocument();
-    expect(state.mounted).toEqual(["ask"]);
-    expect(
-      within(tabRow()).queryByRole("button", { name: /^Reports/ }),
-    ).toBeNull();
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    expect(screen.getByText("reports page")).toBeInTheDocument();
+    expect(state.mounted).toEqual(["reports"]);
+    const tabs = within(tabRow()).getAllByRole("button");
+    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
+      "Ask",
+      "Reports",
+    ]);
   });
 
-  it("opens Ask for a voice project's link that names no tab", () => {
+  it("opens Reports for a voice project's link that names no tab", () => {
     state.details.p1 = loaded("simulator");
     renderHub("/dashboard/insights/p1");
-    expect(location()).toBe("/dashboard/insights/p1/ask");
+    expect(location()).toBe("/dashboard/insights/p1/reports");
   });
 
   it.each([
@@ -349,8 +365,8 @@ describe("InsightsHubPage", () => {
     ],
     [
       "simulator",
+      "/dashboard/insights/p1?report=r1",
       "/dashboard/insights/p1/reports?report=r1",
-      "/dashboard/insights/p1/ask?report=r1",
     ],
   ])(
     "keeps the query string when a %s project's link opens its default tab",
@@ -406,11 +422,11 @@ describe("InsightsHubPage", () => {
     expect(eventCalls(Events.insightsHubTabChanged)).toEqual([]);
   });
 
-  it("opens Ask for a voice project's link to a page below Reports", () => {
+  it("keeps a voice project's link to a page below Reports", () => {
     state.details.p1 = loaded("simulator");
     renderHub("/dashboard/insights/p1/reports/why/e1");
-    expect(location()).toBe("/dashboard/insights/p1/ask");
-    expect(state.mounted).toEqual(["ask"]);
+    expect(location()).toBe("/dashboard/insights/p1/reports/why/e1");
+    expect(state.mounted).toEqual(["why"]);
   });
 
   it("switches tabs by path and records the change once", () => {
@@ -585,7 +601,7 @@ describe("useInsightsHub", () => {
 
   it.each([
     ["observe", "true"],
-    ["simulator", "false"],
+    ["simulator", "true"],
   ])("tells a page whether a %s project has a Reports tab", (source, has) => {
     state.details.p1 = loaded(source);
     renderHub("/dashboard/insights/p1/ask");
@@ -755,7 +771,7 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     ]);
   });
 
-  it("gives voice projects Topics and Ask, opening on Topics, with no Reports", () => {
+  it("gives voice projects Topics, Ask and Reports, opening on Topics", () => {
     setTopicsTabOverride(true);
     state.details.p1 = loaded("simulator");
     renderHub("/dashboard/insights/p1");
@@ -765,14 +781,16 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
       "Topics",
       "Ask",
+      "Reports",
     ]);
   });
 
-  it("sends a voice project's Reports link to its Topics", () => {
+  it("keeps a voice project's Reports link on Reports", () => {
     setTopicsTabOverride(true);
     state.details.p1 = loaded("simulator");
     renderHub("/dashboard/insights/p1/reports?report=r1");
-    expect(location()).toBe("/dashboard/insights/p1/topics?report=r1");
+    expect(location()).toBe("/dashboard/insights/p1/reports?report=r1");
+    expect(state.mounted).toEqual(["reports"]);
   });
 
   it("carries a topic page's period and filters back through the Topics tab", () => {
@@ -895,13 +913,19 @@ describe("the hub's How they fit together popover", () => {
     const handOffs = within(
       within(dialog).getByRole("list", { name: "Hand-offs" }),
     ).getAllByRole("listitem");
-    expect(handOffs).toHaveLength(2);
+    expect(handOffs).toHaveLength(3);
     expect(handOffs[0]).toHaveTextContent("Topics to Ask");
     expect(handOffs[0]).toHaveTextContent("Check one thing");
     expect(handOffs[1]).toHaveTextContent("Topics to Reports");
     expect(handOffs[1]).toHaveTextContent("Explain a topic");
+    expect(handOffs[2]).toHaveTextContent("Ask / Reports to Topics");
+    expect(handOffs[2]).toHaveTextContent("Track as a topic");
     // No cost line: those numbers are not measured for Topics.
     expect(within(dialog).queryByText(/Credits/)).toBeNull();
+    // How Topics counts is for the Topics tab only.
+    expect(
+      within(dialog).queryByRole("heading", { name: /^How Topics counts/ }),
+    ).toBeNull();
   });
 
   it("opens a tab from its link, records the change and closes", async () => {
@@ -1045,7 +1069,7 @@ describe("the hub's How they fit together popover", () => {
     await waitFor(() => expect(infoButton()).toHaveFocus());
   });
 
-  it("shows Topics and Ask, with only their hand-off, for a voice project", () => {
+  it("shows a voice project all three tabs and all three hand-offs", () => {
     setTopicsTabOverride(true);
     state.details.p1 = loaded("simulator");
     renderHub("/dashboard/insights/p1/ask");
@@ -1054,12 +1078,112 @@ describe("the hub's How they fit together popover", () => {
     expect(linksIn(dialog)).toEqual([
       ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
       ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
+      ["Reports, Why is it happening?", "/dashboard/insights/p1/reports"],
     ]);
     const handOffs = within(
       within(dialog).getByRole("list", { name: "Hand-offs" }),
     ).getAllByRole("listitem");
-    expect(handOffs).toHaveLength(1);
+    expect(handOffs).toHaveLength(3);
     expect(handOffs[0]).toHaveTextContent("Topics to Ask");
-    expect(handOffs[0]).toHaveTextContent("Check one thing");
+    expect(handOffs[1]).toHaveTextContent("Topics to Reports");
+    expect(handOffs[2]).toHaveTextContent("Ask / Reports to Topics");
+  });
+
+  describe("on a project's Topics tab", () => {
+    // A live project's settings: three groupings, plus a map-only lens and
+    // a lens turned off, which are left out.
+    const LIVE_CONFIG = {
+      project_id: "p1",
+      status: "live",
+      unit_label: { one: "session", many: "sessions" },
+      coverage: { sessions_sorted: 184230, sessions_total: 184230 },
+      lenses: [
+        { id: "want", name: "What users want", enabled: true, map_only: false },
+        { id: "short", name: "Where AI falls short", enabled: true },
+        { id: "feel", name: "How users feel", enabled: true },
+        { id: "map", name: "Map", enabled: true, map_only: true },
+        { id: "refund", name: "Refund reason", enabled: false },
+      ],
+      topics_per_lens: { want: 14, short: 9, feel: 4, map: 50, refund: 7 },
+      readiness_s: 600,
+      review_count: 3,
+    };
+    const how = (dialog) =>
+      within(dialog).queryByRole("region", { name: "How Topics counts Alpha" });
+
+    it("says how Topics counts the project, from its settings", () => {
+      setTopicsTabOverride(true);
+      state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
+      renderHub("/dashboard/insights/p1/topics");
+      fireEvent.click(infoButton());
+      const dialog = fit();
+      const section = how(dialog);
+      expect(
+        within(section).getByRole("heading", {
+          name: "How Topics counts Alpha",
+        }),
+      ).toBeInTheDocument();
+      expect(within(section).getByText("184,230")).toBeInTheDocument();
+      expect(
+        within(section).getByText("sessions read this week"),
+      ).toBeInTheDocument();
+      // One summary per session for each of the three groupings.
+      expect(within(section).getByText("552,690")).toBeInTheDocument();
+      expect(
+        within(section).getByText(
+          "one-line summaries: one per session for each of the 3 groupings",
+        ),
+      ).toBeInTheDocument();
+      expect(within(section).getByText("27")).toBeInTheDocument();
+      expect(
+        within(section).getByText(
+          "14 in What users want, 9 in Where AI falls short, 4 in How users feel",
+        ),
+      ).toBeInTheDocument();
+      expect(within(section).getByText("~10 min")).toBeInTheDocument();
+      expect(
+        within(section).getByText(
+          "3 groupings on · 3 new topics waiting in Review new topics",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(section).getByRole("button", { name: "Open Settings" }),
+      ).toBeInTheDocument();
+      // Still no cost line.
+      expect(within(dialog).queryByText(/Credits/)).toBeNull();
+    });
+
+    it("opens Topics with its settings from Open Settings", async () => {
+      setTopicsTabOverride(true);
+      state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
+      renderHub("/dashboard/insights/p1/topics");
+      fireEvent.click(infoButton());
+      fireEvent.click(
+        within(how(fit())).getByRole("button", { name: "Open Settings" }),
+      );
+      expect(location()).toBe("/dashboard/insights/p1/topics?settings=1");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("is left out on the Ask tab", () => {
+      setTopicsTabOverride(true);
+      state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
+      renderHub("/dashboard/insights/p1/ask");
+      fireEvent.click(infoButton());
+      expect(how(fit())).toBeNull();
+    });
+
+    it.each([
+      ["loading", { data: undefined, isLoading: true, isError: false }],
+      ["failed", { data: undefined, isLoading: false, isError: true }],
+      ["off", { data: { ...LIVE_CONFIG, status: "off" }, isLoading: false }],
+    ])("is left out while the settings read is %s", (_label, read) => {
+      setTopicsTabOverride(true);
+      state.topicsConfig = read;
+      renderHub("/dashboard/insights/p1/topics");
+      fireEvent.click(infoButton());
+      expect(how(fit())).toBeNull();
+      expect(within(fit()).getAllByRole("link")).toHaveLength(3);
+    });
   });
 });

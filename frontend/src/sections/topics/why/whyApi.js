@@ -3118,11 +3118,139 @@ export function useEvalMeasures(projectId, { enabled = true } = {}) {
   });
 }
 
+// ---------------------------------------------------------------- topics
+
+/**
+ * The measures a report sample's topic can be explained on: the readings
+ * its report keeps for each item, as the server's topic_series lists them.
+ */
+export const TOPIC_REPORT_MEASURES = Object.freeze([
+  "resolution_rate",
+  "ended_badly",
+  "escalation_rate",
+  "unresolved_rate",
+  "cost_per_session",
+  "sentiment_avg",
+  "latency_p50",
+  "latency_p95",
+  "error_share",
+]);
+
+// Measures a topic has no series of its own for: the server refuses them.
+const TOPIC_UNEXPLAINED = new Set(["thumbs_down_rate"]);
+const TOPIC_ATTRIBUTE_PREFIX = "attr:";
+
+const isTopicMeasure = (item, report) =>
+  isText(item?.id) &&
+  isText(item.label) &&
+  !TOPIC_UNEXPLAINED.has(item.id) &&
+  !item.id.startsWith(TOPIC_ATTRIBUTE_PREFIX) &&
+  (!report || TOPIC_REPORT_MEASURES.includes(item.id));
+
+/**
+ * A lens's measure catalog (`{ default, groups: [{ id, label, items }] }`)
+ * as the measures one of its topics can be explained on, in the catalog's
+ * order and words: `[{ id, label, group, groupId }]`. The thumbs-down rate
+ * and attribute measures are left out, and for a report sample every
+ * measure its report does not keep.
+ */
+export function topicMeasureOptions(catalog, { report = false } = {}) {
+  const options = [];
+  listOf(catalog?.groups).forEach((group) => {
+    const groupLabel = isText(group?.label) ? group.label : "";
+    const groupId = isText(group?.id) ? group.id : "";
+    listOf(group?.items).forEach((item) => {
+      if (!isTopicMeasure(item, report)) return;
+      options.push({
+        id: item.id,
+        label: item.label,
+        group: groupLabel,
+        groupId,
+      });
+    });
+  });
+  return options;
+}
+
+/**
+ * The body that asks a topic's explanation again, shaped as Topics starts
+ * one: the topic's measure over the saved window and bucket. `measureId`
+ * and `topicId` ask about another measure, or another topic of the same
+ * lens. A comparison around a release keeps that release and asks with one
+ * side's length, as explanationRequest does; `markerId` picks a release,
+ * and `auto` asks the saved window again with the change found in the
+ * series. A live topic asked inside filters keeps them through
+ * `filters_from`: the server copies them from this explanation, so their
+ * values never reach the page.
+ */
+export function topicExplanationRequest(
+  explanation,
+  { measureId = null, topicId = null, markerId = null, auto = false } = {},
+) {
+  const request = explanation?.request ?? {};
+  const metric = request.metric ?? explanation?.metric ?? {};
+  const window = request.window ?? {};
+  const runId = isText(metric.run_id) ? metric.run_id : null;
+  const body = {
+    project_id: explanation?.project_id ?? null,
+    metric: {
+      type: "topic_measure",
+      id: isText(measureId) ? measureId : metric.id,
+      topic_id: isText(topicId) ? topicId : metric.topic_id,
+      lens: metric.lens,
+      ...(runId ? { run_id: runId } : {}),
+    },
+    start: window.start,
+    end: window.end,
+  };
+  if (isText(window.bucket)) body.bucket = window.bucket;
+  let release = isText(markerId) ? markerId : comparedMarkerId(explanation);
+  if (auto) release = null;
+  if (release) {
+    const side = comparedRelease(explanation)?.before;
+    if (isText(side?.start) && isText(side?.end)) {
+      body.start = side.start;
+      body.end = side.end;
+    }
+    body.compare = COMPARE_BEFORE_MARKER;
+    body.marker_id = release;
+  } else if (
+    !runId &&
+    Number(request.scope?.filter_count) > 0 &&
+    explanation?.id !== undefined &&
+    explanation?.id !== null
+  ) {
+    body.filters_from = String(explanation.id);
+  }
+  return body;
+}
+
+/**
+ * What a start from this page passes on to the page it opens: where this
+ * page was opened from (`from`, with Observe's `sourceProjectId`) and the
+ * filters on there, so its first crumb and "Unfiltered" stay the same; and
+ * what the new page is about (`subject`, `{ topic, name, lens }`), which
+ * its crumb names while it loads.
+ */
+export function forwardedState(locationState, subject = null) {
+  const state = {};
+  if (isText(locationState?.from)) state.from = locationState.from;
+  if (isText(locationState?.sourceProjectId)) {
+    state.sourceProjectId = locationState.sourceProjectId;
+  }
+  if (Array.isArray(locationState?.filters)) {
+    state.filters = locationState.filters;
+  }
+  if (isText(subject?.name)) state.subject = subject;
+  return state;
+}
+
 // ---------------------------------------------------------------- actions
 
 /** The page's actions, by the id the click event sends. */
 export const ACTION = Object.freeze({
   OPEN_PROMPT: "open_prompt",
+  RESTORE_PROMPT: "restore_prompt",
   ADD_MARKER: "add_marker",
   REPLAY: "replay",
   MARK_EXPECTED: "mark_expected",
@@ -3134,6 +3262,7 @@ export const ACTION = Object.freeze({
 // verdicts and show once they are added here.
 export const BUILT_ACTIONS = Object.freeze([
   ACTION.OPEN_PROMPT,
+  ACTION.RESTORE_PROMPT,
   ACTION.ADD_MARKER,
 ]);
 
@@ -3163,7 +3292,8 @@ const ADD_MARKER_ACTION = {
 // earlier versions are. Only a version Prompts knows (the change carries
 // its id as `ref`) can be found there. The snapshot does not say which
 // version came before it, so the link names none and recommends none; the
-// tooltip gives the level the sessions without the change held.
+// tooltip gives the level the sessions without the change held. Restore
+// names one only from the server's live plan (restorePromptAction).
 function openPromptAction(result) {
   const event = eventById(result, result?.cause_event_id);
   if (event?.kind !== "prompt" || !isText(event.ref)) return null;
@@ -3184,6 +3314,37 @@ function openPromptAction(result) {
   };
 }
 
+const sameId = (a, b) =>
+  isText(a) && isText(b) && a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Restore the version before the prompt that caused the change: `{ id,
+ * label, tip, plan, done }` from the server's live plan (`prompt_restore`:
+ * the template, the cause and the newest earlier released version), when
+ * the plan is for the cause the snapshot names. `done` once that earlier
+ * version is the default again. Null otherwise.
+ */
+export function restorePromptAction(result, plan) {
+  const event = eventById(result, result?.cause_event_id);
+  const version = plan?.restore?.version;
+  if (
+    event?.kind !== "prompt" ||
+    !sameId(plan?.cause?.id, event.ref) ||
+    !isText(plan?.restore?.id) ||
+    !isText(plan?.template_id) ||
+    !isText(version)
+  ) {
+    return null;
+  }
+  return {
+    id: ACTION.RESTORE_PROMPT,
+    label: `Restore ${version}`,
+    tip: `Makes ${version} the default in Prompts`,
+    plan,
+    done: plan.restore.is_default === true,
+  };
+}
+
 /**
  * The one primary action that fits the verdict: `{ id, label, tip }`, or
  * null when none does. Normal ups and downs get an alert. Changes that
@@ -3192,13 +3353,15 @@ function openPromptAction(result) {
  * only by timing, or none at all, go the way of changes that landed
  * together. A change for the better is marked as expected; a change in
  * the kinds of requests opens its topic; a prompt that caused a change
- * for the worse opens in Prompts. Each verdict tries its actions in
- * order and keeps the first in `built`. `worse` is actionWorse(): with no
- * known better side the prompt is not offered.
+ * for the worse is restored to the version before it when `restore` (the
+ * server's plan, for those who can change Prompts) names one, else opens
+ * in Prompts. Each verdict tries its actions in order and keeps the first
+ * in `built`. `worse` is actionWorse(): with no known better side the
+ * prompt is not offered.
  */
 export function primaryAction(
   result,
-  { worse = null, built = BUILT_ACTIONS } = {},
+  { worse = null, built = BUILT_ACTIONS, restore = null } = {},
 ) {
   const kind = result?.verdict?.kind;
   if (!isText(kind)) return null;
@@ -3212,7 +3375,10 @@ export function primaryAction(
   else if (worse === false) candidates = [MARK_EXPECTED_ACTION];
   else if (result.family === "users") candidates = [OPEN_TOPIC_ACTION];
   else if (kind === "cause" && worse === true) {
-    candidates = [openPromptAction(result)];
+    candidates = [
+      restorePromptAction(result, restore),
+      openPromptAction(result),
+    ];
   } else if (kind === "partial") candidates = [REPLAY_ACTION];
   return (
     candidates.find((action) => action && built.includes(action.id)) ?? null
@@ -3248,6 +3414,21 @@ export function usePromptVersion(versionId, { enabled = true } = {}) {
 export function templateIdOf(version) {
   const id = version?.original_template;
   return isText(id) ? id : null;
+}
+
+/**
+ * Makes a version its template's default in Prompts, by the version's id
+ * (Prompts' own Set as default), and returns the version as Prompts reads
+ * it. Labels such as Production stay where they are.
+ */
+export async function setDefaultPromptVersion(templateId, versionId) {
+  const response = await axios.post(
+    apiPath("/model-hub/prompt-templates/{id}/set_default/", {
+      id: templateId,
+    }),
+    { version_id: versionId },
+  );
+  return response?.data?.result ?? null;
 }
 
 // ---------------------------------------------------------------- ask
@@ -3436,6 +3617,32 @@ export function canMarkExpected(result, worse) {
 export async function markExpected(explanationId) {
   const response = await axios.post(
     apiPath("/tracer/why/explanations/{explanation_id}/expected/", {
+      explanation_id: explanationId,
+    }),
+  );
+  return response?.data?.result ?? null;
+}
+
+// ---------------------------------------------------------------- saved
+
+/**
+ * Keeps an explanation in the project's changes, past the newest ones, and
+ * returns `{ id, saved_at }`. Saving one already kept returns when it was
+ * first saved.
+ */
+export async function saveExplanation(explanationId) {
+  const response = await axios.post(
+    apiPath("/tracer/why/explanations/{explanation_id}/saved/", {
+      explanation_id: explanationId,
+    }),
+  );
+  return response?.data?.result ?? null;
+}
+
+/** Stops keeping an explanation there: `{ id, saved_at: null }`. */
+export async function unsaveExplanation(explanationId) {
+  const response = await axios.delete(
+    apiPath("/tracer/why/explanations/{explanation_id}/saved/", {
       explanation_id: explanationId,
     }),
   );

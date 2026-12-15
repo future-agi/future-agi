@@ -188,15 +188,15 @@ const ObserveTabBar = ({
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   // With the insightsHub flag on, "Insights hub ↗" opens this project in the
-  // hub, on the tab the hub opens for it (Ask for voice projects, which have
-  // no Reports). It is marked when that tab's feature is denied.
+  // hub, on the tab the hub opens for it (Topics, else Reports, for voice
+  // projects too). It is marked when that tab's feature is denied.
   const insightsHubEnabled = useInsightsHubEnabled();
   const topicsTabEnabled = useTopicsTabEnabled();
   const hubLinkTab = defaultHubTab(projectSource, topicsTabEnabled);
   const hubLinkLocked =
     hubLinkTab === HUB_TABS.ASK ? instantEvalDenied : insightsDenied;
-  // With Topics on too, its tooltip names the project and the tabs it opens,
-  // and T opens Topics where the project has it (not voice projects).
+  // With Topics on too, its tooltip names the project and the hub's tabs
+  // (Topics, Ask and Reports, voice projects included), and T opens Topics.
   const hubTabs = hubTabsFor(projectSource, topicsTabEnabled);
   const topicsShortcut =
     insightsHubEnabled && hubTabs.includes(HUB_TABS.TOPICS);

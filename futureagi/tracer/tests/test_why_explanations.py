@@ -1398,6 +1398,28 @@ def test_the_list_and_detail_show_the_snapshot_only_once_saved(
 
 
 @pytest.mark.django_db
+def test_the_list_and_detail_say_when_an_explanation_was_saved(
+    auth_client, observe_project, licensed
+):
+    saved_at = END + timedelta(hours=1)
+    kept = _explanation(
+        observe_project, status=COMPLETED, snapshot_at=END, saved_at=saved_at
+    )
+    other = _explanation(observe_project, status=COMPLETED, snapshot_at=END)
+    listed = auth_client.get(EXPLANATIONS, {"project_id": str(observe_project.id)})
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    rows = {row["id"]: row for row in listed.json()["result"]["explanations"]}
+    assert set(rows) == {str(kept.id), str(other.id)}
+    assert all("saved_at" in row for row in rows.values())
+    assert datetime.fromisoformat(rows[str(kept.id)]["saved_at"]) == saved_at
+    assert rows[str(other.id)]["saved_at"] is None
+    detail = auth_client.get(f"{EXPLANATIONS}{kept.id}/").json()["result"]
+    assert detail["saved_at"] == rows[str(kept.id)]["saved_at"]
+    detail = auth_client.get(f"{EXPLANATIONS}{other.id}/").json()["result"]
+    assert detail["saved_at"] is None
+
+
+@pytest.mark.django_db
 def test_explanations_keep_to_the_callers_projects(
     auth_client, observe_project, organization, user, licensed
 ):

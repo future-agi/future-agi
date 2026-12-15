@@ -11,11 +11,13 @@ import { topicsKeys } from "../../api/topicsKeys";
 import LiveInsights from "../LiveInsights";
 
 // Every read answers from `reads.views[view]`; the "Show all pairs" read
-// (grid: true) answers `reads.grid`. A disabled read has no data.
+// (grid: true) answers `reads.grid`. A disabled read has no data. With
+// `reads.error` set, every read failed.
 const reads = vi.hoisted(() => ({
   views: {},
   grid: null,
   calls: [],
+  error: false,
   refetch: vi.fn(),
 }));
 vi.mock("../liveApi", () => ({
@@ -23,7 +25,12 @@ vi.mock("../liveApi", () => ({
     reads.calls.push({ kind, params, enabled });
     let data;
     if (enabled) data = params.grid ? reads.grid : reads.views[params.view];
-    return { data, isLoading: false, isError: false, refetch: reads.refetch };
+    return {
+      data,
+      isLoading: false,
+      isError: Boolean(reads.error),
+      refetch: reads.refetch,
+    };
   },
 }));
 vi.mock("src/hooks/useCapabilities", () => ({
@@ -98,11 +105,22 @@ beforeEach(() => {
   reads.views = {};
   reads.grid = null;
   reads.calls = [];
+  reads.error = false;
   reads.refetch.mockReset();
   globalThis.sessionStorage?.clear();
 });
 
 describe("Explore view states", () => {
+  it("says a view that failed to load could not be loaded and offers Retry", () => {
+    reads.error = true;
+    setup("spend");
+    expect(screen.getByText("Could not load this view.")).toBeVisible();
+    expect(screen.queryByText("Could not draw this view.")).toBeNull();
+    expect(screen.queryByText(EMPTY)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(reads.refetch).toHaveBeenCalledTimes(1);
+  });
+
   it("says a failed view could not be drawn and offers Retry", () => {
     reads.views.spend = envelope("spend", { state: "cannot_draw" });
     setup("spend");

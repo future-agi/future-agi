@@ -28,7 +28,8 @@ const NO_FILTERS = [];
  * The date and filters of an Observe view, for a page that asks about its
  * rows: the views' own date pill, filter panel and chips, configured for the
  * unit, and for users the search text. Every change hands back the whole
- * scope, relabelled.
+ * scope, relabelled. `dateOnly` keeps the date pill alone, for rows read by
+ * date only (a topic's).
  */
 export default function ScopeFilterBar({
   projectId,
@@ -39,6 +40,7 @@ export default function ScopeFilterBar({
   dateLabel,
   presetCounts,
   onDateMenuChange,
+  dateOnly = false,
 }) {
   const config = filterConfigFor(unit);
   const filterButtonRef = useRef(null);
@@ -109,30 +111,32 @@ export default function ScopeFilterBar({
           optionCounts={presetCounts}
           onMenuChange={onDateMenuChange}
         />
-        <Button
-          ref={filterButtonRef}
-          variant="outlined"
-          size="small"
-          disabled={disabled}
-          startIcon={
-            filters.length ? (
-              <Badge variant="dot" color="error" overlap="circular">
+        {!dateOnly && (
+          <Button
+            ref={filterButtonRef}
+            variant="outlined"
+            size="small"
+            disabled={disabled}
+            startIcon={
+              filters.length ? (
+                <Badge variant="dot" color="error" overlap="circular">
+                  <Iconify icon="solar:filter-linear" width={16} />
+                </Badge>
+              ) : (
                 <Iconify icon="solar:filter-linear" width={16} />
-              </Badge>
-            ) : (
-              <Iconify icon="solar:filter-linear" width={16} />
-            )
-          }
-          onClick={() => setPanelAnchor(filterButtonRef.current)}
-          sx={{
-            ...pillSx,
+              )
+            }
+            onClick={() => setPanelAnchor(filterButtonRef.current)}
+            sx={{
+              ...pillSx,
 
-            bgcolor: panelAnchor ? "action.hover" : "background.paper",
-          }}
-        >
-          Filter
-        </Button>
-        {unit === "users" && (
+              bgcolor: panelAnchor ? "action.hover" : "background.paper",
+            }}
+          >
+            Filter
+          </Button>
+        )}
+        {unit === "users" && !dateOnly && (
           <FormSearchField
             searchQuery={searchText}
             onChange={(event) => setSearch(event.target.value)}
@@ -146,7 +150,7 @@ export default function ScopeFilterBar({
           />
         )}
       </Stack>
-      {chips.length > 0 && (
+      {chips.length > 0 && !dateOnly && (
         <Box
           sx={{
             mt: 1,
@@ -178,7 +182,7 @@ export default function ScopeFilterBar({
           />
         </Box>
       )}
-      {panelAnchor && (
+      {panelAnchor && !dateOnly && (
         <TraceFilterPanel
           anchorEl={panelAnchor}
           open
@@ -220,4 +224,6 @@ ScopeFilterBar.propTypes = {
   // Called with whether the date menu is open, so those counts are read
   // only while it is.
   onDateMenuChange: PropTypes.func,
+  // The date alone: no Filter button, chips or panel (a topic's rows).
+  dateOnly: PropTypes.bool,
 };

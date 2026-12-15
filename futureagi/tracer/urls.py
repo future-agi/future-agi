@@ -142,6 +142,7 @@ from tracer.views.why import (
     WhyEventsView,
     WhyExplanationDetailView,
     WhyExplanationExpectedView,
+    WhyExplanationSavedView,
     WhyExplanationsView,
     WhyMarkerDetailView,
     WhyMarkersView,
@@ -682,6 +683,11 @@ urlpatterns = [
         "why/explanations/<uuid:explanation_id>/expected/",
         WhyExplanationExpectedView.as_view(),
         name="why-explanation-expected",
+    ),
+    path(
+        "why/explanations/<uuid:explanation_id>/saved/",
+        WhyExplanationSavedView.as_view(),
+        name="why-explanation-saved",
     ),
     path("why/markers/", WhyMarkersView.as_view(), name="why-markers"),
     path(

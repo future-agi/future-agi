@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
@@ -29,17 +29,23 @@ import {
   dayRange,
   explanationRequest,
   formatWhen,
+  forwardedState,
   recentMarkers,
   startExplanation,
   timeOf,
   useWhyMarkers,
 } from "./whyApi";
+import { subjectHint } from "./whyList";
 
 // Compare: ask the same question again, this time as the days before a
-// release against the days after it. Choosing "Before <release>" starts
-// that explanation and opens it. The releases are read only while the menu
-// is open. The button names what the explanation compares now, "Compare
-// When it started: Nov 25", and its tooltip the days on either side.
+// release against the days after it, or, from a comparison around a
+// release, as the change found in the series ("When it started"). Choosing
+// one starts that explanation and opens it. The releases are read only
+// while the menu is open. The button names what the explanation compares
+// now, "Compare When it started: Nov 25", and its tooltip the days on
+// either side.
+
+export const WHEN_IT_STARTED = "When it started";
 
 /**
  * A toolbar control's words: its name in the quiet colour, then its value,
@@ -99,7 +105,7 @@ export function compareValue(explanation) {
     return isText(release.name) ? `Before ${release.name}` : "Before a release";
   }
   const windows = changeDayWindows(explanation);
-  if (windows) return `When it started: ${windows.after.split("–")[0]}`;
+  if (windows) return `${WHEN_IT_STARTED}: ${windows.after.split("–")[0]}`;
   return windowDays(explanation) || "The whole window";
 }
 
@@ -135,6 +141,20 @@ function ReleaseList({ anchorEl, projectId, current, onClose, onPick, onAdd }) {
       transformOrigin={{ vertical: "top", horizontal: "left" }}
       MenuListProps={{ "aria-label": "Compare" }}
     >
+      {/* The change found in the series: what every explanation compares
+          unless it was asked around a release. */}
+      <MenuItem
+        selected={!current}
+        data-testid="why-compare-auto"
+        onClick={() => onPick(null)}
+      >
+        <ListItemText
+          primary={WHEN_IT_STARTED}
+          secondary="Found for you"
+          primaryTypographyProps={{ variant: "s1", noWrap: true }}
+          secondaryTypographyProps={{ variant: "s3" }}
+        />
+      </MenuItem>
       <ListSubheader>Before a release</ListSubheader>
       {query.isPending && <MenuItem disabled>Loading releases</MenuItem>}
       {query.isError && (
@@ -180,14 +200,24 @@ ReleaseList.propTypes = {
   onAdd: PropTypes.func.isRequired,
 };
 
+// The same question again: around the release `markerId` names, or with
+// none (null), as the change found in the series over the saved window.
+const sameQuestion = (explanation) => (markerId) =>
+  markerId
+    ? explanationRequest(explanation, { markerId })
+    : explanationRequest(explanation);
+
 export default function CompareMenu({
   explanation,
   projectId,
   onAddMarker,
   busy,
   setBusy,
+  buildRequest = null,
+  disabledReason = "",
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const canRun = useCanStartRuns();
   const [anchorEl, setAnchorEl] = useState(null);
   const close = () => setAnchorEl(null);
@@ -199,19 +229,25 @@ export default function CompareMenu({
       mountedRef.current = false;
     };
   }, []);
+  const build = buildRequest ?? sameQuestion(explanation);
 
+  // `marker` is a release, or null for "When it started".
   const pick = async (marker) => {
     close();
+    // "When it started" is what it compares already, unless it was asked
+    // around a release.
+    if (!marker && !releaseCompare(explanation)) return;
     // One start at a time, Measure's included.
     if (busy) return;
     setBusy(true);
     const stillHere = () => mountedRef.current;
     try {
-      const started = await startExplanation(
-        explanationRequest(explanation, { markerId: marker.id }),
-      );
+      const started = await startExplanation(build(marker?.id ?? null));
       if (started?.id && stillHere()) {
-        navigate(paths.dashboard.insightsHub.why(projectId, started.id));
+        // The page it opens keeps this page's way back.
+        navigate(paths.dashboard.insightsHub.why(projectId, started.id), {
+          state: forwardedState(location.state, subjectHint(explanation)),
+        });
       }
     } catch (err) {
       if (!stillHere()) return;
@@ -226,23 +262,24 @@ export default function CompareMenu({
     }
   };
 
+  // A Viewer's reason first, then why this explanation cannot be compared.
+  let blocked = "";
+  if (!canRun) blocked = VIEWER_CANT_RUN;
+  else if (disabledReason) blocked = disabledReason;
   return (
     <>
-      <Tooltip
-        title={canRun ? compareTip(explanation) : VIEWER_CANT_RUN}
-        describeChild
-      >
+      <Tooltip title={blocked || compareTip(explanation)} describeChild>
         {/* Focusable, so the reason shows from the keyboard too. */}
         <Box
           component="span"
-          tabIndex={canRun ? undefined : 0}
+          tabIndex={blocked ? 0 : undefined}
           sx={{ maxWidth: "100%" }}
         >
           <Button
             size="small"
             variant="outlined"
             color="inherit"
-            disabled={!canRun || busy}
+            disabled={Boolean(blocked) || busy}
             aria-haspopup="menu"
             aria-expanded={Boolean(anchorEl)}
             endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
@@ -280,4 +317,11 @@ CompareMenu.propTypes = {
   /** Whether a start from Measure or Compare is still answering. */
   busy: PropTypes.bool.isRequired,
   setBusy: PropTypes.func.isRequired,
+  /**
+   * The body that asks the question again, given a release's id or null
+   * for "When it started"; explanationRequest by default.
+   */
+  buildRequest: PropTypes.func,
+  /** Why this explanation cannot be compared; the control is off. */
+  disabledReason: PropTypes.string,
 };

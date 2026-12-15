@@ -6,7 +6,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +24,18 @@ vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }));
 vi.mock("src/components/snackbar", () => ({ enqueueSnackbar: vi.fn() }));
+// Topics answers the project's reads, so a topic's controls are menus; its
+// settings are not read here.
+vi.mock(
+  "src/sections/topics/explore/api/configApi",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useTopicsConfig: () => ({
+      data: { status: "live", lenses: [] },
+      isLoading: false,
+    }),
+  }),
+);
 
 import axios from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
@@ -59,15 +77,28 @@ const marker = (id, name, at) => ({
 
 function Opened() {
   const { explanationId } = useParams();
-  return <div>{`opened ${explanationId}`}</div>;
+  const location = useLocation();
+  return (
+    <div>
+      <div>{`opened ${explanationId}`}</div>
+      <pre data-testid="opened-state">{JSON.stringify(location.state)}</pre>
+    </div>
+  );
 }
+
+// Where the page the menu is on was opened from.
+const ORIGIN = {
+  from: "observe-graph",
+  sourceProjectId: "p1",
+  filters: [{ key: "attr:language", op: "eq", value: "Spanish" }],
+};
 
 function menuTree({ client, role, projectId, saved }) {
   return (
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
         <AuthContext.Provider value={{ authenticated: true, role }}>
-          <MemoryRouter initialEntries={["/here"]}>
+          <MemoryRouter initialEntries={[{ pathname: "/here", state: ORIGIN }]}>
             <Routes>
               <Route
                 path="/here"
@@ -93,13 +124,11 @@ function menuTree({ client, role, projectId, saved }) {
 
 // `moveTo` shows the menu for another project's explanation, as the page
 // does when the user opens one.
-function renderMenu(role = "Member") {
+function renderMenu(role = "Member", saved = explanation()) {
   const client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0 } },
   });
-  const view = render(
-    menuTree({ client, role, projectId: "p1", saved: explanation() }),
-  );
+  const view = render(menuTree({ client, role, projectId: "p1", saved }));
   const moveTo = (projectId, saved) =>
     view.rerender(menuTree({ client, role, projectId, saved }));
   return { ...view, moveTo };
@@ -128,6 +157,9 @@ async function settle(answer) {
 
 // Named by what it compares now: "Compare When it started: Nov 25".
 const compareButton = () => screen.getByRole("button", { name: /^Compare / });
+// The state the page a start opened was given.
+const openedState = () =>
+  JSON.parse(screen.getByTestId("opened-state").textContent);
 
 beforeEach(() => {
   vi.mocked(axios.get).mockReset();
@@ -315,6 +347,148 @@ describe("Compare, before a release", () => {
     await settle(() => post.reject(new Error("Network Error")));
     expect(compareButton()).toBeEnabled();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+});
+
+describe("When it started", () => {
+  it("is what an explanation found in the series compares, so it starts nothing", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    const auto = await screen.findByTestId("why-compare-auto");
+    expect(auto).toHaveTextContent(/^When it started/);
+    expect(auto).toHaveClass("Mui-selected");
+    fireEvent.click(auto);
+    await settle(() => {});
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("asks a comparison around a release again over its window, and keeps the way back", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [marker("m1", "v1.4.2", daysAgo(2))] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e2", status: "pending" } },
+    });
+    renderMenu("Member", comparedExplanation());
+    fireEvent.click(compareButton());
+    const auto = await screen.findByTestId("why-compare-auto");
+    expect(auto).not.toHaveClass("Mui-selected");
+    expect(
+      await screen.findByRole("menuitem", { name: /^Before v1\.4\.2/ }),
+    ).toHaveClass("Mui-selected");
+    fireEvent.click(auto);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    // The saved window, with the change found in the series: no compare.
+    expect(axios.post).toHaveBeenCalledWith("/tracer/why/explanations/", {
+      project_id: "p1",
+      metric: {
+        type: "eval_metric",
+        id: "7d9f3c1e-0000-4000-8000-000000000001",
+      },
+      start: RELEASE_COMPARE.before.start,
+      end: RELEASE_COMPARE.after.end,
+      bucket: "hour",
+    });
+    expect(await screen.findByText("opened e2")).toBeInTheDocument();
+    expect(openedState()).toEqual({
+      ...ORIGIN,
+      subject: { topic: false, name: "Task completion", lens: null },
+    });
+  });
+
+  it("passes on the way back after a release is picked too", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [marker("m1", "v1.4.2", daysAgo(2))] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e2", status: "pending" } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /^Before v1\.4\.2/ }),
+    );
+    expect(await screen.findByText("opened e2")).toBeInTheDocument();
+    expect(openedState()).toMatchObject(ORIGIN);
+  });
+});
+
+describe("Compare, for a topic", () => {
+  const TOPIC_ID = "11111111-0000-4000-8000-000000000001";
+  const topicExplanation = ({ metric = {}, scope = {} } = {}) => {
+    const base = explanation();
+    const asked = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: TOPIC_ID,
+      lens: "want",
+      name: "Refund status",
+      ...metric,
+    };
+    return explanation({
+      metric: asked,
+      request: {
+        ...base.request,
+        metric: asked,
+        window: { ...base.request.window, bucket: "day" },
+        scope: { topic_id: TOPIC_ID, lens: "want", ...scope },
+      },
+    });
+  };
+
+  it("asks the same topic around the picked release, with one side's length", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [marker("m1", "v1.4.2", daysAgo(2))] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e2", status: "pending" } },
+    });
+    const saved = topicExplanation();
+    saved.request.compare = { ...RELEASE_COMPARE, marker_id: "m0" };
+    renderMenu("Member", saved);
+    fireEvent.click(compareButton());
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /^Before v1\.4\.2/ }),
+    );
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post).toHaveBeenCalledWith("/tracer/why/explanations/", {
+      project_id: "p1",
+      metric: {
+        type: "topic_measure",
+        id: "resolution_rate",
+        topic_id: TOPIC_ID,
+        lens: "want",
+      },
+      start: RELEASE_COMPARE.before.start,
+      end: RELEASE_COMPARE.before.end,
+      bucket: "day",
+      compare: "before_marker",
+      marker_id: "m1",
+    });
+  });
+
+  it.each([
+    [
+      "a filtered topic",
+      { scope: { filter_count: 1 } },
+      "Release comparisons work without filters",
+    ],
+    [
+      "a report sample",
+      { metric: { run_id: "r1" } },
+      "A report sample keeps its own days",
+    ],
+  ])("is off for %s, and says why", async (_label, options, reason) => {
+    renderMenu("Member", topicExplanation(options));
+    expect(compareButton()).toBeDisabled();
+    fireEvent.click(compareButton());
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.mouseOver(compareButton().parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
+    expect(axios.get).not.toHaveBeenCalled();
   });
 });
 

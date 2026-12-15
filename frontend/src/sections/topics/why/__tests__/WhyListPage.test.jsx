@@ -14,7 +14,13 @@ import {
 } from "@tanstack/react-query";
 import * as apiSurface from "src/api/contracts/api-surface";
 import { handleError } from "src/utils/queryErrorHandler";
-import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -230,7 +236,13 @@ function serve() {
 
 function ExplainerProbe() {
   const { explanationId } = useParams();
-  return <div>explainer page {explanationId}</div>;
+  const { state: opened } = useLocation();
+  return (
+    <>
+      <div>explainer page {explanationId}</div>
+      <pre data-testid="explainer-state">{JSON.stringify(opened)}</pre>
+    </>
+  );
 }
 
 const newClient = () =>
@@ -611,6 +623,58 @@ describe("The list of change explanations", () => {
     const [working] = rowsIn("In progress or failed");
     expect(working).toHaveTextContent("Running");
     expect(within(working).queryByTestId("why-row-as-of")).toBeNull();
+  });
+
+  it("opens an explanation saying where from and what it is about", async () => {
+    renderPage();
+    await allRead();
+    const [first] = rowsIn("Moved your numbers");
+    fireEvent.click(first);
+    expect(await screen.findByText("explainer page a")).toBeInTheDocument();
+    const opened = screen.getByTestId("explainer-state").textContent;
+    expect(JSON.parse(opened)).toEqual({
+      from: "weekly-changes",
+      subject: { topic: false, name: "Error rate", lens: null },
+    });
+  });
+
+  it("names a topic's explanation by its topic for the page it opens", async () => {
+    const metric = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "t1",
+      lens: "want",
+      name: "Refund status",
+    };
+    listed([row({ id: "t", status: "running", metric, label: "" })]);
+    renderPage();
+    const [working] = await screen.findAllByTestId("why-list-row");
+    fireEvent.click(working);
+    expect(await screen.findByText("explainer page t")).toBeInTheDocument();
+    const opened = screen.getByTestId("explainer-state").textContent;
+    expect(JSON.parse(opened).subject).toEqual({
+      topic: true,
+      name: "Refund status",
+      lens: "want",
+    });
+  });
+
+  it("marks a saved explanation beside its title", async () => {
+    listed([
+      row({ id: "a", window: NOV_18, saved_at: "2026-12-01T09:00:00+00:00" }),
+      ROWS[2],
+      row({ id: "d", status: "running", saved_at: "2026-12-01T09:00:00Z" }),
+    ]);
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const [saved, other] = rowsIn("Moved your numbers");
+    const mark = within(saved).getByTestId("why-row-saved");
+    expect(mark).toHaveAttribute("aria-label", "Saved");
+    expect(within(other).queryByTestId("why-row-saved")).toBeNull();
+    fireEvent.mouseOver(mark);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Saved$/);
+    const [working] = rowsIn("In progress or failed");
+    expect(within(working).getByTestId("why-row-saved")).toBeInTheDocument();
   });
 
   it("shows rows with every field missing without making anything up", async () => {

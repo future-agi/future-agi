@@ -48,6 +48,11 @@ import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
+import {
+  TrackAsTopicMenuItems,
+  useTrackAsTopicDone,
+  useTrackAsTopicShown,
+} from "src/sections/topics/explore/track/TrackAsTopicMenuItems";
 import { ANSWER_TYPES, readOption } from "../instantEvalPayloads";
 import { answerText, quoted } from "../instantEvalAnswers";
 import { formatCount, formatWhen, unitMeta } from "../instantEvalUnits";
@@ -974,6 +979,40 @@ export default function AskRunView({
   const split = question
     ? answeredSplit(question, summary?.counts?.[question.configId])
     : null;
+  // Track as topic (the hub, with Topics live): the question in focus, the
+  // answer in focus (else its "No"), and the topic the run asked about.
+  const askedTopic = summary?.scope?.topic || null;
+  const focusAnswer =
+    question && focus.configId === question.configId ? focus.answer : null;
+  const focused = split?.labels.find((entry) => entry.label === focusAnswer);
+  const trackTask = question
+    ? {
+        ...question,
+        problem: focusAnswer
+          ? { answer: focusAnswer, count: focused?.count || 0 }
+          : undefined,
+        topic: askedTopic
+          ? {
+              id: askedTopic.topic_id,
+              name: askedTopic.name,
+              lens: askedTopic.lens,
+            }
+          : undefined,
+      }
+    : null;
+  // Outside the hub no Topics settings are read for it.
+  const trackProjectId = inHub ? projectId : null;
+  const trackShown = useTrackAsTopicShown({
+    projectId: trackProjectId,
+    run,
+    task: trackTask,
+  });
+  const trackDone = useTrackAsTopicDone({
+    projectId: trackProjectId,
+    run,
+    task: trackTask,
+  });
+  const [trackAnchor, setTrackAnchor] = useState(null);
   const lowConfidence = Object.values(
     summary?.unsure?.[question?.configId] || {},
   ).reduce((sum, count) => sum + count, 0);
@@ -1283,11 +1322,11 @@ export default function AskRunView({
   };
 
   // Keep answering reads the run's view filters: those it was started with
-  // here, else those the server kept with it. Rows handed over by id have no
-  // view to keep answering.
-  const liveFilters = summary?.scope?.ids?.length
-    ? null
-    : scope?.filters ?? summary?.scope?.filters ?? null;
+  // here, else those the server kept with it. Rows handed over by id, and a
+  // topic's units, have no view to keep answering.
+  const askedFilters = scope?.filters ?? summary?.scope?.filters ?? null;
+  const liveFilters =
+    summary?.scope?.ids?.length || askedTopic ? null : askedFilters;
 
   // Inside the hub, a live task already answering these questions over this
   // view shows as a Live dot. Only trace and span runs have live tasks.
@@ -1494,6 +1533,44 @@ export default function AskRunView({
                         ? "Retry"
                         : "Run again"}
                 </Button>
+              )}
+              {trackShown && (
+                <>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    aria-haspopup="menu"
+                    aria-expanded={Boolean(trackAnchor)}
+                    startIcon={
+                      <Iconify
+                        icon={
+                          trackDone
+                            ? "solar:check-circle-linear"
+                            : "solar:widget-4-linear"
+                        }
+                        width={16}
+                      />
+                    }
+                    onClick={(event) => setTrackAnchor(event.currentTarget)}
+                  >
+                    {trackDone || "Track as topic"}
+                  </Button>
+                  <Menu
+                    anchorEl={trackAnchor}
+                    open={Boolean(trackAnchor)}
+                    onClose={() => setTrackAnchor(null)}
+                    anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                    transformOrigin={{ vertical: "top", horizontal: "right" }}
+                  >
+                    <TrackAsTopicMenuItems
+                      projectId={trackProjectId}
+                      run={run}
+                      task={trackTask}
+                      onDone={() => setTrackAnchor(null)}
+                    />
+                  </Menu>
+                </>
               )}
               {(unit === "traces" || unit === "spans") &&
                 liveFilters &&

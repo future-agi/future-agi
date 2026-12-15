@@ -62,10 +62,18 @@ const EXPLAIN_A_NUMBER = 'Explain a number';
 // select's accessible name is its label followed by its value (as flows/evals/cohort-sampling.spec.ts
 // reads "Project" and "Pick:"), so the comboboxes are matched by the label's start. The dialog is
 // found by its title text; its accessible name also holds the Close button's label (ModalWrapper.jsx).
-const DIALOG_TITLE = 'Save explanation';
-const SAVE = 'Save';
+const DIALOG_TITLE = 'Explain a number';
+const START = 'Start';
+const SCOPE = /^Scope/;
 const MEASURE = /^Measure/;
 const WINDOW = /^Window/;
+// why/WhySaveDialog.jsx: Scope shows only while the project's Topics are on (live or paused for
+// credits, TOPICS_ON), read from the Topics settings once the dialog opens
+// (topics/explore/api/configApi.js useTopicsConfig; tracer/views/topics/config.py
+// TopicConfigView.get). It starts on the whole project.
+const TOPICS_CONFIG = '/tracer/topics/config/';
+const TOPICS_ON = new Set(['live', 'paused_credits']);
+const WHOLE_PROJECT = 'Whole project';
 // why/whyList.js START_METRICS[0] and START_WINDOWS[0]. The dialog starts on 14 days
 // (DEFAULT_WINDOW_DAYS), so a pick that never reaches the request sends 14. The window's value in
 // the dialog is not asserted: check 2's window length, against the separate WINDOW_MS, reads the pick.
@@ -74,7 +82,7 @@ const LAST_7_DAYS = 'Last 7 days';
 // why/WhySaveDialog.jsx submit: the success toast. It hides after 6 s (components/snackbar/styles.js
 // SNACKBAR_AUTO_HIDE_MS, snackbar-provider.jsx), so it is read straight after the POST answers.
 // The dialog's error Alert (why-save-error) is not asserted absent: the dialog lives only in
-// WhyListPage, which unmounts when Save navigates to the explanation page (a sibling route,
+// WhyListPage, which unmounts when Start navigates to the explanation page (a sibling route,
 // routes/sections/dashboard.jsx), so that count is always 0. A failed or empty start shows no toast
 // and does not navigate (WhySaveDialog.jsx submit), and the 200, toast and URL checks below fail first.
 const STARTED = 'Explanation started';
@@ -110,8 +118,8 @@ const VERDICT_KIND = 'unknown';
 const HEADLINE = 'Not sure yet';
 // why/Hero.jsx: <section aria-label="The answer"> holds the one h3, the headline.
 const ANSWER = 'The answer';
-// Saving opens a new explanation without an origin. Opening it again from
-// a weekly card supplies a more specific link to the same project list.
+// Starting opens the new explanation from the project's changes, so its first crumb goes back to
+// them (WhySaveDialog.jsx navigates with from: weekly-changes), as a weekly card's link does.
 // The Why page's breadcrumb back to the project's saved changes (topics/why/WhyPage.jsx).
 const BACK = 'What changed this week';
 // why/WhyListPage.jsx ExplanationCard (why-list-row) inside Group `why-group-${group}`;
@@ -174,13 +182,13 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
       'Seed 12 hourly traces with both spans in error on the six most recent traces.',
       'Sign in, open Insights and choose the seeded project.',
       'Open the project changes list, then choose Explain a number.',
-      'Choose Error rate and Last 7 days, then save.',
+      'Keep the whole project, choose Error rate and Last 7 days, then start.',
       'Wait for the run to finish and read the question and answer.',
       'Return to Changes, reopen the saved analysis, and follow the weekly breadcrumb.',
     ],
     backendChecks: [
       'ClickHouse spans FINAL holds the 24 seeded spans under one project, across 12 distinct hours, the newest at least 2 hours old',
-      'Save sends POST /tracer/why/explanations/ for the project with metric {type: system_metric, id: error_rate}, bucket: hour and a window of exactly 7 days ending on a whole hour. It answers 200 with an explanation id and status pending',
+      'Start sends POST /tracer/why/explanations/ for the project with metric {type: system_metric, id: error_rate}, bucket: hour and a window of exactly 7 days ending on a whole hour. It answers 200 with an explanation id and status pending',
       'PG tracer_why_explanation holds exactly one live row for the project with that id, in the actor\'s org, created by the actor (accounts_user.email), workflow id why-explanation-<id>, and request metric error_rate with hour buckets. The row reaches status completed with an empty error',
       'The page reads the explanation through GET /tracer/why/explanations/<id>/ (200, completed). The snapshot\'s change is not noise, starts at 0 (segments[0].mean) and steps up 100 points (onset.delta). Its verdict has kind unknown and headline Not sure yet, and its family is null. The page shows that question, and the answer\'s h3 reads exactly "Not sure yet"',
       'The list read the page makes after the "What changed this week" crumb (GET /tracer/why/explanations/?project_id=) returns exactly that explanation, completed',
@@ -188,7 +196,8 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
     browserChecks: [
       'Insights opens the selected project on Topics, alongside Ask and Reports.',
       'Changes opens /dashboard/insights/:id/reports/why, titled "What changed this week", with "Explain a number".',
-      'Save shows "Explanation started" and opens /dashboard/insights/:id/reports/why/:explanationId.',
+      'The "Explain a number" dialog starts on the whole project: its Scope reads "Whole project" while Topics is on, and is not shown while it is off.',
+      'Start shows "Explanation started" and opens /dashboard/insights/:id/reports/why/:explanationId.',
       'The accessible question is "Why did error rate rise from 0% to 100%?" and the answer is "Not sure yet".',
       'The completed explanation is the only row under Moved your numbers. It reopens and links back to the weekly list.',
     ],
@@ -290,9 +299,31 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
 
   const dialog = page.getByRole('dialog').filter({ has: page.getByText(DIALOG_TITLE, { exact: true }) });
 
-  await test.step('UI: "Explain a number" opens "Save explanation"; choose Error rate and Last 7 days', async () => {
+  await test.step('UI: "Explain a number" opens on the whole project; choose Error rate and Last 7 days', async () => {
+    // The dialog reads the project's Topics settings once it opens; the answer decides whether it
+    // shows Scope. Armed before the click that opens it.
+    const topicsRead = armed(page.waitForResponse(r => {
+      const url = new URL(r.url());
+      return r.request().method() === 'GET' && fromApi(url) && url.pathname === TOPICS_CONFIG
+        && url.searchParams.get('project_id') === projectId;
+    }, { timeout: UI_READY }));
     await page.getByRole('button', { name: EXPLAIN_A_NUMBER, exact: true }).click();
     await ui(dialog).toBeVisible();
+    const topics = await topicsRead;
+    // A refusal (Topics switched off for the stack, or no licence) reads as Topics off.
+    const settings = topics.ok()
+      ? ((await topics.json().catch(() => ({}))) as { result?: { status?: string } })
+      : {};
+    const topicsStatus = settings.result?.status ?? '';
+    await testInfo.attach('topics-settings', { contentType: 'application/json',
+      body: JSON.stringify({ httpStatus: topics.status(), status: topicsStatus }) });
+    const scope = dialog.getByRole('combobox', { name: SCOPE });
+    if (TOPICS_ON.has(topicsStatus)) {
+      await ui(scope).toHaveText(WHOLE_PROJECT);
+    } else {
+      // This minted project never turned Topics on, so there is no topic to pick.
+      await expect(scope).toHaveCount(0);
+    }
     const measure = dialog.getByRole('combobox', { name: MEASURE });
     await measure.click();
     // The options render in the select's own popover, outside the dialog.
@@ -303,7 +334,7 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
     await page.getByRole('option', { name: LAST_7_DAYS, exact: true }).click();
   }, { timeout: UI_READY });
 
-  const { explanationId, finished } = await test.step('UI + API: Save starts the explanation and opens its page (backend check 2)', async () => {
+  const { explanationId, finished } = await test.step('UI + API: Start starts the explanation and opens its page (backend check 2)', async () => {
     const posted = armed(page.waitForResponse(r => {
       const url = new URL(r.url());
       return r.request().method() === 'POST' && fromApi(url) && url.pathname === EXPLANATIONS;
@@ -324,7 +355,7 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
       }
     }, { timeout: WHY_RUN.timeout + UI_READY }));
 
-    await dialog.getByRole('button', { name: SAVE, exact: true }).click();
+    await dialog.getByRole('button', { name: START, exact: true }).click();
     const response = await posted;
     // A refused start is quoted with its reason (the switch-off 404, a 402 or a 403), not its
     // status alone.

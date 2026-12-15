@@ -7,7 +7,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import {
@@ -86,15 +92,21 @@ const CATALOG_PAGE = TracerDashboardMetricsResponse.parse({
 
 function Opened() {
   const { explanationId } = useParams();
-  return <div>{`opened ${explanationId}`}</div>;
+  const location = useLocation();
+  return (
+    <div>
+      <div>{`opened ${explanationId}`}</div>
+      <pre data-testid="opened-state">{JSON.stringify(location.state)}</pre>
+    </div>
+  );
 }
 
-function menuTree({ client, role, projectId, saved }) {
+function menuTree({ client, role, projectId, saved, entry = "/here" }) {
   return (
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
         <AuthContext.Provider value={{ authenticated: true, role }}>
-          <MemoryRouter initialEntries={["/here"]}>
+          <MemoryRouter initialEntries={[entry]}>
             <Routes>
               <Route
                 path="/here"
@@ -120,13 +132,14 @@ function renderMenu({
   role = "Member",
   saved = explanation(),
   projectId = PROJECT_ID,
+  entry = "/here",
 } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0 } },
   });
-  const view = render(menuTree({ client, role, projectId, saved }));
+  const view = render(menuTree({ client, role, projectId, saved, entry }));
   const moveTo = (projectId, next) =>
-    view.rerender(menuTree({ client, role, projectId, saved: next }));
+    view.rerender(menuTree({ client, role, projectId, saved: next, entry }));
   return { ...view, moveTo };
 }
 
@@ -296,6 +309,22 @@ describe("Measure", () => {
       { upgradeRefusalHandled: true },
     );
     expect(await screen.findByText("opened e2")).toBeInTheDocument();
+  });
+
+  it("keeps the way back on the page it opens, and names the number picked", async () => {
+    const origin = {
+      from: "topics",
+      filters: [{ key: "attr:language", op: "eq", value: "Spanish" }],
+    };
+    renderMenu({ entry: { pathname: "/here", state: origin } });
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Error rate" }));
+    expect(await screen.findByText("opened e2")).toBeInTheDocument();
+    const opened = screen.getByTestId("opened-state").textContent;
+    expect(JSON.parse(opened)).toEqual({
+      ...origin,
+      subject: { topic: false, name: "Error rate", lens: null },
+    });
   });
 
   it("offers the next page of evals, and picks an eval found only there", async () => {

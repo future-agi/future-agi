@@ -154,6 +154,14 @@ def test_values_half_widths_and_p_follow_the_formulas():
         "n": 840,
         "items": 840,
         "ci": pytest.approx(ci_with),
+        "daily": [
+            {
+                "t": "2026-11-24T00:00:00+00:00",
+                "value": pytest.approx(55.0),
+                "n": 840,
+                "items": 840,
+            }
+        ],
     }
     assert result["without"]["value"] == pytest.approx(90.0)
     assert result["without"]["ci"] == pytest.approx(ci_without)
@@ -206,7 +214,14 @@ def test_groups_too_small_to_judge_have_no_gap_or_p():
     # One trace each way: each group shows its value, but nothing is tested.
     one, _ = run_compare([cell(DAY1, True, 0, 1), cell(DAY1, False, 1, 0)])
     assert one["effect"] is None and one["p"] is None
-    assert one["with"] == {"value": 0.0, "n": 1, "items": 1, "ci": None}
+    # One trace is under MIN_TRACES, so the day is not one of the group's own.
+    assert one["with"] == {
+        "value": 0.0,
+        "n": 1,
+        "items": 1,
+        "ci": None,
+        "daily": [],
+    }
     assert one["without"]["value"] == 100.0
     nine, _ = run_compare([cell(DAY1, True, 0, 9), cell(DAY1, False, 10, 0)])
     assert nine["with"]["ci"] is None and nine["without"]["ci"] is None
@@ -296,13 +311,21 @@ def test_groups_on_different_days_are_not_compared():
     assert result["share"] is None and result["reweighted_effect"] is None
     assert result["balance"] == {"dimension": [], "balanced": None}
     assert result["days"] == 0 and result["also_moved"] == []
+    # With no same day, neither group has days of its own to draw.
+    assert result["with"]["daily"] == [] and result["without"]["daily"] == []
     assert len(seen) == 1
 
 
 def test_a_change_every_session_had_leaves_the_other_group_empty():
     result, _ = run_compare([cell(DAY1, True, 61, 39)])
     assert result["with"]["n"] == 100
-    assert result["without"] == {"value": None, "n": 0, "items": 0, "ci": None}
+    assert result["without"] == {
+        "value": None,
+        "n": 0,
+        "items": 0,
+        "ci": None,
+        "daily": [],
+    }
     assert result["effect"] is None and result["p"] is None
 
 
@@ -1144,6 +1167,7 @@ def test_compare_api_reads_a_prompt_version_the_project_can_see(
         "n": 0,
         "items": 0,
         "ci": None,
+        "daily": [],
     }
 
     # A version of another organization, or of another workspace of the same

@@ -316,12 +316,24 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     return best
 
 
-def _filtered_note(project, unit, lens, topic_id, window, unit_ids, marker, words):
+def _filtered_note(
+    project,
+    unit,
+    lens,
+    topic_id,
+    window,
+    unit_ids,
+    marker,
+    words,
+    *,
+    move: str = "drop",
+):
     """F123: whether the filters keep only the release's units (no before)
     or none of them; None when they keep a mix, or nothing narrows. A unit is
     on the release when its service or prompt version is the release's name,
     or its prompt version is the version a prompt release names ("v2.4" for
-    "Prompt v2.4")."""
+    "Prompt v2.4"). ``move`` names the worse change: a drop where higher is
+    better, else a rise."""
     if unit_ids is None or not marker:
         return None
     members = _store().assignments(
@@ -341,7 +353,7 @@ def _filtered_note(project, unit, lens, topic_id, window, unit_ids, marker, word
     if on_release == 0:
         return (
             "none",
-            f"The filters leave out {name}, so this drop is not in these {words['many']}",
+            f"The filters leave out {name}, so this {move} is not in these {words['many']}",
         )
     return None
 
@@ -845,7 +857,15 @@ def cards(
             marker = _attributed_marker(project, lens, tid, release_span, measure_id)
             filtered = (
                 _filtered_note(
-                    project, unit, lens, tid, window, unit_ids, marker, words
+                    project,
+                    unit,
+                    lens,
+                    tid,
+                    window,
+                    unit_ids,
+                    marker,
+                    words,
+                    move=move,
                 )
                 if marker
                 else None

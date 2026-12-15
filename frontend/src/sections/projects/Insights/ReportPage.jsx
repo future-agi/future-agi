@@ -546,6 +546,7 @@ export function ReportBody({
             attributes={run.settings?.attributes || config.attributes}
             focus={focus}
             singleRun={singleRun}
+            reportLens={lens || config.lens}
           />
         </>
       )}
@@ -826,9 +827,11 @@ export default function ReportPage({
           <CategoryExplorer
             key={categoryId}
             categoryId={categoryId}
+            reportId={config.id}
             reportName={config.name}
             run={run}
             lens={lens}
+            reportLens={lens || config.lens}
             // A history entry of its own, as opening the category was: a
             // replace left [report, report] and the browser's Back went
             // nowhere.

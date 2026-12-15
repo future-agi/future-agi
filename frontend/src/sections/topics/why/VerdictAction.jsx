@@ -1,7 +1,8 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
-import { Button, Tooltip } from "@mui/material";
+import { Box, Button, Tooltip } from "@mui/material";
+import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { ACTION, templateIdOf, usePromptVersion } from "./whyApi";
 
@@ -60,8 +61,51 @@ PromptLink.propTypes = {
   onClicked: PropTypes.func,
 };
 
-export default function VerdictAction({ action, onAddMarker, onClicked }) {
+// Restore opens its confirmation; the drawer records the restore once
+// Prompts has made it. Once the earlier version is the default again, the
+// button stays as a disabled "Restored v2.3".
+function RestoreButton({ action, onRestore }) {
+  const version = action.plan?.restore?.version ?? "";
+  if (action.done) {
+    return (
+      <Tooltip title={`${version} is the default in Prompts`} describeChild>
+        {/* Focusable, so the reason shows from the keyboard too. */}
+        <Box component="span" tabIndex={0}>
+          <Button
+            {...buttonProps(action)}
+            disabled
+            startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+          >
+            {`Restored ${version}`}
+          </Button>
+        </Box>
+      </Tooltip>
+    );
+  }
+  if (!onRestore) return null;
+  return withTip(
+    action,
+    <Button {...buttonProps(action)} onClick={onRestore}>
+      {action.label}
+    </Button>,
+  );
+}
+
+RestoreButton.propTypes = {
+  action: PropTypes.object.isRequired,
+  onRestore: PropTypes.func,
+};
+
+export default function VerdictAction({
+  action,
+  onAddMarker,
+  onRestore,
+  onClicked,
+}) {
   if (!action) return null;
+  if (action.id === ACTION.RESTORE_PROMPT) {
+    return <RestoreButton action={action} onRestore={onRestore} />;
+  }
   if (action.id === ACTION.OPEN_PROMPT) {
     return <PromptLink action={action} onClicked={onClicked} />;
   }
@@ -83,15 +127,22 @@ export default function VerdictAction({ action, onAddMarker, onClicked }) {
 }
 
 VerdictAction.propTypes = {
-  /** primaryAction(result): `{ id, label, tip, versionId? }`, or null. */
+  /**
+   * primaryAction(result): `{ id, label, tip, versionId? }`, or for
+   * Restore `{ id, label, tip, plan, done }`; or null.
+   */
   action: PropTypes.shape({
     id: PropTypes.string.isRequired,
     label: PropTypes.string.isRequired,
     tip: PropTypes.string,
     versionId: PropTypes.string,
+    plan: PropTypes.object,
+    done: PropTypes.bool,
   }),
   /** Opens the "Add a release marker" drawer. */
   onAddMarker: PropTypes.func,
+  /** Opens Restore's confirmation drawer. */
+  onRestore: PropTypes.func,
   /** Called with the action's id when it is clicked. */
   onClicked: PropTypes.func,
 };

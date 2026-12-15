@@ -3828,7 +3828,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def set_default(self, request, pk=None):
         """
-        Set a specific version of a prompt template as default
+        Set a specific version of a prompt template as default, named by
+        version_name ("v3") or by version_id. A version of another template
+        answers 400.
         """
         template = self.get_object()
         serializer = VersionDefaultSerializer(data=request.data)
@@ -3847,6 +3849,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 ).first()
                 version_obj = set_default_prompt_version(
                     template=template,
+                    version_id=validated_data.get("version_id"),
                     version_name=validated_data.get("version_name"),
                 )
 

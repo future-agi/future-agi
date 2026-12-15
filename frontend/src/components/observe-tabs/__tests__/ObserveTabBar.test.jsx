@@ -420,24 +420,32 @@ describe("ObserveTabBar — Insights hub link-out", () => {
     expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/reports");
   });
 
-  // Voice projects have no Reports in the hub (and no Insights tab here), so
-  // the link opens Ask, marked only when Instant eval is denied.
-  it("opens a voice project's Ask in the hub", () => {
+  // Voice projects have Reports in the hub too (the Insights tab here stays
+  // hidden for them), so the link opens Reports, marked only when Insights is
+  // denied.
+  it("opens a voice project's Reports in the hub", () => {
+    setInsightsHubOverride(true);
+    renderWithCtx({ projectSource: "simulator" });
+    expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/reports");
+  });
+
+  it("is marked for a voice project when Insights is denied", () => {
     setInsightsHubOverride(true);
     capabilities.denied = new Set(["insights"]);
     renderWithCtx({ projectSource: "simulator" });
-    expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/ask");
-  });
-
-  it("is marked for a voice project when Instant eval is denied", () => {
-    setInsightsHubOverride(true);
-    capabilities.denied = new Set(["instant_eval"]);
-    renderWithCtx({ projectSource: "simulator" });
+    expect(hubLink()).toBeNull();
     expect(
       screen.getByRole("link", {
         name: "Open in Insights hub, Enterprise feature",
       }),
-    ).toHaveAttribute("href", "/dashboard/insights/p1/ask");
+    ).toHaveAttribute("href", "/dashboard/insights/p1/reports");
+  });
+
+  it("is not marked for a voice project when only Instant eval is denied", () => {
+    setInsightsHubOverride(true);
+    capabilities.denied = new Set(["instant_eval"]);
+    renderWithCtx({ projectSource: "simulator" });
+    expect(hubLink()).toHaveAttribute("href", "/dashboard/insights/p1/reports");
   });
 });
 
@@ -483,8 +491,8 @@ describe("ObserveTabBar — Insights hub link-out with Topics on", () => {
     ).toHaveAttribute("href", "/dashboard/insights/p1/topics");
   });
 
-  // Voice projects have Topics too (still no Reports), so the link opens
-  // their Topics, marked by the Insights capability like any project's.
+  // Voice projects have every hub tab, so the link opens their Topics,
+  // marked by the Insights capability like any project's.
   it("opens a voice project's Topics", () => {
     renderWithCtx({ projectSource: "simulator" });
     expect(
@@ -541,12 +549,12 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     );
   });
 
-  it("names Topics and Ask, with the T hint, for a voice project", async () => {
+  it("names Topics, Ask and Reports, with the T hint, for a voice project", async () => {
     setInsightsHubOverride(true);
     setTopicsTabOverride(true);
     renderWithCtx({ projectSource: "simulator", projectName: "Concierge" });
     expect(await tooltipOf(hubLink())).toBe(
-      "Opens Insights for Concierge: Topics and Ask · Press T",
+      "Opens Insights for Concierge: Topics, Ask and Reports · Press T",
     );
   });
 

@@ -2565,6 +2565,27 @@ describe("running a question again", () => {
       }),
     );
   });
+
+  it("asks a topic again by its topic, read as it stands now", async () => {
+    const topic = { lens: "want", topic_id: "topic-1", name: "Refund status" };
+    fakes.askRuns["task-sessions"] = runAsked({
+      filters: [windowItem(OLD)],
+      date_preset: "7D",
+      label: "Refund status",
+      topic,
+    });
+    await runAgain();
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [windowItem(presetWindow("7D", NOW))],
+        topic,
+        ids: undefined,
+        datePreset: "7D",
+        label: "Refund status",
+        sampleSize: 1000,
+      }),
+    );
+  });
 });
 
 describe("a sample size typed in", () => {
