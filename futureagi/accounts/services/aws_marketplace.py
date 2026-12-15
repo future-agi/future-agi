@@ -94,7 +94,9 @@ class AWSMarketplaceService:
             return entitlements
         except Exception as e:
             logger.error(
-                f"Failed to get entitlements for customer {customer_identifier}: {str(e)}"
+                "aws_marketplace_get_entitlements_failed",
+                customer_identifier=customer_identifier,
+                error_type=type(e).__name__,
             )
             return []
 
@@ -121,5 +123,9 @@ class AWSMarketplaceService:
             success = len(unprocessed) == 0
             return success
         except Exception as e:
-            logger.error(f"Failed to send usage records: {str(e)}")
+            logger.error(
+                "aws_marketplace_batch_meter_usage_failed",
+                product_code=product_code,
+                error_type=type(e).__name__,
+            )
             return False
