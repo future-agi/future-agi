@@ -8,6 +8,11 @@ import GuardrailConfigTab from "./GuardrailConfigTab";
 import EditGuardrailDialog from "../guardrails/EditGuardrailDialog";
 import { GUARDRAIL_CHECKS } from "./guardrailChecks";
 
+// The Settings tab offers Configure to an Owner or Admin only.
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 8 }),
+}));
+
 const mutateMock = vi.fn();
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
   useUpdateGuardrail: () => ({
