@@ -73,6 +73,8 @@ import {
   getV2FeatureGroups,
   PLAN_ALIAS_MAP,
   SKIP_FEATURE_PREFIXES,
+  addonUnavailableReason,
+  isAddonPurchaseEnabled,
 } from "./constants";
 import {
   annualPlanSavings,
@@ -393,6 +395,7 @@ function AddonCard({
   const monthlyFee = addon.platform_fee_monthly;
   const bullets = ADDON_DESCRIPTIONS[addon.key] || v2AddonBullets(addon, pricingV2);
   const canPurchase = ADDON_ELIGIBLE_PLANS.includes(currentPlan);
+  const purchaseEnabled = isAddonPurchaseEnabled(addon);
   const disabledReason =
     currentPlan === "custom"
       ? "Custom plans manage add-ons separately — contact support."
@@ -529,6 +532,25 @@ function AddonCard({
               </Button>
             </span>
           </Tooltip>
+        ) : !purchaseEnabled ? (
+          <Stack spacing={1}>
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              fullWidth
+              disabled
+            >
+              Temporarily unavailable
+            </Button>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              data-testid={`addon-unavailable-${addon.key}`}
+            >
+              {addonUnavailableReason(addon.key)}
+            </Typography>
+          </Stack>
         ) : (
           <Button
             variant="contained"
