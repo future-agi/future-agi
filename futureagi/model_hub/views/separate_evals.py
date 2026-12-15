@@ -4792,6 +4792,7 @@ class EvalTemplateVersionCreateView(APIView):
                 if jev_error is not None:
                     return jev_error
 
+                _content_before = content_sha256(template)
                 version = EvalTemplateVersion.objects.create_version(
                     eval_template=template,
                     prompt_messages=effective_config.get("messages") or [],
@@ -4806,6 +4807,16 @@ class EvalTemplateVersionCreateView(APIView):
 
                 update_fields = _apply_version_snapshot_to_template(template, version)
                 template.save(update_fields=update_fields)
+                audit_eval_template_change(
+                    request,
+                    template,
+                    eval_template_audit.UPDATED,
+                    organization=organization,
+                    route="version-create",
+                    content_before=_content_before,
+                    changed_fields=update_fields,
+                    related_ids={"version_id": version.id},
+                )
 
             response = CreateVersionResponse(
                 id=str(version.id),
@@ -4880,6 +4891,7 @@ class SetDefaultVersionView(APIView):
             else:
                 # Unset all defaults, then set this one
                 with transaction.atomic():
+                    _content_before = content_sha256(template)
                     EvalTemplateVersion.objects.filter(
                         eval_template=template, is_default=True
                     ).update(is_default=False)
@@ -4891,6 +4903,16 @@ class SetDefaultVersionView(APIView):
                         template, version
                     )
                     template.save(update_fields=update_fields)
+                    audit_eval_template_change(
+                        request,
+                        template,
+                        eval_template_audit.UPDATED,
+                        organization=organization,
+                        route="version-set-default",
+                        content_before=_content_before,
+                        changed_fields=update_fields,
+                        related_ids={"version_id": version.id},
+                    )
 
             return self._gm.success_response(
                 {
@@ -4968,6 +4990,7 @@ class RestoreVersionView(APIView):
             else:
                 # Mirror source, align live row, promote mirror to default — atomic.
                 with transaction.atomic():
+                    _content_before = content_sha256(template)
                     new_version = EvalTemplateVersion.objects.create_version(
                         eval_template=template,
                         prompt_messages=source_version.prompt_messages or [],
@@ -5002,6 +5025,19 @@ class RestoreVersionView(APIView):
                         template, source_version
                     )
                     template.save(update_fields=update_fields)
+                    audit_eval_template_change(
+                        request,
+                        template,
+                        eval_template_audit.UPDATED,
+                        organization=organization,
+                        route="version-restore",
+                        content_before=_content_before,
+                        changed_fields=update_fields,
+                        related_ids={
+                            "version_id": new_version.id,
+                            "restored_from_version_id": source_version.id,
+                        },
+                    )
 
             return self._gm.success_response(
                 {
@@ -9267,8 +9303,18 @@ class DuplicateEvalTemplateView(APIView):
                 fields_to_copy["created_at"] = timezone.now()
                 fields_to_copy["updated_at"] = timezone.now()
 
-                # Create the new EvalTemplate instance
-                new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
+                # Create the new EvalTemplate instance, with its audit row in
+                # the same transaction.
+                with transaction.atomic():
+                    new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
+                    audit_eval_template_change(
+                        request,
+                        new_eval_template,
+                        eval_template_audit.CREATED,
+                        organization=org,
+                        route="duplicate",
+                        related_ids={"source_template_id": eval_template.id},
+                    )
 
             return self._gm.success_response(
                 {

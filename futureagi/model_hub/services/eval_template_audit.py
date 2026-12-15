@@ -61,6 +61,7 @@ def audit_eval_template_change(
     route,
     content_before=None,
     changed_fields=None,
+    related_ids=None,
 ):
     """Write one audit row for a user eval template change.
 
@@ -72,7 +73,9 @@ def audit_eval_template_change(
     caller has already matched against the template's own organization.
     ``content_before`` is the template's ``content_sha256`` before an update;
     ``changed_fields`` are the model field names the update wrote (names
-    only, never values).
+    only, never values). ``related_ids`` adds ids that place the change, such
+    as the source template of a copy or the version made default; it must
+    hold ids only, never content.
     """
     action = {
         CREATED: AuditAction.EVAL_TEMPLATE_CREATED,
@@ -91,6 +94,10 @@ def audit_eval_template_change(
         "visible_ui": bool(template.visible_ui),
         "content_sha256": content_now,
     }
+    if related_ids:
+        metadata.update(
+            {k: (str(v) if v is not None else None) for k, v in related_ids.items()}
+        )
     changes: dict[str, object] = {}
     if change == UPDATED:
         changes["content_sha256"] = {"old": content_before, "new": content_now}

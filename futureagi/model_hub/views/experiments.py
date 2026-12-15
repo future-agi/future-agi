@@ -85,6 +85,7 @@ from model_hub.serializers.experiments import (
     ExperimentsTableUpdateSerializer,
     ExperimentUpdateV2Serializer,
 )
+from model_hub.services import eval_template_audit
 from model_hub.services.bounded_dataset_read import (
     DATASET_ROW_ADJACENCY_MAX_ROWS,
     BoundedDatasetPageDepthExceeded,
@@ -101,6 +102,7 @@ from model_hub.services.dataset_table_snapshot import (
     assert_dataset_table_cells_within_limits,
     assert_dataset_table_response_within_limits,
 )
+from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.experiment_agent_versions import resolve_agent_version
 from model_hub.services.lifecycle import bulk_soft_delete
 from model_hub.tasks.experiment_runner import process_experiments
@@ -3637,7 +3639,19 @@ class AddExperimentEvalView(APIView):
                         if key in new_config.get("function_params_schema", {}):
                             new_config["function_params_schema"][key]["default"] = value
                 new_template.config = new_config
-                new_template.save()
+                with transaction.atomic():
+                    new_template.save()
+                    audit_eval_template_change(
+                        request,
+                        new_template,
+                        eval_template_audit.CREATED,
+                        organization=organization,
+                        route="experiment-save-as-template",
+                        related_ids={
+                            "source_template_id": template.id,
+                            "experiment_id": experiment.id,
+                        },
+                    )
                 template_id = new_template.id
                 template = new_template
 
