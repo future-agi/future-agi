@@ -1243,7 +1243,7 @@ class EvalOrchestrator:
         connector_id: Any,
         organization_id: Any,
         tool_name: str,
-        expected_target: tuple[str, str],
+        expected_target: tuple[str, str] | tuple[str, str, Any],
     ) -> None:
         """Recheck connector settings and caller access before an outbound
         MCP request; raises ``AttemptRefused`` when unavailable."""
@@ -1332,7 +1332,11 @@ class EvalOrchestrator:
 
             connector_id = connector.id
             connector_org_id = connector.organization_id
-            expected_target = (connector.server_url, connector.transport)
+            expected_target = (
+                connector.server_url,
+                connector.transport,
+                MCPConnectorProxy._credential_fingerprint(connector),
+            )
             sent = False
 
             def before_send() -> None:
