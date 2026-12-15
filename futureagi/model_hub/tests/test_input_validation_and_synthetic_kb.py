@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError
 
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.serializers.develop_annotations import AnnotationsLabelsSerializer
 from model_hub.views.develop_dataset import CreateKnowledgeBaseView
 from model_hub.views.prompt_template import PromptTemplateViewSet
 
@@ -68,7 +69,13 @@ def test_annotation_label_rejects_empty_settings_for_configured_types(
         settings=empty_settings,
     )
     with pytest.raises(ValidationError):
-        label.validate_settings()
+        label.validate_settings(require_non_empty=True)
+
+    serializer = AnnotationsLabelsSerializer(
+        data={"name": "bad-label", "type": label_type, "settings": empty_settings}
+    )
+    assert not serializer.is_valid()
+    assert "settings" in serializer.errors
 
 
 def test_annotation_label_allows_empty_settings_for_thumbs_up_down():
@@ -77,7 +84,15 @@ def test_annotation_label_allows_empty_settings_for_thumbs_up_down():
         type=AnnotationTypeChoices.THUMBS_UP_DOWN.value,
         settings={},
     )
-    label.validate_settings()
+    label.validate_settings(require_non_empty=True)
+    serializer = AnnotationsLabelsSerializer(
+        data={
+            "name": "thumbs",
+            "type": AnnotationTypeChoices.THUMBS_UP_DOWN.value,
+            "settings": {},
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
 
 
 # ---------------------------------------------------------------------------

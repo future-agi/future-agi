@@ -225,8 +225,11 @@ class AnnotationsLabels(BaseModel):
             )
         ]
 
-    def validate_settings(self):
+    def validate_settings(self, *, require_non_empty: bool = False):
         if self.type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+            return
+
+        if not require_non_empty and not self.settings:
             return
 
         if not isinstance(self.settings, dict):
