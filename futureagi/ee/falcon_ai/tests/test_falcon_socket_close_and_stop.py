@@ -63,7 +63,7 @@ async def test_websocket_receive_drops_frames_after_workspace_access_close():
     consumer = _make_consumer()
     consumer._workspace_still_allowed = AsyncMock(return_value=False)
     consumer._stop_all_agent_runs = AsyncMock()
-    consumer.send = AsyncMock()
+    consumer.base_send = AsyncMock()
 
     # Let FalconAIConsumer.close run so _close_sent flips to True as in production.
     allowed = await consumer._ensure_workspace()
