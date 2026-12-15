@@ -292,7 +292,7 @@ export default function SaveAgentDialog() {
             onChange={(_event, value) => setActiveTab(value)}
             textColor="primary"
             data-testid="save-agent-diff-tabs"
-            sx={{ minHeight: 36, borderBottom: 1, borderColor: "divider" }}
+            sx={{ borderBottom: 1, borderColor: "divider" }}
           >
             <Tab
               value="changelog"
@@ -300,7 +300,6 @@ export default function SaveAgentDialog() {
               icon={<Iconify icon="solar:document-text-bold" width={16} />}
               iconPosition="start"
               data-testid="save-agent-tab-changelog"
-              sx={{ minHeight: 36, textTransform: "none" }}
             />
             <Tab
               value="code"
@@ -308,7 +307,6 @@ export default function SaveAgentDialog() {
               icon={<Iconify icon="solar:code-bold" width={16} />}
               iconPosition="start"
               data-testid="save-agent-tab-code"
-              sx={{ minHeight: 36, textTransform: "none" }}
             />
           </Tabs>
           <Box sx={{ minHeight: 220 }}>

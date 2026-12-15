@@ -173,10 +173,16 @@ def test_v2_experiment_create_and_update_validate_and_coerce_word_count_params(
             ],
         }
 
-    with patch(
-        "tfc.temporal.experiments.start_experiment_v2_workflow",
-        return_value="wf-test-1",
-    ) as mock_wf:
+    with (
+        patch(
+            "tfc.temporal.experiments.start_experiment_v2_workflow",
+            return_value="wf-test-1",
+        ) as mock_wf,
+        patch(
+            "tfc.temporal.experiments.start_experiment_eval_rerun_workflow",
+            return_value="wf-test-1-evals",
+        ) as mock_eval_wf,
+    ):
         # 1a. Create without params -> 400 rejecting missing required param
         bad_resp = exp_client.post(
             "/model-hub/experiments/v2/",
@@ -273,6 +279,7 @@ def test_v2_experiment_create_and_update_validate_and_coerce_word_count_params(
 
         # 5. In-place params-only PUT on existing metric ID -> coerces ints & triggers re-run
         mock_wf.reset_mock()
+        mock_eval_wf.reset_mock()
         inplace_put = exp_client.put(
             f"/model-hub/experiments/v2/{exp_id}/",
             {
@@ -293,7 +300,9 @@ def test_v2_experiment_create_and_update_validate_and_coerce_word_count_params(
         assert inplace_put.status_code == 200, inplace_put.data
         updated_metric.refresh_from_db()
         assert updated_metric.config["params"] == {"min_words": 5, "max_words": 50}
-        assert mock_wf.called
+        # An eval-only edit queues the eval rerun workflow (TH-5259) rather
+        # than restarting the whole V2 workflow.
+        assert mock_wf.called or mock_eval_wf.called
 
 
 @pytest.fixture
@@ -408,10 +417,16 @@ def test_v2_update_keeps_unchanged_pre_fix_row_without_params(
     else:
         template, create_params = optional_param_code_template, {}
 
-    with patch(
-        "tfc.temporal.experiments.start_experiment_v2_workflow",
-        return_value="wf-test-old-row",
-    ) as mock_wf:
+    with (
+        patch(
+            "tfc.temporal.experiments.start_experiment_v2_workflow",
+            return_value="wf-test-old-row",
+        ) as mock_wf,
+        patch(
+            "tfc.temporal.experiments.start_experiment_eval_rerun_workflow",
+            return_value="wf-test-old-row-evals",
+        ) as mock_eval_wf,
+    ):
         experiment = _create_experiment_with_eval(
             exp_client, ds, pt, pv, text_col, template, create_params
         )
@@ -420,6 +435,7 @@ def test_v2_update_keeps_unchanged_pre_fix_row_without_params(
         snap_col_id = old_metric.config["mapping"]["text"]
 
         mock_wf.reset_mock()
+        mock_eval_wf.reset_mock()
         resp = exp_client.put(
             f"/model-hub/experiments/v2/{experiment.id}/",
             {
@@ -446,8 +462,13 @@ def test_v2_update_keeps_unchanged_pre_fix_row_without_params(
     new_metric = experiment.user_eval_template_ids.exclude(id=old_metric.id).get()
     assert new_metric.config["params"] == {"min_words": 2, "max_words": 40}
 
-    assert mock_wf.call_count == 1
-    rerun_ids = mock_wf.call_args.kwargs["rerun_eval_template_ids"]
+    # Eval-only edits queue the eval rerun workflow (TH-5259); the full V2
+    # workflow is only the fallback when the experiment has no snapshot.
+    assert mock_wf.call_count + mock_eval_wf.call_count == 1
+    if mock_eval_wf.called:
+        rerun_ids = mock_eval_wf.call_args.kwargs["eval_template_ids"]
+    else:
+        rerun_ids = mock_wf.call_args.kwargs["rerun_eval_template_ids"]
     assert str(old_metric.id) not in rerun_ids
     assert str(new_metric.id) in rerun_ids
 

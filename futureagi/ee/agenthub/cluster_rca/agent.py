@@ -3841,7 +3841,8 @@ class ClusterAnalysisAgent:
             shrink_field_cap=REJECTION_REINJECT_FIELD_CHAR_CAP,
         )
         already_sent = any(
-            alias in check.referenced_aliases for _entity, alias in self._reinjected_keys
+            alias in check.referenced_aliases
+            for _entity, alias in self._reinjected_keys
         )
         reinjected = [payload for _key, payload in entries]
         self._reinjected_keys.update(key for key, _payload in entries)

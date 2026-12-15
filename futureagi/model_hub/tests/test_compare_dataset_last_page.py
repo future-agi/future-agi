@@ -1,6 +1,6 @@
 import json
-from types import SimpleNamespace
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -58,7 +58,7 @@ def _run_compare_dataset_pipeline(prepare_fn, row_count, monkeypatch, tmp_path):
     )
 
     metadata_path = get_compare_metadata_path(compare_id)
-    with open(metadata_path, "r", encoding="utf-8") as f:
+    with open(metadata_path, encoding="utf-8") as f:
         metadata = json.load(f)
 
     return uploaded_pages, metadata

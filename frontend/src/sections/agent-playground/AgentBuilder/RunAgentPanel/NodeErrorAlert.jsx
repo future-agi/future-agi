@@ -62,7 +62,7 @@ export default function NodeErrorAlert({ errorMessage, isSkipped = false }) {
           size="small"
           color={tone}
           onClick={() => setExpanded((prev) => !prev)}
-          sx={{ mt: 0.5, px: 0, minWidth: 0, textTransform: "none" }}
+          sx={{ mt: 0.5, px: 0, minWidth: 0 }}
         >
           {expanded ? "Show less" : "Show full error"}
         </Button>

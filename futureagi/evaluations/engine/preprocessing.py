@@ -42,7 +42,7 @@ _BROWSER_UA = (
 _REJECTED_CONTENT_TYPES = frozenset({"image/svg+xml"})
 
 _DEFAULT_FID_BATCH_SIZE = 32
-_FID_METRICS = {}
+_FID_METRICS: dict[object, object] = {}
 _FID_INFERENCE_LOCK = threading.Lock()
 
 
@@ -448,8 +448,11 @@ def _preprocess_fid(inputs):
         inputs["_fake_features"] = [[1.0]]
 
         logger.info(
-            f"FID preprocessing: {len(real_pil)} real, {len(fake_pil)} fake images, "
-            f"{real_updates + fake_updates} batched updates, score={score:.3f}"
+            "fid_preprocessing_done",
+            real_images=len(real_pil),
+            fake_images=len(fake_pil),
+            batched_updates=real_updates + fake_updates,
+            score=round(score, 3),
         )
 
     except ImportError as e:

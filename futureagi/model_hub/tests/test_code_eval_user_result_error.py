@@ -24,7 +24,10 @@ from model_hub.models.evals_metric import EvalTemplate
 
 PY_CODE = "def evaluate(output, expected, **kwargs):\n    pass\n"
 
-VIEW_ERROR_EVENTS = {"eval_playground_execution_failed", "evaluation_template_test_failed"}
+VIEW_ERROR_EVENTS = {
+    "eval_playground_execution_failed",
+    "evaluation_template_test_failed",
+}
 
 
 @pytest.fixture

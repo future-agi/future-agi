@@ -29,10 +29,11 @@ def queue_eval_only_rerun(experiment, eval_template_ids) -> str | None:
             "No experiment snapshot for eval-only rerun; starting V2 workflow",
             experiment_id=str(experiment.id),
         )
-        return start_experiment_v2_workflow(
+        v2_workflow_id: str | None = start_experiment_v2_workflow(
             experiment_id=str(experiment.id),
             rerun_eval_template_ids=[str(eval_id) for eval_id in ids],
         )
+        return v2_workflow_id
 
     row_ids = list(
         Row.objects.filter(dataset=snapshot, deleted=False).values_list("id", flat=True)
@@ -56,11 +57,12 @@ def queue_eval_only_rerun(experiment, eval_template_ids) -> str | None:
     experiment.status = StatusType.RUNNING.value
     experiment.save(update_fields=["status"])
     try:
-        return start_experiment_eval_rerun_workflow(
+        rerun_workflow_id: str | None = start_experiment_eval_rerun_workflow(
             experiment_id=str(experiment.id),
             dataset_id=str(snapshot.id),
             eval_template_ids=[str(eval_id) for eval_id in ids],
         )
+        return rerun_workflow_id
     except Exception:
         fail_eval_only_rerun(
             experiment, ids, "Could not queue evaluation. Retry evaluation."

@@ -23,7 +23,6 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.services.agent_version_diff import (
-    compare_agent_versions,
     compute_parameter_diff,
     compute_performance_delta,
     compute_prompt_diff,
@@ -53,7 +52,9 @@ def test_compute_prompt_diff_no_changes():
 
 def test_compute_prompt_diff_with_modifications():
     prompt_a = "You are a support agent.\nNever give refunds."
-    prompt_b = "You are a support agent.\nYou may issue refunds up to $50.\nAlways be polite."
+    prompt_b = (
+        "You are a support agent.\nYou may issue refunds up to $50.\nAlways be polite."
+    )
 
     result = compute_prompt_diff(prompt_a, prompt_b)
 
@@ -130,8 +131,13 @@ def test_compute_performance_delta():
     version_b.pass_rate = 88.0
     version_b.test_count = 25
 
-    with patch("simulate.services.agent_version_diff._get_version_eval_summary", return_value=[]):
-        deltas = compute_performance_delta(version_a, version_b, include_template_evals=False)
+    with patch(
+        "simulate.services.agent_version_diff._get_version_eval_summary",
+        return_value=[],
+    ):
+        deltas = compute_performance_delta(
+            version_a, version_b, include_template_evals=False
+        )
 
     assert deltas["score"]["base"] == 7.5
     assert deltas["score"]["target"] == 8.8
@@ -149,7 +155,12 @@ def test_compute_performance_delta():
 def test_generate_change_summary():
     prompt_diff = {"has_changes": True, "added_lines": 3, "removed_lines": 1}
     param_diff = [
-        {"key": "model", "change_type": "modified", "base_value": "gpt-4o", "target_value": "claude-3-5-sonnet"}
+        {
+            "key": "model",
+            "change_type": "modified",
+            "base_value": "gpt-4o",
+            "target_value": "claude-3-5-sonnet",
+        }
     ]
     perf_delta = {
         "score": {"delta": 1.2},
@@ -159,7 +170,9 @@ def test_generate_change_summary():
     bullets = generate_change_summary(prompt_diff, param_diff, perf_delta)
 
     assert any("Prompt updated (+3, -1 lines)" in b for b in bullets)
-    assert any("model changed from 'gpt-4o' to 'claude-3-5-sonnet'" in b for b in bullets)
+    assert any(
+        "model changed from 'gpt-4o' to 'claude-3-5-sonnet'" in b for b in bullets
+    )
     assert any("Overall score changed by +1.2" in b for b in bullets)
     assert any("Pass rate changed by +8.5%" in b for b in bullets)
 
@@ -193,6 +206,7 @@ def agent_with_two_versions(db, org_and_user):
         workspace=workspace,
         model="gpt-4o",
         provider="vapi",
+        inbound=True,
     )
 
     v1 = agent.create_version(
@@ -206,7 +220,9 @@ def agent_with_two_versions(db, org_and_user):
     v1.save()
 
     # Modify agent for version 2
-    agent.description = "Version 2 prompt: You are a helpful support agent. Always be polite."
+    agent.description = (
+        "Version 2 prompt: You are a helpful support agent. Always be polite."
+    )
     agent.model = "claude-3-5-sonnet"
     agent.save()
 
@@ -238,7 +254,7 @@ def test_agent_version_diff_api_success(org_and_user, agent_with_two_versions):
     response = view(request, agent_id=agent.id)
 
     assert response.status_code == status.HTTP_200_OK
-    data = response.data["data"]
+    data = response.data["result"]
 
     # Verify base and target metadata
     assert data["base_version"]["version_number"] == 1
@@ -262,7 +278,9 @@ def test_agent_version_diff_api_missing_params(org_and_user, agent_with_two_vers
     agent, v1, _ = agent_with_two_versions
 
     factory = APIRequestFactory()
-    url = f"/simulate/agent-definitions/{agent.id}/versions/diff/?base_version_id={v1.id}"
+    url = (
+        f"/simulate/agent-definitions/{agent.id}/versions/diff/?base_version_id={v1.id}"
+    )
     request = factory.get(url)
     force_authenticate(request, user=user)
     request.organization = org
@@ -306,7 +324,7 @@ def test_agent_version_changelog_api_success(org_and_user, agent_with_two_versio
     response = view(request, agent_id=agent.id)
 
     assert response.status_code == status.HTTP_200_OK
-    changelog = response.data["data"]
+    changelog = response.data["result"]
 
     assert len(changelog) == 2
     # Newest version first
@@ -317,7 +335,9 @@ def test_agent_version_changelog_api_success(org_and_user, agent_with_two_versio
 
 
 @pytest.mark.django_db
-def test_agent_version_diff_api_invalid_uuid_returns_400(org_and_user, agent_with_two_versions):
+def test_agent_version_diff_api_invalid_uuid_returns_400(
+    org_and_user, agent_with_two_versions
+):
     org, user, _ = org_and_user
     agent, v1, _ = agent_with_two_versions
 

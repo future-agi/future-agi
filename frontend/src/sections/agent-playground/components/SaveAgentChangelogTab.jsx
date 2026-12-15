@@ -100,9 +100,6 @@ export default function SaveAgentChangelogTab({ entries = [] }) {
                   label={CHANGE_STATUS_LABEL[entry.status] || entry.status}
                   data-testid={`save-changelog-badge-${entry.name}`}
                   sx={{
-                    height: 20,
-                    fontSize: 11,
-                    fontWeight: 600,
                     ...statusSx,
                     "& .MuiChip-label": { px: 0.75 },
                   }}
