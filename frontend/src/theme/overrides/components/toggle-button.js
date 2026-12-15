@@ -28,11 +28,12 @@ export function toggleButton(theme) {
           margin: 0,
           border: 0,
           borderRadius: 4,
-          [`&.${toggleButtonGroupClasses.middleButton}, &.${toggleButtonGroupClasses.lastButton}`]: {
-            marginLeft: 0,
-            borderLeft: 0,
-            borderRadius: 4,
-          },
+          [`&.${toggleButtonGroupClasses.middleButton}, &.${toggleButtonGroupClasses.lastButton}`]:
+            {
+              marginLeft: 0,
+              borderLeft: 0,
+              borderRadius: 4,
+            },
           [`&.${toggleButtonGroupClasses.firstButton}`]: { borderRadius: 4 },
         }),
       },
@@ -63,6 +64,10 @@ export function toggleButton(theme) {
           },
           [`&.${toggleButtonClasses.disabled}`]: {
             color: theme.palette.text.disabled,
+          },
+          "@media (max-width: 600px) and (pointer: coarse)": {
+            minHeight: 44,
+            minWidth: 44,
           },
         },
       },

@@ -454,8 +454,8 @@
     },
     {
       "pattern": "futureagi/tfc/settings/test.py",
-      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker), not product ClickHouse bootstrap.",
-      "sha256": "cc7de3f474f0c59de7397901ab681ac5ab09c02696cb862a20264d8209cb679f"
+      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker, CREATE DATABASE IF NOT EXISTS), not product ClickHouse bootstrap. Re-pinned after the opt-in HARNESS_* boolean flags and fixed-test-key comment, which read environment variables or set constants and add no statement.",
+      "sha256": "8d82af5b614049ddd92e35343f808c407d37d70a14a787eea987a14ae13db803"
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",
@@ -464,8 +464,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED and INVITE_PENDING_EXPIRED messages do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "af8edc7b57f7c263996c38c53ebb8addb48870529c48f2a4cc2c535feaf62e1b"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. No removed ClickHouse operation.",
+      "sha256": "81b8159b6b743121be2f682b01cd42e5303fb207bac2122216b6cd8d82afe03c"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -479,8 +479,8 @@
     },
     {
       "pattern": "futureagi/tracer/services/instant_eval_answers.py",
-      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation.",
-      "sha256": "2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c"
+      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement.",
+      "sha256": "043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7"
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
@@ -505,7 +505,12 @@
     {
       "pattern": ".github/scripts/test_devflow_approval.py",
       "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
-      "sha256": "9807dedf9ba3f21e9952903e77119a256fcaea3ed84879573618527885a09220"
+      "sha256": "8c7feabc048fda389e76139fb6a9b50c3f130a246ddd505625261bcfbbd0ce5d"
+    },
+    {
+      "pattern": "futureagi/tracer/services/export_destination.py",
+      "reason": "Inspected Snowflake warehouse export destination: DROP TABLE, CREATE TABLE, ALTER TABLE and DELETE FROM statements run only against customer-configured Snowflake staging/target tables via the Snowflake SQL API, never against platform ClickHouse or PostgreSQL.",
+      "sha256": "6bdb718ff334d039115ae4b3996c2c43ad3872add8d0dce0aae544a398411b48"
     }
   ]
 }

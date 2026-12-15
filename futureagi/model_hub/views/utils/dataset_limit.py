@@ -69,3 +69,24 @@ def dataset_limit_reached_response() -> Response:
         get_error_message("DATASET_CREATE_LIMIT_REACHED")
     )
     return response
+
+
+PLAN_LIMIT_CODE = "plan_limit"
+DEFAULT_ROW_LIMIT_MESSAGE = (
+    "Row limit reached. Please upgrade to a higher tier to avail more rows."
+)
+
+
+def dataset_row_limit_reached_response(message: str | None = None) -> Response:
+    """Refuse a row add that exceeds the plan's row limit.
+
+    A plan limit is not a rate limit: retrying later does not help, so this is a
+    403 with code ``plan_limit`` rather than a 429 ``rate_limited`` (which the
+    frontend turns into "try again in a few minutes").
+    """
+    response: Response = _gm.custom_error_response(
+        status.HTTP_403_FORBIDDEN,
+        message or DEFAULT_ROW_LIMIT_MESSAGE,
+        code=PLAN_LIMIT_CODE,
+    )
+    return response

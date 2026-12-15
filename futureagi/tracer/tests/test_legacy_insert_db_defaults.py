@@ -2,15 +2,19 @@
 
 Migrations run while pods of the previous release still serve, and a Helm
 rollback never reverts them. Those pods insert rows without the columns that
-simulate 0103, 0106 and 0115 and tracer 0123 added, so each column needs a
-database default, not only Django's Python one.
+simulate 0103, 0106, 0115, 0163, 0166 and 0188, tracer 0123, 0151 and 0158,
+and agentcc 0032 added, so each column needs a database default, not only
+Django's Python one.
 """
 
 import pytest
 from django.db import connection
 
+from agentcc.models.account_pool import AgentccAccountPoolRecord
 from simulate.models.agent_setup import AgentVersionSetup
-from simulate.models.hosted_harness import HostedHarnessJob
+from simulate.models.harness_image_world import HarnessImageWorldInspection
+from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from tracer.models.feed_alert import ErrorFeedAlertRule
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.saved_view import SavedView
 
@@ -18,9 +22,21 @@ CASES = [
     (AgentVersionSetup, "contract_object_key", ""),
     (AgentVersionSetup, "origin", "build"),
     (HostedHarnessJob, "cancel_confirmed_by", ""),
-    (HostedHarnessJob, "credentials_revoked_through", 0),
     (UserAlertMonitor, "alert_when", "point"),
-    (SavedView, "revision", 1),
+    (HostedHarnessScenario, "surface_kind", ""),
+]
+
+# Non-text columns: (model, field, the database default PostgreSQL reports).
+NON_TEXT_CASES = [
+    (HostedHarnessJob, "credentials_revoked_through", 0, "0"),
+    (SavedView, "revision", 1, "1"),
+    (ErrorFeedAlertRule, "slack_enabled", True, "true"),
+    (ErrorFeedAlertRule, "email_enabled", False, "false"),
+    (ErrorFeedAlertRule, "email_recipients", [], "'[]'::jsonb"),
+    (AgentccAccountPoolRecord, "user_models", [], "'[]'::jsonb"),
+    (AgentccAccountPoolRecord, "discovered_models", [], "'[]'::jsonb"),
+    (AgentccAccountPoolRecord, "models_verified", False, "false"),
+    (HarnessImageWorldInspection, "artifact_sources", {}, "'{}'::jsonb"),
 ]
 
 
@@ -44,11 +60,20 @@ def test_column_keeps_a_database_default_equal_to_its_default(model, name, value
 
     default, nullable = _column(model._meta.db_table, field.column)
     assert nullable == "NO"
-    # PostgreSQL reports a text literal default as e.g. 'point'::character varying
-    # and integer defaults as e.g. '0' or '1'.
+    # PostgreSQL reports a text literal default as e.g. 'point'::character varying.
     assert default is not None
-    raw_default = default.split("::")[0]
-    if isinstance(value, int):
-        assert raw_default == str(value)
-    else:
-        assert raw_default == f"'{value}'"
+    assert default.split("::")[0] == f"'{value}'"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("model", "name", "value", "reported"), NON_TEXT_CASES)
+def test_non_text_column_keeps_a_database_default_equal_to_its_default(
+    model, name, value, reported
+):
+    field = model._meta.get_field(name)
+    python_default = field.default() if callable(field.default) else field.default
+    assert (python_default, field.db_default) == (value, value)
+
+    default, nullable = _column(model._meta.db_table, field.column)
+    assert nullable == "NO"
+    assert default == reported

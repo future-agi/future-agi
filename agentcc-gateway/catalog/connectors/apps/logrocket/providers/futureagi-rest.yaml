@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "logrocket"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/logrocket/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "LogRocket API key"
+      help: "API credential from your LogRocket developer settings."
+      helpUrl: "https://docs.logrocket.com"
+  verify:
+    tool: "list_replay_sessions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.logrocket.com"
+    format: "openapi-3"
+    sha256: "eae6e81f81bbafffe254741f25bb0f8c8eb4983e8c44ca2d54a69f0ea625daf2"
+    licence: "Vendor API specification at logrocket.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.logrocket.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

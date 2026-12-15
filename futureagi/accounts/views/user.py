@@ -25,6 +25,7 @@ from accounts.authentication import (
     generate_encrypted_message,
     login_service_unavailable_result,
 )
+from accounts.middleware.refresh_cookie import cookie_refresh_token
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -50,7 +51,9 @@ from accounts.services.auth_security_rate import (
     account_attempt_keys,
     account_failure_limit,
     login_attempt_keys,
+    peer_signin_failure_count,
     record_login_failure,
+    record_peer_signin_failure,
     release_account_attempt,
     reserve_account_attempt,
 )
@@ -60,6 +63,7 @@ from accounts.services.token_service import (
     issue_tokens,
     lock_current_user,
 )
+from accounts.throttles import TokenRefreshRateThrottle
 
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
@@ -146,6 +150,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         # account. An email with no account is counted the same way. A
         # verified password clears this peer's count and the account count.
         failures = record_login_failure(email, client_ip)
+        record_peer_signin_failure(client_ip)
         remaining = django_settings.MAX_LOGIN_ATTEMPTS - failures
         # Only this peer's count is reported: the account count includes others.
         account_blocked = account_failures >= account_failure_limit()
@@ -173,7 +178,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             {
                 "error": "Invalid credentials",
                 "error_code": "LOGIN_INVALID_CREDENTIALS",
-                "remaining_attempts": remaining,
             }
         )
 
@@ -285,7 +289,24 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # A verified password clears this peer's attempts and block, and the
             # account's attempts, for a two-factor challenge and a plain sign-in
             # alike.
+            prior_account_peer_failures = int(cache.get(attempts_key) or 0)
             cache.delete_many([block_key, attempts_key, account_attempts_key])
+            prior_source_failures = max(
+                prior_account_peer_failures,
+                peer_signin_failure_count(
+                    client_ip,
+                    reserved=bool(getattr(request, "_auth_admission_reserved", False)),
+                ),
+            )
+            if prior_source_failures > 0:
+                import hashlib
+
+                logger.info(
+                    "signin_verified_after_source_failures",
+                    account_ref=hashlib.sha256(str(user.id).encode()).hexdigest()[:16],
+                    prior_failures=prior_source_failures,
+                    requires_two_factor=bool(tokens.get("requires_two_factor")),
+                )
             reserved_for = None
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
@@ -407,6 +428,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 class CustomTokenRefreshView(APIView):
     _gm = GeneralMethods()
     permission_classes = [AllowAny]
+    throttle_classes = [TokenRefreshRateThrottle]
 
     @validated_request(
         request_serializer=TokenRefreshRequestSerializer,
@@ -426,7 +448,11 @@ class CustomTokenRefreshView(APIView):
                 logger.warning("refresh_recaptcha_failed")
                 return self._gm.bad_request("Verification failed.")
 
-            encrypted_refresh_token = validated_data["refresh"]
+            # The web app's refresh token is in the fi_refresh cookie, which
+            # accounts/middleware/refresh_cookie.py reads; other clients send it.
+            encrypted_refresh_token = validated_data.get(
+                "refresh"
+            ) or cookie_refresh_token(request)
             if not encrypted_refresh_token:
                 return self._gm.bad_request("Refresh token is required.")
 
@@ -494,11 +520,18 @@ class CustomTokenRefreshView(APIView):
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
                     auth_origin=refresh_token_obj.auth_origin,
+                    refresh_family=(
+                        refresh_token_obj.refresh_family or refresh_token_obj.id
+                    ),
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
             new_access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(new_access_token.id)}
+                {
+                    "user_id": str(user.id),
+                    "id": str(new_access_token.id),
+                    "refresh_id": str(refresh_token_obj.id),
+                }
             )
             cache.set(
                 f"access_token_{str(new_access_token.id)}",
@@ -886,6 +919,15 @@ def get_user_checks(user, *, organization=None, workspace=None):
     keys_qs = _workspace_scope_queryset(
         keys_qs, workspace, organization_id=organization_id
     )
+    has_provider_key = keys_qs.exists()
+    if not has_provider_key and organization_id:
+        from agentcc.models.provider_credential import AgentccProviderCredential
+
+        has_provider_key = AgentccProviderCredential.no_workspace_objects.filter(
+            organization_id=organization_id,
+            is_active=True,
+            deleted=False,
+        ).exists()
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )
@@ -918,7 +960,7 @@ def get_user_checks(user, *, organization=None, workspace=None):
         invite_exists = invite_qs.exists()
 
     return {
-        "keys": keys_qs.exists(),
+        "keys": has_provider_key,
         "dataset": datasets_qs.exists(),
         "evaluation": evaluations_qs.exists(),
         "experiment": experiments_qs.exists(),

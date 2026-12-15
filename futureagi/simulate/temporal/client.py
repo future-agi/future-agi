@@ -5,6 +5,7 @@ Provides async-to-sync wrappers for starting test execution workflows.
 """
 
 import asyncio
+from collections.abc import Sequence
 from datetime import timedelta
 
 import structlog
@@ -13,6 +14,7 @@ from asgiref.sync import async_to_sync
 from simulate.temporal.constants import (
     QUEUE_L,
     QUEUE_RUNNER,
+    RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX,
     RERUN_COORDINATOR_WORKFLOW_ID_PREFIX,
     SIMULATION_RUNNER_WORKFLOW_ID_PREFIX,
     TEST_EXECUTION_WORKFLOW_ID_PREFIX,
@@ -340,6 +342,167 @@ async def _cancel_with_retries(client, workflow_id: str, max_retries: int = 3) -
     return False
 
 
+async def _terminate_with_retries(
+    client, workflow_id: str, *, reason: str, max_retries: int = 3
+) -> tuple[bool, bool]:
+    """Terminate a workflow with retries on transient RPC errors.
+
+    Returns ``(stopped, existed)``. ``NOT_FOUND`` returns ``(True, False)``;
+    ``FAILED_PRECONDITION`` (already closed) returns ``(True, True)``.
+    """
+    from temporalio.exceptions import TemporalError
+    from temporalio.service import RPCError, RPCStatusCode
+
+    retryable_statuses = {
+        RPCStatusCode.UNAVAILABLE,
+        RPCStatusCode.DEADLINE_EXCEEDED,
+        RPCStatusCode.RESOURCE_EXHAUSTED,
+        RPCStatusCode.ABORTED,
+    }
+    last_error: Exception | None = None
+    for attempt in range(max_retries):
+        try:
+            handle = client.get_workflow_handle(workflow_id)
+            await handle.terminate(reason=reason)
+            logger.info("terminated_workflow", workflow_id=workflow_id, reason=reason)
+            return True, True
+        except RPCError as e:
+            if e.status == RPCStatusCode.NOT_FOUND:
+                return True, False
+            if e.status == RPCStatusCode.FAILED_PRECONDITION:
+                return True, True
+            last_error = e
+            if e.status in retryable_statuses and attempt < max_retries - 1:
+                wait = (attempt + 1) * 2
+                logger.warning(
+                    "transient_error_terminating_workflow",
+                    workflow_id=workflow_id,
+                    attempt=attempt + 1,
+                    wait_seconds=wait,
+                    error=str(e),
+                )
+                await asyncio.sleep(wait)
+                continue
+            logger.warning(
+                "could_not_terminate_workflow",
+                workflow_id=workflow_id,
+                error=str(e),
+            )
+            return False, True
+        except (OSError, RuntimeError, TemporalError) as e:
+            last_error = e
+            logger.warning(
+                "workflow_terminate_failed",
+                workflow_id=workflow_id,
+                error=str(e),
+            )
+            return False, True
+
+    logger.warning(
+        "failed_to_terminate_workflow",
+        workflow_id=workflow_id,
+        attempts=max_retries,
+        error=str(last_error),
+    )
+    return False, True
+
+
+def terminate_eval_only_rerun_workflow(
+    workflow_id: str,
+    *,
+    call_execution_ids: Sequence[str] = (),
+    rerun_id: str | None = None,
+    reason: str = "eval-only rerun aborted before dispatch was recorded",
+) -> bool:
+    """Terminate an unrecorded eval-only coordinator and any children it already launched.
+
+    Uses synchronous Temporal termination rather than cooperative cancellation so an
+    already-started eval-only child cannot enter its failure handler after the request
+    returns and overwrite restored platform verdicts. Safe because eval-only workflows
+    hold no call, room, or rate-limit slot resources.
+    """
+    return async_to_sync(_terminate_eval_only_rerun_workflow_async)(
+        workflow_id,
+        call_execution_ids=call_execution_ids,
+        rerun_id=rerun_id,
+        reason=reason,
+    )
+
+
+async def _terminate_eval_only_rerun_workflow_async(
+    workflow_id: str,
+    *,
+    call_execution_ids: Sequence[str] = (),
+    rerun_id: str | None = None,
+    reason: str = "eval-only rerun aborted before dispatch was recorded",
+) -> bool:
+    from temporalio.exceptions import TemporalError
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    parent_stopped, parent_existed = await _terminate_with_retries(
+        client, workflow_id, reason=reason
+    )
+    if not parent_stopped:
+        return False
+
+    child_workflow_ids: list[str] = []
+    history_fetched = False
+    try:
+        history = await client.get_workflow_handle(workflow_id).fetch_history()
+        history_fetched = True
+        seen: set[str] = set()
+        for event in history.events:
+            if event.HasField(
+                "start_child_workflow_execution_initiated_event_attributes"
+            ):
+                child_wf_id = event.start_child_workflow_execution_initiated_event_attributes.workflow_id
+                if child_wf_id and child_wf_id not in seen:
+                    seen.add(child_wf_id)
+                    child_workflow_ids.append(child_wf_id)
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND and not parent_existed:
+            return True
+        logger.warning(
+            "eval_only_rerun_fetch_history_failed",
+            workflow_id=workflow_id,
+            error=str(exc),
+        )
+    except (OSError, RuntimeError, TemporalError) as exc:
+        logger.warning(
+            "eval_only_rerun_fetch_history_failed",
+            workflow_id=workflow_id,
+            error=str(exc),
+        )
+
+    if not history_fetched and call_execution_ids:
+        resolved_rerun_id = rerun_id or workflow_id.rsplit("-", 1)[-1]
+        if resolved_rerun_id:
+            child_workflow_ids = [
+                f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{call_id}-{resolved_rerun_id}"
+                for call_id in call_execution_ids
+            ]
+
+    if not child_workflow_ids:
+        return True
+
+    sem = asyncio.Semaphore(20)
+
+    async def _terminate_child(child_wf_id: str) -> bool:
+        async with sem:
+            stopped, _ = await _terminate_with_retries(
+                client, child_wf_id, reason=reason
+            )
+            return stopped
+
+    results = await asyncio.gather(
+        *(_terminate_child(child_wf_id) for child_wf_id in child_workflow_ids)
+    )
+    return all(results)
+
+
 def rerun_call_executions(
     test_execution_id: str,
     call_execution_ids: list[str],
@@ -408,8 +571,9 @@ async def _rerun_call_executions_async(
 
     client = await get_client()
 
-    # Check if there's an active rerun workflow we can merge into
-    if active_workflow_id:
+    eval_prefix = f"{RERUN_COORDINATOR_WORKFLOW_ID_PREFIX}-eval-"
+    # Check if there's an active rerun workflow we can merge into (same mode only)
+    if active_workflow_id and (active_workflow_id.startswith(eval_prefix) == eval_only):
         try:
             handle = client.get_workflow_handle(active_workflow_id)
             # Check if workflow is still running by querying its status
@@ -629,6 +793,7 @@ async def _start_hosted_harness_gateway_workflow_async(
     max_backoff_seconds: float,
     allow_completed_replay: bool = True,
 ) -> str:
+    from django.conf import settings
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
     from simulate.temporal.types.hosted_harness_gateway import (
@@ -639,6 +804,14 @@ async def _start_hosted_harness_gateway_workflow_async(
     )
     from tfc.temporal.common.client import get_client
 
+    launch_queue = (
+        getattr(settings, "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE", QUEUE_RUNNER)
+        or QUEUE_RUNNER
+    )
+    poll_queue = (
+        getattr(settings, "SIMULATION_RUNNER_POLL_TASK_QUEUE", QUEUE_RUNNER)
+        or QUEUE_RUNNER
+    )
     client = await get_client()
     workflow_id = f"hosted-harness-{job_id}"
     await client.start_workflow(
@@ -649,9 +822,11 @@ async def _start_hosted_harness_gateway_workflow_async(
             max_infrastructure_attempts=max_infrastructure_attempts,
             initial_backoff_seconds=initial_backoff_seconds,
             max_backoff_seconds=max_backoff_seconds,
+            launch_task_queue=launch_queue,
+            poll_task_queue=poll_queue,
         ),
         id=workflow_id,
-        task_queue=QUEUE_RUNNER,
+        task_queue=poll_queue,
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE
         if allow_completed_replay
         else WorkflowIDReusePolicy.REJECT_DUPLICATE,
@@ -670,6 +845,49 @@ async def _cancel_hosted_harness_gateway_workflow_async(job_id: str) -> None:
     client = await get_client()
     handle = client.get_workflow_handle(f"hosted-harness-{job_id}")
     await handle.signal("cancel")
+
+
+_TERMINAL_SIGNAL_TIMEOUT_SECONDS = 1.5
+
+
+def signal_hosted_harness_terminal(
+    job_id: str, *, attempt_id: str | None = None
+) -> None:
+    """Wake a running HostedHarnessGatewayWorkflow when a terminal event or manifest lands.
+
+    Uses the persistent Temporal sync bridge with a bounded timeout so a Temporal
+    outage never stalls HTTP ingestion.
+    """
+    from tfc.temporal.common.client import _run_async_in_sync_context
+
+    _run_async_in_sync_context(
+        lambda: _signal_hosted_harness_terminal_async(job_id, attempt_id=attempt_id),
+        timeout=_TERMINAL_SIGNAL_TIMEOUT_SECONDS,
+    )
+
+
+async def _signal_hosted_harness_terminal_async(
+    job_id: str, *, attempt_id: str | None = None
+) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(f"hosted-harness-{job_id}")
+    rpc_timeout = timedelta(seconds=_TERMINAL_SIGNAL_TIMEOUT_SECONDS)
+    try:
+        if attempt_id is None:
+            await handle.signal("terminal_received", rpc_timeout=rpc_timeout)
+        else:
+            await handle.signal(
+                "terminal_received", str(attempt_id), rpc_timeout=rpc_timeout
+            )
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            # Workflow already completed or not yet started; fallback poll reconciles DB state.
+            return
+        raise
 
 
 def start_evidence_reproduce_workflow(evidence_import_id: str) -> str:
@@ -899,6 +1117,40 @@ async def _signal_agent_fix_admitted_async(
     except RPCError as exc:
         if exc.status == RPCStatusCode.NOT_FOUND:
             # Workflow has not started yet or already exited; its activity checks DB state.
+            return
+        raise
+
+
+def signal_agent_fix_ended(
+    fix_run_id: str, *, segment: int = 0, state: str = ""
+) -> None:
+    """Wake a running AgentFixWorkflow immediately after a terminal state commits."""
+    async_to_sync(_signal_agent_fix_ended_async)(
+        fix_run_id, segment=segment, state=state
+    )
+
+
+async def _signal_agent_fix_ended_async(
+    fix_run_id: str, *, segment: int = 0, state: str = ""
+) -> None:
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from simulate.temporal.types.agent_fix import AgentFixEndedSignal
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(agent_fix_workflow_id(fix_run_id, segment))
+    try:
+        await handle.signal(
+            "ended",
+            AgentFixEndedSignal(segment=segment, state=state),
+        )
+    except RPCError as exc:
+        if exc.status in (
+            RPCStatusCode.NOT_FOUND,
+            RPCStatusCode.FAILED_PRECONDITION,
+        ):
+            # Workflow has not started yet or already exited; fallback watch checks DB state.
             return
         raise
 

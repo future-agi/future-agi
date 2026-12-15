@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cargoai-mcp"
+version: "1.0.0"
+name: "CargoAi Air Freight MCP"
+description: "Compare live airline cargo capacity, e-book AWBs, and track air freight via CargoAi MCP."
+vendor:
+  name: "CargoAi"
+  domains:
+    - "cargoai.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "air-cargo"
+  - "freight"
+  - "mcp"
+tags:
+  - "cargoai"
+  - "awb"
+  - "air-rates"
+  - "mcp"
+docsUrl: "https://docs.cargoai.co/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cargoai.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

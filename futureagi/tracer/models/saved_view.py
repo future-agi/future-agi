@@ -17,6 +17,7 @@ class SavedView(BaseModel):
         ("users", "Users"),
         ("user_detail", "User Detail"),
         ("sessions", "Sessions"),
+        ("trace_drawer", "Trace drawer"),
     )
 
     VISIBILITY_CHOICES = (

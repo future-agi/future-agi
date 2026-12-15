@@ -3707,7 +3707,10 @@ class TestMemberRoleSubAdminLimits:
             _make_client(actor, workspace), target, workspace, Level.WORKSPACE_ADMIN
         )
 
-        assert resp.status_code == status.HTTP_402_PAYMENT_REQUIRED, resp.json()
+        # Built-in workspace roles are available on every plan without the
+        # custom_roles entitlement; a workspace admin still cannot assign a
+        # role at or above their own level (403).
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
         assert self._ws_rows(target, organization) == before
 
     def test_ws_viewer_actor_cannot_set_ws_level(
@@ -4550,6 +4553,11 @@ def _invitee(organization, email):
     OrganizationMembership._base_manager.filter(
         user=target, organization=organization
     ).update(is_active=False)
+    # An existing account of another organization, invited here: its own
+    # organization is elsewhere, so the turned-off row here is a waiting one.
+    home = Organization.objects.create(name=f"Home of {email}")
+    User.objects.filter(pk=target.pk).update(organization=home)
+    target.refresh_from_db()
     return target
 
 

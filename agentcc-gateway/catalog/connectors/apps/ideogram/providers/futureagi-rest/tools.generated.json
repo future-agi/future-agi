@@ -1,0 +1,579 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.ideogram.ai/",
+    "sha256": "10d63b6983220c8a3a095ffc0bfe3dc49db34548d6b6367c253855f75b1d6589"
+  },
+  "tools": [
+    {
+      "name": "list_ideo_generations",
+      "title": "List Ideogram ideo generations",
+      "description": "Retrieve a paginated list of ideo generations from Ideogram.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/generate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ideo generations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ideo_generation",
+      "title": "Get Ideogram ideo generation",
+      "description": "Fetch full details for one Ideogram ideo generation by gen_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/generate/{gen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gen_id": {
+            "type": "string",
+            "description": "Ideogram ideo generation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "gen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ideo_generation",
+      "title": "Create Ideogram ideo generation",
+      "description": "Create a new ideo generation record in Ideogram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/generate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "Poster or logo prompt with text"
+          },
+          "magic_prompt_option": {
+            "type": "string",
+            "description": "AUTO, ON, or OFF"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ideo_remixes",
+      "title": "List Ideogram ideo remixes",
+      "description": "Retrieve a paginated list of ideo remixes from Ideogram.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/remix"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ideo remixes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ideo_remix",
+      "title": "Get Ideogram ideo remix",
+      "description": "Fetch full details for one Ideogram ideo remix by remix_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/remix/{remix_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "remix_id": {
+            "type": "string",
+            "description": "Ideogram ideo remix identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "remix_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ideo_remix",
+      "title": "Create Ideogram ideo remix",
+      "description": "Create a new ideo remix record in Ideogram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/remix"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Base visual to remix"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Variation prompt"
+          },
+          "image_weight": {
+            "type": "integer",
+            "description": "Influence strength 1-100"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "image_url",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ideo_upscales",
+      "title": "List Ideogram ideo upscales",
+      "description": "Retrieve a paginated list of ideo upscales from Ideogram.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/upscale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ideo upscales per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ideo_upscale",
+      "title": "Get Ideogram ideo upscale",
+      "description": "Fetch full details for one Ideogram ideo upscale by upscale_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/upscale/{upscale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "upscale_id": {
+            "type": "string",
+            "description": "Ideogram ideo upscale identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "upscale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ideo_upscale",
+      "title": "Create Ideogram ideo upscale",
+      "description": "Create a new ideo upscale record in Ideogram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/upscale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Source Ideogram artwork URL"
+          },
+          "resemblance": {
+            "type": "integer",
+            "description": "Resemblance level 1-100"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_style_palettes",
+      "title": "List Ideogram style palettes",
+      "description": "Retrieve a paginated list of style palettes from Ideogram.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/palettes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum style palettes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_style_palette",
+      "title": "Get Ideogram style palette",
+      "description": "Fetch full details for one Ideogram style palette by palette_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/palettes/{palette_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "palette_id": {
+            "type": "string",
+            "description": "Ideogram style palette identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "palette_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_style_palette",
+      "title": "Create Ideogram style palette",
+      "description": "Create a new style palette record in Ideogram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/palettes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Brand color palette name"
+          },
+          "members": {
+            "type": "array",
+            "description": "Weighted hex color entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "name",
+          "members"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_style_palette",
+      "title": "Update Ideogram style palette",
+      "description": "Update fields on an existing Ideogram style palette.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/palettes/{palette_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "palette_id": {
+            "type": "string",
+            "description": "Ideogram style palette identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brand color palette name"
+          },
+          "members": {
+            "type": "array",
+            "description": "Weighted hex color entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "palette_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_style_palette",
+      "title": "Delete Ideogram style palette",
+      "description": "Permanently delete a style palette from Ideogram.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/palettes/{palette_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "palette_id": {
+            "type": "string",
+            "description": "Ideogram style palette identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "palette_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "describe_artwork",
+      "title": "Describe image with Ideogram",
+      "description": "Extract a detailed typography and composition prompt from an image.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/describe"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Image HTTPS URL to inspect"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "edit_ideogram_canvas",
+      "title": "Edit masked Ideogram canvas",
+      "description": "Regenerate a masked banner region while preserving layout typography.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/edit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Source artwork URL"
+          },
+          "mask_url": {
+            "type": "string",
+            "description": "Binary edit mask URL"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Replacement text/visual prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ideogram.ai",
+        "required": [
+          "image_url",
+          "mask_url",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 """Live Postgres & ClickHouse upgrade-safety tests for tracer/observe (OME-2323).
 
 Covers:
-- #3285: SavedView.revision db_default=1 migration (0153), legacy SQL INSERT, and idempotency
+- #3285: SavedView.revision db_default=1 migration (0158), legacy SQL INSERT, and idempotency
 - #8099-#8105: Tolerant ClickHouse UNKNOWN_TABLE (code 60) fallback + cached system.tables probe
 """
 
@@ -26,7 +26,7 @@ from tracer.services.clickhouse.v2.saved_tags_guard import (
 
 
 @pytest.mark.django_db(transaction=True)
-def test_0153_saved_view_revision_db_default_and_legacy_insert():
+def test_0158_saved_view_revision_db_default_and_legacy_insert():
     """#3285: Pre-upgrade SavedView rows and legacy INSERTs omitting revision get revision=1."""
     from accounts.models import Organization, User, Workspace
     from tracer.models.saved_view import SavedView
@@ -53,7 +53,7 @@ def test_0153_saved_view_revision_db_default_and_legacy_insert():
     latest = executor.loader.graph.leaf_nodes()
     assert not executor.loader.detect_conflicts()
 
-    state = unapply_app_from(executor, ("tracer", "0153_savedview_revision_db_default"))
+    state = unapply_app_from(executor, ("tracer", "0158_savedview_revision_db_default"))
     try:
         OldSavedView = state.apps.get_model("tracer", "SavedView")
         personal = OldSavedView._base_manager.create(
@@ -81,7 +81,7 @@ def test_0153_saved_view_revision_db_default_and_legacy_insert():
 
         executor.loader.build_graph()
         state = migrate_from_state(
-            executor, [("tracer", "0153_savedview_revision_db_default")], state
+            executor, [("tracer", "0158_savedview_revision_db_default")], state
         )
         NewSavedView = state.apps.get_model("tracer", "SavedView")
         for view_id in (personal.pk, shared.pk, deleted_view.pk):

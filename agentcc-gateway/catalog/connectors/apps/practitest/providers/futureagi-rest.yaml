@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "practitest"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/practitest/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "PTToken"
+      secret: true
+      label: "PractiTest API key"
+      help: "API credential from your PractiTest developer settings."
+      helpUrl: "https://www.practitest.com/api-v2/"
+  verify:
+    tool: "list_pt_tests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.practitest.com/api-v2/"
+    format: "openapi-3"
+    sha256: "af5d989eb72a10d42d426ba603600bbe34d1e80e6226f2fb2ddb4666ccc04907"
+    licence: "Vendor API specification at practitest.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.practitest.com/api-v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

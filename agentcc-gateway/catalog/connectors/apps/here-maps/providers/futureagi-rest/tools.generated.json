@@ -1,0 +1,593 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.here.com/documentation",
+    "sha256": "4c9ba5124a82326bbf13a72da578cb2ab8ddf3820df1d8bcf4edc1206932ea91"
+  },
+  "tools": [
+    {
+      "name": "list_truck_routes",
+      "title": "List HERE Location truck routes",
+      "description": "Retrieve a paginated list of truck routes from HERE Location.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum truck routes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_truck_route",
+      "title": "Get HERE Location truck route",
+      "description": "Fetch full details for one HERE Location truck route by route_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/routes/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "description": "HERE Location truck route identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_truck_route",
+      "title": "Create HERE Location truck route",
+      "description": "Create a new truck route record in HERE Location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v8/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "description": "Origin lat,lng pair"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Destination lat,lng pair"
+          },
+          "transport_mode": {
+            "type": "string",
+            "description": "truck, car, or scooter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "origin",
+          "destination",
+          "transport_mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_range_isolines",
+      "title": "List HERE Location range isolines",
+      "description": "Retrieve a paginated list of range isolines from HERE Location.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/isolines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum range isolines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_range_isoline",
+      "title": "Get HERE Location range isoline",
+      "description": "Fetch full details for one HERE Location range isoline by isoline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/isolines/{isoline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "isoline_id": {
+            "type": "string",
+            "description": "HERE Location range isoline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "isoline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_range_isoline",
+      "title": "Create HERE Location range isoline",
+      "description": "Create a new range isoline record in HERE Location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v8/isolines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "description": "Origin lat,lng"
+          },
+          "range_value": {
+            "type": "integer",
+            "description": "Drive seconds or distance meters"
+          },
+          "range_type": {
+            "type": "string",
+            "description": "time, distance, or consumption"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "origin",
+          "range_value",
+          "range_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_here_geofences",
+      "title": "List HERE Location here geofences",
+      "description": "Retrieve a paginated list of here geofences from HERE Location.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/geofences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum here geofences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_here_geofence",
+      "title": "Get HERE Location here geofence",
+      "description": "Fetch full details for one HERE Location here geofence by layer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/geofences/{layer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layer_id": {
+            "type": "string",
+            "description": "HERE Location here geofence identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "layer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_here_geofence",
+      "title": "Create HERE Location here geofence",
+      "description": "Create a new here geofence record in HERE Location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v8/geofences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "WKT fleet geofence layer name"
+          },
+          "wkt_polygons": {
+            "type": "array",
+            "description": "Well-Known Text geometry polygons",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "name",
+          "wkt_polygons"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_here_geofence",
+      "title": "Update HERE Location here geofence",
+      "description": "Update fields on an existing HERE Location here geofence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v8/geofences/{layer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layer_id": {
+            "type": "string",
+            "description": "HERE Location here geofence identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "WKT fleet geofence layer name"
+          },
+          "wkt_polygons": {
+            "type": "array",
+            "description": "Well-Known Text geometry polygons",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "layer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_here_geofence",
+      "title": "Delete HERE Location here geofence",
+      "description": "Permanently delete a here geofence from HERE Location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v8/geofences/{layer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layer_id": {
+            "type": "string",
+            "description": "HERE Location here geofence identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "layer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_route_matrices",
+      "title": "List HERE Location route matrices",
+      "description": "Retrieve a paginated list of route matrices from HERE Location.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/matrix"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum route matrices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_route_matrix",
+      "title": "Get HERE Location route matrix",
+      "description": "Fetch full details for one HERE Location route matrix by matrix_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/matrix/{matrix_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matrix_id": {
+            "type": "string",
+            "description": "HERE Location route matrix identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "matrix_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_route_matrix",
+      "title": "Create HERE Location route matrix",
+      "description": "Create a new route matrix record in HERE Location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v8/matrix"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origins": {
+            "type": "array",
+            "description": "Origin coordinate objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "destinations": {
+            "type": "array",
+            "description": "Destination coordinate objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "origins",
+          "destinations"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_toll_costs",
+      "title": "Estimate HERE commercial toll costs",
+      "description": "Calculate axle-weighted highway tolls along a commercial truck corridor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "description": "Origin lat,lng"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Dest lat,lng"
+          },
+          "return": {
+            "type": "string",
+            "description": "tolls,summary,polyline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "origin",
+          "destination",
+          "return"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reverse_geocode_here",
+      "title": "Reverse geocode via HERE",
+      "description": "Convert GPS coordinates into structured street address and speed limit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v8/revgeocode"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "lat,lng coordinates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://router.hereapi.com",
+        "required": [
+          "at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

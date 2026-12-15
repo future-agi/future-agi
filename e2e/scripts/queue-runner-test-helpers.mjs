@@ -36,10 +36,10 @@ export function evaluate(expression, ctx = {}) {
     .replaceAll(' == ', ' === ').replaceAll(' != ', ' !== ')
     .replace(/\bneeds\.([\w]+(?:-[\w]+)+)\./g, "needs['$1'].")
     .replaceAll('steps.off-pool-guard.', "steps['off-pool-guard'].");
-  const fn = new Function('github', 'vars', 'needs', 'runner', 'steps', 'cancelled', 'always', `return (${js});`);
+  const fn = new Function('github', 'vars', 'needs', 'runner', 'steps', 'cancelled', 'always', 'fromJSON', `return (${js});`);
   // always() is never false, so a condition that calls it is evaluated as written.
   return fn(fold(ctx.github ?? {}), fold(ctx.vars ?? {}), fold(ctx.needs ?? {}), fold(ctx.runner ?? {}), fold(ctx.steps ?? {}),
-    ctx.cancelled ?? (() => false), () => true);
+    ctx.cancelled ?? (() => false), () => true, (text) => JSON.parse(text));
 }
 const SWITCH_VALUES = ['', 'hosted', 'blacksmith', 'blacksmith-overflow', 'blacksmith-4vcpu', 'true', 'off',
   'Blacksmith', 'BLACKSMITH-OVERFLOW', 'HOSTED'];

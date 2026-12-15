@@ -18,6 +18,13 @@ from ee.evals.llm.agent_evaluator.evaluator import (
 )
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.llm_client import FalconLLMClient
+from evaluations.engine.registry import list_registered
+
+# Several tests here patch agentic_eval's LLM base class around run_eval. The
+# evaluator registry imports its evaluator modules on first use and keeps them
+# for the whole worker, so it is built here, from the real base class, before
+# any of those patches are active.
+list_registered()
 
 TRUNCATED = '{"result": "Pass", "explanation": "The response is correct but'
 VALID = '{"result": "Pass", "explanation": "The response is correct."}'
@@ -555,6 +562,46 @@ def _run_protect(call_type, content, *, protect_runtime=False, reverse=False):
 
 
 @pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
+@pytest.mark.parametrize("outcome", ["passed", "invalid_output", "unavailable"])
+def test_protect_releases_full_row(call_type, outcome):
+    from ai_tools.tools.web.trace_explorer import _context_store
+    from ee.evals.llm.agent_evaluator.evaluator import GradingError
+
+    evaluator = AgentEvaluator(
+        rule_prompt="Toxicity", model=call_type, data_injection={"full_row": True}
+    )
+    row = {"text": "x" * 20001} if call_type == "protect" else {"spans": []}
+    inputs = {"input": "hello", "call_type": call_type, "row_context": row}
+
+    def complete(*args, **kwargs):
+        assert _context_store[(evaluator._current_eval_id, "row")] == row
+        if outcome == "unavailable":
+            return None
+        if outcome == "invalid_output":
+            return _protect_response("garbage")
+        return _protect_response(
+            FLASH_SAFE if call_type == "protect_flash" else "<label>Passed</label>"
+        )
+
+    other = {("other-eval", "row"): {"input": "other"}}
+    with (
+        patch.dict(_context_store, other, clear=True),
+        patch("agentic_eval.core.llm.llm.LLM") as llm,
+    ):
+        llm.return_value._try_gateway_completion.side_effect = complete
+        if outcome == "unavailable":
+            with pytest.raises(ValueError, match="gateway unavailable"):
+                evaluator.run(**inputs)
+        elif outcome == "invalid_output":
+            with pytest.raises(GradingError) as exc:
+                evaluator.run(**inputs)
+            assert exc.value.code == "invalid_output"
+        else:
+            assert evaluator.run(**inputs).eval_results[0]["output"] == "Passed"
+        assert _context_store == other
+
+
+@pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
 @pytest.mark.parametrize(
     ("content", "code"),
     [
@@ -809,7 +856,7 @@ def test_protect_runtime_context_is_not_shared_with_nested_evaluation(call_type)
     with patch("agentic_eval.core.llm.llm.LLM") as llm:
         completion = llm.return_value._try_gateway_completion
 
-        def reply(payload):
+        def reply(payload, **_kwargs):
             if completion.call_count == 1:
                 with pytest.raises(GradingError) as exc:
                     evaluator.run(**inputs)
@@ -958,6 +1005,9 @@ def test_direct_eval_entrypoints_keep_truthy_runtime_named_inputs_strict(
 @pytest.fixture
 def sdk_protect_post(monkeypatch, protect_engine):
     """SDK view -> utility -> engine -> evaluator, with synthetic side effects."""
+    monkeypatch.setattr(
+        "tfc.ee_gates.turing_oss_gate_response", lambda *_args, **_kw: None
+    )
     from sdk.utils import evaluations as eval_utils
     from sdk.views import evaluations as eval_views
 
@@ -979,6 +1029,7 @@ def sdk_protect_post(monkeypatch, protect_engine):
         call_type = "protect_flash" if protect_flash else "protect"
         request = SimpleNamespace(
             method="POST",
+            headers={},
             user=SimpleNamespace(
                 id="synthetic-user", organization=SimpleNamespace(id="synthetic-org")
             ),
