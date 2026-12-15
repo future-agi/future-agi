@@ -633,6 +633,13 @@ func main() {
 	defer stopSignals()
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
+	srv.SetTelemetryDropSources(
+		func() int64 { return loggingPlugin.Dropped() },
+		func() int64 { return otelPlugin.Dropped() },
+	)
+	if metricsRegistry != nil {
+		metricsRegistry.SetCollector("telemetry_drops", srv.TelemetryDropFamilies)
+	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)

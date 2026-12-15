@@ -14,6 +14,7 @@ import {
   Switch,
   Autocomplete,
   Chip,
+  Alert,
   Divider,
   CircularProgress,
 } from "@mui/material";
@@ -23,6 +24,8 @@ import axios, { endpoints } from "src/utils/axios";
 import { logger } from "src/utils/logger";
 import {
   CHECK_ACTIONS,
+  isCloudFutureAgiBaseUrl,
+  isSelfHostedOrigin,
   builtinConfigHelp,
   hasBuiltinConfigEditor,
   keywordConfigErrors,
@@ -579,17 +582,31 @@ const GuardrailCheckDialog = ({
 
       default: // text
         return (
-          <TextField
-            key={key}
-            label={label}
-            value={value}
-            onChange={(e) => handleFieldChange(key, e.target.value)}
-            required={required}
-            fullWidth
-            size="small"
-            placeholder={placeholder || field.defaultValue}
-            helperText={helperText}
-          />
+          <Stack key={key} spacing={1}>
+            <TextField
+              label={label}
+              value={value}
+              onChange={(e) => handleFieldChange(key, e.target.value)}
+              required={required}
+              fullWidth
+              size="small"
+              placeholder={placeholder || field.defaultValue}
+              helperText={helperText}
+            />
+            {checkName === "futureagi-eval" &&
+              key === "base_url" &&
+              isSelfHostedOrigin() &&
+              isCloudFutureAgiBaseUrl(value) && (
+                <Alert
+                  severity="warning"
+                  data-testid="selfhost-cloud-base-url-warning"
+                >
+                  This URL points to Future AGI Cloud (*.futureagi.com) from a
+                  self-hosted installation. Leave Base URL empty to evaluate
+                  locally on this platform.
+                </Alert>
+              )}
+          </Stack>
         );
     }
   };

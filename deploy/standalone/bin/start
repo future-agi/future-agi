@@ -477,6 +477,11 @@ if [ -z "${AGENTCC_WEBHOOK_SECRET:-}" ]; then
   AGENTCC_WEBHOOK_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   export AGENTCC_WEBHOOK_SECRET
 fi
+# Route Future AGI Eval guardrails with empty/default base_url to the local API
+# inside the standalone container instead of https://api.futureagi.com.
+if [ -z "${FI_BASE_URL:-}" ]; then
+  export FI_BASE_URL="http://127.0.0.1:8000"
+fi
 # The gateway and API share these control-plane credentials inside the
 # standalone container. Without explicit values in .env, generate fresh random
 # per-start tokens rather than falling back to a published literal.

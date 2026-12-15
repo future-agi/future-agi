@@ -21,7 +21,7 @@ import (
 // model, as before.
 func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		writeModelList(w, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg)))
+		writeModelList(w, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key))
 		return
 	}
 
@@ -67,7 +67,7 @@ func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 	}
 
 	enriched = append(enriched, h.extraModelObjects(r, enriched)...)
-	enriched = h.mergeAccountPoolModels(r, enriched)
+	enriched = h.mergeAccountPoolModels(r, enriched, h.lookupHeaderKey(r))
 	writeModelList(w, enriched)
 }
 
@@ -146,30 +146,23 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 		// Filter servable by key provider ACL.
 		allowedServable := make([]string, 0, len(servable))
 		for _, id := range servable {
-			if key == nil || key.CanAccessProvider(id) {
+			if keyAllowsProvider(key, id) {
 				allowedServable = append(allowedServable, id)
 			}
 		}
 		allIDs := append(append([]string(nil), servable...), unservable...)
 		db := h.ModelDB()
 		for _, providerID := range allIDs {
-			if key != nil && !key.CanAccessProvider(providerID) {
+			if !keyAllowsProvider(key, providerID) {
 				continue
 			}
 			for _, m := range orgCfg.Providers[providerID].Models {
 				if m == "" {
 					continue
 				}
-				displayID := m
-				if key != nil && !key.CanAccessModel(m) {
-					qualified := ""
-					if !strings.HasPrefix(m, providerID+"/") {
-						qualified = providerID + "/" + m
-					}
-					if qualified == "" || !key.CanAccessModel(qualified) {
-						continue
-					}
-					displayID = qualified
+				displayID, allowed := resolveAllowedModelID(key, providerID, m)
+				if !allowed {
+					continue
 				}
 				if seen[displayID] {
 					continue
@@ -220,7 +213,10 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 	}
 	if h.catalog != nil && orgCfg.ManagedModelsEnabled() {
 		for _, m := range h.managedModelObjects(orgCfg) {
-			if seen[m.ID] || (key != nil && (!key.CanAccessProvider(m.OwnedBy) || !key.CanAccessModel(m.ID))) {
+			if seen[m.ID] || !keyAllowsProvider(key, m.OwnedBy) {
+				continue
+			}
+			if _, allowed := resolveAllowedModelID(key, m.OwnedBy, m.ID); !allowed {
 				continue
 			}
 			seen[m.ID] = true
@@ -331,7 +327,7 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		orgModels := h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg))
+		orgModels := h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key)
 		for _, m := range orgModels {
 			if m.ID == modelID {
 				w.Header().Set("Content-Type", "application/json")
@@ -569,4 +565,51 @@ func (h *Handlers) lookupHeaderKey(r *http.Request) *authpkg.APIKey {
 		return nil
 	}
 	return h.keyStore.Lookup(rawKey)
+}
+
+
+// keyAllowsProvider checks a key's AllowedProviders list case-insensitively
+// against the configured provider key or pool provider name.
+func keyAllowsProvider(key *authpkg.APIKey, provider string) bool {
+	if key == nil || len(key.AllowedProviders) == 0 {
+		return true
+	}
+	if key.CanAccessProvider(provider) {
+		return true
+	}
+	for _, p := range key.AllowedProviders {
+		if strings.EqualFold(p, provider) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveAllowedModelID returns the externally visible model ID permitted by
+// key's AllowedModels list (supporting both bare and provider-qualified names,
+// with case-insensitive provider prefix matching).
+func resolveAllowedModelID(key *authpkg.APIKey, providerID, modelID string) (string, bool) {
+	if key == nil || len(key.AllowedModels) == 0 || key.CanAccessModel(modelID) {
+		return modelID, true
+	}
+	if providerID == "" || hasProviderPrefixFold(modelID, providerID) {
+		return "", false
+	}
+	qualified := providerID + "/" + modelID
+	if key.CanAccessModel(qualified) {
+		return qualified, true
+	}
+	for _, allowed := range key.AllowedModels {
+		if strings.EqualFold(allowed, qualified) {
+			return allowed, true
+		}
+	}
+	return "", false
+}
+
+func hasProviderPrefixFold(modelID, providerID string) bool {
+	if len(modelID) <= len(providerID) {
+		return false
+	}
+	return strings.EqualFold(modelID[:len(providerID)], providerID) && modelID[len(providerID)] == '/'
 }

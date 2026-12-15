@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -165,4 +166,110 @@ func TestListModels_ProviderRestrictionFiltersModels(t *testing.T) {
 	if len(nonAuto) != 1 || nonAuto[0].ID != "gpt-4o" {
 		t.Fatalf("got %+v, want only [gpt-4o]", nonAuto)
 	}
+}
+
+func TestListAndGetModels_AccountPoolRespectsModelAndProviderACLsAndMixedCaseOrgProviders(t *testing.T) {
+	t.Parallel()
+
+	srv := newKeyAuthRouteServer(t)
+	ts := tenant.NewStore()
+	ts.Set("org-pool-acl", &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"OpenRouter": {
+				Enabled:   true,
+				APIKey:    "sk-or-test-placeholder",
+				BaseURL:   "https://openrouter.ai/api/v1",
+				APIFormat: "openai",
+				Models:    []string{"openai/gpt-4o-mini", "openai/gpt-4o"},
+			},
+			"anthropic": {
+				Enabled:   true,
+				APIKey:    "sk-ant-test-placeholder",
+				BaseURL:   "https://api.anthropic.com/v1",
+				APIFormat: "anthropic",
+				Models:    []string{"claude-sonnet-4-6"},
+			},
+		},
+	})
+	srv.handlers.tenantStore = ts
+
+	adminCaller := accountpool.Caller{WorkspaceID: "org-pool-acl", UserID: "user-1", KeyID: "k-admin", IsAdmin: true}
+	if _, err := srv.accountPoolMgr.CreateAccount(adminCaller, accountpool.CreateAccountRequest{
+		Provider:          "xai",
+		Label:             "Pooled xAI",
+		AuthType:          "oauth2",
+		Scope:             accountpool.ScopeWorkspacePool,
+		OAuthAccessToken:  "oa-test-pool-discovery-9f2a",
+		Models:            []string{"grok-4.5", "grok-4.6"},
+	}); err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	srv.handlers.SetAccountPoolManager(srv.accountPoolMgr, func(r *http.Request) (accountpool.Caller, error) {
+		return adminCaller, nil
+	})
+
+	ks := srv.handlers.keyStore
+	modelScoped, modelScopedRaw := ks.Create(
+		"model-scoped-pool",
+		"owner",
+		[]string{"openrouter/openai/gpt-4o-mini", "xai/grok-4.5"},
+		nil,
+		map[string]string{"org_id": "org-pool-acl"},
+		"off",
+	)
+	modelScoped.KeyType = "byok"
+
+	provScoped, provScopedRaw := ks.Create(
+		"prov-scoped-pool",
+		"owner",
+		nil,
+		[]string{"xai"},
+		map[string]string{"org_id": "org-pool-acl"},
+		"off",
+	)
+	provScoped.KeyType = "byok"
+
+	t.Run("model-restricted key sees case-variant BYOK and permitted pooled model only", func(t *testing.T) {
+		rr := serveRouteTest(srv, http.MethodGet, "/v1/models", modelScopedRaw)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rr.Code, rr.Body.String())
+		}
+		var list models.EnrichedModelListResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		gotIDs := make(map[string]string, len(list.Data))
+		for _, m := range list.Data {
+			gotIDs[m.ID] = m.OwnedBy
+		}
+		if len(gotIDs) != 2 || gotIDs["openrouter/openai/gpt-4o-mini"] == "" || gotIDs["xai/grok-4.5"] != "xai" {
+			t.Fatalf("got models = %v, want only openrouter/openai/gpt-4o-mini and cliproxy-gpt/gpt-6.3-astra", gotIDs)
+		}
+		if rrGet := serveRouteTest(srv, http.MethodGet, "/v1/models/grok-4.6", modelScopedRaw); rrGet.Code != http.StatusNotFound {
+			t.Fatalf("disallowed pooled GetModel status = %d, want 404", rrGet.Code)
+		}
+		if rrGetOK := serveRouteTest(srv, http.MethodGet, "/v1/models?model=cliproxy-gpt/gpt-6.3-astra", modelScopedRaw); rrGetOK.Code != http.StatusOK {
+			t.Fatalf("allowed pooled GetModel status = %d, want 200; body=%s", rrGetOK.Code, rrGetOK.Body.String())
+		}
+	})
+
+	t.Run("provider-restricted key filters pooled and org models by AllowedProviders", func(t *testing.T) {
+		rr := serveRouteTest(srv, http.MethodGet, "/v1/models", provScopedRaw)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rr.Code, rr.Body.String())
+		}
+		var list models.EnrichedModelListResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		got := make(map[string]bool)
+		for _, m := range list.Data {
+			if m.ID != "auto" {
+				got[m.ID] = true
+			}
+		}
+		if len(got) != 2 || !got["grok-4.5"] || !got["grok-4.6"] {
+			t.Fatalf("got pooled models = %v, want only [gpt-6.3-astra, gpt-6-mini]", got)
+		}
+	})
 }

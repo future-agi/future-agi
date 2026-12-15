@@ -365,8 +365,8 @@ func (h *Handlers) SetAccountPoolManager(mgr *accountpool.Manager, resolver acco
 	h.accountPoolCaller = resolver
 }
 
-// mergeAccountPoolModels merges caller-accessible pooled models into a /v1/models list without duplicates.
-func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.EnrichedModelObject) []models.EnrichedModelObject {
+// mergeAccountPoolModels merges caller-accessible pooled models permitted by key into a /v1/models list without duplicates.
+func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.EnrichedModelObject, key *auth.APIKey) []models.EnrichedModelObject {
 	if h.accountPoolMgr == nil || h.accountPoolCaller == nil {
 		return existing
 	}
@@ -384,12 +384,16 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 	}
 	db := h.ModelDB()
 	for _, pm := range pooled {
-		if pm.ID == "" || seen[pm.ID] {
+		if pm.ID == "" || !keyAllowsProvider(key, pm.Provider) {
 			continue
 		}
-		seen[pm.ID] = true
+		displayID, allowed := resolveAllowedModelID(key, pm.Provider, pm.ID)
+		if !allowed || seen[displayID] {
+			continue
+		}
+		seen[displayID] = true
 		em := models.EnrichedModelObject{
-			ID:      pm.ID,
+			ID:      displayID,
 			Object:  "model",
 			OwnedBy: pm.Provider,
 		}

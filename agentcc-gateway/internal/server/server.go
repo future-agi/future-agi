@@ -77,6 +77,8 @@ type Server struct {
 	keyHandlers          *KeyHandlers
 	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
 	metricsRegistry      *metrics.Registry
+	logFlusherDroppedFn  func() int64
+	otelDroppedFn        func() int64
 	batchProcessor       *batch.Processor
 	delegated            *auth.EnvelopeVerifier
 	clusterMgr           *cluster.Manager
@@ -871,6 +873,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if metricsRegistry != nil {
 		adminRouter.handleInspected("GET", metricsPath(cfg), "", s.metricsHandler, RouteInspection{Auth: inspectionAuthPublic})
 	}
+	adminRouter.Handle("GET", "/-/telemetry-drops", s.telemetryDropsHandler)
 
 	// A cluster node, named by its id to the other replicas.
 	if cfg.Cluster.Enabled {
@@ -2382,4 +2385,54 @@ func (s *Server) releaseRegistries() {
 		}
 		globalRoutings.Delete(s.handlers)
 	}
+}
+
+// SetTelemetryDropSources wires live dropped-record counters for /-/telemetry-drops
+// so drop counts remain inspectable even when Prometheus scraping is off.
+func (s *Server) SetTelemetryDropSources(logFlusherDropped, otelDropped func() int64) {
+	s.logFlusherDroppedFn = logFlusherDropped
+	s.otelDroppedFn = otelDropped
+}
+
+func (s *Server) telemetryDropCounts() (logDropped, otelDropped int64) {
+	if s.logFlusherDroppedFn != nil {
+		logDropped = s.logFlusherDroppedFn()
+	}
+	if s.otelDroppedFn != nil {
+		otelDropped = s.otelDroppedFn()
+	}
+	return logDropped, otelDropped
+}
+
+// TelemetryDropFamilies returns the Prometheus counter families for dropped
+// webhook log records and OTel trace spans.
+func (s *Server) TelemetryDropFamilies() []metrics.Family {
+	logDropped, otelDropped := s.telemetryDropCounts()
+	return []metrics.Family{
+		{
+			Name:    "agentcc_log_flusher_dropped_records_total",
+			Help:    "Total request log records dropped by the webhook log flusher",
+			Type:    "counter",
+			Samples: []metrics.Sample{{Value: float64(logDropped)}},
+		},
+		{
+			Name:    "agentcc_otel_spans_dropped_total",
+			Help:    "Total OTel trace spans dropped by the gateway exporter",
+			Type:    "counter",
+			Samples: []metrics.Sample{{Value: float64(otelDropped)}},
+		},
+	}
+}
+
+func (s *Server) telemetryDropsHandler(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(w, r) {
+		return
+	}
+	logDropped, otelDropped := s.telemetryDropCounts()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]int64{
+		"log_flusher_dropped_records": logDropped,
+		"otel_spans_dropped":          otelDropped,
+	})
 }
