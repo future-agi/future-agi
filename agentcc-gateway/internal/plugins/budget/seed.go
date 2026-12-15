@@ -78,7 +78,6 @@ func (r *StartupRestore) ConfigChanged(orgID string) {
 
 // ConfigChangedSeededPeriod behaves like ConfigChanged and returns the
 // canonical period seeded from the startup snapshot (or "" if none was seeded).
-// The second return value reports whether startup Restore has already run.
 func (r *StartupRestore) ConfigChangedSeededPeriod(orgID string) string {
 	period, seed, _ := r.claimWithPeriod(orgID)
 	if seed != nil {
@@ -98,17 +97,6 @@ func (r *StartupRestore) ConfigChangedWithRestoreState(orgID string) (string, bo
 		return period, restored
 	}
 	return "", restored
-}
-
-// ConfigChangedSeededPeriod behaves like ConfigChanged and returns the
-// canonical period seeded from the startup snapshot (or "" if none was seeded).
-func (r *StartupRestore) ConfigChangedSeededPeriod(orgID string) string {
-	period, seed := r.claimWithPeriod(orgID)
-	if seed != nil {
-		seed()
-		return period
-	}
-	return ""
 }
 
 func (r *StartupRestore) claim(orgID string) func() {
