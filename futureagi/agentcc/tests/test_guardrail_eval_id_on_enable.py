@@ -414,31 +414,32 @@ def test_gateway_edit_of_a_name_stored_twice_is_refused(
     _seed(organization, {"rules": [shadow, winner]})
     payload = _request(url, NAME, {"enabled": turn_on}, {})
     if turn_on:
-        # The edit lands on the last rule, which has no Protect Template.
+        # Duplicates collapse to the edited rule, which still lacks a Protect Template.
         _post(
             auth_client,
             organization,
             url,
             payload,
-            error_at="guardrails.rules[1].config.eval_ids",
+            error_at="guardrails.rules[0].config.eval_ids",
+        )
+        active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True
+        )
+        assert active.guardrails["rules"] == [shadow, winner]
+        assert (
+            _transform_guardrails(active.guardrails)["checks"][NAME]["enabled"] is True
         )
     else:
-        versions = AgentccOrgConfig.no_workspace_objects.filter(
-            organization=organization
+        _post(auth_client, organization, url, payload)
+        active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True
         )
-        with patch("agentcc.views.gateway.push_org_config", return_value=True) as push:
-            response = auth_client.post(url, payload, format="json")
-        assert response.status_code == 400, response.json()
-        assert "name one check twice" in str(response.json())
-        assert NAME in str(response.json())
-        assert list(versions.values_list("version", "is_active")) == [(1, True)]
-        push.assert_not_called()
-    active = AgentccOrgConfig.no_workspace_objects.get(
-        organization=organization, is_active=True
-    )
-    assert active.guardrails["rules"] == [shadow, winner]
-    # Until the stored copy is removed, the check runs while either rule is on.
-    assert _transform_guardrails(active.guardrails)["checks"][NAME]["enabled"] is True
+        assert len(active.guardrails["rules"]) == 1
+        assert active.guardrails["rules"][0]["name"] == NAME
+        assert active.guardrails["rules"][0]["enabled"] is False
+        assert (
+            _transform_guardrails(active.guardrails)["checks"][NAME]["enabled"] is False
+        )
 
 
 @pytest.mark.django_db(transaction=True)

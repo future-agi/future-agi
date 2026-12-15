@@ -141,8 +141,11 @@ class CustomModelsAPITestCase(APITestCase):
 
     def setUp(self):
         """Set up for each test method."""
-        self.client = APIClient()
+        from conftest import WorkspaceAwareAPIClient
+
+        self.client = WorkspaceAwareAPIClient()
         self.client.force_authenticate(user=self.user)
+        self.client.set_workspace(self.workspace)
         self._model_volume_patcher = patch(
             "model_hub.views.custom_model.get_model_volume", return_value=(0, 0)
         )
@@ -154,6 +157,7 @@ class CustomModelsAPITestCase(APITestCase):
 
     def tearDown(self):
         """Clean up workspace context after each test."""
+        self.client.stop_workspace_injection()
         self._model_volume_patcher.stop()
         clear_workspace_context()
 
@@ -1271,6 +1275,7 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
             user_model_id="other-ws-model",
             workspace=self.same_org_other_workspace,
         )
+        self.client.set_workspace(self.same_org_other_workspace)
         set_workspace_context(
             workspace=self.same_org_other_workspace,
             organization=self.organization,
@@ -1769,6 +1774,7 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
             user_model_id="other-ws-model",
             workspace=self.same_org_other_workspace,
         )
+        self.client.set_workspace(self.same_org_other_workspace)
         set_workspace_context(
             workspace=self.same_org_other_workspace,
             organization=self.organization,

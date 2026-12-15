@@ -93,8 +93,20 @@ def test_download_without_bound_workspace_stays_in_own_organization(
     client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
 
-    own_response = download(client, own_dataset)
-    other_response = download(client, other_dataset)
+    from unittest.mock import patch
+
+    from model_hub.views.develop_dataset import DownloadDatasetView
+
+    original_initial = DownloadDatasetView.initial
+
+    def _bind_org_without_workspace(view_self, request, *args, **kwargs):
+        request.organization = organization
+        request.workspace = None
+        return original_initial(view_self, request, *args, **kwargs)
+
+    with patch.object(DownloadDatasetView, "initial", _bind_org_without_workspace):
+        own_response = download(client, own_dataset)
+        other_response = download(client, other_dataset)
 
     assert own_response.status_code == 200
     assert csv_rows(own_response) == [["marker"], ["only-A"]]

@@ -253,6 +253,7 @@ def test_get_run_status_returns_stored_per_index_provider_401_error(
     assert execution.metadata[0] == {"error": expected_msg}
 
     api_client.force_authenticate(user=user)
+    api_client.set_workspace(workspace)
     resp = api_client.get(
         f"/model-hub/prompt-templates/{template.id}/get-run-status/",
         {"template_version": "v1"},

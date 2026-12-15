@@ -444,7 +444,7 @@ def test_socket_constructs_unassigned_foreground_context(
     assignment, monkeypatch, settings, saml
 ):
     from types import SimpleNamespace
-    from urllib.parse import urlencode
+    from urllib.parse import quote, urlencode
 
     from asgiref.sync import async_to_sync
 
@@ -464,7 +464,7 @@ def test_socket_constructs_unassigned_foreground_context(
     token = generate_encrypted_message(
         {"user_id": str(ctx.user_id), "id": str(token_id)}
     )
-    query = urlencode({"token": token, "workspace_id": str(ctx.workspace_id)})
+    query = urlencode({"workspace_id": str(ctx.workspace_id)})
     conversation = Conversation.objects.create(
         organization=ctx.organization, workspace=ctx.workspace, user=ctx.user
     )
@@ -490,7 +490,9 @@ def test_socket_constructs_unassigned_foreground_context(
 
     async def chat():
         socket = WebsocketCommunicator(
-            JWTAuthMiddleware(observe_authenticated_socket), f"/ws/falcon-ai/?{query}"
+            JWTAuthMiddleware(observe_authenticated_socket),
+            f"/ws/falcon-ai/?{query}",
+            subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
         )
         try:
             connected, _ = await socket.connect(timeout=5)

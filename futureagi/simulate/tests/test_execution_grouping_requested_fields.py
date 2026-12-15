@@ -366,17 +366,20 @@ def test_nonfinite_key_is_not_a_score_bucket(chat_run, value):
 
 
 @pytest.mark.parametrize("params", [{}, {"row_groups": []}], ids=["omitted", "empty"])
-def test_ungrouped_calls_keep_newest_updated_order(auth_client, chat_run, params):
+def test_ungrouped_calls_keep_newest_created_order(auth_client, chat_run, params):
     execution, add = chat_run
     first, second = add(), add()
-    # The first-created call was updated most recently.
+    # Advancing updated_at on the older call must not move it ahead of the newer call.
+    CallExecution.objects.filter(pk=second.pk).update(
+        created_at=first.created_at + timedelta(minutes=1)
+    )
     CallExecution.objects.filter(pk=first.pk).update(
-        updated_at=second.updated_at + timedelta(minutes=1)
+        updated_at=second.updated_at + timedelta(minutes=2)
     )
     data = _detail(auth_client, execution, **params)
     assert data["column_order"] == DEFAULT_CHAT_SIM_COL
     assert data["count"] == 2
-    assert [row["id"] for row in data["results"]] == [str(first.id), str(second.id)]
+    assert [row["id"] for row in data["results"]] == [str(second.id), str(first.id)]
 
 
 @pytest.mark.parametrize(

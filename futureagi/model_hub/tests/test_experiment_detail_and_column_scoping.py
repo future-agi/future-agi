@@ -52,9 +52,11 @@ def _make_org_and_user(suffix: str, *, is_default_ws: bool = True):
 
 
 def _auth_client(user, org, ws):
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    client.credentials(HTTP_X_WORKSPACE_ID=str(ws.id))
+    client.set_workspace(ws)
     return client
 
 

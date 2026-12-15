@@ -77,10 +77,14 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    client.set_workspace(workspace)
     set_workspace_context(workspace=workspace, organization=user.organization)
-    return client
+    yield client
+    client.stop_workspace_injection()
 
 
 @pytest.fixture
