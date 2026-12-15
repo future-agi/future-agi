@@ -237,6 +237,7 @@ def test_r03_version_omitted_mapping_defaults_from_template():
         patch.object(EvalTemplate.no_workspace_objects, "select_for_update") as locked,
         patch.object(EvalTemplateVersion.objects, "create_version") as create,
         patch.object(template, "save") as save,
+        patch("model_hub.views.separate_evals.audit_eval_template_change") as audit,
     ):
         visible.return_value.exists.return_value = True
         locked.return_value.get.return_value = template
@@ -259,6 +260,8 @@ def test_r03_version_omitted_mapping_defaults_from_template():
         == "jev-map-v1"
     )
     save.assert_called_once()
+    audit.assert_called_once()
+    assert audit.call_args.kwargs["route"] == "version-create"
 
 
 @pytest.mark.django_db
