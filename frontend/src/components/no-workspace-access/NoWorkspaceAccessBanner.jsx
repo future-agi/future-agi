@@ -87,7 +87,6 @@ export default function NoWorkspaceAccessBanner() {
           border: 1,
           borderColor: "divider",
           borderRadius: 1.5,
-          boxShadow: 24,
           p: 4,
           width: "100%",
           maxWidth: 440,
