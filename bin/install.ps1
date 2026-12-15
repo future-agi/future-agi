@@ -705,6 +705,12 @@ Test-HostPorts $IsDistributed $projectName
 if ($NoUp) {
   Save-Mode
   Show-TelemetryNotice
+  if ($TelemetryRenderState -ne 'on') {
+    $noUpInventory = Get-ComposeInventory $projectName
+    if ($null -ne $noUpInventory.Records -and @($noUpInventory.Records).Count -gt 0) {
+      Show-TelemetryContainersNotice $projectName
+    }
+  }
   Step "Done (-NoUp)"
   if ($FromSource) { Warn "-FromSource builds nothing with -NoUp; re-run without -NoUp to build." }
   Say "  .env is ready. Bring up the stack with:"

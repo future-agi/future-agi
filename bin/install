@@ -910,6 +910,9 @@ check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE"
 if [[ "$NO_UP" -eq 1 ]]; then
   record_mode
   telemetry_notice
+  if [[ "$TELEMETRY_RENDER_STATE" != on ]] && compose_state_inventory "$project_name" && [[ -n "$COMPOSE_INVENTORY" ]]; then
+    telemetry_containers_notice "$project_name"
+  fi
   step "Done (--no-up)"
   (( FROM_SOURCE == 1 )) && warn "--from-source builds nothing with --no-up; re-run without --no-up to build."
   say "  .env is ready. Bring up the stack with:"

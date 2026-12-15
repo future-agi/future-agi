@@ -2973,6 +2973,96 @@ RENDER_OFF_LINE = (
 
 
 @pytest.mark.parametrize(
+    ("inventory", "extra_args", "expect_recreate_notice"),
+    [
+        (
+            '"app" "futureagi/standalone:latest" "/futureagi-app-1" '
+            '"FUTURE_AGI_ANALYTICS=true"\n',
+            ("--no-up",),
+            True,
+        ),
+        ("", ("--no-up",), False),
+        (
+            '"app" "futureagi/standalone:latest" "/futureagi-app-1" '
+            '"FUTURE_AGI_ANALYTICS=true"\n',
+            (),
+            False,
+        ),
+    ],
+)
+def test_no_up_reports_existing_containers_until_recreated(
+    tmp_path: Path,
+    inventory: str,
+    extra_args: tuple[str, ...],
+    expect_recreate_notice: bool,
+) -> None:
+    script, environment, state = _installer_sandbox(tmp_path, CI="1")
+    if inventory:
+        (state / "inventory").write_text(inventory, encoding="utf-8")
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--skip-user-creation", *extra_args
+    )
+
+    assert code == 0, stderr
+    if expect_recreate_notice:
+        assert (
+            "Containers with telemetry on or not confirmed off: app "
+            "(project futureagi). They keep their settings until recreated "
+            "with the same files and environment (docker compose up -d)."
+        ) in stderr
+    else:
+        assert "They keep their settings until recreated" not in stderr
+
+
+@pytest.mark.parametrize(
+    ("inventory", "no_up", "expect_recreate_notice"),
+    [
+        (
+            '"app" "futureagi/standalone:latest" "/futureagi-app-1" '
+            '"FUTURE_AGI_ANALYTICS=true"\n',
+            True,
+            True,
+        ),
+        ("", True, False),
+    ],
+)
+def test_power_shell_no_up_reports_existing_containers_until_recreated(
+    tmp_path: Path,
+    inventory: str,
+    no_up: bool,
+    expect_recreate_notice: bool,
+) -> None:
+    _require_pwsh()
+    ps_text = _read(INSTALL_PS1)
+    start = ps_text.rindex("if ($NoUp) {")
+    no_up_block = ps_text[start : ps_text.index('Step "Done (-NoUp)"', start)]
+    inv_setup = ""
+    if inventory:
+        (tmp_path / "inventory").write_text(inventory, encoding="utf-8")
+        inv_setup = f"$env:FAGI_STUB_STATE = '{tmp_path}'"
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            inv_setup,
+            "$NoTelemetry = $true",
+            f"$NoUp = ${str(no_up).lower()}",
+            "$TelemetryRenderState = 'off'",
+            "$TelemetryRenderServices = @('app')",
+            "function Save-Mode {}",
+            "function Show-TelemetryNotice {}",
+            f"{no_up_block}\n}}",
+        ],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    combined = f"{result.stdout}\n{result.stderr}"
+    if expect_recreate_notice:
+        assert "They keep their settings until recreated" in combined
+    else:
+        assert "They keep their settings until recreated" not in combined
+
+
+@pytest.mark.parametrize(
     "dotenv_line, shell, off",
     [
         pytest.param("DO_NOT_TRACK=1\n", {}, True, id="dotenv-do-not-track"),
