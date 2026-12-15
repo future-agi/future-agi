@@ -28,7 +28,6 @@ from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
 )
-
 from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
 from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.models import CallExecution, TestExecution
