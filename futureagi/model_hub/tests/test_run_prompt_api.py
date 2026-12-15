@@ -27,6 +27,7 @@ from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
     CellStatus,
@@ -42,7 +43,6 @@ from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
-
 
 API_KEYS_URL = "/model-hub/api-keys/"
 
@@ -87,10 +87,13 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    # Dataset reads take the request's own workspace and organization (#11072),
+    # which force_authenticate never binds: bind them as authentication does.
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
-    return client
+    client.set_workspace(workspace)
+    yield client
+    client.stop_workspace_injection()
 
 
 @pytest.fixture

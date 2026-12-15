@@ -14,10 +14,10 @@ from unittest.mock import patch
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.choices import (
     DatasetSourceChoices,
     DataTypeChoices,
@@ -33,7 +33,6 @@ from model_hub.models.evals_metric import (
 )
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.services.eval_version_pinning import maybe_pin_new_version
-from tfc.middleware.workspace_context import set_workspace_context
 
 pytestmark = [pytest.mark.django_db]
 
@@ -65,10 +64,13 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    # Dataset reads take the request's own workspace and organization (#11072),
+    # which force_authenticate never binds: bind them as authentication does.
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
-    return client
+    client.set_workspace(workspace)
+    yield client
+    client.stop_workspace_injection()
 
 
 @pytest.fixture

@@ -25,6 +25,7 @@ from rest_framework.test import APIClient
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models import AIModel, AnnotationTask
 from model_hub.models.choices import (
     AnnotationTypeChoices,
@@ -34,10 +35,7 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from tfc.middleware.workspace_context import (
-    restored_workspace_context,
-    set_workspace_context,
-)
+from tfc.middleware.workspace_context import restored_workspace_context
 
 
 @pytest.fixture
@@ -116,10 +114,13 @@ def other_org_user(db, other_organization):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    # Dataset reads take the request's own workspace and organization (#11072),
+    # which force_authenticate never binds: bind them as authentication does.
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
-    return client
+    client.set_workspace(workspace)
+    yield client
+    client.stop_workspace_injection()
 
 
 def _create_annotation_task(organization, workspace, user, name="Task"):
@@ -1150,10 +1151,11 @@ class TestUserViewSet:
         assert User.objects.count() == before_count
 
     def test_list_users_includes_new_rbac_org_member_without_legacy_user_org(
-        self, auth_client, organization
+        self, auth_client, organization, workspace
     ):
         """RBAC-created org members appear without manually setting user.organization."""
         from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import WorkspaceMembership
         from tfc.constants.levels import Level
         from tfc.constants.roles import OrganizationRoles
 
@@ -1163,11 +1165,20 @@ class TestUserViewSet:
             name="New Member",
             organization=None,
         )
-        OrganizationMembership.no_workspace_objects.create(
+        membership = OrganizationMembership.no_workspace_objects.create(
             user=new_user,
             organization=organization,
             role=OrganizationRoles.MEMBER,
             level=Level.MEMBER,
+            is_active=True,
+        )
+        # The request reads in its workspace (#11072), as the member list does.
+        WorkspaceMembership.no_workspace_objects.create(
+            user=new_user,
+            workspace=workspace,
+            organization_membership=membership,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
             is_active=True,
         )
 

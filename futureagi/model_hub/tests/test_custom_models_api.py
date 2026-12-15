@@ -19,7 +19,7 @@ from unittest.mock import patch
 import pytest
 import requests
 from rest_framework import status
-from rest_framework.test import APIClient, APITestCase
+from rest_framework.test import APITestCase
 from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
@@ -29,6 +29,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentic_eval.core_evals.run_prompt.available_models import (
     VERTEX_SDK_MISSING_MESSAGE,
 )
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.ai_model import AIModel
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
@@ -141,8 +142,11 @@ class CustomModelsAPITestCase(APITestCase):
 
     def setUp(self):
         """Set up for each test method."""
-        self.client = APIClient()
+        # Reads take the request's own workspace and organization (#11033),
+        # which force_authenticate never binds: bind them as authentication does.
+        self.client = WorkspaceAwareAPIClient()
         self.client.force_authenticate(user=self.user)
+        self.client.set_workspace(self.workspace)
         self._model_volume_patcher = patch(
             "model_hub.views.custom_model.get_model_volume", return_value=(0, 0)
         )
