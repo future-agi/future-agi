@@ -193,7 +193,7 @@ def test_monorepo_subfolder_candidates_detected_safely_without_root_manifest():
             "source/vendor/ignored/package.json": b'{"name": "vendor"}',
             "source/.hidden/pyproject.toml": b'[project]\nname = "hidden"\n',
             "source/docs/demo/pyproject.toml": b'[project]\nname = "doc"\n',
-            "source/a/b/c/pyproject.toml": b'[project]\nname = "too-deep"\n',
+            "source/a/b/c/d/pyproject.toml": b'[project]\nname = "too-deep"\n',
         }
         for name, raw in entries.items():
             info = tarfile.TarInfo(name=name)
@@ -478,3 +478,94 @@ def test_env_reads_leave_out_names_the_platform_supplies():
 
     assert finding.status == "warn"
     assert finding.fields["names"] == ["WEATHER_API_KEY"]
+
+
+def test_monorepo_depth_3_nested_pruning_and_intermediate_subfolder_candidates():
+    # Depth-3 monorepo layout (e.g. google/adk-samples contrib/<lang>/<agent>),
+    # plus depth-4 (excluded), nested manifests (parent wins), and a sibling prefix.
+    archive = _tarball(
+        {
+            "contrib/python/x/pyproject.toml": '[project]\nname = "x"\n',
+            "contrib/typescript/y/package.json": '{"name": "y"}',
+            "deep/one/two/three/pyproject.toml": '[project]\nname = "depth4"\n',
+            "a/pyproject.toml": '[project]\nname = "parent"\n',
+            "a/b/package.json": '{"name": "child"}',
+            "a/b/c/pyproject.toml": '[project]\nname = "grandchild"\n',
+            "a-other/pyproject.toml": '[project]\nname = "sibling"\n',
+        }
+    )
+
+    root = inspect_source(archive)
+    assert root.has_blocker is False
+    assert root.subfolder_candidates == (
+        "a",
+        "a-other",
+        "contrib/python/x",
+        "contrib/typescript/y",
+    )
+
+    # Intermediate subfolder with no manifest of its own surfaces repo-relative
+    # candidates beneath it, up to depth 3 relative to the chosen subfolder.
+    contrib = inspect_source(archive, subfolder="contrib")
+    assert contrib.has_blocker is False
+    assert contrib.subfolder_candidates == (
+        "contrib/python/x",
+        "contrib/typescript/y",
+    )
+
+    contrib_py = inspect_source(archive, subfolder="contrib/python")
+    assert contrib_py.has_blocker is False
+    assert contrib_py.subfolder_candidates == ("contrib/python/x",)
+
+    # Choosing an intermediate folder whose descendants include a depth-4 child
+    # relative to that folder excludes the depth-4 child and prunes nested folders.
+    nested_intermediate = _tarball(
+        {
+            "contrib/python/x/pyproject.toml": '[project]\nname = "x"\n',
+            "contrib/python/x/web/package.json": '{"name": "x-web"}',
+            "contrib/a/b/c/pyproject.toml": '[project]\nname = "rel-depth-3"\n',
+            "contrib/a/b/c/d/pyproject.toml": '[project]\nname = "rel-depth-4"\n',
+        }
+    )
+    scoped_contrib = inspect_source(nested_intermediate, subfolder="contrib")
+    assert scoped_contrib.subfolder_candidates == (
+        "contrib/a/b/c",
+        "contrib/python/x",
+    )
+
+    # Once a folder that has its own manifest is selected, candidates clear even
+    # when nested sub-manifests exist beneath it.
+    leaf = inspect_source(nested_intermediate, subfolder="contrib/python/x")
+    assert leaf.subfolder_candidates == ()
+
+    # Root manifest still suppresses subfolder candidates regardless of depth.
+    with_root = _tarball(
+        {
+            "contrib/python/x/pyproject.toml": '[project]\nname = "x"\n',
+            "pyproject.toml": '[project]\nname = "root"\n',
+        }
+    )
+    assert inspect_source(with_root).subfolder_candidates == ()
+
+    # Skip directories and dot directories are also excluded under a selected subfolder.
+    skip_under_subfolder = _tarball(
+        {
+            "contrib/python/ok/pyproject.toml": '[project]\nname = "ok"\n',
+            "contrib/vendor/ignored/package.json": '{"name": "vendor"}',
+            "contrib/docs/guide/pyproject.toml": '[project]\nname = "docs"\n',
+            "contrib/.hidden/secret/pyproject.toml": '[project]\nname = "hidden"\n',
+        }
+    )
+    assert inspect_source(
+        skip_under_subfolder, subfolder="contrib"
+    ).subfolder_candidates == ("contrib/python/ok",)
+
+    # MAX_CANDIDATES (12) is applied after pruning nested candidates, so nested
+    # sub-manifests never consume slots that belong to distinct parent agents.
+    many_nested: dict[str, str] = {}
+    for idx in range(13):
+        name = f"agent_{idx:02d}"
+        many_nested[f"{name}/pyproject.toml"] = f'[project]\nname = "{name}"\n'
+        many_nested[f"{name}/web/package.json"] = f'{{"name": "{name}-web"}}'
+    pruned = inspect_source(_tarball(many_nested))
+    assert pruned.subfolder_candidates == tuple(f"agent_{idx:02d}" for idx in range(12))
