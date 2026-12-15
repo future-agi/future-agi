@@ -57967,6 +57967,7 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
           files: zod.array(zod.string().min(1)).optional(),
           calls: zod.number().optional(),
           limit: zod.number().optional(),
+          provider_status: zod.number().optional(),
         })
         .describe(
           "Why a failed check failed, when the version carries a reason.",
@@ -58308,6 +58309,7 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
               files: zod.array(zod.string().min(1)).optional(),
               calls: zod.number().optional(),
               limit: zod.number().optional(),
+              provider_status: zod.number().optional(),
             })
             .describe(
               "Why a failed check failed, when the version carries a reason.",
@@ -58554,6 +58556,7 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
           files: zod.array(zod.string().min(1)).optional(),
           calls: zod.number().optional(),
           limit: zod.number().optional(),
+          provider_status: zod.number().optional(),
         })
         .describe(
           "Why a failed check failed, when the version carries a reason.",
@@ -58764,6 +58767,7 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
                 files: zod.array(zod.string().min(1)).optional(),
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
+                provider_status: zod.number().optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -59869,6 +59873,7 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
                 files: zod.array(zod.string().min(1)).optional(),
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
+                provider_status: zod.number().optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -60058,6 +60063,7 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
                 files: zod.array(zod.string().min(1)).optional(),
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
+                provider_status: zod.number().optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -152558,14 +152564,14 @@ export const TracerOmegaDeploymentsObserveCreateResponse = zod.object({
     .boolean()
     .default(tracerOmegaDeploymentsObserveCreateResponseStatusDefault),
   result: zod.object({
-    projectId: zod.string().uuid(),
+    projectId: zod.guid(),
     projectName: zod
       .string()
       .min(1)
       .max(tracerOmegaDeploymentsObserveCreateResponseResultProjectNameMax),
     alerts: zod.array(
       zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         kind: zod.enum(["errors_spike", "daily_tokens"]),
         name: zod.string().min(1),
         metricType: zod.string().min(1),

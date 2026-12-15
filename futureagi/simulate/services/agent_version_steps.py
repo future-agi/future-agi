@@ -721,6 +721,18 @@ def _call_limit_stage(spend: Any) -> tuple[int | None, int | None] | None:
     return max(exhausted or counted, key=lambda one: one[0] or 0)
 
 
+def reading_provider_status(reading: Mapping[str, Any] | None) -> dict[str, int]:
+    details = reading.get("details") if isinstance(reading, Mapping) else None
+    status = details.get("status") if isinstance(details, Mapping) else None
+    if (
+        isinstance(status, int)
+        and not isinstance(status, bool)
+        and 100 <= status <= 599
+    ):
+        return {"provider_status": status}
+    return {}
+
+
 def reading_call_counts(reading: Mapping[str, Any] | None) -> dict[str, int]:
     """Safe positive integer ``calls`` / ``limit`` from a reading record's
     failure ``details`` or ``spend`` summary."""
@@ -770,6 +782,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "message": str(reading.get("message") or ""),
             "retryable": bool(reading.get("retryable")),
             **reading_call_counts(reading),
+            **reading_provider_status(reading),
         }
     if report.get("error"):
         error_code = str(report["error"])

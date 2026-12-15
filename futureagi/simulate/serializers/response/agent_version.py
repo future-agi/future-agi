@@ -43,6 +43,7 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     files = serializers.ListField(child=serializers.CharField(), required=False)
     calls = serializers.IntegerField(required=False)
     limit = serializers.IntegerField(required=False)
+    provider_status = serializers.IntegerField(required=False)
 
 
 class AgentVersionSkillSelectorResponseSerializer(serializers.Serializer):

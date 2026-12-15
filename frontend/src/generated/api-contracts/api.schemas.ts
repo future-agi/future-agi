@@ -26692,6 +26692,7 @@ export type AgentVersionCheckFailureApi = {
   files?: string[];
   calls?: number;
   limit?: number;
+  provider_status?: number;
 } | null;
 
 export type AgentVersionReadingEnvironmentApi = {
