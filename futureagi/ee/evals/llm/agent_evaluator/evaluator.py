@@ -866,6 +866,7 @@ class AgentEvaluator:
         agent_mode: str = "agent",
         tools: dict | None = None,
         knowledge_bases: list | None = None,
+        kb_binding: dict | None = None,
         data_injection: dict | None = None,
         summary: dict | None = None,
         # Context (set by eval_runner)
@@ -898,6 +899,7 @@ class AgentEvaluator:
         self.agent_mode = agent_mode
         self.tools_config = tools or {}
         self.knowledge_bases = knowledge_bases or []
+        self.kb_binding = kb_binding
         self.data_injection = data_injection or {}
         self.summary_config = summary or {"type": "concise"}
         self.organization_id = organization_id
@@ -2448,12 +2450,10 @@ class AgentEvaluator:
             kb_ids = _coerce_kb_ids(self.knowledge_bases)
             if self.knowledge_base_id and self.knowledge_base_id not in kb_ids:
                 kb_ids.append(self.knowledge_base_id)
-            if kb_ids:
-                kb_tool = tool_registry.get("search_knowledge_base")
-                if kb_tool:
-                    eval_tools.append(kb_tool)
-            # Stash the list on the evaluator so the system prompt knows about it.
-            self._effective_kb_ids = kb_ids
+            bound_kb_tool, effective_kb_ids = self._build_bound_kb_tool(kb_ids)
+            if bound_kb_tool is not None:
+                eval_tools.append(bound_kb_tool)
+            self._effective_kb_ids = effective_kb_ids
         else:
             self._effective_kb_ids = []
 
@@ -2927,38 +2927,161 @@ class AgentEvaluator:
 
         return result
 
-    def _build_tool_context(self):
-        """Build a ToolContext from stored org/workspace IDs."""
+    @staticmethod
+    def build_kb_binding(caller, kb_ids: list[str]) -> dict | None:
+        """Create a trusted KB binding at selection/enqueue time for ``caller``."""
+        from ai_tools.tools.web.kb_search import kb_visible_to_context
+        from tfc.utils.base_viewset import workspace_read_allowed
+
+        if caller is None:
+            return None
+        user = getattr(caller, "user", None)
+        org = getattr(caller, "organization", None)
+        workspace = getattr(caller, "workspace", None)
+        if user is None or org is None:
+            return None
+        if getattr(user, "is_authenticated", False) is not True:
+            return None
+        can_access_org = getattr(user, "can_access_organization", None)
+        if not callable(can_access_org) or not can_access_org(org):
+            return None
+        if workspace is not None:
+            can_access_ws = getattr(user, "can_access_workspace", None)
+            if not callable(can_access_ws) or not can_access_ws(workspace):
+                return None
+        if not workspace_read_allowed(caller, org):
+            return None
+        approved = [
+            str(kb_id)
+            for kb_id in _coerce_kb_ids(kb_ids)
+            if kb_visible_to_context(str(kb_id), caller)
+        ]
+        if not approved:
+            return None
+        return {
+            "actor_id": str(user.id),
+            "organization_id": str(org.id),
+            "workspace_id": str(workspace.id) if workspace is not None else None,
+            "approved_kb_ids": approved,
+        }
+
+    def _resolve_bound_kb_context(self, binding: dict):
+        """Re-validate a trusted KB binding against live actor, org, and workspace."""
         from accounts.models import User
         from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+        from ai_tools.base import ToolContext
+        from tfc.utils.base_viewset import workspace_read_allowed
+
+        actor_id = binding.get("actor_id")
+        org_id = binding.get("organization_id")
+        ws_id = binding.get("workspace_id")
+        if not actor_id or not org_id:
+            return None
+        if self.organization_id and str(self.organization_id) != str(org_id):
+            return None
+        try:
+            org = Organization.objects.get(id=org_id)
+        except Exception:
+            return None
+        actor = User.objects.filter(id=actor_id, is_active=True).first()
+        if actor is None or not actor.can_access_organization(org):
+            return None
+        workspace = None
+        if ws_id is not None:
+            workspace = Workspace.no_workspace_objects.filter(
+                id=ws_id, organization=org, is_active=True
+            ).first()
+            if workspace is None or not actor.can_access_workspace(workspace):
+                return None
+        ctx = ToolContext(user=actor, organization=org, workspace=workspace)
+        if not workspace_read_allowed(ctx, org):
+            return None
+        return ctx
+
+    def _build_bound_kb_tool(self, requested_kb_ids: list[str]):
+        """Build a restricted KB tool bound to re-validated approved KB IDs."""
+        from ai_tools.base import BaseTool, ToolResult
+        from ai_tools.registry import registry as tool_registry
+        from ai_tools.tools.web.kb_search import KBSearchInput, kb_visible_to_context
+
+        if not requested_kb_ids or not isinstance(self.kb_binding, dict):
+            return None, []
+        approved_raw = self.kb_binding.get("approved_kb_ids") or []
+        approved_set = {str(kid) for kid in approved_raw if kid}
+        effective_ids = [kid for kid in requested_kb_ids if kid in approved_set]
+        if not effective_ids:
+            return None, []
+        bound_ctx = self._resolve_bound_kb_context(self.kb_binding)
+        if bound_ctx is None:
+            return None, []
+        visible_ids = [
+            kid for kid in effective_ids if kb_visible_to_context(kid, bound_ctx)
+        ]
+        if not visible_ids:
+            return None, []
+        base_kb_tool = tool_registry.get("search_knowledge_base")
+        if base_kb_tool is None:
+            return None, []
+        allowed_ids = frozenset(visible_ids)
+        evaluator_ref = self
+        binding_snapshot = dict(self.kb_binding)
+
+        class _BoundKBSearchTool(BaseTool):
+            name = "search_knowledge_base"
+            description = getattr(
+                base_kb_tool, "description", "Search an authorized knowledge base."
+            )
+            category = getattr(base_kb_tool, "category", "web")
+            input_model = KBSearchInput
+
+            def execute(self, params: KBSearchInput, context) -> ToolResult:
+                if str(params.kb_id) not in allowed_ids:
+                    return ToolResult.permission_denied(
+                        f"Knowledge base '{params.kb_id}' is not authorized for this evaluation."
+                    )
+                live_ctx = evaluator_ref._resolve_bound_kb_context(binding_snapshot)
+                if live_ctx is None or not kb_visible_to_context(
+                    str(params.kb_id), live_ctx
+                ):
+                    return ToolResult.permission_denied(
+                        f"Knowledge base '{params.kb_id}' is not accessible."
+                    )
+                return base_kb_tool.execute(params, live_ctx)
+
+        return _BoundKBSearchTool(), visible_ids
+
+    def _build_tool_context(self):
+        """Build a fail-closed ToolContext from stored org/workspace/user IDs."""
+        from accounts.models import User
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
         from ai_tools.base import ToolContext
 
-        org = None
-        workspace = None
+        if not self.organization_id:
+            return ToolContext(user=None, organization=None, workspace=None)
+
+        try:
+            org = Organization.objects.get(id=self.organization_id)
+        except Exception:
+            return ToolContext(user=None, organization=None, workspace=None)
+
         user = None
-
-        if self.organization_id:
-            try:
-                org = Organization.objects.get(id=self.organization_id)
-            except Organization.DoesNotExist:
-                pass
-
-        if self.workspace_id and org:
-            try:
-                from accounts.models.workspace import Workspace
-
-                workspace = Workspace.objects.get(
-                    id=self.workspace_id, organization=org
-                )
-            except Exception:
-                pass
-
         if self.user_id:
             candidate = User.objects.filter(id=self.user_id, is_active=True).first()
-            if candidate is not None and (
-                org is None or candidate.can_access_organization(org)
-            ):
-                user = candidate
+            if candidate is None or not candidate.can_access_organization(org):
+                return ToolContext(user=None, organization=None, workspace=None)
+            user = candidate
+
+        workspace = None
+        if self.workspace_id:
+            if user is None:
+                return ToolContext(user=None, organization=None, workspace=None)
+            workspace = Workspace.no_workspace_objects.filter(
+                id=self.workspace_id, organization=org, is_active=True
+            ).first()
+            if workspace is None or not user.can_access_workspace(workspace):
+                return ToolContext(user=None, organization=None, workspace=None)
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 
