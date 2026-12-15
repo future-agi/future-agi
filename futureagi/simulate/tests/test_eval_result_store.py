@@ -30,6 +30,7 @@ from simulate.tests.test_harness_environment_regrade import _mapped_eval, _regra
 # a spy on the grading job, as the environment's regrade tests build them.
 environment = env_regrade.environment
 env_client = env_regrade.env_client
+scoped_env_client = env_evals.scoped_env_client
 finished_run = env_regrade.finished_run
 dispatch = env_regrade.dispatch
 
@@ -93,7 +94,7 @@ def test_run_new_evals_keeps_the_verdict_it_replaces(
 
 @pytest.mark.django_db
 def test_the_run_test_route_keeps_the_verdict_it_replaces_too(
-    env_client, environment, finished_run, workspace, user, dispatch
+    scoped_env_client, environment, finished_run, workspace, user, dispatch
 ):
     cfg = _mapped_eval(environment)
     call = env_evals._call(
@@ -102,7 +103,7 @@ def test_the_run_test_route_keeps_the_verdict_it_replaces_too(
         eval_outputs={str(cfg.id): dict(VERDICT)},
     )
 
-    response = env_client.post(
+    response = scoped_env_client.post(
         f"/simulate/run-tests/{environment.run_test_id}/run-new-evals/",
         {
             "test_execution_ids": [str(finished_run.id)],

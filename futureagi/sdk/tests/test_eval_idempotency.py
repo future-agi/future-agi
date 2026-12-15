@@ -112,10 +112,33 @@ def billing(monkeypatch, standalone_eval_result):
         yield SimpleNamespace(run=run, ledger=ledger, emit=emit, check=check)
 
 
+class _WorkflowStarts:
+    """Evaluation workflow starts, counted per evaluation: an async batch
+    starts all its rows in one batch workflow (#10949)."""
+
+    def __init__(self, single, batch):
+        self.single = single
+        self.batch = batch
+
+    @property
+    def call_count(self):
+        batched = sum(
+            len(call.kwargs["evaluation_ids"]) for call in self.batch.call_args_list
+        )
+        return self.single.call_count + batched
+
+    def assert_not_called(self):
+        self.single.assert_not_called()
+        self.batch.assert_not_called()
+
+
 @pytest.fixture
 def workflow():
-    with patch("tfc.temporal.evaluations.start_evaluation_workflow") as start:
-        yield start
+    with (
+        patch("tfc.temporal.evaluations.start_evaluation_workflow") as single,
+        patch("tfc.temporal.evaluations.start_evaluation_batch_workflow") as batch,
+    ):
+        yield _WorkflowStarts(single, batch)
 
 
 def _body(template, shape, **changes):

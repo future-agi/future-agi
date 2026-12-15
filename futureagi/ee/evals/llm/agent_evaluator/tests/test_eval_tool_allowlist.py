@@ -10,6 +10,7 @@ from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry
 from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.context_manager import frame_tool_result
 from ee.falcon_ai.llm_client import FalconLLMClient
 
 QUERY = {"query": "two plus two"}
@@ -61,7 +62,12 @@ def _run_eval(**config):
     )
     context = ToolContext(user=None, organization=None, workspace=None)
     execute = AsyncMock(return_value=ToolResult(content=SEARCH_CONTENT))
+    # A knowledge base is offered only through a trusted binding re-checked
+    # against the caller (#11033); these tests cover which tools are offered.
+    kb_id = config.get("knowledge_base_id")
+    bound_kb = (kb, [str(kb_id)]) if kb_id else (None, [])
     with (
+        patch.object(evaluator, "_build_bound_kb_tool", return_value=bound_kb),
         patch.object(
             FalconLLMClient, "stream_completion", _search_model(turns, registered)
         ),
@@ -81,6 +87,7 @@ def _run_eval(**config):
     offered = {tool["function"]["name"] for tool in tools or []}
     [reply] = [m for m in messages if m["role"] == "tool"]
     assert reply["tool_call_id"] == "search-call"
+    # The model reads each tool result inside its recorded-data frame (#10995).
     return offered, execute, search, reply["content"]
 
 
@@ -89,7 +96,7 @@ def test_enabled_search_runs_the_selected_tool_once():
 
     assert offered == {"web_search"}
     execute.assert_awaited_once_with(search, QUERY)
-    assert content == SEARCH_CONTENT
+    assert content == frame_tool_result(SEARCH_CONTENT)
 
 
 def test_deferred_search_runs_the_selected_tool_once():
@@ -107,7 +114,7 @@ def test_deferred_search_runs_the_selected_tool_once():
     selected, args = execute.await_args.args
     assert selected is search
     assert args == QUERY
-    assert content == SEARCH_CONTENT
+    assert content == frame_tool_result(SEARCH_CONTENT)
 
 
 @pytest.mark.asyncio
@@ -159,9 +166,8 @@ def test_disabled_search_returns_a_tool_refusal(knowledge_base_id, offered_names
 
     assert offered == offered_names
     execute.assert_not_awaited()
-    assert (
-        content
-        == ToolResult.permission_denied(
+    assert content == frame_tool_result(
+        ToolResult.permission_denied(
             "Tool 'web_search' is not enabled for this run."
         ).content
     )

@@ -377,14 +377,15 @@ class TestInviteMembershipAndOfferBinding:
         assert resp.status_code == 400
         # No duplicate lowercase User created for MixedCase@example.com.
         assert User.objects.filter(email__iexact="mixedcase@example.com").count() == 1
-        # Ambiguous case-variant spelling was refused in errors.
-        assert "TWIN@example.com" in str(resp.data)
+        # Ambiguous case-variant spelling was refused in errors. The batch
+        # reports each address lowercased (#10904).
+        assert "email: twin@example.com; error:" in str(resp.data).lower()
 
-        # New user gets 1 account and a bound offer.
-        new_user = User.objects.get(email="brandnew@example.com")
-        bound_new = OrganizationInvite.objects.get(
+        # The batch checks every address before it writes anything (#10904):
+        # one refused address means no account and no offer for the others.
+        assert not User.objects.filter(email="brandnew@example.com").exists()
+        assert not OrganizationInvite.objects.filter(
             organization=organization,
             target_email="brandnew@example.com",
             status=InviteStatus.PENDING,
-        )
-        assert bound_new.accepted_by_id == new_user.pk
+        ).exists()

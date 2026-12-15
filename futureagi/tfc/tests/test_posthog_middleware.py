@@ -123,7 +123,17 @@ urlpatterns = [path("scoped/<str:outcome>/", _ScopedView.as_view())]
         "tfc.middleware.posthog_middleware.PostHogMiddleware",
     ],
 )
-def test_api_request_groups_use_authenticated_scope(outcome, workspace_org, status):
+def test_api_request_groups_use_authenticated_scope(
+    outcome, workspace_org, status, monkeypatch
+):
+    # Authentication checks the per-organization API rate limit (#10957), which
+    # reads this stand-in organization's entitlements from the database.
+    try:
+        from ee.usage.middleware import rate_limit
+    except ImportError:
+        pass
+    else:
+        monkeypatch.setattr(rate_limit, "check_org_api_rate_limit", lambda *_: None)
     organization = SimpleNamespace(id="org-2")
     workspace_id = uuid.uuid4()
     workspace = (

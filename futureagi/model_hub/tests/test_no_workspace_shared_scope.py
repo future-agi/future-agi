@@ -29,12 +29,22 @@ from tfc.middleware.workspace_context import (
 )
 
 
+class _Row(SimpleNamespace):
+    """A stand-in model row. Q compares its values by hash, as Django rows hash."""
+
+    def __hash__(self):
+        return hash(self.pk)
+
+    def __eq__(self, other):
+        return isinstance(other, _Row) and other.pk == self.pk
+
+
 def _make_org(pk):
-    return SimpleNamespace(id=pk, pk=pk)
+    return _Row(id=pk, pk=pk)
 
 
 def _make_ws(pk, org, *, is_default=False):
-    return SimpleNamespace(
+    return _Row(
         id=pk, pk=pk, organization=org, organization_id=org.pk, is_default=is_default
     )
 

@@ -8,7 +8,7 @@ from accounts.models.workspace import (
     admitted_seat_level,
     seat_admits_workspace_admin,
 )
-from accounts.services.member_role_service import _get_actor_admin_workspace_ids
+from accounts.services.member_role_service import _revocable_workspace_ids
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.permissions.utils import get_effective_workspace_level
@@ -81,8 +81,8 @@ def test_get_effective_workspace_level_caps_org_text_workspace_seat():
         assert level_for_real_ws_admin == Level.WORKSPACE_ADMIN
 
 
-def test_get_actor_admin_workspace_ids_excludes_org_text_seats():
-    """_get_actor_admin_workspace_ids admits only strict Workspace Admin seats."""
+def test_revocable_workspace_ids_excludes_org_text_seats():
+    """An actor below org Admin revokes only in strict Workspace Admin seats."""
     ws_org_text = uuid4()
     ws_real_admin = uuid4()
     seats = [
@@ -96,13 +96,20 @@ def test_get_actor_admin_workspace_ids_excludes_org_text_seats():
     qs = MagicMock()
     qs.only.return_value = seats
 
-    with patch(
-        "accounts.services.member_role_service.WorkspaceMembership.no_workspace_objects"
-    ) as mgr:
+    with (
+        patch(
+            "accounts.services.member_role_service.WorkspaceMembership.no_workspace_objects"
+        ) as mgr,
+        # An org member, not an org Admin: scoped to the seats it administers.
+        patch(
+            "accounts.services.member_role_service.get_org_membership",
+            return_value=None,
+        ),
+    ):
         mgr.filter.return_value = qs
-        admin_ws_ids = _get_actor_admin_workspace_ids(
-            actor=SimpleNamespace(id=uuid4()),
+        admin_ws_ids = _revocable_workspace_ids(
             organization=SimpleNamespace(id=uuid4()),
+            actor=SimpleNamespace(id=uuid4()),
         )
 
     assert admin_ws_ids == {ws_real_admin}

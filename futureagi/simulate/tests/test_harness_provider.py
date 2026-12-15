@@ -16,6 +16,7 @@ from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.test import APIClient
 
+from conftest import WorkspaceAwareAPIClient
 from simulate.models import (
     AgentScan,
     CallExecution,
@@ -357,8 +358,10 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
         )
     assert first.test_execution.calls.filter(deleted=False).count() == 6
     assert second.test_execution.calls.filter(deleted=False).count() == 1
-    client = APIClient()
+    # Run-test reads take the request's own workspace and organization (#11035).
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    client.set_workspace(workspace)
     detail = client.get(
         f"/simulate/api/harness-environments/{environment.id}/",
         HTTP_X_WORKSPACE_ID=str(workspace.id),

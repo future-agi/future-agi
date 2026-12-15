@@ -215,6 +215,14 @@ class User(AbstractBaseUser, PermissionsMixin):
     def save(self, *args, **kwargs):
         force_insert = kwargs.get("force_insert", args[0] if len(args) > 0 else False)
         update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
+        if update_fields is not None:
+            # Django accepts any iterable, including a single-use generator:
+            # read it once, so the checks below and the save see every field.
+            update_fields = frozenset(update_fields)
+            if len(args) > 3:
+                args = (*args[:3], update_fields, *args[4:])
+            else:
+                kwargs["update_fields"] = update_fields
         deferred = self.get_deferred_fields()
         # Whole-row saves on an existing account must not overwrite concurrent
         # User.config updates (for example from manage.py changepassword) when

@@ -14,6 +14,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.services.harness_evals import EVAL_RUN_CREDITS, offerable_eval_names
@@ -103,6 +104,21 @@ def env_client(user, workspace):
     api = APIClient()
     api.force_authenticate(user=user)
     return api
+
+
+@pytest.fixture
+def scoped_env_client(user, workspace):
+    """A client whose requests carry their workspace and organization.
+
+    Run-test routes read through the request's own scope (#11035), which
+    force_authenticate never binds: bind it from each request's X-Workspace-Id
+    header, as authentication does.
+    """
+    api = WorkspaceAwareAPIClient()
+    api.force_authenticate(user=user)
+    api.set_workspace(workspace)
+    yield api
+    api.stop_workspace_injection()
 
 
 def _available(client, job, workspace):

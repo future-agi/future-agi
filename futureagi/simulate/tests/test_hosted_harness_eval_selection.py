@@ -46,6 +46,7 @@ from . import test_harness_environment_regrade as regrade
 from .test_hosted_harness_channels import _headers, _payload
 
 env_client = env_evals.env_client
+scoped_env_client = env_evals.scoped_env_client
 environment = env_evals.environment
 finished_run = env_evals.finished_run
 dispatch_eval = env_evals.dispatch
@@ -2416,7 +2417,7 @@ def _run_test_page(client, environment, workspace, path, body):
 
 @pytest.mark.django_db
 def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
-    env_client,
+    scoped_env_client,
     environment,
     workspace,
     finished_run,
@@ -2428,7 +2429,7 @@ def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
     before = regrade._state(environment, finished_run, call)
     ids = [str(transcript.id), str(saved_recording_on_traces.id)]
     response = _run_test_page(
-        env_client,
+        scoped_env_client,
         environment,
         workspace,
         "run-new-evals/",
@@ -2441,7 +2442,7 @@ def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
     dispatch_regrade.assert_not_called()
 
     response = _run_test_page(
-        env_client,
+        scoped_env_client,
         environment,
         workspace,
         "run-new-evals/",

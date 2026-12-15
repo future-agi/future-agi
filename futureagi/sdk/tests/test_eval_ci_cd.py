@@ -318,8 +318,11 @@ class TestCICDEvaluationsStartAfterCommit:
 
         from model_hub.models.evaluation import Evaluation
 
+        # A pipeline's rows start as one batch workflow (#10949).
         with (
-            patch("tfc.temporal.evaluations.start_evaluation_workflow") as mock_start,
+            patch(
+                "tfc.temporal.evaluations.start_evaluation_batch_workflow"
+            ) as mock_start,
             django_capture_on_commit_callbacks(execute=True) as callbacks,
         ):
             response = self._post(auth_client, observe_project, eval_template)
@@ -328,9 +331,9 @@ class TestCICDEvaluationsStartAfterCommit:
             assert Evaluation.objects.filter(eval_template=eval_template).count() == 2
             mock_start.assert_not_called()
 
-        assert len(callbacks) == 2
-        assert mock_start.call_count == 2
-        started = {c.kwargs["evaluation_id"] for c in mock_start.call_args_list}
+        assert len(callbacks) == 1
+        assert mock_start.call_count == 1
+        started = set(mock_start.call_args.kwargs["evaluation_ids"])
         assert started == {
             str(pk)
             for pk in Evaluation.objects.filter(
@@ -352,10 +355,12 @@ class TestCICDEvaluationsStartAfterCommit:
 
         with (
             patch(
-                "tfc.temporal.evaluations.start_evaluation_workflow",
+                "tfc.temporal.evaluations.start_evaluation_batch_workflow",
                 side_effect=RuntimeError("temporal down"),
             ),
-            patch("sdk.utils.async_evaluations.workflow_state", return_value="absent"),
+            patch(
+                "sdk.utils.async_evaluations.workflow_id_state", return_value="absent"
+            ),
             django_capture_on_commit_callbacks(execute=True),
         ):
             response = self._post(auth_client, observe_project, eval_template)

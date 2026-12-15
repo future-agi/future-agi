@@ -62,6 +62,15 @@ def reader_auth(monkeypatch):
     monkeypatch.setattr(
         "accounts.authentication.decode_token", lambda _: (user, "fixture-token", None)
     )
+    # Authentication now checks the per-organization API rate limit (#10957),
+    # which reads entitlements from the database. These offline tests cover the
+    # workspace read rules; the limit has its own tests.
+    try:
+        from ee.usage.middleware import rate_limit
+    except ImportError:
+        pass
+    else:
+        monkeypatch.setattr(rate_limit, "check_org_api_rate_limit", lambda *_: None)
     clear_workspace_context()
     yield auth, user, workspace, access
     clear_workspace_context()

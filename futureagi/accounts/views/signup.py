@@ -1952,15 +1952,21 @@ def _account_deletion_error(
     *,
     check_dependents: bool = True,
 ) -> str | None:
-    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
 
     # The caller holds both account locks. Take invite locks before membership
-    # locks, in the same order as organization role changes.
+    # locks, in the same order as organization role changes. The rank counts
+    # the offers bound to this account and every pending offer to a spelling
+    # of its address: an ambiguous case-variant offer is not bound to it, but
+    # it must not let a lower-ranked admin delete the account.
     target_levels: list[int] = list(
-        OrganizationInvite.pending_for(target)
-        .select_for_update()
-        .filter(organization=organization)
+        OrganizationInvite.objects.select_for_update()
+        .filter(organization=organization, status=InviteStatus.PENDING)
+        .filter(
+            Q(target_email__iexact=target.email)
+            | Q(pk__in=OrganizationInvite.pending_for(target).values("pk"))
+        )
         .order_by("pk")
         .values_list("level", flat=True)
     )

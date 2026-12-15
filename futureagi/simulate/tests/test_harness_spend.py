@@ -286,7 +286,11 @@ def test_a_failed_read_keeps_that_ledgers_last_snapshot(
 
 @pytest.mark.django_db
 def test_a_reset_ledger_never_lowers_its_own_snapshot(organization):
-    """A chat process restarting in the same sandbox starts its ledger at zero."""
+    """A chat process restarting in the same sandbox starts its ledger at zero.
+
+    The earlier process's total is archived and stays billed, and the new
+    process's spend is added to it (#11003), so the attempt never goes down.
+    """
     job = _job(organization)
     _record_harness_spend(
         job, 1, cli=_ledger(0.10, _CLI_STAGE), builder=_ledger(0.05, _CHAT_STAGE)
@@ -294,8 +298,11 @@ def test_a_reset_ledger_never_lowers_its_own_snapshot(organization):
     _record_harness_spend(job, 1, builder=_ledger(0.01, {**_CHAT_STAGE, "usd": 0.01}))
 
     attempt = _spend(job)["attempts"]["1"]
-    assert attempt["sources"]["builder"]["total_usd"] == 0.05
-    assert attempt["total_usd"] == 0.15
+    assert attempt["sources"]["builder"]["total_usd"] == 0.01
+    archived = attempt["completed_sources"]["builder"]
+    assert [ledger["total_usd"] for ledger in archived] == [0.05]
+    assert attempt["total_usd"] == pytest.approx(0.16)
+    assert _spend(job)["total_usd"] == pytest.approx(0.16)
 
 
 @pytest.mark.parametrize(

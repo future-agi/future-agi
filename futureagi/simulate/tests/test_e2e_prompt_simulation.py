@@ -55,6 +55,16 @@ class E2EPromptSimulationTestCase(TestCase):
     Tests all user flows and verifies both API responses and database state.
     """
 
+    def _authenticate(self, request):
+        """Authenticate as the user in the default workspace, as the API does.
+
+        force_authenticate binds no request scope, and simulation reads take
+        the request's own workspace and organization (#11035).
+        """
+        force_authenticate(request, user=self.user)
+        request.workspace = self.workspace
+        request.organization = self.org
+
     def setUp(self):
         """Set up test data for all tests."""
         # Create organization
@@ -213,7 +223,7 @@ class E2EPromptSimulationTestCase(TestCase):
         print("=" * 60)
 
         request = self.factory.get("/simulate/prompt-simulations/scenarios/")
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationScenariosView.as_view()
         response = view(request)
 
@@ -260,7 +270,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -283,7 +293,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -335,7 +345,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -361,7 +371,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -390,7 +400,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{simulation.id}/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationDetailView.as_view()
         response = view(
             request,
@@ -430,7 +440,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -459,7 +469,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.delete(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{simulation.id}/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationDetailView.as_view()
         response = view(
             request,
@@ -520,7 +530,7 @@ class E2EPromptSimulationTestCase(TestCase):
             request = self.factory.post(
                 f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{simulation.id}/execute/"
             )
-            force_authenticate(request, user=self.user)
+            self._authenticate(request)
             view = ExecutePromptSimulationView.as_view()
             response = view(
                 request,
@@ -648,7 +658,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -668,7 +678,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -688,7 +698,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -702,7 +712,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{fake_id}/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationDetailView.as_view()
         response = view(
             request,
@@ -722,7 +732,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -745,7 +755,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -768,7 +778,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -784,7 +794,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{fake_id}/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationDetailView.as_view()
         response = view(
             request,
@@ -810,7 +820,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.delete(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{simulation.id}/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationDetailView.as_view()
         response = view(
             request,
@@ -873,7 +883,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -895,7 +905,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -918,7 +928,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps(data),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
 
@@ -949,7 +959,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.post(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{simulation.id}/execute/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = ExecutePromptSimulationView.as_view()
         response = view(
             request,
@@ -980,7 +990,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.post(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{simulation.id}/execute/"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = ExecutePromptSimulationView.as_view()
         response = view(
             request,
@@ -1234,7 +1244,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps({"name": "Updated Name"}),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationDetailView.as_view()
         response = view(
             request,
@@ -1262,7 +1272,7 @@ class E2EPromptSimulationTestCase(TestCase):
             data=json.dumps({"prompt_version_id": str(self.prompt_version_v2.id)}),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationDetailView.as_view()
         response = view(
             request,
@@ -1293,7 +1303,7 @@ class E2EPromptSimulationTestCase(TestCase):
             ),
             content_type="application/json",
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationDetailView.as_view()
         response = view(
             request,
@@ -1358,7 +1368,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             "/simulate/prompt-simulations/scenarios/?search=Scenario 2"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationScenariosView.as_view()
         response = view(request)
 
@@ -1373,7 +1383,7 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             "/simulate/prompt-simulations/scenarios/?limit=1&page=1"
         )
-        force_authenticate(request, user=self.user)
+        self._authenticate(request)
         view = PromptSimulationScenariosView.as_view()
         response = view(request)
 

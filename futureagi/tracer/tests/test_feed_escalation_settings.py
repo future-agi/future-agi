@@ -6,6 +6,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.feed_escalation import FeedEscalationPolicy
 from tracer.services.feed_escalation_settings import PolicyConflict, update_policy
 from tracer.views.feed.escalation_settings import FeedEscalationSettingsView
@@ -152,9 +153,10 @@ def test_workspace_admin_can_save(user, workspace, monkeypatch):
     OrganizationMembership.no_workspace_objects.filter(user=user).update(
         level=Level.MEMBER
     )
+    # A strict Workspace Admin seat: the role text and the level (#10981).
     WorkspaceMembership.no_workspace_objects.filter(
         user=user, workspace=workspace
-    ).update(level=Level.WORKSPACE_ADMIN)
+    ).update(level=Level.WORKSPACE_ADMIN, role=OrganizationRoles.WORKSPACE_ADMIN)
     response = request_settings(
         user,
         workspace,

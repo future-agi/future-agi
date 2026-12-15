@@ -13,11 +13,13 @@ import json
 import socket
 import threading
 from contextlib import contextmanager
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.apps import apps
 from django.conf import settings
 from django.test import override_settings
@@ -46,6 +48,47 @@ PROXY_ENV_NAMES = (
     "all_proxy",
     "no_proxy",
 )
+
+
+def native_tool_agent(**attrs):
+    """A stand-in AgentLoop with only the state that built-in tool dispatch reads.
+
+    ``AgentLoop._execute_tool`` sends a tool that declares ``uses_database =
+    False`` through ``_prepare_non_db_tool_context`` and ``_run_non_db_tool``,
+    and every other tool through ``_execute_db_tool`` (#11003). The stand-in
+    binds the real methods, so both routes run the production checks.
+    """
+    from ee.falcon_ai.agent import AgentLoop
+
+    agent = SimpleNamespace(**attrs)
+    for name in (
+        "_execute_db_tool",
+        "_prepare_non_db_tool_context",
+        "_run_non_db_tool",
+    ):
+        setattr(agent, name, partial(AgentLoop.__dict__[name], agent))
+    return agent
+
+
+def dispatch_native_tool(agent, tool, params, *, use_async=False):
+    """Run a built-in tool through ``AgentLoop``'s dispatch.
+
+    ``use_async`` awaits ``AgentLoop._execute_tool`` itself. Otherwise the same
+    route runs inline, without the executor hop: the access checks and the run
+    for a tool that uses no database, or the database tool body.
+    """
+    from ee.falcon_ai.agent import AgentLoop
+
+    if use_async:
+        return async_to_sync(AgentLoop.__dict__["_execute_tool"])(agent, tool, params)
+    if not getattr(tool, "uses_database", True):
+        context, denial = AgentLoop.__dict__["_prepare_non_db_tool_context"].func(
+            agent, tool
+        )
+        if denial is not None:
+            return denial
+        return AgentLoop.__dict__["_run_non_db_tool"](agent, tool, params, context)
+    return AgentLoop.__dict__["_execute_db_tool"].func(agent, tool, params)
 
 
 def set_workspace_context_compat(**kwargs):

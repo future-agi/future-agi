@@ -26,6 +26,8 @@ from model_hub.services.skills_hub.v11.governance import (
     set_label_protection,
 )
 from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 pytestmark = pytest.mark.django_db
 
@@ -62,9 +64,17 @@ def roles(user, organization, workspace, *, org=3, ws=3):
     OrganizationMembership.no_workspace_objects.filter(
         user=user, organization=organization
     ).update(level=org)
+    # A Workspace Admin seat holds the Workspace Admin role text too (#10981).
+    seat_role = (
+        OrganizationRoles.WORKSPACE_ADMIN
+        if ws >= Level.WORKSPACE_ADMIN
+        else OrganizationRoles.WORKSPACE_MEMBER
+        if ws >= Level.WORKSPACE_MEMBER
+        else OrganizationRoles.WORKSPACE_VIEWER
+    )
     WorkspaceMembership.no_workspace_objects.filter(
         user=user, workspace=workspace
-    ).update(level=ws)
+    ).update(level=ws, role=seat_role)
 
 
 def test_admin_first_assignment_and_explicit_null(principal, protected):

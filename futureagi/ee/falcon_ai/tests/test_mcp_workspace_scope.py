@@ -13,6 +13,8 @@ from ee.falcon_ai.mcp_tools import MCPToolWrapper
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.tests import test_workspace_scope as native_scope
 from ee.falcon_ai.tests._test_compat import (
+    dispatch_native_tool,
+    native_tool_agent,
     set_workspace_context_compat,
     workspace_scope_is_empty,
 )
@@ -75,8 +77,8 @@ def dispatch(tool, context, mode):
         return tool.execute(params, context)
     if mode == "run":
         return tool.run({}, context)
-    agent = SimpleNamespace(tool_context=context)
-    return AgentLoop.__dict__["_execute_tool"].func(agent, tool, {})
+    agent = native_tool_agent(tool_context=context)
+    return dispatch_native_tool(agent, tool, {})
 
 
 @pytest.fixture

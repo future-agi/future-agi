@@ -423,6 +423,12 @@ class TestGRPCOtlpOrganizationScope:
                 sys.modules,
                 {"ee.usage.services.rate_limiter": SimpleNamespace(RateLimiter=None)},
             ),
+            # Authentication also checks the per-organization API limit
+            # (#10957); the stand-in module above has no limiter for it.
+            patch(
+                "ee.usage.middleware.rate_limit.check_org_api_rate_limit",
+                return_value=None,
+            ),
             patch(
                 "tracer.services.grpc.payload_storage.store",
                 return_value="payload-key",

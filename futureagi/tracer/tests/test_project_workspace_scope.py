@@ -264,7 +264,8 @@ class TestProjectWorkspaceScope:
             {"project_id": str(other_project.id), "name": "Leaked Name"},
             format="json",
         )
-        assert rename.status_code == status.HTTP_400_BAD_REQUEST
+        # Another workspace's project reads as missing: 404 (#10996).
+        assert rename.status_code == status.HTTP_404_NOT_FOUND
 
         config = auth_client.post(
             "/tracer/project/update_project_config/",

@@ -19,7 +19,7 @@ from model_hub.management.commands.heal_stranded_evaluations import (
     heal_stranded_evaluations,
 )
 from model_hub.models.evaluation import Evaluation, StatusChoices
-from model_hub.views.develop_dataset import DevelopDatasetViewSet
+from model_hub.views.develop_dataset import AddVectorDBColumnView
 from sdk.utils.async_evaluations import (
     EVAL_BATCH_MAX_CONCURRENT,
     _handle_batched_async_eval,
@@ -86,15 +86,27 @@ class TestBatchedAsyncEvalUsesBatchWorkflow:
 
         assert len(results) == num_rows
         mock_single_start.assert_not_called()
-        mock_batch_start.assert_called_once_with(
-            evaluation_ids=created_ids,
-            max_concurrent=EVAL_BATCH_MAX_CONCURRENT,
-        )
+        mock_batch_start.assert_called_once()
+        started = mock_batch_start.call_args.kwargs
+        assert started["evaluation_ids"] == created_ids
+        assert started["max_concurrent"] == EVAL_BATCH_MAX_CONCURRENT
+        # A known id, so a start that raises can be looked up before rows fail.
+        assert started["workflow_id"].startswith("evaluation-batch-sdk-")
 
 
 class TestHealStrandedEvaluations:
     @pytest.mark.django_db
     def test_healer_marks_only_stranded_rows_and_preserves_live_workflows(self):
+        from model_hub.models.evals_metric import EvalTemplate
+
+        # An evaluation always names its template (eval_template is NOT NULL).
+        eval_template = EvalTemplate.objects.create(
+            name=f"heal-template-{uuid4().hex[:8]}",
+            eval_id=999002,
+            config={"required_keys": [], "optional_keys": []},
+            owner="system",
+            organization=None,
+        )
         org = Organization.objects.create(name=f"HealOrg-{uuid4().hex[:8]}")
         ws = Workspace.objects.create(
             name=f"HealWS-{uuid4().hex[:8]}", organization=org
@@ -110,6 +122,7 @@ class TestHealStrandedEvaluations:
             user=user,
             organization=org,
             workspace=ws,
+            eval_template=eval_template,
             status=StatusChoices.PENDING.value,
             input_data={},
             eval_config={},
@@ -118,6 +131,7 @@ class TestHealStrandedEvaluations:
             user=user,
             organization=org,
             workspace=ws,
+            eval_template=eval_template,
             status=StatusChoices.PENDING.value,
             input_data={},
             eval_config={},
@@ -153,19 +167,24 @@ class TestHealStrandedEvaluations:
         stranded.refresh_from_db()
         live.refresh_from_db()
         assert stranded.status == StatusChoices.FAILED.value
-        assert stranded.error == STRANDED_EVALUATION_ERROR
+        assert stranded.error_message == STRANDED_EVALUATION_ERROR
         assert live.status == StatusChoices.PENDING.value
 
 
 class TestVectorDbEmbeddingConfigGuard:
     def test_query_vector_db_rejects_non_hub_model_and_non_object_config(self):
-        view = DevelopDatasetViewSet()
+        view = AddVectorDBColumnView()
         for bad_cfg in (
             {"embedding_config": {"type": "huggingface", "model": "/srv/model"}},
             {"embedding_config": "not-a-dict"},
         ):
-            with pytest.raises(ValueError, match="Invalid embedding_config"):
-                view._query_vector_db("hello", bad_cfg, str(uuid4()))
+            # The row's cell gets the refusal; no embedding model is loaded.
+            with patch(
+                "model_hub.views.develop_dataset.model_manager.get_embeddings"
+            ) as embed:
+                answer = view._query_vector_db("hello", bad_cfg, str(uuid4()))
+            assert answer == "Invalid embedding_config"
+            embed.assert_not_called()
 
 
 class TestChoiceEvalDashboardAggregations:
@@ -173,24 +192,22 @@ class TestChoiceEvalDashboardAggregations:
         self,
     ):
         builder = DashboardQueryBuilder(
-            organization_id=str(uuid4()),
-            workspace_id=str(uuid4()),
-            start_date=timezone.now() - timedelta(days=1),
-            end_date=timezone.now(),
+            {"organization_id": str(uuid4()), "workspace_id": str(uuid4())}
         )
+        metric = {"name": "choice_eval", "output_type": "CHOICES"}
+
+        def query(aggregation):
+            sql, _ = builder._build_eval_metric_query(
+                metric, aggregation, "toStartOfDay", [], {}
+            )
+            return sql
+
         with patch.object(
-            builder,
-            "_resolve_eval_template",
-            return_value=(str(uuid4()), "CHOICES"),
+            builder, "_resolve_eval_template_identity", return_value=str(uuid4())
         ):
-            sql_distinct, _ = builder.build_eval_timeseries_query(
-                eval_name="choice_eval",
-                aggregation="count_distinct",
-            )
-            sql_pass_rate, _ = builder.build_eval_timeseries_query(
-                eval_name="choice_eval",
-                aggregation="pass_rate",
-            )
+            sql_distinct = query("count_distinct")
+            sql_pass_rate = query("pass_rate")
 
         assert "uniqExactIf(e.eval_output_str, e.eval_output_str != '')" in sql_distinct
+        # A choice output has no pass/fail verdict: every other aggregation counts.
         assert "count() AS value" in sql_pass_rate

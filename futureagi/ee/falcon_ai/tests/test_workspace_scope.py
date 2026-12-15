@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 
 import pytest
-from asgiref.sync import async_to_sync
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -11,9 +10,12 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.tools.context.search import SearchTool
-from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.consumers import FalconAIConsumer
-from ee.falcon_ai.tests._test_compat import workspace_scope_is_empty
+from ee.falcon_ai.tests._test_compat import (
+    dispatch_native_tool,
+    native_tool_agent,
+    workspace_scope_is_empty,
+)
 from model_hub.models.develop_dataset import Dataset
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -105,11 +107,8 @@ def landing(state, user):
 
 
 def execute(context, tool, params=None, *, use_async=False):
-    agent = SimpleNamespace(tool_context=context)
-    method = AgentLoop.__dict__["_execute_tool"]
-    if use_async:
-        return async_to_sync(method)(agent, tool, params or {})
-    return method.func(agent, tool, params or {})
+    agent = native_tool_agent(tool_context=context)
+    return dispatch_native_tool(agent, tool, params or {}, use_async=use_async)
 
 
 def membership_rows(state):

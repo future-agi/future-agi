@@ -58,10 +58,17 @@ def billing(monkeypatch):
     charged: list[str] = []
     monkeypatch.setattr(evaluations, "log_and_deduct_cost_for_api_request", open_row)
     monkeypatch.setattr(evaluations, "_emit_jev_usage", lambda *a, **kw: False)
+    from ee.usage.services.config import BillingConfig
+
+    real_config = BillingConfig.get()
     monkeypatch.setattr(
         "ee.usage.services.config.BillingConfig.get",
         lambda *a, **kw: SimpleNamespace(
-            get_eval_per_run_fee=lambda: 0, calculate_ai_credits=lambda cost: 1.0
+            get_eval_per_run_fee=lambda: 0,
+            calculate_ai_credits=lambda cost: 1.0,
+            # The per-organization API rate limit reads its default from the
+            # billing config after authentication (#10957): keep the real one.
+            get_entitlement_default=real_config.get_entitlement_default,
         ),
     )
     monkeypatch.setattr(

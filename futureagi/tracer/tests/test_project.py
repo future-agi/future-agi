@@ -1114,7 +1114,8 @@ class TestProjectUpdateNameAPI:
             {"project_id": str(uuid.uuid4()), "name": "Test"},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        # A missing project is a 404 (#10996).
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.integration

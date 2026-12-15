@@ -141,7 +141,8 @@ def _drf_get_request(user, organization, workspace, query=None):
     factory = APIRequestFactory()
     raw = factory.get("/agent-playground/graphs/", data=query or {})
     force_authenticate(raw, user=user)
-    view = GraphViewSet()
+    # A viewset built outside as_view() has no action map until one is given.
+    view = GraphViewSet(action_map={"get": "list"})
     req = view.initialize_request(raw)
     req.organization = organization
     req.workspace = workspace

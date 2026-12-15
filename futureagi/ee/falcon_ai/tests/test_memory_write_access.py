@@ -1,20 +1,18 @@
 """Shared memories require current writer authority, not just socket admission."""
 
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from asgiref.sync import async_to_sync
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import ToolResult
-from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.models import Conversation, FalconMemory
 from ee.falcon_ai.tests import _test_compat as write_support
 from ee.falcon_ai.tests import test_workspace_scope as native_scope
+from ee.falcon_ai.tests._test_compat import dispatch_native_tool, native_tool_agent
 from ee.falcon_ai.tests.test_native_tool_access_gate import interactive_context
 from ee.falcon_ai.tools.context.delete_memory import DeleteMemoryTool
 from ee.falcon_ai.tools.context.list_memories import ListMemoriesTool
@@ -88,11 +86,8 @@ def dispatch(state, context, tool, params, route):
         return tool.run(params, context)
     # Real native dispatch, with the existing actor-owned conversation. No
     # model, billing, Redis or consumer stream needs to execute for this sink.
-    agent = SimpleNamespace(tool_context=context, conversation=state.conversation)
-    method = AgentLoop.__dict__["_execute_tool"]
-    if route == "agent-async":
-        return async_to_sync(method)(agent, tool, params)
-    return method.func(agent, tool, params)
+    agent = native_tool_agent(tool_context=context, conversation=state.conversation)
+    return dispatch_native_tool(agent, tool, params, use_async=route == "agent-async")
 
 
 def downgrade(state):

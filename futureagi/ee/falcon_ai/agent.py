@@ -1802,12 +1802,11 @@ class AgentLoop:
                 "tool_execution_error",
                 tool=tool.name,
                 error=str(e),
+                error_type=type(e).__name__,
                 exc_info=True,
             )
-            return ToolResult.error(
-                f"Tool {tool.name} failed: {e}",
-                error_code="tool_execution_error",
-            )
+            # Same masking as a database tool: never return raw exception text.
+            return AgentLoop._sanitize_tool_exception(e)
 
     @database_sync_to_async
     def _execute_db_tool(self, tool, params):

@@ -26,6 +26,7 @@ from .test_hosted_harness_channels import _payload
 # environment's other eval endpoint tests build them.
 environment = env_evals.environment
 env_client = env_evals.env_client
+scoped_env_client = env_evals.scoped_env_client
 
 ENVIRONMENTS = env_evals.ENVIRONMENTS
 
@@ -390,7 +391,7 @@ def test_edit_refuses_an_edit_that_leaves_the_eval_without_inputs(
 
 @pytest.mark.django_db
 def test_edit_saves_the_change_and_returns_the_row_as_the_run_test_lists_it(
-    env_client, environment, workspace, no_grading, politeness
+    env_client, scoped_env_client, environment, workspace, no_grading, politeness
 ):
     bulk, single = no_grading
     clock = _clock(environment)
@@ -410,7 +411,8 @@ def test_edit_saves_the_change_and_returns_the_row_as_the_run_test_lists_it(
     )
 
     assert response.status_code == 200, response.content
-    detail = env_client.get(
+    # The run-test route reads through the request's own scope (#11035).
+    detail = scoped_env_client.get(
         f"/simulate/run-tests/{environment.run_test_id}/",
         HTTP_X_WORKSPACE_ID=str(workspace.id),
     )

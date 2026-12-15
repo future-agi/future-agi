@@ -817,7 +817,7 @@ def test_span_filter_version_scoped_subquery_uses_latest_span_state():
     )
 
     page_sql, _ = builder.build(include_root_identity=True)
-    count_sql, _ = builder.build_count()
+    count_sql, _ = builder.build_count_query()
 
     for sql in (page_sql, count_sql):
         assert "argMax(is_deleted, _version) AS latest_is_deleted" in sql

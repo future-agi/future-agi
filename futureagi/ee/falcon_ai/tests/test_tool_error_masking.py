@@ -118,12 +118,9 @@ def test_execute_tool_logs_full_error_and_returns_masked_result():
             raise OperationalError(raw_sql_err)
 
     mock_logger = MagicMock()
-    # Call the underlying sync function wrapped by @database_sync_to_async
-    sync_fn = (
-        agent._execute_tool.__wrapped__
-        if hasattr(agent._execute_tool, "__wrapped__")
-        else agent._execute_tool.func
-    )
+    # _execute_tool sends a database tool to _execute_db_tool (#11003); call
+    # the sync function that @database_sync_to_async wraps.
+    sync_fn = agent_mod.AgentLoop.__dict__["_execute_db_tool"].func
 
     with (
         patch.object(agent_mod, "authenticated_tool_scope", return_value=nullcontext()),
@@ -138,3 +135,32 @@ def test_execute_tool_logs_full_error_and_returns_masked_result():
     assert "private_table" not in result.content
     mock_logger.error.assert_called_once()
     assert raw_sql_err in mock_logger.error.call_args.kwargs["error"]
+
+
+def test_non_database_tool_error_is_masked_like_a_database_tool_error():
+    """A tool run off the database executor (#11003) returns the same masked error."""
+    from ee.falcon_ai import agent as agent_mod
+
+    agent = _make_agent()
+    raw = 'Traceback (most recent call last):\n  File "/srv/futureagi/secret.py"'
+
+    class _BoomDocsTool:
+        name = "search_docs"
+        uses_database = False
+
+        def run(self, params, context):
+            raise RuntimeError(raw)
+
+    mock_logger = MagicMock()
+    with (
+        patch.object(agent_mod, "authenticated_tool_scope", return_value=nullcontext()),
+        patch.object(agent_mod, "logger", mock_logger),
+    ):
+        result = agent._run_non_db_tool(_BoomDocsTool(), {}, agent.tool_context)
+
+    assert result.is_error is True
+    assert result.error_code == "TOOL_EXECUTION_ERROR"
+    assert "Traceback" not in result.content
+    assert "/srv/futureagi/secret.py" not in result.content
+    mock_logger.error.assert_called_once()
+    assert raw in mock_logger.error.call_args.kwargs["error"]

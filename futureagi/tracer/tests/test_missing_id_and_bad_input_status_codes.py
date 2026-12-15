@@ -10,7 +10,7 @@ from django.db import IntegrityError
 from django.http import Http404
 from rest_framework.exceptions import NotFound
 
-from accounts.views.keys import UserSecretKeyViewSet
+from accounts.views.keys import SecretKeyAPIViewSet
 from model_hub.views.develop_dataset import (
     AddEmptyRowsView,
     AddStaticColumnView,
@@ -20,13 +20,13 @@ from model_hub.views.develop_dataset import (
     UpdateColumnNameView,
 )
 from model_hub.views.prompt_template import PromptTemplateViewSet
-from tracer.views.monitor import UserAlertMonitorViewSet
-from tracer.views.project import ProjectViewSet
+from tracer.views.monitor import UserAlertMonitorView
+from tracer.views.project import ProjectView
 
 
 def test_monitor_update_missing_returns_404_without_traceback():
     """Updating a missing or foreign alert returns 404 without logging a traceback."""
-    view = UserAlertMonitorViewSet()
+    view = UserAlertMonitorView()
     request = SimpleNamespace(data={}, user=SimpleNamespace(id=uuid4()))
     with (
         patch.object(view, "get_object", side_effect=Http404("Not found")),
@@ -41,7 +41,7 @@ def test_monitor_update_missing_returns_404_without_traceback():
 
 def test_monitor_details_and_bulk_delete_malformed_id_return_400():
     """Malformed alert IDs in details and bulk delete return 400 instead of 500."""
-    view = UserAlertMonitorViewSet()
+    view = UserAlertMonitorView()
     qs = MagicMock()
     qs.get.side_effect = DjangoValidationError("not a valid UUID")
     qs.filter.side_effect = DjangoValidationError("not a valid UUID")
@@ -65,7 +65,7 @@ def test_monitor_details_and_bulk_delete_malformed_id_return_400():
 
 def test_project_duplicate_create_and_rename_missing_status_and_logs():
     """Duplicate project create logs no exception; rename of missing project returns 404."""
-    view = ProjectViewSet()
+    view = ProjectView()
     org = SimpleNamespace(id=uuid4())
     request = SimpleNamespace(
         data={"project_id": str(uuid4()), "name": "renamed"},
@@ -97,7 +97,7 @@ def test_project_duplicate_create_and_rename_missing_status_and_logs():
 
 def test_secret_keys_invalid_pagination_returns_400_without_traceback():
     """Non-numeric or non-positive page_size on get_secret_keys returns 400 with no traceback."""
-    view = UserSecretKeyViewSet()
+    view = SecretKeyAPIViewSet()
     org = SimpleNamespace(id=uuid4())
     for query_params in (
         {"page_size": "0"},

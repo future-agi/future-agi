@@ -38,10 +38,7 @@ from simulate.services.harness_agent_versions import (
 )
 from simulate.services.harness_provider import _builds_connected_agent
 from simulate.services.harness_versioning import nudges
-from simulate.services.hosted_harness_gateway import (
-    PlatformSecretResolver,
-    _record_harness_spend,
-)
+from simulate.services.hosted_harness_gateway import _record_harness_spend
 from simulate.temporal.types.activities import AcquireAndSignalPhoneNumbersBatchOutput
 
 # ---------------------------------------------------------------------------
@@ -396,9 +393,13 @@ def test_legacy_only_and_siderowless_agents_not_treated_as_connected(
         ),
     )
     job_b.refresh_from_db()
-    assert "OPENAI_API_KEY" in (job_b.payload.get("agent", {}).get("secret_refs") or {})
-    resolved = PlatformSecretResolver().resolve(job_b)
-    assert resolved.get("OPENAI_API_KEY") == "sk-test-secret"
+    # An agent with no runtime row at all is bound as it is, like a connected
+    # one: the build never versions it or stands the request in for it (the
+    # refusals in test_build_from_agent and test_harness_agent_creation).
+    # Only a legacy-only runtime (variant A) takes the caller's source.
+    assert job_b.payload["metadata"]["agent_definition_id"] == str(bare_def.id)
+    assert job_b.payload["metadata"]["agent_definition_owner"] == "connected"
+    assert AgentVersion.objects.filter(agent_definition=bare_def).count() == 1
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -67,8 +67,13 @@ def test_retry_fix_run_refuses_disconnected_installation_before_usage_or_tree():
         source_run=SimpleNamespace(deleted=False),
         organization_id="org-1",
         request={},
+        retried_from=None,
     )
     with (
+        # A retryable failed fix: the guards before the launch check pass.
+        patch("simulate.services.agent_fix_runs._is_verify_change", return_value=False),
+        patch("simulate.services.agent_fix_runs.is_recheck", return_value=False),
+        patch("simulate.services.agent_fix_runs.is_retryable", return_value=True),
         patch(
             "simulate.services.agent_fix_runs.launch_blocker", return_value=blocker
         ) as mock_blocker,
@@ -103,6 +108,8 @@ def test_continue_fix_run_refuses_disconnected_installation_before_usage_or_tree
         budget_credits=100,
     )
     with (
+        # A continuable fix asked for more minutes: the argument checks pass.
+        patch("simulate.services.agent_fix_runs.is_continuable", return_value=True),
         patch(
             "simulate.services.agent_fix_runs.launch_blocker", return_value=blocker
         ) as mock_blocker,
@@ -112,7 +119,9 @@ def test_continue_fix_run_refuses_disconnected_installation_before_usage_or_tree
         ) as mock_tree,
     ):
         with pytest.raises(HostedHarnessError) as exc_info:
-            continue_fix_run(original, user=SimpleNamespace(id="user-1"))
+            continue_fix_run(
+                original, user=SimpleNamespace(id="user-1"), extra_minutes=1
+            )
 
     assert exc_info.value.status_code == 422
     assert exc_info.value.code == "github_installation_not_connected"
@@ -121,56 +130,65 @@ def test_continue_fix_run_refuses_disconnected_installation_before_usage_or_tree
     mock_tree.assert_not_called()
 
 
-def test_reactivate_filters_workspace_seats_by_removal_timestamp():
-    """Member reactivation filters restored seats to those deactivated at removal_ts."""
-    from accounts.views import rbac_views
+@pytest.mark.django_db
+def test_reactivate_filters_workspace_seats_by_removal_timestamp(
+    auth_client, organization, user
+):
+    """Member reactivation restores only the seats deactivated with the removal."""
+    from datetime import timedelta
 
-    removal_ts = datetime(2026, 12, 15, 2, 0, 0, tzinfo=UTC)
-    target_membership = SimpleNamespace(
-        is_active=False,
-        updated_at=removal_ts,
-        level_or_legacy=3,
-        save=MagicMock(),
+    from django.utils import timezone
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    member = User.objects.create_user(
+        email="removed-member@example.invalid",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
     )
-    ws_qs = MagicMock()
-    ws_qs.filter.return_value = ws_qs
-    ws_qs.update.return_value = 1
-
-    request = SimpleNamespace(
-        validated_data={"user_id": "user-2"},
-        user=SimpleNamespace(id="admin-1"),
+    org_row = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
     )
-    org = SimpleNamespace(id="org-1")
+    seats = {}
+    for name in ("removed-with-member", "removed-earlier"):
+        space = Workspace.objects.create(
+            name=name, organization=organization, created_by=user
+        )
+        seats[name] = WorkspaceMembership.no_workspace_objects.create(
+            user=member,
+            workspace=space,
+            organization_membership=org_row,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+    removal_ts = timezone.now() - timedelta(hours=1)
+    OrganizationMembership.all_objects.filter(pk=org_row.pk).update(
+        is_active=False, updated_at=removal_ts
+    )
+    WorkspaceMembership._base_manager.filter(pk=seats["removed-with-member"].pk).update(
+        is_active=False, updated_at=removal_ts
+    )
+    WorkspaceMembership._base_manager.filter(pk=seats["removed-earlier"].pk).update(
+        is_active=False, updated_at=removal_ts - timedelta(days=1)
+    )
 
-    with (
-        patch.object(rbac_views, "resolve_org", return_value=org),
-        patch.object(
-            rbac_views.OrganizationMembership.objects,
-            "get",
-            return_value=target_membership,
-        ),
-        patch.object(
-            rbac_views,
-            "get_org_membership",
-            return_value=SimpleNamespace(level_or_legacy=8),
-        ),
-        patch.object(rbac_views.transaction, "atomic") as mock_atomic,
-        patch.object(rbac_views.User.objects, "select_for_update") as mock_user_lock,
-        patch.object(
-            rbac_views.WorkspaceMembership._base_manager,
-            "filter",
-            return_value=ws_qs,
-        ),
-        patch.object(rbac_views.AuditLog, "objects") as mock_audit,
-    ):
-        mock_atomic.return_value.__enter__.return_value = None
-        mock_atomic.return_value.__exit__.return_value = False
-        mock_user_lock.return_value.filter.return_value.first.return_value = None
-        mock_audit.create.return_value = None
+    response = auth_client.post(
+        "/accounts/organization/members/reactivate/",
+        {"user_id": str(member.id)},
+        format="json",
+    )
 
-        view = rbac_views.MemberReactivateAPIView()
-        resp = view.post.__wrapped__(view, request)
-
-    assert resp.status_code == 200
-    ws_qs.filter.assert_called_once_with(updated_at=removal_ts)
-    ws_qs.update.assert_called_once()
+    assert response.status_code == 200, response.content
+    for seat in seats.values():
+        seat.refresh_from_db()
+    assert seats["removed-with-member"].is_active is True
+    assert seats["removed-earlier"].is_active is False
