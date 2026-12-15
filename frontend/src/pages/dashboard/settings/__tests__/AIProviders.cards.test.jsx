@@ -202,11 +202,11 @@ describe("Settings > AI Providers cloud provider cards", () => {
   it("saves a key for a provider without one", async () => {
     renderPage();
     await showCategory("Default cloud providers");
-    expect(await screen.findByText("Vertex AI")).toBeInTheDocument();
+    expect(await screen.findByText("Google Vertex AI")).toBeInTheDocument();
     expect(screen.queryByText("qa-project")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    await saveConfig("Configure Vertex AI", VERTEX_CONFIG);
+    await saveConfig("Configure Google Vertex AI", VERTEX_CONFIG);
 
     expect(axios.post).toHaveBeenCalledWith(endpoints.develop.apiKey.create, {
       provider: "vertex_ai",

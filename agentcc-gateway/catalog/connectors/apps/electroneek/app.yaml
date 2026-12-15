@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "electroneek"
+version: "1.0.0"
+name: "ElectroNeek"
+description: "Cloud RPA orchestrator scheduling desktop bots, document extraction, and MSP flows."
+vendor:
+  name: "ElectroNeek"
+  domains:
+    - "electroneek.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "rpa"
+  - "orchestrator"
+  - "msp-automation"
+tags:
+  - "electroneek"
+  - "rpa"
+  - "bots"
+  - "orchestrator"
+docsUrl: "https://docs.electroneek.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.electroneek.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

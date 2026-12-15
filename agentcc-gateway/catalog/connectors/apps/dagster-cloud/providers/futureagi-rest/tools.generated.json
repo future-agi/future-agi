@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dagster.io",
+    "sha256": "98b4994c7fbfed7d91daf0223f48ed2e986f8e35e88e65c1b04ac1ede7980022"
+  },
+  "tools": [
+    {
+      "name": "list_code_locations",
+      "title": "List Dagster Cloud code locations",
+      "description": "Retrieve a paginated list of code locations from Dagster Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/code-locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum code locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_code_location",
+      "title": "Get Dagster Cloud code location",
+      "description": "Fetch full details for one Dagster Cloud code location by code_location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/code-locations/{code_location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code_location_id": {
+            "type": "string",
+            "description": "Dagster Cloud code location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "code_location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_code_location",
+      "title": "Create Dagster Cloud code location",
+      "description": "Create a new code location record in Dagster Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/code-locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_name": {
+            "type": "string",
+            "description": "Code location name"
+          },
+          "image": {
+            "type": "string",
+            "description": "Container image URI"
+          },
+          "git_sha": {
+            "type": "string",
+            "description": "Commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "location_name",
+          "image"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_code_location",
+      "title": "Update Dagster Cloud code location",
+      "description": "Update fields on an existing Dagster Cloud code location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/code-locations/{code_location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code_location_id": {
+            "type": "string",
+            "description": "Dagster Cloud code location identifier"
+          },
+          "location_name": {
+            "type": "string",
+            "description": "Code location name"
+          },
+          "image": {
+            "type": "string",
+            "description": "Container image URI"
+          },
+          "git_sha": {
+            "type": "string",
+            "description": "Commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "code_location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_code_location",
+      "title": "Delete Dagster Cloud code location",
+      "description": "Permanently delete a code location from Dagster Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/code-locations/{code_location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code_location_id": {
+            "type": "string",
+            "description": "Dagster Cloud code location identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "code_location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_software_assets",
+      "title": "List Dagster Cloud software assets",
+      "description": "Retrieve a paginated list of software assets from Dagster Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_group": {
+            "type": "string",
+            "description": "Asset group filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum software assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_software_asset",
+      "title": "Get Dagster Cloud software asset",
+      "description": "Fetch full details for one Dagster Cloud software asset by software_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets/{software_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_group": {
+            "type": "string",
+            "description": "Asset group filter"
+          },
+          "software_asset_id": {
+            "type": "string",
+            "description": "Dagster Cloud software asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "software_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_software_assets",
+      "title": "Search Dagster Cloud software assets",
+      "description": "Search and filter Dagster Cloud software assets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_group": {
+            "type": "string",
+            "description": "Asset group filter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for software assets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_asset_sensors",
+      "title": "List Dagster Cloud asset sensors",
+      "description": "Retrieve a paginated list of asset sensors from Dagster Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sensors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum asset sensors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_asset_sensor",
+      "title": "Get Dagster Cloud asset sensor",
+      "description": "Fetch full details for one Dagster Cloud asset sensor by asset_sensor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sensors/{asset_sensor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_sensor_id": {
+            "type": "string",
+            "description": "Dagster Cloud asset sensor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "asset_sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_asset_sensor",
+      "title": "Create Dagster Cloud asset sensor",
+      "description": "Create a new asset sensor record in Dagster Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sensors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_name": {
+            "type": "string",
+            "description": "Sensor identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "RUNNING or STOPPED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "sensor_name",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_asset_sensor",
+      "title": "Update Dagster Cloud asset sensor",
+      "description": "Update fields on an existing Dagster Cloud asset sensor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sensors/{asset_sensor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_sensor_id": {
+            "type": "string",
+            "description": "Dagster Cloud asset sensor identifier"
+          },
+          "sensor_name": {
+            "type": "string",
+            "description": "Sensor identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "RUNNING or STOPPED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "asset_sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dagster_schedules",
+      "title": "List Dagster Cloud dagster schedules",
+      "description": "Retrieve a paginated list of dagster schedules from Dagster Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dagster schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dagster_schedule",
+      "title": "Get Dagster Cloud dagster schedule",
+      "description": "Fetch full details for one Dagster Cloud dagster schedule by dagster_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/schedules/{dagster_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dagster_schedule_id": {
+            "type": "string",
+            "description": "Dagster Cloud dagster schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "dagster_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dagster_schedule",
+      "title": "Create Dagster Cloud dagster schedule",
+      "description": "Create a new dagster schedule record in Dagster Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Cron schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "schedule_name",
+          "cron_expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dagster_schedule",
+      "title": "Update Dagster Cloud dagster schedule",
+      "description": "Update fields on an existing Dagster Cloud dagster schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/schedules/{dagster_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dagster_schedule_id": {
+            "type": "string",
+            "description": "Dagster Cloud dagster schedule identifier"
+          },
+          "schedule_name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Cron schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "dagster_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_asset_backfill",
+      "title": "Launch Dagster asset backfill",
+      "description": "Trigger a partitioned backfill across selected software-defined assets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/backfills/launch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_keys": {
+            "type": "array",
+            "description": "List of asset keys",
+            "items": {
+              "type": "string"
+            }
+          },
+          "partition_range": {
+            "type": "string",
+            "description": "Partition range expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "asset_keys",
+          "partition_range"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reload_code_location",
+      "title": "Reload Dagster code location",
+      "description": "Force reload of a Dagster Cloud code deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/code-locations/{location_id}/reload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Code location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_dagster_run",
+      "title": "Terminate Dagster run",
+      "description": "Cancel an active pipeline run in Dagster Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/runs/{run_id}/terminate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Dagster run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dagster.cloud",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

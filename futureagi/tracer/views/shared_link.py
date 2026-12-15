@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 
 import structlog
@@ -30,6 +31,7 @@ from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
+    HASHED_RESOURCE_TYPES,
     AccessType,
     ResourceType,
     SharedLink,
@@ -223,6 +225,31 @@ def _ascii_lower(value: str) -> str:
     return value.translate(_ASCII_LOWER_TABLE)
 
 
+def _creator_has_live_access(user, link) -> bool:
+    """Allow the creator exception only while the creator remains an active org member."""
+    if not user or not getattr(user, "is_active", False):
+        return False
+    if link.created_by_id is None or user.id != link.created_by_id:
+        return False
+    if link.organization_id is None:
+        return False
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.routers import force_primary
+
+    with force_primary():
+        if OrganizationMembership.no_workspace_objects.filter(
+            user_id=user.id,
+            organization_id=link.organization_id,
+            is_active=True,
+            deleted=False,
+        ).exists():
+            return True
+        if OrganizationMembership.all_objects.filter(user_id=user.id).exists():
+            return False
+        return bool(getattr(user, "organization_id", None) == link.organization_id)
+
+
 def _check_shared_link_access(request, token):
     """Load a share token's link and apply its access rules.
 
@@ -264,8 +291,8 @@ def _check_shared_link_access(request, token):
                 "email", flat=True
             )
         )
-        # Also allow the creator
-        if not has_access and request.user != link.created_by:
+        # Allow the creator only while they remain an active member of the link's org
+        if not has_access and not _creator_has_live_access(request.user, link):
             return None, _gm.forbidden_response(
                 "You don't have access to this shared resource"
             )
@@ -779,8 +806,18 @@ def _grant_access(link, email, granted_by):
 
 def _get_shared_link_by_token(token):
     # The token alone identifies the link; the viewer's own workspace must not
-    # hide it (access is checked after lookup).
-    return SharedLink.no_workspace_objects.get(token=token, deleted=False)
+    # hide it (access is checked after lookup). Trace and session links keep
+    # only the token's SHA-256 digest, computed as SharedLink.save() and the
+    # 0155 migration compute it; every other kind keeps the token itself.
+    if not token:
+        raise SharedLink.DoesNotExist
+    hashed_kind = models.Q(resource_type__in=HASHED_RESOURCE_TYPES)
+    token_hash = hashlib.sha256(str(token).encode()).hexdigest()
+    return SharedLink.no_workspace_objects.get(
+        (hashed_kind & models.Q(token_hash=token_hash))
+        | (~hashed_kind & models.Q(token=token)),
+        deleted=False,
+    )
 
 
 def _shared_feed_project_ids(organization, workspace):
@@ -811,7 +848,14 @@ def _resolve_shared_error_issue(link):
         return None
     cluster_id, project_ids, _ = scope
 
-    detail = feed_service.get_feed_detail(cluster_id, project_ids)
+    # The issue's traces are served under their recording gate in the link's
+    # organization, whoever opens the link, and with no URL at all where it
+    # is unknown; its RCA is always served with no URL at all. Where the gate
+    # reaches no verdict, nothing it gates is served: the link answers as for
+    # any read it cannot complete, and a tab is left empty.
+    detail = feed_service.get_feed_detail(
+        cluster_id, project_ids, organization=link.organization
+    )
     if detail is None:
         return None
 
@@ -834,6 +878,7 @@ def _resolve_shared_error_issue(link):
             OverviewResponseSerializer,
             feed_service.get_overview_tab,
             rep_limit=20,
+            organization=link.organization,
         ),
         "traces": _tab(
             "traces",
@@ -842,6 +887,7 @@ def _resolve_shared_error_issue(link):
             # Same page size the issue page's Traces tab asks for.
             limit=200,
             offset=0,
+            organization=link.organization,
         ),
         "trends": _tab(
             "trends", TrendsTabResponseSerializer, feed_service.get_trends_tab, days=14

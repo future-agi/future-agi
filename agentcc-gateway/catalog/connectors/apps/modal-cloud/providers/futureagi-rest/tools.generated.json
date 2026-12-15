@@ -1,0 +1,678 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://modal.com/docs/reference",
+    "sha256": "dd042db1c006d74db365b96e502184ea4df66696cdb36e401d9d629af6ba09fc"
+  },
+  "tools": [
+    {
+      "name": "list_modal_apps",
+      "title": "List Modal modal apps",
+      "description": "Retrieve a paginated list of modal apps from Modal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum modal apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_modal_app",
+      "title": "Get Modal modal app",
+      "description": "Fetch full details for one Modal modal app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Modal modal app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_modal_app",
+      "title": "Delete Modal modal app",
+      "description": "Permanently delete a modal app from Modal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Modal modal app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_modal_sandboxes",
+      "title": "List Modal modal sandboxes",
+      "description": "Retrieve a paginated list of modal sandboxes from Modal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sandboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum modal sandboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_modal_sandbox",
+      "title": "Get Modal modal sandbox",
+      "description": "Fetch full details for one Modal modal sandbox by sandbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sandboxes/{sandbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Modal modal sandbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_modal_sandbox",
+      "title": "Create Modal modal sandbox",
+      "description": "Create a new modal sandbox record in Modal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sandboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "Container image spec"
+          },
+          "command": {
+            "type": "array",
+            "description": "Entrypoint command",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gpu": {
+            "type": "string",
+            "description": "Optional GPU type (A10G/H100)"
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "Timeout seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "image",
+          "command"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_modal_sandbox",
+      "title": "Delete Modal modal sandbox",
+      "description": "Permanently delete a modal sandbox from Modal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/{sandbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Modal modal sandbox identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_modal_volumes",
+      "title": "List Modal modal volumes",
+      "description": "Retrieve a paginated list of modal volumes from Modal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum modal volumes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_modal_volume",
+      "title": "Get Modal modal volume",
+      "description": "Fetch full details for one Modal modal volume by volume_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/volumes/{volume_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_name": {
+            "type": "string",
+            "description": "Modal modal volume identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "volume_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_modal_volume",
+      "title": "Create Modal modal volume",
+      "description": "Create a new modal volume record in Modal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Modal Volume name"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Environment name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_modal_volume",
+      "title": "Delete Modal modal volume",
+      "description": "Permanently delete a modal volume from Modal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/volumes/{volume_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_name": {
+            "type": "string",
+            "description": "Modal modal volume identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "volume_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_modal_secrets",
+      "title": "List Modal modal secrets",
+      "description": "Retrieve a paginated list of modal secrets from Modal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum modal secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_modal_secret",
+      "title": "Get Modal modal secret",
+      "description": "Fetch full details for one Modal modal secret by secret_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret_name": {
+            "type": "string",
+            "description": "Modal modal secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_modal_secret",
+      "title": "Create Modal modal secret",
+      "description": "Create a new modal secret record in Modal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Secret bundle name"
+          },
+          "env_dict": {
+            "type": "object",
+            "description": "Key-value environment secrets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "name",
+          "env_dict"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_modal_secret",
+      "title": "Update Modal modal secret",
+      "description": "Update fields on an existing Modal modal secret.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret_name": {
+            "type": "string",
+            "description": "Modal modal secret identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret bundle name"
+          },
+          "env_dict": {
+            "type": "object",
+            "description": "Key-value environment secrets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_modal_secret",
+      "title": "Delete Modal modal secret",
+      "description": "Permanently delete a modal secret from Modal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret_name": {
+            "type": "string",
+            "description": "Modal modal secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_modal_function",
+      "title": "Invoke Modal function",
+      "description": "Trigger an asynchronous or synchronous Modal serverless function call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/functions/{function_name}/call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Modal app ID"
+          },
+          "function_name": {
+            "type": "string",
+            "description": "Exported function name"
+          },
+          "payload": {
+            "type": "object",
+            "description": "JSON arguments payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "app_id",
+          "function_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_modal_app",
+      "title": "Stop Modal deployed app",
+      "description": "Tear down active containers and endpoints for a Modal application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Modal app ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_modal_app_logs",
+      "title": "Fetch Modal app logs",
+      "description": "Read recent container stdout and stderr logs for a Modal app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Modal app ID"
+          },
+          "tail": {
+            "type": "integer",
+            "description": "Trailing log lines"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.modal.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

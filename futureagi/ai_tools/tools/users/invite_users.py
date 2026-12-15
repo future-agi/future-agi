@@ -86,15 +86,28 @@ def _sqlstate(error):
     return None
 
 
-def _locked_account_for_address(address, organization):
-    """Resolve only an unambiguous account in this organization, under lock."""
+def _locked_account_for_address(address, organization, *, inviter_id=None):
+    """Resolve only an unambiguous account in this organization, under lock.
+
+    When ``inviter_id`` is provided, lock the inviter account together with
+    matching target accounts in one pk-ordered query so account locking always
+    precedes OrganizationInvite and OrganizationMembership locks.
+    """
+    from django.db.models import Q
+
     from accounts.models.user import User
     from ai_tools.tools.users._membership import org_member_user_ids
     from tfc.utils.error_codes import get_error_message
 
     matches = User.objects.filter(email__iexact=address)
-    locking = matches.select_for_update(no_key=True).order_by("pk")
-    candidates = list(locking)
+    lock_q = Q(email__iexact=address)
+    if inviter_id is not None:
+        lock_q |= Q(pk=inviter_id)
+    locking = User.objects.filter(lock_q).select_for_update(no_key=True).order_by("pk")
+    locked_rows = list(locking)
+    candidates = [
+        user for user in locked_rows if (user.email or "").lower() == address.lower()
+    ]
     # Row locks do not cover a new spelling committed during the locking
     # query, so read the matches again from the database that took the locks.
     locked_ids = {user.pk for user in candidates}
@@ -346,7 +359,9 @@ class InviteUsersTool(BaseTool):
                             "You do not have permission to invite users. "
                             "Only Owner or Admin roles can invite."
                         )
-                    found_user = _locked_account_for_address(address, org)
+                    found_user = _locked_account_for_address(
+                        address, org, inviter_id=inviter.pk
+                    )
                     # As on the Members page, a deactivated account gets no
                     # invite: it is refused under its account lock, before
                     # anything is written for the address.

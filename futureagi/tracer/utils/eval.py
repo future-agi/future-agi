@@ -537,6 +537,21 @@ _ATTRIBUTE_ALIASES: dict[str, list[str]] = {
 }
 
 
+def _effective_data_injection(custom_eval_config, eval_template) -> dict:
+    """Return the normalized data_injection flags for an attachment.
+
+    Same precedence the engine uses to configure the evaluator: an explicit
+    ``run_config.data_injection`` on the attachment wins (even when it turns
+    flags off); otherwise the template's own ``data_injection`` applies.
+    """
+    run_config = (custom_eval_config.config or {}).get("run_config") or {}
+    override = run_config.get("data_injection")
+    if override is not None:
+        return _di_normalize(override)
+    template_config = getattr(eval_template, "config", None) or {}
+    return _di_normalize(template_config.get("data_injection"))
+
+
 def build_span_context(span, *, anchor_span_id: str | None = None) -> dict:
     """Build the ``span_context`` payload that AgentEvaluator receives.
 
@@ -2031,11 +2046,7 @@ def _execute_evaluation(
         # when the eval-task engine runs it and the refusal can clear
         # (``_deferred_input_error``); otherwise it records an error.
         _eval_inputs = dict(gt_params)
-        _di = _di_normalize(
-            (custom_eval_config.config or {})
-            .get("run_config", {})
-            .get("data_injection", {})
-        )
+        _di = _effective_data_injection(custom_eval_config, eval_model)
         if _di["span_context"]:
             _eval_inputs["span_context"] = build_span_context(observation_span)
         if _di["trace_context"]:
@@ -4374,11 +4385,7 @@ def _execute_evaluation_for_trace(
         # when the eval-task engine runs it and the refusal can clear
         # (``_deferred_input_error``); otherwise it records an error.
         _eval_inputs = dict(gt_params)
-        _di = _di_normalize(
-            (custom_eval_config.config or {})
-            .get("run_config", {})
-            .get("data_injection", {})
-        )
+        _di = _effective_data_injection(custom_eval_config, eval_template)
         if _di["trace_context"]:
             _eval_inputs["trace_context"] = build_trace_context(trace)
         if _di["session_context"]:
@@ -4655,11 +4662,7 @@ def _execute_evaluation_for_session(
         # when the eval-task engine runs it and the refusal can clear
         # (``_deferred_input_error``); otherwise it records an error.
         _eval_inputs = dict(gt_params)
-        _di = _di_normalize(
-            (custom_eval_config.config or {})
-            .get("run_config", {})
-            .get("data_injection", {})
-        )
+        _di = _effective_data_injection(custom_eval_config, eval_template)
         if _di["session_context"]:
             _session_ctx = build_session_context(trace_session)
             if _session_ctx is not None:

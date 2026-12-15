@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "shareworks"
+version: "1.0.0"
+name: "Morgan Stanley Shareworks"
+description: "Enterprise public and pre-IPO stock plan administration for RSUs, ESPP, and global tax withholding."
+vendor:
+  name: "Morgan Stanley"
+  domains:
+    - "shareworks.com"
+    - "morganstanley.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "equity"
+  - "public-company"
+  - "finance"
+tags:
+  - "shareworks"
+  - "rsu"
+  - "espp"
+  - "stock-plan"
+docsUrl: "https://www.morganstanley.com/atwork/employees/shareworks"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.morganstanley.com/atwork/employees/shareworks"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

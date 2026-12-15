@@ -1,0 +1,624 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.play.ht",
+    "sha256": "a58806c4b1c35d2a41446cbf211c4fc4578cb4873e821977f2bda0b28ed42624"
+  },
+  "tools": [
+    {
+      "name": "list_cloned_voices",
+      "title": "List PlayHT cloned voices",
+      "description": "Retrieve a paginated list of cloned voices from PlayHT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/cloned-voices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloned voices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloned_voice",
+      "title": "Get PlayHT cloned voice",
+      "description": "Fetch full details for one PlayHT cloned voice by cloned_voice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/cloned-voices/{cloned_voice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloned_voice_id": {
+            "type": "string",
+            "description": "PlayHT cloned voice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "cloned_voice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloned_voice",
+      "title": "Create PlayHT cloned voice",
+      "description": "Create a new cloned voice record in PlayHT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/cloned-voices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voice_name": {
+            "type": "string",
+            "description": "Custom voice name"
+          },
+          "sample_file_url": {
+            "type": "string",
+            "description": "Reference audio URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "voice_name",
+          "sample_file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cloned_voice",
+      "title": "Update PlayHT cloned voice",
+      "description": "Update fields on an existing PlayHT cloned voice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/cloned-voices/{cloned_voice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloned_voice_id": {
+            "type": "string",
+            "description": "PlayHT cloned voice identifier"
+          },
+          "voice_name": {
+            "type": "string",
+            "description": "Custom voice name"
+          },
+          "sample_file_url": {
+            "type": "string",
+            "description": "Reference audio URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "cloned_voice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloned_voice",
+      "title": "Delete PlayHT cloned voice",
+      "description": "Permanently delete a cloned voice from PlayHT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/cloned-voices/{cloned_voice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloned_voice_id": {
+            "type": "string",
+            "description": "PlayHT cloned voice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "cloned_voice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tts_jobs",
+      "title": "List PlayHT tts jobs",
+      "description": "Retrieve a paginated list of tts jobs from PlayHT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tts jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tts_job",
+      "title": "Get PlayHT tts job",
+      "description": "Fetch full details for one PlayHT tts job by tts_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tts/{tts_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tts_job_id": {
+            "type": "string",
+            "description": "PlayHT tts job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "tts_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tts_job",
+      "title": "Create PlayHT tts job",
+      "description": "Create a new tts job record in PlayHT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Speech text"
+          },
+          "voice": {
+            "type": "string",
+            "description": "Voice manifest URL or ID"
+          },
+          "output_format": {
+            "type": "string",
+            "description": "mp3 or wav"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "text",
+          "voice"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stock_voices",
+      "title": "List PlayHT stock voices",
+      "description": "Retrieve a paginated list of stock voices from PlayHT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/voices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stock voices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stock_voice",
+      "title": "Get PlayHT stock voice",
+      "description": "Fetch full details for one PlayHT stock voice by stock_voice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/voices/{stock_voice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stock_voice_id": {
+            "type": "string",
+            "description": "PlayHT stock voice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "stock_voice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stock_voices",
+      "title": "Search PlayHT stock voices",
+      "description": "Search and filter PlayHT stock voices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/voices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for stock voices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_voice_agents",
+      "title": "List PlayHT voice agents",
+      "description": "Retrieve a paginated list of voice agents from PlayHT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum voice agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_voice_agent",
+      "title": "Get PlayHT voice agent",
+      "description": "Fetch full details for one PlayHT voice agent by voice_agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/agents/{voice_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voice_agent_id": {
+            "type": "string",
+            "description": "PlayHT voice agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "voice_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_voice_agent",
+      "title": "Create PlayHT voice agent",
+      "description": "Create a new voice agent record in PlayHT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Conversational agent name"
+          },
+          "voice_id": {
+            "type": "string",
+            "description": "Assigned voice ID"
+          },
+          "greeting": {
+            "type": "string",
+            "description": "Opening prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "name",
+          "voice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_voice_agent",
+      "title": "Update PlayHT voice agent",
+      "description": "Update fields on an existing PlayHT voice agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/agents/{voice_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voice_agent_id": {
+            "type": "string",
+            "description": "PlayHT voice agent identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Conversational agent name"
+          },
+          "voice_id": {
+            "type": "string",
+            "description": "Assigned voice ID"
+          },
+          "greeting": {
+            "type": "string",
+            "description": "Opening prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "voice_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stream_playht_speech",
+      "title": "Stream PlayHT speech audio",
+      "description": "Synthesize ultra-low-latency streaming audio from input text.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tts/stream"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Input text"
+          },
+          "voice": {
+            "type": "string",
+            "description": "Voice ID"
+          },
+          "voice_engine": {
+            "type": "string",
+            "description": "Play3.0-mini or PlayDialog"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "text",
+          "voice",
+          "voice_engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clone_voice_instant",
+      "title": "Clone voice instantly on PlayHT",
+      "description": "Create an instant cloned voice profile from a short audio sample.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/cloned-voices/instant"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voice_name": {
+            "type": "string",
+            "description": "Cloned voice label"
+          },
+          "sample_file_url": {
+            "type": "string",
+            "description": "Audio sample URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.play.ht",
+        "required": [
+          "voice_name",
+          "sample_file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

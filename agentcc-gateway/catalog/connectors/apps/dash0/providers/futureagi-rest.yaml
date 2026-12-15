@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dash0"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dash0/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Dash0 API key"
+      help: "API credential from your Dash0 developer settings."
+      helpUrl: "https://www.dash0.com/documentation/dash0/api"
+  verify:
+    tool: "list_dash0_check_rules"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.dash0.com/documentation/dash0/api"
+    format: "openapi-3"
+    sha256: "38a61762da83dcd7cab0aacaf1b3d66b6fb931defdb5bdf6511f72840a7e24a3"
+    licence: "Vendor API specification at dash0.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.dash0.com/documentation/dash0/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

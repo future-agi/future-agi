@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mongodb-atlas-mcp"
+version: "1.0.0"
+name: "MongoDB Atlas MCP Server"
+description: "Official MongoDB remote MCP server for Atlas clusters, collections, indexes, and aggregations."
+vendor:
+  name: "MongoDB"
+  domains:
+    - "mongodb.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "document-db"
+  - "nosql"
+  - "mcp"
+tags:
+  - "mongodb"
+  - "atlas"
+  - "aggregations"
+  - "mcp"
+docsUrl: "https://www.mongodb.com/docs/mcp-server/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.mongodb.com/docs/mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

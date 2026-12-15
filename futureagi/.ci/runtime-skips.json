@@ -186,5 +186,225 @@
     "issue": "TH-10410",
     "owner": "simulate",
     "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "webhooks/core/tests/test_core_seam.py": 1
+    },
+    "reason": "^Skipped:\\ Django\\ already\\ imported\\ in\\ this\\ process\\ \\(the\\ FA\\ test\\ run\\);\\ the\\ AST\\ checks\\ still\\ apply$",
+    "why": "Not applicable inside the full Django test process: the standalone import-isolation test skips when Django is already imported; the AST checks still run. 1 test measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "webhooks",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_managed_routing_default_on.py": 1,
+      "ee/usage/tests/test_managed_routing_hosted_marker.py": 1
+    },
+    "reason": "^Skipped:\\ FI_MANAGED_ROUTING_ENABLED\\ not\\ yet\\ added\\ to\\ deploy/env\\-reference\\.toml$",
+    "why": "Deferred managed-routing slice: FI_MANAGED_ROUTING_ENABLED is not yet in deploy/env-reference.toml on release/2026-12-11. 2 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "webhooks/tests/test_live_rows.py": 1
+    },
+    "reason": "^Skipped:\\ WT\\-02\\ needs\\ the\\ standardwebhooks\\ library:\\ set\\ WEBHOOKS_SW_PYTHON\\ \\(the\\ integration\\ gate\\ does\\)$",
+    "why": "Opt-in by design: WT-02 needs WEBHOOKS_SW_PYTHON with standardwebhooks installed, provided only by the integration gate. 1 test measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "webhooks",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "webhooks/tests/test_live_dns.py": 3
+    },
+    "reason": "^Skipped:\\ WT\\-06\\ runs\\ where\\ the\\ test\\ DNS\\ server\\ is\\ the\\ system\\ resolver\\ \\(see\\ the\\ module\\ docstring\\)$",
+    "why": "Opt-in by design: WT-06 requires the test DNS server as system resolver, which standard backend CI shards do not configure. 3 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "webhooks",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_billing_yaml_product_keys.py": 2
+    },
+    "reason": "^Skipped:\\ billing\\.yaml\\ leaves\\ this\\ optional\\ gateway\\ call\\ type\\ out$",
+    "why": "Optional by design on internal runs: billing.yaml omits the two optional gateway call types (on oss runs the module is skipped by pytest.mark.skipif). 2 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06",
+    "runs": "internal"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_managed_credit_models.py": 1
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'accounts\\.services\\.hard_erase':\\ No\\ module\\ named\\ 'accounts\\.services\\.hard_erase'$",
+    "why": "Deferred account erasure slice: accounts.services.hard_erase has not landed yet on release/2026-12-11. 1 test measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_ledger_wallet.py": 10
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.auto_reload_consent':\\ No\\ module\\ named\\ 'agentcc\\.models\\.auto_reload_consent'$",
+    "why": "Deferred managed-credits slice: agentcc.models.auto_reload_consent has not landed yet on release/2026-12-11. 10 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 3
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.managed_tool_price_rate':\\ No\\ module\\ named\\ 'agentcc\\.models\\.managed_tool_price_rate'$",
+    "why": "Deferred managed-credits slice: agentcc.models.managed_tool_price_rate has not landed yet on release/2026-12-11. 3 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 1
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.mcp_tool_call':\\ No\\ module\\ named\\ 'agentcc\\.models\\.mcp_tool_call'$",
+    "why": "Deferred managed-credits slice: agentcc.models.mcp_tool_call has not landed yet on release/2026-12-11. 1 test measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_ledger_openapi_contract.py": 1,
+      "ee/usage/tests/test_managed_credit_freeze.py": 1
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.serializers\\.managed_credits':\\ No\\ module\\ named\\ 'agentcc\\.serializers\\.managed_credits'$",
+    "why": "Deferred managed-credits slice: agentcc.serializers.managed_credits has not landed yet on release/2026-12-11. 2 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_auto_topup_consent_lock.py": 1,
+      "ee/usage/tests/test_ledger_concurrency.py": 1,
+      "ee/usage/tests/test_ledger_replayed_day.py": 1,
+      "ee/usage/tests/test_managed_credit_freeze.py": 8
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.services\\.auto_reload_consent':\\ No\\ module\\ named\\ 'agentcc\\.services\\.auto_reload_consent'$",
+    "why": "Deferred managed-credits slice: agentcc.services.auto_reload_consent has not landed yet on release/2026-12-11. 11 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 3
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.services\\.managed_tool_pricing':\\ No\\ module\\ named\\ 'agentcc\\.services\\.managed_tool_pricing'$",
+    "why": "Deferred managed-credits slice: agentcc.services.managed_tool_pricing has not landed yet on release/2026-12-11. 3 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_managed_credit_push_diagnostics.py": 2
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.tests\\.test_managed_credits_api':\\ No\\ module\\ named\\ 'agentcc\\.tests\\.test_managed_credits_api'$",
+    "why": "Deferred managed-credits slice: agentcc.tests.test_managed_credits_api has not landed yet on release/2026-12-11. 2 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_managed_credits_diagnostics.py": 7
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.tests\\.test_managed_credits_diagnostics':\\ No\\ module\\ named\\ 'agentcc\\.tests\\.test_managed_credits_diagnostics'$",
+    "why": "Deferred managed-credits slice: agentcc.tests.test_managed_credits_diagnostics has not landed yet on release/2026-12-11. 7 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_cloud_managed_routing.py": 55,
+      "ee/usage/tests/test_managed_routing_default_on.py": 1,
+      "ee/usage/tests/test_managed_routing_hosted_marker.py": 1,
+      "ee/usage/tests/test_managed_transport_lifecycle.py": 216
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'model_hub\\.services\\.credit_ledger_port':\\ No\\ module\\ named\\ 'model_hub\\.services\\.credit_ledger_port'$",
+    "why": "Deferred managed-routing slice: model_hub.services.credit_ledger_port has not landed yet on release/2026-12-11. 273 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_managed_routing_org_claim.py": 45
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'model_hub\\.services\\.model_route':\\ No\\ module\\ named\\ 'model_hub\\.services\\.model_route'$",
+    "why": "Deferred managed-routing slice: model_hub.services.model_route has not landed yet on release/2026-12-11. 45 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "omega_hub/tests/test_checker_config_isolated.py": 1
+    },
+    "reason": "^Skipped:\\ docker\\-compose\\ checker\\ wiring\\ deferred\\ to\\ checker\\ slice$",
+    "why": "Deferred slice: docker-compose checker wiring is deferred to the omega-hub checker slice. 1 test measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "omega_hub",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "omega_hub/tests/test_erasure.py": 1
+    },
+    "reason": "^Skipped:\\ fresh\\ 0001_initial\\ migration\\ already\\ includes\\ pseudonym\\ labels$",
+    "why": "Not applicable on fresh test schema: omega_hub 0001_initial already includes pseudonym labels so the backfill path skips. 1 test measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "omega_hub",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/licensing/tests/test_gateway_redirect_egress.py": 27,
+      "ee/licensing/tests/test_retained_gateway_egress.py": 57
+    },
+    "reason": "^Skipped:\\ requires\\ agentic_eval\\.core\\.llm\\.llm\\.LLM\\._is_license_denial$",
+    "why": "Deferred slice: agentic_eval.core.llm.llm.LLM._is_license_denial has not landed yet on release/2026-12-11. 84 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "ee licensing",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "omega_hub/tests/test_dev_teardown.py": 5
+    },
+    "reason": "^Skipped:\\ scripts/omega\\-hub/teardown_bucket\\.py\\ not\\ present\\ in\\ this\\ slice$",
+    "why": "Deferred slice: scripts/omega-hub/teardown_bucket.py is not present in this slice on release/2026-12-11. 5 tests measured in Backend CI job 150775349404.",
+    "issue": "TH-13800",
+    "owner": "omega_hub",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "ee/usage/tests/test_billing_yaml_product_keys.py": 1
+    },
+    "reason": "^Skipped:\\ the\\ cloud\\ overlay\\ checked\\ out\\ predates\\ the\\ hosted\\ sandbox\\ job\\ limit$",
+    "why": "Cloud overlay compatibility: the cloud overlay checked out predates the hosted sandbox job limit in billing.yaml. 1 test measured in Backend CI job 152029093979.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
   }
 ]

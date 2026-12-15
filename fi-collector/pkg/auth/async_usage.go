@@ -21,6 +21,8 @@ const (
 	// usageLossInterval is how often the loss reporter compares the dropped
 	// and failed totals with its previous reading.
 	usageLossInterval = 60 * time.Second
+	// observeIngestCounterTTL keeps monthly byte counters past the month boundary.
+	observeIngestCounterTTL = 35 * 24 * time.Hour
 )
 
 // ProcessStart is when the collector process started. The admin /metrics
@@ -30,13 +32,37 @@ var ProcessStart = time.Now()
 
 type usageFields func() map[string]any
 
+type ingestBytesDelta struct {
+	key   string
+	bytes int64
+}
+
 // usageEntry is one queued event. A non-empty claimKey is written as
 // SET claimKey "1" NX EX claimTTL in the same MULTI/EXEC as the event's XADD
-// (BilledClaim), so the event is never written unclaimed.
+// (BilledClaim), so the event is never written unclaimed. A non-nil counter
+// adds its bytes to the org's monthly ingest byte counter after the write.
+// fields may be nil (a counter only).
 type usageEntry struct {
 	fields   usageFields
 	claimKey string
 	claimTTL time.Duration
+	counter  *ingestBytesDelta
+}
+
+// evaluate returns the entry's event fields, or nil when it has none.
+func (e usageEntry) evaluate() map[string]any {
+	if e.fields == nil {
+		return nil
+	}
+	return e.fields()
+}
+
+// counterBytes returns the entry's ingest byte counter delta, if any.
+func (e usageEntry) counterBytes() (string, int64, bool) {
+	if e.counter == nil || e.counter.bytes <= 0 {
+		return "", 0, false
+	}
+	return e.counter.key, e.counter.bytes, true
 }
 
 // Each queued closure holds only immutable billing inputs, never the OTLP payload
@@ -188,7 +214,7 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 					u.dropUsage()
 					continue
 				}
-				if fields := first.fields(); fields != nil {
+				if fields := first.evaluate(); fields != nil {
 					leftover = append(leftover, queuedUsage{fields: fields, claimKey: first.claimKey, claimTTL: first.claimTTL})
 				}
 				continue
@@ -212,12 +238,16 @@ func (u *UsageEmitter) writeBatch(parent context.Context, first usageEntry) {
 	defer cancel()
 	var batch []queuedUsage
 	claimed := false
+	counterTotals := make(map[string]int64)
 	next := first
 collect:
 	for i := 1; ; i++ {
-		if fields := next.fields(); fields != nil {
+		if fields := next.evaluate(); fields != nil {
 			batch = append(batch, queuedUsage{fields: fields, claimKey: next.claimKey, claimTTL: next.claimTTL})
 			claimed = claimed || next.claimKey != ""
+		}
+		if key, bytes, ok := next.counterBytes(); ok {
+			counterTotals[key] += bytes
 		}
 		if i == usageBatchSize {
 			break
@@ -241,6 +271,9 @@ collect:
 		cctx, ccancel := context.WithTimeout(context.WithoutCancel(parent), usageWriteTimeout)
 		defer ccancel()
 		u.worker.claimedFailedBatch.Add(u.writeClaimedBatch(cctx, batch))
+		if len(counterTotals) > 0 {
+			u.flushIngestCounters(ctx, counterTotals)
+		}
 		return
 	}
 	pipe := u.rdb.Pipeline()
@@ -248,6 +281,9 @@ collect:
 		pipe.XAdd(ctx, u.xaddArgs(q.fields))
 	}
 	cmds, err := pipe.Exec(ctx)
+	if len(counterTotals) > 0 {
+		u.flushIngestCounters(ctx, counterTotals)
+	}
 	if err == nil {
 		u.worker.written.Add(uint64(len(cmds)))
 		return
@@ -267,6 +303,41 @@ collect:
 	}
 	u.worker.failed.Add(failed)
 	u.worker.written.Add(uint64(len(cmds)) - failed)
+}
+
+func (u *UsageEmitter) flushIngestCounters(ctx context.Context, totals map[string]int64) {
+	cpipe := u.rdb.Pipeline()
+	for key, bytes := range totals {
+		if bytes <= 0 {
+			continue
+		}
+		cpipe.IncrBy(ctx, key, bytes)
+		cpipe.ExpireNX(ctx, key, observeIngestCounterTTL)
+	}
+	if _, err := cpipe.Exec(ctx); err != nil {
+		// Fallback for older Redis/miniredis without EXPIRE NX support:
+		// still record INCRBY and apply standard EXPIRE.
+		fallback := u.rdb.Pipeline()
+		for key, bytes := range totals {
+			if bytes <= 0 {
+				continue
+			}
+			fallback.Expire(ctx, key, observeIngestCounterTTL)
+		}
+		_, _ = fallback.Exec(ctx)
+	}
+}
+
+// flushEntryCounter adds one entry's ingest byte counter delta under a fresh
+// usage write deadline: the paths that write an entry outside a worker batch.
+func (u *UsageEmitter) flushEntryCounter(entry usageEntry) {
+	key, bytes, ok := entry.counterBytes()
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), usageWriteTimeout)
+	defer cancel()
+	u.flushIngestCounters(ctx, map[string]int64{key: bytes})
 }
 
 // queuedUsage is an evaluated usageEntry in a worker batch.
@@ -333,7 +404,8 @@ func (u *UsageEmitter) writeClaimedNow(fields map[string]any, claimKey string, c
 // with its own reason; once Close has stopped the loss reporter it is
 // reported at once.
 func (u *UsageEmitter) writeClaimedInline(entry usageEntry) {
-	fields := entry.fields()
+	defer u.flushEntryCounter(entry)
+	fields := entry.evaluate()
 	if fields == nil {
 		return
 	}
@@ -423,11 +495,17 @@ func (u *UsageEmitter) submit(emit usageFields) {
 	u.submitEntry(usageEntry{fields: emit})
 }
 
-// submitEntry is submit for an entry that may carry a claim.
+func (u *UsageEmitter) submitWithCounter(emit usageFields, counter *ingestBytesDelta) {
+	u.submitEntry(usageEntry{fields: emit, counter: counter})
+}
+
+// submitEntry is submit for an entry that may carry a claim and an ingest
+// byte counter.
 func (u *UsageEmitter) submitEntry(entry usageEntry) {
 	w := u.worker
 	if w == nil {
-		if fields := entry.fields(); fields != nil {
+		defer u.flushEntryCounter(entry)
+		if fields := entry.evaluate(); fields != nil {
 			if entry.claimKey != "" {
 				if !u.writeClaimedNow(fields, entry.claimKey, entry.claimTTL) {
 					u.noteClaimedLoss(&u.claimedFailedUnbuffered, "claimed_unbuffered_write_failed", 1)
@@ -470,6 +548,10 @@ func (u *UsageEmitter) submitEntry(entry usageEntry) {
 // only until its shared drain deadline or Close; the event is then dropped
 // and counted.
 func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
+	u.submitContextWithCounter(ctx, emit, nil)
+}
+
+func (u *UsageEmitter) submitContextWithCounter(ctx context.Context, emit usageFields, counter *ingestBytesDelta) {
 	if u == nil {
 		return
 	}
@@ -486,13 +568,15 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 		defer cancel()
 	}
 	w := u.worker
+	entry := usageEntry{fields: emit, counter: counter}
 	if w == nil {
-		fields := emit()
-		if fields == nil {
-			return
+		if fields := entry.evaluate(); fields != nil {
+			if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
+				u.log.Warn("usage event emit failed", "err", err)
+			}
 		}
-		if err := u.rdb.XAdd(ctx, u.xaddArgs(fields)).Err(); err != nil {
-			u.log.Warn("usage event emit failed", "err", err)
+		if key, bytes, ok := entry.counterBytes(); ok {
+			u.flushIngestCounters(ctx, map[string]int64{key: bytes})
 		}
 		return
 	}
@@ -504,13 +588,13 @@ func (u *UsageEmitter) submitContext(ctx context.Context, emit usageFields) {
 		return
 	}
 	select {
-	case w.queue <- usageEntry{fields: emit}:
+	case w.queue <- entry:
 		w.mu.RUnlock()
 		return
 	default:
 	}
 	select {
-	case w.queue <- usageEntry{fields: emit}:
+	case w.queue <- entry:
 		w.mu.RUnlock()
 		return
 	case <-ctx.Done():

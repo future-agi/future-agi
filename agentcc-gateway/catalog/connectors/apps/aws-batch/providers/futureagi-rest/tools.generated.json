@@ -1,0 +1,672 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/batch/latest/APIReference/",
+    "sha256": "df12c8a2f45bc59f8071196dfe7ecde4f8bc1508f9be5c97440654396c11e092"
+  },
+  "tools": [
+    {
+      "name": "list_batch_compute_envs",
+      "title": "List AWS Batch batch compute envs",
+      "description": "Retrieve a paginated list of batch compute envs from AWS Batch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compute-environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum batch compute envs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_batch_compute_env",
+      "title": "Get AWS Batch batch compute env",
+      "description": "Fetch full details for one AWS Batch batch compute env by env_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compute-environments/{env_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_name": {
+            "type": "string",
+            "description": "AWS Batch batch compute env identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "env_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_batch_compute_env",
+      "title": "Create AWS Batch batch compute env",
+      "description": "Create a new batch compute env record in AWS Batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/compute-environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "computeEnvironmentName": {
+            "type": "string",
+            "description": "Compute environment name"
+          },
+          "type": {
+            "type": "string",
+            "description": "MANAGED or UNMANAGED"
+          },
+          "computeResources": {
+            "type": "object",
+            "description": "Instance or Fargate specs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "computeEnvironmentName",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_batch_compute_env",
+      "title": "Update AWS Batch batch compute env",
+      "description": "Update fields on an existing AWS Batch batch compute env.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/compute-environments/{env_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_name": {
+            "type": "string",
+            "description": "AWS Batch batch compute env identifier"
+          },
+          "computeEnvironmentName": {
+            "type": "string",
+            "description": "Compute environment name"
+          },
+          "type": {
+            "type": "string",
+            "description": "MANAGED or UNMANAGED"
+          },
+          "computeResources": {
+            "type": "object",
+            "description": "Instance or Fargate specs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "env_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_batch_compute_env",
+      "title": "Delete AWS Batch batch compute env",
+      "description": "Permanently delete a batch compute env from AWS Batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/compute-environments/{env_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_name": {
+            "type": "string",
+            "description": "AWS Batch batch compute env identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "env_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_batch_job_queues",
+      "title": "List AWS Batch batch job queues",
+      "description": "Retrieve a paginated list of batch job queues from AWS Batch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/job-queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum batch job queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_batch_job_queue",
+      "title": "Get AWS Batch batch job queue",
+      "description": "Fetch full details for one AWS Batch batch job queue by queue_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/job-queues/{queue_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_name": {
+            "type": "string",
+            "description": "AWS Batch batch job queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "queue_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_batch_job_queue",
+      "title": "Create AWS Batch batch job queue",
+      "description": "Create a new batch job queue record in AWS Batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/job-queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobQueueName": {
+            "type": "string",
+            "description": "Job queue name"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Scheduling priority"
+          },
+          "computeEnvironmentOrder": {
+            "type": "array",
+            "description": "Ordered compute envs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "jobQueueName",
+          "priority",
+          "computeEnvironmentOrder"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_batch_job_queue",
+      "title": "Update AWS Batch batch job queue",
+      "description": "Update fields on an existing AWS Batch batch job queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/job-queues/{queue_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_name": {
+            "type": "string",
+            "description": "AWS Batch batch job queue identifier"
+          },
+          "jobQueueName": {
+            "type": "string",
+            "description": "Job queue name"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Scheduling priority"
+          },
+          "computeEnvironmentOrder": {
+            "type": "array",
+            "description": "Ordered compute envs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "queue_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_batch_job_queue",
+      "title": "Delete AWS Batch batch job queue",
+      "description": "Permanently delete a batch job queue from AWS Batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/job-queues/{queue_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_name": {
+            "type": "string",
+            "description": "AWS Batch batch job queue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "queue_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_batch_job_defs",
+      "title": "List AWS Batch batch job defs",
+      "description": "Retrieve a paginated list of batch job defs from AWS Batch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/job-definitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum batch job defs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_batch_job_def",
+      "title": "Get AWS Batch batch job def",
+      "description": "Fetch full details for one AWS Batch batch job def by job_def_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/job-definitions/{job_def_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_def_name": {
+            "type": "string",
+            "description": "AWS Batch batch job def identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "job_def_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_batch_job_def",
+      "title": "Create AWS Batch batch job def",
+      "description": "Create a new batch job def record in AWS Batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/job-definitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobDefinitionName": {
+            "type": "string",
+            "description": "Job definition name"
+          },
+          "type": {
+            "type": "string",
+            "description": "container or multinode"
+          },
+          "containerProperties": {
+            "type": "object",
+            "description": "Container spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "jobDefinitionName",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_batch_job_def",
+      "title": "Delete AWS Batch batch job def",
+      "description": "Permanently delete a batch job def from AWS Batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/job-definitions/{job_def_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_def_name": {
+            "type": "string",
+            "description": "AWS Batch batch job def identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "job_def_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_batch_jobs",
+      "title": "List AWS Batch batch jobs",
+      "description": "Retrieve a paginated list of batch jobs from AWS Batch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum batch jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_batch_job",
+      "title": "Get AWS Batch batch job",
+      "description": "Fetch full details for one AWS Batch batch job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "AWS Batch batch job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_batch_job",
+      "title": "Submit AWS Batch job",
+      "description": "Enqueue a batch compute job into an AWS Batch job queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/submitjob"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobName": {
+            "type": "string",
+            "description": "Job run name"
+          },
+          "jobQueue": {
+            "type": "string",
+            "description": "Target job queue"
+          },
+          "jobDefinition": {
+            "type": "string",
+            "description": "Job definition ARN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "jobName",
+          "jobQueue",
+          "jobDefinition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_batch_job",
+      "title": "Terminate AWS Batch job",
+      "description": "Cancel or kill an active AWS Batch job execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/terminatejob"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "Batch job ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Termination reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://batch.us-east-1.amazonaws.com",
+        "required": [
+          "jobId",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

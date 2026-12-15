@@ -169,6 +169,8 @@ refused=(
   "trajectory canary over a TLS Redis, which this release's collector refuses|fiCollector.trajectory.dedupMode=canary: this release's collector refuses any dedup mode other than off at startup|--set fiCollector.trajectory.dedupMode=canary --set fiCollector.trajectory.canaryProjects=11111111-1111-4111-8111-111111111111 --set fiCollector.trajectory.acceptCollectorRedisMetering=true --set-string backend.trajectoryStore.readMode=auto --set redis.mode=external --set redis.external.host=redis.example.internal --set redis.external.tls=true"
   "trajectory canary report projects with dedup off|backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on|--set backend.trajectoryStore.canaryReportProjects=11111111-1111-4111-8111-111111111111"
   "an OTLP/gRPC host shared with the LLM gateway|gatewayApi.otlpGrpc.host is required and must differ from the HTTP route hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=llm.example.com --set gatewayApi.otlpGrpc.enabled=true --set gatewayApi.otlpGrpc.host=llm.example.com"
+  "wildcard ALLOWED_HOSTS with public API URL|config.allowedHosts cannot be '*' when the API has a public URL|--set urls.api=https://api.example.com --set config.allowedHosts=*"
+  "wildcard CORS_ALLOWED_ORIGINS with public UI URL|config.corsAllowedOrigins cannot be '*' when the UI has a public URL|--set urls.app=https://app.example.com --set config.corsAllowedOrigins=*"
 )
 for case in "${refused[@]}"; do
   IFS='|' read -r name expected args <<<"$case"

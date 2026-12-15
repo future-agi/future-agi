@@ -84,29 +84,57 @@ def _initialize(client):
     return sid
 
 
+class DocsAgentToolError(Exception):
+    """The docs agent replied, but reported the tool call as failed."""
+
+
+def _text_of(result):
+    return "\n".join(
+        b["text"]
+        for b in result.get("content", [])
+        if isinstance(b, dict) and b.get("type") == "text"
+    )
+
+
+def _checked_result(data):
+    """Return the MCP ``result``; raise for JSON-RPC errors and tool errors."""
+    if not isinstance(data, dict):
+        raise DocsAgentToolError("Documentation service sent an unexpected reply.")
+    error = data.get("error")
+    if error is not None or not isinstance(data.get("result"), dict):
+        message = error.get("message") if isinstance(error, dict) else None
+        raise DocsAgentToolError(message or "Documentation service returned an error.")
+    result = data["result"]
+    if result.get("isError"):
+        raise DocsAgentToolError(
+            _text_of(result) or "Documentation tool reported an error."
+        )
+    return result
+
+
 def _parse_response(resp):
-    """Extract text content from an MCP response (JSON or SSE)."""
+    """Extract text content from an MCP response (JSON or SSE).
+
+    Raises DocsAgentToolError when the reply is a JSON-RPC error or an MCP
+    tool result with ``isError`` set.
+    """
     content_type = resp.headers.get("content-type", "")
 
     if "text/event-stream" in content_type:
         for line in resp.text.split("\n"):
             if line.startswith("data: "):
                 data = json.loads(line[6:])
-                text_parts = [
-                    b["text"]
-                    for b in data.get("result", {}).get("content", [])
-                    if b.get("type") == "text"
-                ]
-                if text_parts:
-                    return "\n".join(text_parts)
+                if not isinstance(data, dict) or not (
+                    "result" in data or "error" in data
+                ):
+                    continue  # notification, not the reply to our call
+                text = _text_of(_checked_result(data))
+                if text:
+                    return text
         return None
 
-    data = resp.json()
-    result = data.get("result", {})
-    text_parts = [
-        b["text"] for b in result.get("content", []) if b.get("type") == "text"
-    ]
-    return "\n".join(text_parts) if text_parts else json.dumps(result)
+    result = _checked_result(resp.json())
+    return _text_of(result) or json.dumps(result)
 
 
 def call_docs_agent(tool_name: str, arguments: dict) -> str | None:
@@ -157,6 +185,11 @@ def call_docs_agent(tool_name: str, arguments: dict) -> str | None:
             _pool.release(session_id)
             return result
 
+    except DocsAgentToolError:
+        # The session is still valid; the tool itself failed. Let the caller
+        # report the upstream message as an error instead of "unavailable".
+        _pool.release(session_id)
+        raise
     except httpx.ConnectError:
         logger.warning("docs_agent_unavailable", url=DOCS_AGENT_URL)
         return None

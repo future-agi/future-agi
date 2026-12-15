@@ -18,7 +18,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import BooleanField, Case, OuterRef, Q, Subquery, When
-from django.http import JsonResponse
+from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -246,10 +246,17 @@ def viewer_denied(action, *, advice=None):
     return mark
 
 
+def _is_simulation_route(request: HttpRequest) -> bool:
+    return (
+        request.path.startswith(_VIEWER_REASON_PREFIX)
+        or getattr(request, "urlconf", None) == "simulate.rl_root_urls"
+    )
+
+
 def workspace_write_denied(request) -> PermissionDenied:
     """The refusal of a write the user's role doesn't allow: simulation routes say
     what a Viewer tried; every other route keeps its original response."""
-    if request.path.startswith(_VIEWER_REASON_PREFIX):
+    if _is_simulation_route(request):
         handler = _write_handler(request)
         return ViewerReadOnly(
             _handler_text(handler, "_viewer_denied_action"),
@@ -445,8 +452,14 @@ class APIKeyAuthentication(BaseAuthentication):
         """
         if org_api_key.is_expired:
             if org_api_key.enabled:
-                org_api_key.enabled = False
-                org_api_key.save(update_fields=["enabled"])
+                updated = OrgApiKey.no_workspace_objects.filter(
+                    pk=org_api_key.pk,
+                    enabled=True,
+                    deleted=False,
+                    expires_at=org_api_key.expires_at,
+                ).update(enabled=False)
+                if updated:
+                    org_api_key.enabled = False
             raise AuthenticationFailed(
                 get_error_message("API_KEY_EXPIRED"),
                 code=ApiErrorCode.API_KEY_EXPIRED,
@@ -990,9 +1003,9 @@ class APIKeyAuthentication(BaseAuthentication):
             workspace__deleted=False,
             is_active=True,
         ).select_related("workspace")
-        existing_ws_membership = workspace_grants.first()
-        if existing_ws_membership:
-            return existing_ws_membership.workspace
+        for existing_ws_membership in workspace_grants:
+            if user.can_access_workspace(existing_ws_membership.workspace):
+                return existing_ws_membership.workspace
 
         # Only org Admins and Owners can bootstrap a missing seat.
         if require_active_membership:
@@ -1005,9 +1018,9 @@ class APIKeyAuthentication(BaseAuthentication):
                 if membership is None or not membership.is_active:
                     raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
                 # Honor any workspace assigned while this request waited for the locks.
-                existing_ws_membership = workspace_grants.first()
-                if existing_ws_membership:
-                    return existing_ws_membership.workspace
+                for existing_ws_membership in workspace_grants:
+                    if user.can_access_workspace(existing_ws_membership.workspace):
+                        return existing_ws_membership.workspace
                 return self._get_or_create_default_workspace(
                     user, organization, locked_membership=membership
                 )
@@ -1016,19 +1029,16 @@ class APIKeyAuthentication(BaseAuthentication):
     def _get_scoped_default_workspace(self, user, organization):
         """Resolve a bound-org workspace without consulting mutable user config."""
 
-        membership = (
-            WorkspaceMembership.no_workspace_objects.filter(
-                user=user,
-                workspace__organization=organization,
-                workspace__is_active=True,
-                workspace__deleted=False,
-                is_active=True,
-            )
-            .select_related("workspace")
-            .first()
-        )
-        if membership:
-            return membership.workspace
+        memberships = WorkspaceMembership.no_workspace_objects.filter(
+            user=user,
+            workspace__organization=organization,
+            workspace__is_active=True,
+            workspace__deleted=False,
+            is_active=True,
+        ).select_related("workspace")
+        for membership in memberships:
+            if user.can_access_workspace(membership.workspace):
+                return membership.workspace
         workspace = Workspace.objects.filter(
             organization=organization, is_default=True, is_active=True
         ).first()
@@ -1099,6 +1109,44 @@ class APIKeyAuthentication(BaseAuthentication):
                     # A concurrent assignment may already have created the seat.
                     pass
             return default_workspace
+
+
+class MemberWorkspaceAuthentication(APIKeyAuthentication):
+    """Resolve a bound key on member endpoints to the key's own workspace.
+
+    The key's user is not given a seat there; MemberWorkspaceScope and the
+    view check the user's access to it.
+    """
+
+    def _get_requested_workspace(self, request, user, organization):
+        from tfc.permissions.rbac import (
+            BOUND_KEY_OTHER_WORKSPACE,
+            _is_workspace_bound_key,
+        )
+
+        if not _is_workspace_bound_key(request):
+            return super()._get_requested_workspace(request, user, organization)
+
+        # As on every route a bound key reaches: a route naming another
+        # workspace, or selections that disagree, are an unavailable selection.
+        # A header or query parameter naming another workspace on its own is
+        # refused by MemberWorkspaceScope.
+        explicit_scope_id(
+            request,
+            "workspace",
+            bound_id=_bound_workspace_id(request.org_api_key),
+            bound_route_only=True,
+        )
+        workspace = request.org_api_key.workspace
+        if (
+            workspace is None
+            or workspace.deleted
+            or not workspace.is_active
+            or workspace.organization_id != organization.pk
+        ):
+            raise PermissionDenied(BOUND_KEY_OTHER_WORKSPACE)
+        # The caller checks the user's read and write access to this workspace.
+        return workspace
 
 
 class LangfuseBasicAuthentication(APIKeyAuthentication):
@@ -1258,6 +1306,11 @@ class AuthMonitoringMiddleware:
 
     @staticmethod
     def _sign_in_failed(request, response):
+        if getattr(request, "_pre_auth_validation_error", False):
+            return False
+        data = getattr(response, "data", None)
+        if isinstance(data, dict) and data.get("requires_2fa"):
+            return True
         if 400 <= response.status_code < 500:
             return True
         # The Django admin's login form redirects when it succeeds and shows the
@@ -1542,7 +1595,7 @@ class _AccessTokenCache:
             return None
 
 
-def decode_token(token: str, *, transport: str = "http"):
+def decode_token(token: str, *, transport: str = "http", touch: bool = True):
     token_cache = _AccessTokenCache()
     outcome = "credential_rejected"
     try:
@@ -1575,7 +1628,9 @@ def decode_token(token: str, *, transport: str = "http"):
 
         now = timezone.now()
         cache_key = f"access_token_{token_id}"
-        cache_data = token_cache.call("get", cache_key)
+        # Even a cache read may evict an expired entry, so bypass it entirely
+        # in no-touch mode rather than just suppressing set/delete calls.
+        cache_data = token_cache.call("get", cache_key) if touch else None
         # Older pods may cache SAML as ordinary. Only this code writes the
         # versioned marker, after authoritative classification and validation.
         # Keep the existing cache key so all revocation paths still evict it.
@@ -1628,7 +1683,7 @@ def decode_token(token: str, *, transport: str = "http"):
                 token_row, user_id, now=now, transport=transport
             )
             user = User.objects.select_related("organization").get(id=user_id)
-            if (
+            if touch and (
                 AuthToken.objects.filter(id=token_id, is_active=True).update(
                     last_used_at=now
                 )
@@ -1652,10 +1707,12 @@ def decode_token(token: str, *, transport: str = "http"):
             token_row["last_used_at"] is None
             or token_row["last_used_at"] < expiration_threshold
         ):
-            # Do not deactivate a token concurrently touched by a live request.
-            AuthToken.objects.filter(
-                id=token_id, last_used_at=token_row["last_used_at"]
-            ).update(is_active=False)
+            # Do not deactivate a token concurrently touched by a live request,
+            # or perform any cleanup from a read-only no-touch check.
+            if touch:
+                AuthToken.objects.filter(
+                    id=token_id, last_used_at=token_row["last_used_at"]
+                ).update(is_active=False)
             raise AuthenticationFailed(
                 f"Access token expired due to inactivity since {AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES} minutes"
             )
@@ -1663,15 +1720,16 @@ def decode_token(token: str, *, transport: str = "http"):
         user = User.objects.select_related("organization").get(
             id=user_id, is_active=True
         )
-        if not _touch_non_saml_access_token(token_id, user_id, now):
-            raise AuthenticationFailed("Invalid auth token")
+        if touch:
+            if not _touch_non_saml_access_token(token_id, user_id, now):
+                raise AuthenticationFailed("Invalid auth token")
 
-        token_cache.call(
-            "set",
-            cache_key,
-            {"token": token, "user": user, "non_saml_v1": True},
-            timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-        )
+            token_cache.call(
+                "set",
+                cache_key,
+                {"token": token, "user": user, "non_saml_v1": True},
+                timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+            )
 
         outcome = "authenticated"
         return user, token, None

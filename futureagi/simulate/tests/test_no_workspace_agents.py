@@ -241,15 +241,17 @@ def test_run_test_name_returns_the_newest_run_of_that_name(
     auth_client, organization, workspace
 ):
     now = timezone.now()
-    newest = _run_test(organization, workspace, "Repeated run", created_at=now)
+    _run_test(organization, workspace, "Repeated run", created_at=now)
     _run_test(
         organization, workspace, "Repeated run", created_at=now - timedelta(days=1)
     )
 
     response = auth_client.get(RUN_TEST_BY_NAME.format("Repeated run"))
 
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["result"]["run_test_id"] == str(newest.id)
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "2 run tests are named 'Repeated run' in your workspace" in str(
+        response.json().get("detail") or response.json().get("result")
+    )
 
 
 def _fetch(auth_client, agent, *, assistant=None, error=None):

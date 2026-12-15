@@ -812,6 +812,17 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
+def thumbs_vote_sql_expr(col: str = "s.value") -> str:
+    """Normalize wrapped {'value': 'up'/'down'}, bare 'up'/'down', or JSON Bool."""
+    return (
+        f"multiIf("
+        f"JSONExtractString({col}, 'value') != '', JSONExtractString({col}, 'value'), "
+        f"JSONExtractString({col}) != '', JSONExtractString({col}), "
+        f"JSONType({col}) = 'Bool', if(JSONExtractBool({col}), 'up', 'down'), "
+        f"'')"
+    )
+
+
 def build_annotation_value_predicate(
     filter_type: str,
     filter_op: str | None,
@@ -908,7 +919,7 @@ def build_annotation_value_predicate(
                 raise ValueError("invalid annotation thumbs value")
             if token not in tokens:
                 tokens.append(token)
-        expression = "JSONExtractString(s.value, 'value')"
+        expression = thumbs_vote_sql_expr("s.value")
         # Blank/null/wrong-type votes are not down votes or negative witnesses.
         domain = f"{expression} IN ('up', 'down')"
         if kind == "boolean":
@@ -3359,6 +3370,22 @@ class ClickHouseFilterBuilder:
             f"{candidate_filter})"
         )
 
+    @staticmethod
+    def _is_json_literal_safe_needle(value: str) -> bool:
+        """Whether *value* appears verbatim inside a JSON-encoded string scalar.
+
+        Printable ASCII excluding characters that JSON or HTML-escaping JSON
+        encoders rewrite (quotes, backslashes, ``/`` (JSON allows ``\\/``),
+        ``<``, ``>``, ``&``) always appears verbatim in raw ``input``/``output``
+        whenever the unwrapped string matches, so a raw substring prefilter can
+        short-circuit ``JSONType``/``JSONExtractString`` without changing
+        results.
+        """
+        return all(
+            0x20 <= ord(ch) <= 0x7E and ch not in {'"', "\\", "/", "<", ">", "&"}
+            for ch in value
+        )
+
     def _build_system_metric_condition(
         self,
         col_id: str,
@@ -3413,6 +3440,44 @@ class ClickHouseFilterBuilder:
                 filter_value,
                 case_insensitive=True,
             )
+        elif col_id in ("input", "output"):
+            # Trace/span input and output columns may store either a plain
+            # string (lighthouse-birch) or a JSON-encoded string
+            # ("lighthouse-birch"). Normalize JSON string scalars to match
+            # the list projection, and count an empty JSON string ("") as
+            # empty.
+            io_expr = (
+                f"if(startsWith({col_id}, '\"') AND endsWith({col_id}, '\"') "
+                f"AND JSONType({col_id}) = 'String', "
+                f"JSONExtractString({col_id}), {col_id})"
+            )
+            if filter_op == "is_null":
+                inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '\"\"')"
+            elif filter_op == "is_not_null":
+                inner = (
+                    f"({col_id} IS NOT NULL AND {col_id} != '' AND {col_id} != '\"\"')"
+                )
+            else:
+                inner = self._build_expr_condition(
+                    io_expr,
+                    filter_op,
+                    filter_value,
+                    case_insensitive=False,
+                )
+                if (
+                    inner
+                    and filter_op
+                    in ("contains", "icontains", "starts_with", "ends_with", "equals")
+                    and isinstance(filter_value, str)
+                    and filter_value
+                    and self._is_json_literal_safe_needle(filter_value)
+                ):
+                    prefilter_param = self._next_param("io_pre")
+                    self._params[prefilter_param] = filter_value
+                    inner = (
+                        f"(positionCaseInsensitive({col_id}, %({prefilter_param})s) > 0 "
+                        f"AND {inner})"
+                    )
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = (
                 self.DISPLAY_TRACE_NAME_EXPR

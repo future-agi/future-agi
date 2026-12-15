@@ -101,8 +101,9 @@ class StandaloneSeenStore(unittest.TestCase):
             for item in environment.removeprefix("environment=").split(",")
         )
         self.assertEqual(pairs.get("FI_TRAJECTORY_SEEN_REDIS"), '"off"')
-        # The ingest budget is derived from it: unchanged.
-        self.assertEqual(pairs.get("GOMEMLIMIT"), '"512MiB"')
+        # The ingest budget is derived from it: unchanged (docker-compose.yml
+        # defaults FI_COLLECTOR_GOMEMLIMIT to 512MiB).
+        self.assertEqual(pairs.get("GOMEMLIMIT"), '"%(ENV_FI_COLLECTOR_GOMEMLIMIT)s"')
 
 
 class ComposeDefaults(unittest.TestCase):

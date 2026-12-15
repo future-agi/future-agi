@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "vizion-api"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/vizion-api/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Vizion API key"
+      help: "API credential from your Vizion developer settings."
+      helpUrl: "https://docs.vizionapi.com/"
+  verify:
+    tool: "list_viz_references"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.vizionapi.com/"
+    format: "openapi-3"
+    sha256: "50ea535505dae6fe05791433660ec4e52d2fafa8934ac12eb5db88204b5983f3"
+    licence: "Vendor API specification at vizionapi.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.vizionapi.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

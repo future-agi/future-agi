@@ -40,13 +40,15 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
     rewrite_v1_sql_to_v2,
 )
 
-# Every stored CH25 ``spans`` column, in the declared order of
-# ``v2/schema/002_spans_v2.sql`` — that is, exactly the set an ordinary
-# ``SELECT *`` returns (MATERIALIZED and ALIAS columns are excluded; no later
-# schema file adds a stored column). The latest-state collapse that replaced
-# ``FROM spans FINAL`` projects this set verbatim, so no consumer of the former
-# source loses a column. ``test_span_latest_state_argmax`` pins it against the
-# schema files; a stored column added there must be added here too.
+# Every stored CH25 ``spans`` column every install has, in the declared order
+# of ``v2/schema/002_spans_v2.sql`` followed by ``028_environment_release.sql``
+# / ``039_environment_release_default_expr_and_indexes.sql`` — that is, the set
+# an ordinary ``SELECT *`` returns there (MATERIALIZED and ALIAS columns are
+# excluded; the 040 trajectory pointer columns are listed apart, below). The
+# latest-state collapse that replaced ``FROM spans FINAL`` projects this set
+# verbatim, so no consumer of the former source loses a column.
+# ``test_span_latest_state_argmax`` pins it against the schema files; a stored
+# column added there must be added here or to the optional list below.
 _PHYSICAL_SPAN_COLUMNS = (
     "project_id",
     "observation_type",
@@ -94,7 +96,13 @@ _PHYSICAL_SPAN_COLUMNS = (
     "updated_at",
     "is_deleted",
     "_version",
+    "environment",
+    "release",
 )
+
+# Stored columns populated by ClickHouse DEFAULT expressions (039) rather than
+# named in ``CH_INSERT_COLUMNS``. Exported for replay-projection parity checks.
+_ENVIRONMENT_RELEASE_COLUMNS = ("environment", "release")
 
 # Trajectory-store pointer columns (040_trajectory_items.sql). They exist only
 # once 040 is applied, so they join the packed set only while the read flag is
@@ -772,6 +780,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         )
 
     @staticmethod
+    @staticmethod
     def _latest_state_packed_columns(consumer_sql):
         """The stored columns one latest-state winner tuple carries.
 
@@ -831,7 +840,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         UNKNOWN_IDENTIFIER before it reads a byte. The trace lane's root replay
         (``v2/query_builders/trace_list.py``) nests for the same reason.
         """
-        packed = self._latest_state_packed_columns(consumer_sql)
+        packed = tuple(self._latest_state_packed_columns(consumer_sql) or ())
         if logical_span_key:
             # Closed span samples follow a logical span even when a correction
             # changes its physical hour, service or type. Return those fields
@@ -841,6 +850,13 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         else:
             keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
             group_by_sql = _PHYSICAL_SPAN_GROUP_BY_SQL
+        if not packed:
+            return f"""(
+            SELECT {keys_sql}
+            FROM {self.TABLE}
+            PREWHERE {scope_sql}
+            GROUP BY {group_by_sql}
+        ) AS {alias}"""  # noqa: S608
         unpacked_sql = ",\n                   ".join(
             f"_physical_winner.{position} AS {column}"
             for position, column in enumerate(packed, start=1)

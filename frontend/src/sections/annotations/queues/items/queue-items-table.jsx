@@ -804,7 +804,7 @@ export default function QueueItemsTable({
             onBodyScroll={(e) => {
               if (!hasNextPage || isFetchingNextPage) return;
               const { bottom } = e.api.getVerticalPixelRange();
-              const totalHeight = e.api.getDisplayedRowCount() * 52;
+              const totalHeight = e.api.getDisplayedRowCount() * ROW_HEIGHT.default;
               if (bottom >= totalHeight - 200) {
                 onLoadMore?.();
               }

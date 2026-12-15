@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Grid, Box } from "@mui/material";
 import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import Conversation from "../SessionsView/Conversation";
+import { resolveSessionTurnFields } from "../SessionsView/sessionTurnFields";
 import TraceCardRightSection from "../SessionsView/TraceCardRightSection";
 
 const ShowTrace = ({
@@ -14,6 +15,7 @@ const ShowTrace = ({
   contentUnavailable,
   activeSessionId,
   onTraceClick,
+  turnFields,
 }) => {
   // `human` / `ai` are only the stored preview for the listed sides.
   const showUnavailable =
@@ -93,6 +95,14 @@ const ShowTrace = ({
           human={human}
           ai={ai}
           contentUnavailable={contentUnavailable}
+          fields={
+            turnFields === undefined
+              ? undefined
+              : resolveSessionTurnFields(
+                  { input: human, output: ai },
+                  turnFields,
+                )
+          }
         />
       </Grid>
 
@@ -110,6 +120,7 @@ const ShowTrace = ({
           <TraceCardRightSection
             traceId={traceId}
             systemMetrics={systemMetrics}
+            turnFields={turnFields}
             evaluationMetrics={evaluationMetrics}
           />
         </Box>
@@ -120,8 +131,9 @@ const ShowTrace = ({
 
 ShowTrace.propTypes = {
   traceId: PropTypes.string.isRequired,
-  human: PropTypes.string.isRequired,
-  ai: PropTypes.string.isRequired,
+  human: PropTypes.any,
+  ai: PropTypes.any,
+  turnFields: PropTypes.array,
   systemMetrics: PropTypes.object,
   evaluationMetrics: PropTypes.object,
   contentUnavailable: PropTypes.arrayOf(PropTypes.string),

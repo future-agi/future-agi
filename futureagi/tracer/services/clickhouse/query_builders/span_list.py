@@ -714,7 +714,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         ):
             return False
         if any(
-            fragment in predicate for fragment in (" != ", " NOT IN ", " NOT BETWEEN ")
+            fragment in predicate
+            for fragment in (" != ", " NOT IN ", " NOT BETWEEN ", " = ''")
         ) or re.search(r"\bIS\s+(?:NOT\s+)?NULL\b", predicate):
             return False
         return any(

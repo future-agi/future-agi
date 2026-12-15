@@ -1,5 +1,5 @@
 import { request } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from '../../lib/licensed-customer';
 import { ApiClient } from '../../lib/api-client';
 import { sendTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';

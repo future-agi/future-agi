@@ -5,6 +5,7 @@
 
 import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { parseRefusal, refusalMessage } from "src/utils/refusal";
 import { verifySpanReadResponse } from "src/sections/projects/LLMTracing/spanReadReference";
 import {
   knownUnavailableSides,
@@ -13,6 +14,22 @@ import {
 
 import { resolvePath, unavailableSideForPath } from "./rowPathWalker";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
+
+export const EVAL_RUN_FAILED_MESSAGE =
+  "Failed to run evaluation. Please retry.";
+
+// The message for an eval run that did not start. A refusal (the server's
+// error envelope, e.g. a code sandbox that is not set up or code the sandbox
+// blocks) says its cause and next step; any other error keeps the safe
+// server sentence or the old fallback. Plain text only.
+export const evalRunErrorMessage = (
+  error,
+  fallback = EVAL_RUN_FAILED_MESSAGE,
+) => {
+  const refusal = parseRefusal(error);
+  if (refusal) return refusalMessage(refusal);
+  return getSafeActionErrorMessage(error, fallback);
+};
 
 export const normalizeRowType = (value) => {
   if (!value) return "Span";
@@ -373,10 +390,7 @@ export const executeEvalForRow = async ({
     return {
       ok: false,
       isComposite,
-      errorMessage: getSafeActionErrorMessage(
-        err,
-        "Failed to run evaluation. Please retry.",
-      ),
+      errorMessage: evalRunErrorMessage(err),
       raw: err,
     };
   }

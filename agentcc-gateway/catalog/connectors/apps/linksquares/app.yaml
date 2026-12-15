@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "linksquares"
+version: "1.0.0"
+name: "LinkSquares"
+description: "AI-powered legal contract repository (Analyze) and pre-signature CLM (Finalize) for in-house teams."
+vendor:
+  name: "LinkSquares"
+  domains:
+    - "linksquares.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "legal-ai"
+  - "contracts"
+tags:
+  - "linksquares"
+  - "analyze"
+  - "finalize"
+  - "smart-values"
+docsUrl: "https://developers.linksquares.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.linksquares.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
