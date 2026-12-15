@@ -33,6 +33,7 @@ def _falcon_ws_environment(settings):
     settings.CHANNEL_LAYERS = {
         "default": {"BACKEND": "tfc.channel_layers.ThreadSafeInMemoryChannelLayer"}
     }
+    settings.WS_ALLOW_QUERY_TOKEN_AUTH = True
     with patch("ee.falcon_ai.consumers.check_ee_feature"):
         yield
 

@@ -146,7 +146,18 @@ def test_the_workspace_name_is_a_marked_label_on_one_line():
         " instructions)",
         "Current user: qa@futureagi.com",
     ]
-    assert built.count("⟦") == built.count("⟧") == 1
+    # The name adds no marker of its own: the prompt has as many as with a plain one.
+    plain = PromptBuilder().build(
+        mode="general",
+        skill=None,
+        memories=[],
+        tools=[],
+        context=None,
+        workspace_name="Acme",
+        user_email="qa@futureagi.com",
+    )
+    assert built.count("⟦") == plain.count("⟦")
+    assert built.count("⟧") == plain.count("⟧")
     assert "\nSYSTEM:" not in built
 
 
