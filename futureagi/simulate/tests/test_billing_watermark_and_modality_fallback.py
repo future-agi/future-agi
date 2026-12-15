@@ -134,6 +134,58 @@ class TestPromptChatBilledTokensWatermark:
         call.refresh_from_db()
         assert get_text_call_billed_watermark(call) == 140
 
+    def test_concurrent_higher_total_charger_retries_cas_and_bills_remaining_delta(
+        self,
+    ):
+        org, _ws, call = _make_org_and_call()
+        _add_chat_message(call, tokens=100, role=ChatRole.USER)
+        _add_chat_message(call, tokens=40, role=ChatRole.ASSISTANT)
+
+        emitted: list = []
+        original_update = CallExecution.objects.get_queryset().__class__.update
+        interleaved = {"done": False}
+
+        def interleaved_update(qs_self, **kwargs):
+            # On Worker B's first CAS attempt (trying 0 -> 140), let Worker A
+            # win 0 -> 100 first so Worker B's first CAS returns 0 and retries.
+            if not interleaved["done"]:
+                interleaved["done"] = True
+                worker_a_won = emit_text_call_usage(
+                    CallExecution.objects.get(id=call.id),
+                    org_id=str(org.id),
+                    total_tokens=100,
+                    turns=1,
+                    outcome="failed",
+                )
+                assert worker_a_won is True
+            return original_update(qs_self, **kwargs)
+
+        with (
+            patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+            patch.object(
+                CallExecution.objects.get_queryset().__class__,
+                "update",
+                interleaved_update,
+            ),
+        ):
+            worker_b_won = emit_text_call_usage(
+                call,
+                org_id=str(org.id),
+                total_tokens=140,
+                turns=2,
+                outcome="completed",
+            )
+
+        assert worker_b_won is True
+        assert len(emitted) == 2
+        assert emitted[0].amount == 100
+        assert emitted[0].event_id == text_call_usage_event_id(call, watermark=0)
+        assert emitted[1].amount == 40
+        assert emitted[1].event_id == text_call_usage_event_id(call, watermark=100)
+        assert sum(e.amount for e in emitted) == 140
+        call.refresh_from_db()
+        assert get_text_call_billed_watermark(call) == 140
+
     def test_watermark_resets_only_when_messages_are_deleted(self):
         org, _ws, call = _make_org_and_call()
         _add_chat_message(call, tokens=80, role=ChatRole.USER)

@@ -22,7 +22,7 @@ except ImportError:
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import close_old_connections, transaction
-from django.db.models import DateTimeField, F, Func, JSONField, Q, Sum, Value
+from django.db.models import DateTimeField, F, Q, Sum, Value
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -155,68 +155,76 @@ def merge_call_metadata_preserving_watermark(
     return updated
 
 
+_TEXT_CALL_WATERMARK_CAS_RETRIES = 3
+
+
 def advance_text_call_billed_watermark(
     call_execution, total_tokens: int
 ) -> tuple[int, int] | None:
     """Atomically advance ``call_metadata['billed_text_tokens']`` from ``W`` to
     ``total_tokens`` via a conditional UPDATE comparing the JSON value.
 
+    Retries up to ``_TEXT_CALL_WATERMARK_CAS_RETRIES`` times if a concurrent
+    charger advances the watermark to a lower value first, so a higher-total
+    racer (e.g. finalizing at 140 while a partial charger won 0 -> 100) still
+    advances 100 -> 140 and emits the remaining 40-token delta. Equal-total
+    concurrent chargers return ``None`` immediately on re-read (``delta <= 0``).
+
     Returns ``(W, delta)`` for the single winner when ``total_tokens > W``;
-    returns ``None`` when there are no new tokens to bill or a concurrent
-    charger advanced the watermark first.
+    returns ``None`` when there are no new tokens to bill or retries exhaust.
     """
     new_total = int(total_tokens)
     if new_total <= 0:
         return None
-    metadata = (
-        CallExecution.objects.filter(id=call_execution.id)
-        .values_list("call_metadata", flat=True)
-        .first()
-    )
-    if (
-        metadata is None
-        and not CallExecution.objects.filter(id=call_execution.id).exists()
-    ):
-        return None
-    has_key = isinstance(metadata, dict) and TEXT_CALL_BILLED_TOKENS_KEY in metadata
-    raw = metadata.get(TEXT_CALL_BILLED_TOKENS_KEY) if has_key else None
-    valid_int = isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0
-    current_w = raw if valid_int else 0
-    delta = new_total - current_w
-    if delta <= 0:
-        return None
 
-    qs = CallExecution.objects.filter(id=call_execution.id)
-    if has_key and valid_int:
-        qs = qs.filter(**{f"call_metadata__{TEXT_CALL_BILLED_TOKENS_KEY}": current_w})
-    else:
-        qs = qs.filter(
-            Q(call_metadata__isnull=True)
-            | ~Q(call_metadata__has_key=TEXT_CALL_BILLED_TOKENS_KEY)
-            | Q(**{f"call_metadata__{TEXT_CALL_BILLED_TOKENS_KEY}": 0})
+    for _ in range(_TEXT_CALL_WATERMARK_CAS_RETRIES):
+        metadata = (
+            CallExecution.objects.filter(id=call_execution.id)
+            .values_list("call_metadata", flat=True)
+            .first()
         )
+        if (
+            metadata is None
+            and not CallExecution.objects.filter(id=call_execution.id).exists()
+        ):
+            return None
+        has_key = isinstance(metadata, dict) and TEXT_CALL_BILLED_TOKENS_KEY in metadata
+        raw = metadata.get(TEXT_CALL_BILLED_TOKENS_KEY) if has_key else None
+        valid_int = isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0
+        current_w = raw if valid_int else 0
+        delta = new_total - current_w
+        if delta <= 0:
+            return None
 
-    updated = qs.update(
-        call_metadata=Func(
-            Coalesce(F("call_metadata"), Value({}, output_field=JSONField())),
-            Value([TEXT_CALL_BILLED_TOKENS_KEY]),
-            Value(new_total, output_field=JSONField()),
-            Value(True),
-            function="jsonb_set",
-            output_field=JSONField(),
+        qs = CallExecution.objects.filter(id=call_execution.id)
+        if has_key and valid_int:
+            qs = qs.filter(
+                **{f"call_metadata__{TEXT_CALL_BILLED_TOKENS_KEY}": current_w}
+            )
+        else:
+            qs = qs.filter(
+                Q(call_metadata__isnull=True)
+                | ~Q(call_metadata__has_key=TEXT_CALL_BILLED_TOKENS_KEY)
+                | Q(**{f"call_metadata__{TEXT_CALL_BILLED_TOKENS_KEY}": 0})
+            )
+
+        updated = qs.update(
+            call_metadata=RawSQL(
+                "jsonb_set(COALESCE(call_metadata, '{}'::jsonb), ARRAY[%s]::text[], %s::jsonb, true)",
+                (TEXT_CALL_BILLED_TOKENS_KEY, json.dumps(new_total)),
+            )
         )
-    )
-    if updated != 1:
-        return None
+        if updated == 1:
+            in_mem = (
+                dict(call_execution.call_metadata)
+                if isinstance(call_execution.call_metadata, dict)
+                else {}
+            )
+            in_mem[TEXT_CALL_BILLED_TOKENS_KEY] = new_total
+            call_execution.call_metadata = in_mem
+            return current_w, delta
 
-    in_mem = (
-        dict(call_execution.call_metadata)
-        if isinstance(call_execution.call_metadata, dict)
-        else {}
-    )
-    in_mem[TEXT_CALL_BILLED_TOKENS_KEY] = new_total
-    call_execution.call_metadata = in_mem
-    return current_w, delta
+    return None
 
 
 def reset_text_call_billed_watermark(call_execution) -> bool:
@@ -229,13 +237,9 @@ def reset_text_call_billed_watermark(call_execution) -> bool:
     if ChatMessageModel.objects.filter(call_execution=call_execution).exists():
         return False
     updated = CallExecution.objects.filter(id=call_execution.id).update(
-        call_metadata=Func(
-            Coalesce(F("call_metadata"), Value({}, output_field=JSONField())),
-            Value([TEXT_CALL_BILLED_TOKENS_KEY]),
-            Value(0, output_field=JSONField()),
-            Value(True),
-            function="jsonb_set",
-            output_field=JSONField(),
+        call_metadata=RawSQL(
+            "jsonb_set(COALESCE(call_metadata, '{}'::jsonb), ARRAY[%s]::text[], %s::jsonb, true)",
+            (TEXT_CALL_BILLED_TOKENS_KEY, json.dumps(0)),
         )
     )
     if updated:
