@@ -1931,7 +1931,7 @@ describe("EnvironmentWorkspace route shell", () => {
       screen.getAllByText("Password-protected PDFs can't be read."),
     ).toHaveLength(1);
     expect(
-      screen.getByText("Total source size exceeds the build limit."),
+      await screen.findByText("Total source size exceeds the build limit."),
     ).toBeInTheDocument();
   });
 
