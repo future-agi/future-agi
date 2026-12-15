@@ -74641,6 +74641,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        created_gateway_keys: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CreatedGatewayKeyRef",
+          },
+        },
       },
     },
     AccountsDirectMessageResponse: {
@@ -139066,6 +139072,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CreatedGatewayKeyRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     AccountsMessageResult: {
       required: ["message"],
       type: "object",
@@ -169204,6 +169226,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "User id",
           type: "string",
           format: "uuid",
+        },
+        created_gateway_keys: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CreatedGatewayKeyRef",
+          },
         },
       },
     },
