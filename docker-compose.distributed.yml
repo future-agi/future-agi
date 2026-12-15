@@ -413,6 +413,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # S3_ENDPOINT_URL points at minio:9000; start it with the API so a
+      # partial `up backend` does not 500 on object-storage requests.
+      minio:
+        condition: service_started
       temporal:
         condition: service_healthy
       agentcc-gateway:
@@ -452,6 +456,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      minio:
+        condition: service_started
     volumes:
       - telemetry-data:/data/telemetry
     restart: unless-stopped
@@ -478,6 +484,8 @@ services:
           condition: service_healthy
         redis:
           condition: service_healthy
+        minio:
+          condition: service_started
       restart: unless-stopped
     environment:
       <<: *backend-env
