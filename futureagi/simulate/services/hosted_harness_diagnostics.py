@@ -71,8 +71,10 @@ _SENSITIVE_ASSIGNMENT = re.compile(
     (?:(?<=")[^"\n]+|(?<=')[^'\n]+|[^"',}\s]+)
     """
 )
+# A value that is already the private key mask is kept whole, not cut to its first word.
 _ENV_SECRET_ASSIGNMENT = re.compile(
     r"\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)S?\s*=\s*[\"']?)"
+    r"(?!\[REDACTED PRIVATE KEY\](?:[\s\"',;&]|$))"
     r"(?:(?<=\")[^\"\n]+|(?<=')[^'\n]+|[^\s\"'=,;&][^\s\"',;&]*)"
 )
 _BASIC_AUTH = re.compile(

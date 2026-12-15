@@ -322,6 +322,7 @@ def test_authored_files_head_slice_redacts_unmatched_begin_half_blocks(
     assert "assert alpha_ready()" in stored
 
 
+@pytest.mark.django_db
 def test_alk_source_bridge_redacts_private_key_and_tokens_before_stderr_tail(
     settings,
     monkeypatch,
