@@ -60627,6 +60627,75 @@ export interface ObserveMediaUrlResponseApi {
   expires_in: number;
 }
 
+export interface OmegaDeploymentObserveRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[a-z][a-z0-9-]{0,39}$
+   */
+  name: string;
+}
+
+export type OmegaDeploymentObserveAlertApiKind =
+  (typeof OmegaDeploymentObserveAlertApiKind)[keyof typeof OmegaDeploymentObserveAlertApiKind];
+
+export const OmegaDeploymentObserveAlertApiKind = {
+  errors_spike: "errors_spike",
+  daily_tokens: "daily_tokens",
+} as const;
+
+export interface OmegaDeploymentObserveAlertApi {
+  id: string;
+  kind: OmegaDeploymentObserveAlertApiKind;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  metricType: string;
+  /** @minLength 1 */
+  thresholdType: string;
+  criticalThreshold: number;
+  warningThreshold: number;
+  /** @minimum 1 */
+  alertFrequencyMinutes: number;
+  isMuted: boolean;
+}
+
+export interface OmegaDeploymentObserveUpgradeCtaApi {
+  /** @minLength 1 */
+  text: string;
+  /** @minLength 1 */
+  plan: string;
+}
+
+export interface OmegaDeploymentObserveAlertsDeferredApi {
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  message: string;
+  /** @minimum 1 */
+  needed: number;
+  limit: number;
+  /** @minimum 0 */
+  currentUsage: number;
+  upgradeCta: OmegaDeploymentObserveUpgradeCtaApi;
+}
+
+export interface OmegaDeploymentObserveResultApi {
+  projectId: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  projectName: string;
+  alerts: OmegaDeploymentObserveAlertApi[];
+  alertsDeferred: OmegaDeploymentObserveAlertsDeferredApi;
+}
+
+export interface OmegaDeploymentObserveResponseApi {
+  status?: boolean;
+  result: OmegaDeploymentObserveResultApi;
+}
+
 export type ProjectVersionApiMetadata = { [key: string]: unknown };
 
 export type ProjectVersionApiError = { [key: string]: unknown };
