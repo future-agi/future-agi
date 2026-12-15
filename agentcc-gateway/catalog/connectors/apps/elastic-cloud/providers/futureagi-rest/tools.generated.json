@@ -1,0 +1,735 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.elastic.co/guide/en/cloud/current/ec-restful-api.html",
+    "sha256": "a22463d90f2f93cbf8c5c043f27dd24a29a2854984fd418afe000cb0da41b4fd"
+  },
+  "tools": [
+    {
+      "name": "list_ec_deployments",
+      "title": "List Elastic Cloud Observability ec deployments",
+      "description": "Retrieve a paginated list of ec deployments from Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_deployment",
+      "title": "Get Elastic Cloud Observability ec deployment",
+      "description": "Fetch full details for one Elastic Cloud Observability ec deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_deployment",
+      "title": "Create Elastic Cloud Observability ec deployment",
+      "description": "Create a new ec deployment record in Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region slug"
+          },
+          "resources": {
+            "type": "object",
+            "description": "Elasticsearch/Kibana/APM specs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "name",
+          "region",
+          "resources"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ec_deployment",
+      "title": "Update Elastic Cloud Observability ec deployment",
+      "description": "Update fields on an existing Elastic Cloud Observability ec deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec deployment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region slug"
+          },
+          "resources": {
+            "type": "object",
+            "description": "Elasticsearch/Kibana/APM specs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_deployment",
+      "title": "Delete Elastic Cloud Observability ec deployment",
+      "description": "Permanently delete a ec deployment from Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ec_traffic_filters",
+      "title": "List Elastic Cloud Observability ec traffic filters",
+      "description": "Retrieve a paginated list of ec traffic filters from Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/traffic-filter/rulesets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec traffic filters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_traffic_filter",
+      "title": "Get Elastic Cloud Observability ec traffic filter",
+      "description": "Fetch full details for one Elastic Cloud Observability ec traffic filter by ruleset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/traffic-filter/rulesets/{ruleset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ruleset_id": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec traffic filter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "ruleset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_traffic_filter",
+      "title": "Create Elastic Cloud Observability ec traffic filter",
+      "description": "Create a new ec traffic filter record in Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments/traffic-filter/rulesets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Traffic filter ruleset name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "rules": {
+            "type": "array",
+            "description": "CIDR or PrivateLink rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "name",
+          "region",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ec_traffic_filter",
+      "title": "Update Elastic Cloud Observability ec traffic filter",
+      "description": "Update fields on an existing Elastic Cloud Observability ec traffic filter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/deployments/traffic-filter/rulesets/{ruleset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ruleset_id": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec traffic filter identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Traffic filter ruleset name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "rules": {
+            "type": "array",
+            "description": "CIDR or PrivateLink rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "ruleset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_traffic_filter",
+      "title": "Delete Elastic Cloud Observability ec traffic filter",
+      "description": "Permanently delete a ec traffic filter from Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/deployments/traffic-filter/rulesets/{ruleset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ruleset_id": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec traffic filter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "ruleset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ec_extensions",
+      "title": "List Elastic Cloud Observability ec extensions",
+      "description": "Retrieve a paginated list of ec extensions from Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/extensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec extensions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_extension",
+      "title": "Get Elastic Cloud Observability ec extension",
+      "description": "Fetch full details for one Elastic Cloud Observability ec extension by extension_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/extensions/{extension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension_id": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec extension identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "extension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_extension",
+      "title": "Create Elastic Cloud Observability ec extension",
+      "description": "Create a new ec extension record in Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments/extensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Plugin or bundle name"
+          },
+          "extension_type": {
+            "type": "string",
+            "description": "bundle or plugin"
+          },
+          "version": {
+            "type": "string",
+            "description": "Stack version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "name",
+          "extension_type",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_extension",
+      "title": "Delete Elastic Cloud Observability ec extension",
+      "description": "Permanently delete a ec extension from Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/deployments/extensions/{extension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension_id": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec extension identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "extension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ec_snapshot_repos",
+      "title": "List Elastic Cloud Observability ec snapshot repos",
+      "description": "Retrieve a paginated list of ec snapshot repos from Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/platform/configuration/snapshots/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec snapshot repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_snapshot_repo",
+      "title": "Get Elastic Cloud Observability ec snapshot repo",
+      "description": "Fetch full details for one Elastic Cloud Observability ec snapshot repo by repo_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/platform/configuration/snapshots/repositories/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_name": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec snapshot repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_snapshot_repo",
+      "title": "Create Elastic Cloud Observability ec snapshot repo",
+      "description": "Create a new ec snapshot repo record in Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/platform/configuration/snapshots/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Snapshot repo name"
+          },
+          "type": {
+            "type": "string",
+            "description": "s3, gcs, or azure"
+          },
+          "settings": {
+            "type": "object",
+            "description": "Bucket settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "name",
+          "type",
+          "settings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_snapshot_repo",
+      "title": "Delete Elastic Cloud Observability ec snapshot repo",
+      "description": "Permanently delete a ec snapshot repo from Elastic Cloud Observability.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/platform/configuration/snapshots/repositories/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_name": {
+            "type": "string",
+            "description": "Elastic Cloud Observability ec snapshot repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "shutdown_ec_deployment",
+      "title": "Shut down Elastic Cloud deployment",
+      "description": "Suspend compute resources for an Elastic Cloud Observability deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments/{deployment_id}/_shutdown"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ec_deployment_plan",
+      "title": "Inspect Elastic deployment plan",
+      "description": "Retrieve current cluster topology and upgrade activity for a deployment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}/elasticsearch/main-es/plan/activity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elastic-cloud.com",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

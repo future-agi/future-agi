@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "stackit"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/stackit/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "STACKIT Cloud API key"
+      help: "API credential from your STACKIT Cloud developer settings."
+      helpUrl: "https://docs.api.stackit.cloud/"
+  verify:
+    tool: "list_stackit_servers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.api.stackit.cloud/"
+    format: "openapi-3"
+    sha256: "bee65e4ea10cdaaa6e23e524cf222e764ee898932a781edce058653c3d9916ec"
+    licence: "Vendor API specification at stackit.cloud"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.api.stackit.cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

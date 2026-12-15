@@ -85,11 +85,168 @@ def _without_aliases(value):
     return {key: item for key, item in value.items() if key not in _ALIASES}
 
 
+def _hoist_check_provider(entry):
+    """Move legacy top-level ``provider`` into ``config.provider``.
+
+    The gateway contract ``GuardrailCheck`` forbids extra top-level keys and
+    reads ``provider`` from ``config`` instead.
+    """
+    if not isinstance(entry, dict) or "provider" not in entry:
+        return entry
+    cleaned = dict(entry)
+    top_provider = cleaned.pop("provider", None)
+    if isinstance(top_provider, str) and top_provider.strip():
+        inner = (
+            dict(cleaned.get("config") or {})
+            if isinstance(cleaned.get("config"), dict) or cleaned.get("config") is None
+            else cleaned.get("config")
+        )
+        if isinstance(inner, dict):
+            inner.setdefault("provider", top_provider.strip())
+            cleaned["config"] = inner
+    return cleaned
+
+
+def _normalize_check_entries(value):
+    result = dict(value)
+    checks = result.get("checks")
+    if isinstance(checks, dict):
+        result["checks"] = {
+            name: _hoist_check_provider(entry) for name, entry in checks.items()
+        }
+    elif isinstance(checks, list):
+        result["checks"] = [_hoist_check_provider(entry) for entry in checks]
+    rules = result.get("rules")
+    if isinstance(rules, list):
+        result["rules"] = [_hoist_check_provider(entry) for entry in rules]
+    return result
+
+
 def normalize_guardrail_settings(value):
     """Preserve check definitions and return one canonical setting per policy."""
-    return {**_without_aliases(value), **pipeline_settings(value)}
+    return {
+        **_normalize_check_entries(_without_aliases(value)),
+        **pipeline_settings(value),
+    }
 
 
 def normalize_saved_guardrail_settings(value):
     """Canonical settings for a saved version; never refuses the document."""
     return {**_without_aliases(value), **saved_pipeline_settings(value)}
+
+
+def without_client_policy_refs(value, stored=None):
+    """A guardrails section keeping only the server's own ``_policy`` links.
+
+    ``_policy`` ties a check to the stored policy whose credentials it uses
+    and only the server sets it. A submitted entry keeps its link only when it
+    is the link the saved guardrails (``stored``) already hold for a check of
+    that name; a new, changed or ambiguous link is removed. Links inside key
+    policies are always removed: the server builds those when it pushes.
+    """
+    if not isinstance(value, dict):
+        return value
+    saved_links = _policy_links(stored)
+    result = _keep_saved_links(value, saved_links)
+    for section in ("key_policies", "keyPolicies"):
+        entries = result.get(section)
+        if isinstance(entries, list):
+            result[section] = [
+                _keep_saved_links(entry, {}) if isinstance(entry, dict) else entry
+                for entry in entries
+            ]
+    return result
+
+
+def _named_entries(value):
+    """(name, entry) pairs of the checks and rules sections of a guardrails dict."""
+    if not isinstance(value, dict):
+        return
+    for section in ("checks", "rules"):
+        entries = value.get(section)
+        if isinstance(entries, dict):
+            yield from entries.items()
+        elif isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict):
+                    yield entry.get("name"), entry
+
+
+def _policy_links(stored):
+    """{check name: saved _policy}; a name saved with different links maps to None."""
+    links: dict[str, object] = {}
+    for name, entry in _named_entries(stored):
+        if not isinstance(entry, dict) or not isinstance(name, str):
+            continue
+        link = entry.get("_policy")
+        if name in links and links[name] != link:
+            links[name] = None
+        else:
+            links.setdefault(name, link)
+    return links
+
+
+def _keep_saved_links(value, saved_links):
+    result = dict(value)
+    for section in ("checks", "rules"):
+        entries = result.get(section)
+        if isinstance(entries, dict):
+            result[section] = {
+                name: _keep_saved_link(entry, name, saved_links)
+                for name, entry in entries.items()
+            }
+        elif isinstance(entries, list):
+            result[section] = [
+                _keep_saved_link(
+                    entry,
+                    entry.get("name") if isinstance(entry, dict) else None,
+                    saved_links,
+                )
+                for entry in entries
+            ]
+    return result
+
+
+def _keep_saved_link(entry, name, saved_links):
+    if not isinstance(entry, dict) or "_policy" not in entry:
+        return entry
+    saved = saved_links.get(name) if isinstance(name, str) else None
+    if saved and entry["_policy"] == saved:
+        return entry
+    return {key: item for key, item in entry.items() if key != "_policy"}
+
+
+def ambiguous_check_names(checks):
+    """Names that appear more than once in a list of checks."""
+    seen, repeated = set(), set()
+    for check in checks or []:
+        name = check.get("name") if isinstance(check, dict) else None
+        if not name:
+            continue
+        if name in seen:
+            repeated.add(name)
+        seen.add(name)
+    return repeated
+
+
+# Check config keys that say where a guardrail request is sent, matched by
+# name with case and separators ignored (base_url, baseUrl and api-url alike).
+_DESTINATION_SUFFIXES = ("url", "uri", "endpoint", "host")
+_DESTINATION_NAMES = frozenset(
+    {"region", "domain", "cloud", "provider", "projectid", "address", "apibase"}
+)
+
+
+def _is_destination_key(key):
+    if not isinstance(key, str):
+        return False
+    name = key.lower().replace("_", "").replace("-", "")
+    return name in _DESTINATION_NAMES or name.endswith(_DESTINATION_SUFFIXES)
+
+
+def same_destination(cfg, stored):
+    """Whether every destination key has the same value in both configs."""
+    if not isinstance(stored, dict):
+        return False
+    keys = {key for key in (*cfg, *stored) if _is_destination_key(key)}
+    return all(cfg.get(key) == stored.get(key) for key in keys)

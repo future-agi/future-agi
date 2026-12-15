@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import inspect
 import json
-from contextlib import nullcontext
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any, cast
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import quote, urlencode
 from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
@@ -327,18 +326,20 @@ class DjangoAPIExecutor:
                 request_path,
                 **request_kwargs,
             )
+        resolved_path = request.path_info
+        # Resolve the decoded path the request gate inspects, while rejecting
+        # any parameter value that decodes into extra path segments.
+        if resolved_path.count("/") != path.count("/"):
+            raise APIExecutionError(
+                f"Invalid path parameter for route: {method} {tool.request['path']}",
+                status_code=400,
+            )
         try:
-            match = resolve(path)
+            match = resolve(resolved_path)
         except Resolver404 as exc:
             raise APIExecutionError(
-                f"Generated API route no longer resolves: {method} {path}"
+                f"Generated API route no longer resolves: {method} {resolved_path}"
             ) from exc
-        # Match encoded segments first, then give the view their original text.
-        # A slash in a value is data, not a separator selecting another route.
-        match.kwargs = {
-            name: unquote(value) if isinstance(value, str) else value
-            for name, value in match.kwargs.items()
-        }
         request.resolver_match = match
         request.mcp_response = True
         # The tool groups an OAuth token was granted (None for any other credential):
@@ -358,7 +359,7 @@ class DjangoAPIExecutor:
         if context.api_key is not None:
             cast(Any, request).org_api_key = context.api_key
         try:
-            with force_primary() if context.api_key is not None else nullcontext():
+            with force_primary():
                 self._require_tenant_access(context)
                 authentication = APIKeyAuthentication()
                 authentication._set_workspace_context(request, context.user)

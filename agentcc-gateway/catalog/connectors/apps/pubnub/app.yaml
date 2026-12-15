@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "pubnub"
+version: "1.0.0"
+name: "PubNub"
+description: "Global real-time pub/sub messaging and presence API powering live chat, alerts, and sync."
+vendor:
+  name: "PubNub"
+  domains:
+    - "pubnub.com"
+    - "pndsn.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "realtime-messaging"
+  - "pubsub"
+  - "chat-infra"
+tags:
+  - "pubsub"
+  - "presence"
+  - "app-context"
+  - "realtime"
+docsUrl: "https://www.pubnub.com/docs/general/reference/rest-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.pubnub.com/docs/general/reference/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

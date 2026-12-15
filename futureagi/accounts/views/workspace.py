@@ -9,11 +9,16 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.invite_tokens import invite_token_generator
-from accounts.models import User
+from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges, refuse_org_api_key_change
+from accounts.permissions import (
+    MemberWorkspaceScope,
+    RefuseOrgApiKeyChanges,
+    refuse_org_api_key_change,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     WorkspaceCreateRequestSerializer,
@@ -31,6 +36,7 @@ from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _refuse_peer_workspace_admin_rows,
 )
+from accounts.services.workspace_members import seats_still_in_organization
 from accounts.services.workspace_membership import (
     ORGANIZATION_ROLE_VALUES,
     UnknownWorkspaceRole,
@@ -46,12 +52,17 @@ from accounts.utils import (
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.ee_gating import FeatureUnavailable
 from tfc.permissions.rbac import (
     BOUND_KEY_OTHER_WORKSPACE,
     _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
-from tfc.permissions.utils import can_invite_at_level
+from tfc.permissions.utils import (
+    can_invite_at_level,
+    get_effective_workspace_level,
+    get_org_membership,
+)
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -68,6 +79,221 @@ logger = structlog.get_logger(__name__)
 # link, and a mail error can quote either.
 INVITE_FAILED_MESSAGE = "Could not send the invitation."
 ADD_FAILED_MESSAGE = "Could not add this user."
+
+
+def _check_workspace_plan_limit(organization) -> dict | None:
+    """Return a 402 error payload if creating another workspace would exceed the
+    organization's plan or active contract workspace limit, or None if allowed."""
+    try:
+        from ee.usage.deployment import DeploymentMode
+
+        # Count limits are a cloud-plan concept (see Entitlements.can_create):
+        # OSS and self-hosted EE deployments are uncapped.
+        if not DeploymentMode.is_cloud():
+            return None
+    except ImportError:
+        return None
+
+    org_id = str(organization.id)
+    current_count = Workspace.objects.filter(
+        organization=organization, is_active=True
+    ).count()
+
+    # 1. Prefer Pricing V2 cloud entitlement check (honors active custom contracts
+    #    and V2 plan ladder: Developer=1, Team=3, Business=10, Enterprise=unlimited).
+    try:
+        from ee.cloud.billing import entitlements_v2 as ev2
+
+        result = ev2.check_v2_limit(
+            organization,
+            "workspaces",
+            current_or_requested=current_count,
+            increment=1,
+        )
+        if isinstance(result, dict) and not result.get("allowed", True):
+            limit_val = result.get("limit")
+            upgrade_plan = result.get("upgrade_plan") or "team"
+            return {
+                "status": False,
+                "error_code": result.get("error_code") or "PLAN_LIMIT_EXCEEDED",
+                "message": (
+                    result.get("reason")
+                    or f"Workspace limit reached ({current_count}/{limit_val}). "
+                    f"Upgrade your plan to create more workspaces."
+                ),
+                "resource": "workspaces",
+                "current": current_count,
+                "limit": limit_val,
+                "upgrade_plan": upgrade_plan,
+                "upgrade_url": result.get("upgrade_url")
+                or "/dashboard/settings/pricing",
+            }
+        if isinstance(result, dict) and result.get("allowed", False):
+            return None
+    except Exception:
+        logger.debug(
+            "workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True
+        )
+
+    # 2. Fallback to Entitlements.get_entitlement("workspaces") when ee.cloud is absent.
+    try:
+        from ee.usage.services.entitlements import Entitlements
+
+        limit_val = Entitlements.get_entitlement(org_id, "workspaces")
+        if (
+            not isinstance(limit_val, bool)
+            and isinstance(limit_val, int)
+            and limit_val >= 0
+            and current_count >= limit_val
+        ):
+            return {
+                "status": False,
+                "error_code": "PLAN_LIMIT_EXCEEDED",
+                "message": (
+                    f"Workspace limit reached ({current_count}/{limit_val}). "
+                    "Upgrade your plan to create more workspaces."
+                ),
+                "resource": "workspaces",
+                "current": current_count,
+                "limit": limit_val,
+                "upgrade_plan": "team",
+                "upgrade_url": "/dashboard/settings/pricing",
+            }
+    except Exception:
+        logger.debug(
+            "workspace_entitlement_limit_check_unavailable",
+            org_id=org_id,
+            exc_info=True,
+        )
+
+    return None
+
+
+WORKSPACE_LIMIT_RESOURCE = "workspaces"
+PLANS_UPGRADE_URL = "/dashboard/settings/pricing"
+
+
+def _workspace_plan_limit(organization, current_count: int) -> tuple[int | None, bool]:
+    """Return ``(limit, refused)`` for the org's next workspace.
+
+    ``limit`` is the effective workspace limit, or None when uncapped.
+    ``refused`` is True when the Pricing V2 reader refused outright; the
+    limit it reported is returned as-is so the refusal names the real
+    contract limit.
+
+    Pricing V2 state (plan ladder plus any active contract override) is the
+    authority when the cloud reader is installed; otherwise the plan
+    entitlement is used. -1 and an unconfigured entitlement mean uncapped.
+    """
+    try:
+        from ee.cloud.billing import entitlements_v2 as ev2
+    except ImportError:
+        ev2 = None
+    if ev2 is not None:
+        try:
+            result = ev2.check_v2_limit(
+                organization,
+                WORKSPACE_LIMIT_RESOURCE,
+                current_or_requested=current_count,
+                increment=1,
+            )
+        except Exception:
+            logger.warning(
+                "workspace_v2_limit_check_failed",
+                org_id=str(organization.id),
+                exc_info=True,
+            )
+        else:
+            if isinstance(result, dict):
+                limit = result.get("limit")
+                if result.get("allowed") is True:
+                    return None, False
+                # A V2 refusal always refuses, whatever limit it reports.
+                if isinstance(limit, int) and not isinstance(limit, bool):
+                    return limit, True
+                return current_count, True
+
+    from ee.usage.services.entitlements import Entitlements
+
+    limit = Entitlements.get_entitlement(
+        str(organization.id), WORKSPACE_LIMIT_RESOURCE, use_cache=False
+    )
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        return None, False
+    return limit, False
+
+
+def enforce_workspace_plan_limit(organization) -> None:
+    """Refuse a new workspace once the org is at its plan or contract limit.
+
+    Workspace counts are a cloud-plan concept, so self-hosted deployments are
+    uncapped. The caller must hold a transaction: the organization row is
+    locked so concurrent creates cannot both pass the count.
+    """
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return
+    if not DeploymentMode.is_cloud():
+        return
+
+    Organization.objects.select_for_update(no_key=True).filter(
+        pk=organization.pk
+    ).first()
+    current_count = Workspace.objects.filter(
+        organization=organization, is_active=True
+    ).count()
+    try:
+        limit, refused = _workspace_plan_limit(organization, current_count)
+    except Exception:
+        logger.exception("workspace_limit_check_failed", org_id=str(organization.id))
+        raise FeatureUnavailable(
+            WORKSPACE_LIMIT_RESOURCE,
+            detail="Feature entitlement service is unavailable.",
+            metadata={"resource": WORKSPACE_LIMIT_RESOURCE},
+        ) from None
+    if not refused and (limit is None or current_count < limit):
+        return
+
+    noun = "workspace" if limit == 1 else "workspaces"
+    raise FeatureUnavailable(
+        WORKSPACE_LIMIT_RESOURCE,
+        detail=(
+            f"Your plan allows {limit} {noun} and this organization has "
+            f"{current_count}. Upgrade your plan to create more workspaces."
+        ),
+        code="ENTITLEMENT_LIMIT",
+        upgrade_cta={"text": "View plans", "url": PLANS_UPGRADE_URL},
+        metadata={
+            "resource": WORKSPACE_LIMIT_RESOURCE,
+            "current_usage": current_count,
+            "limit": limit,
+            "upgrade_url": PLANS_UPGRADE_URL,
+        },
+    )
+
+
+def _deliver_workspace_emails(
+    pending_emails: list[tuple[str, str, dict, list[str], str]],
+    *,
+    workspace_id: str,
+    event_name: str,
+) -> None:
+    """Send queued workspace invitation emails after the DB transaction commits.
+
+    Mail errors can repeat the address, password or link: log only the failure
+    class and identifiers, never the message text or recipients.
+    """
+    for subject, template, context, recipients, user_id in pending_emails:
+        try:
+            email_helper(subject, template, context, recipients)
+        except Exception as exc:  # noqa: BLE001 - post-commit mail boundary
+            logger.error(
+                event_name,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                error_type=type(exc).__name__,
+            )
 
 
 class WorkspaceManagementView(APIView):
@@ -92,16 +318,11 @@ class WorkspaceManagementView(APIView):
                 get_error_message("USER_ORGANIZATION_CONNECTION_ERROR")
             )
 
-        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
-        org_role = resolve_org_role(user, organization)
-        has_org_permission = org_role and org_role in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]
+        org_level = user.get_membership_level(organization)
+        if org_level is None:
+            return self._gm.forbidden_response(get_error_message("NOT_ORG_MEMBER"))
 
-        # For GET, workspace admins can see workspaces they're members of
-        # This is handled by filtering workspaces they have access to
-        if not has_org_permission:
+        if org_level < Level.ADMIN:
             # User can only see workspaces where they have membership
             user_workspace_ids = WorkspaceMembership.no_workspace_objects.filter(
                 user=user, is_active=True
@@ -145,7 +366,9 @@ class WorkspaceManagementView(APIView):
                     "allow_production_scenarios": workspace.allow_production_scenarios,
                     "member_count": member_count,
                     "created_at": workspace.created_at.strftime("%Y-%m-%d"),
-                    "created_by": workspace.created_by.name,
+                    "created_by": (
+                        workspace.created_by.name if workspace.created_by else None
+                    ),
                 }
             )
 
@@ -169,6 +392,12 @@ class WorkspaceManagementView(APIView):
             return self._gm.bad_request(
                 "Workspace detail POST is not supported; use /accounts/workspaces/ to create a workspace"
             )
+
+        # Inviting members with the new workspace is a member change; refuse
+        # organization API keys before any role, workspace, or name checks.
+        emails = request.validated_data.get("emails", [])
+        if emails:
+            refuse_org_api_key_change(request)
 
         # A bound key acts only in its own workspace, so it creates none.
         if _is_workspace_bound_key(request):
@@ -219,12 +448,11 @@ class WorkspaceManagementView(APIView):
         ).exists():
             return self._gm.bad_request("Workspace with this name already exists")
 
+        # Refuse past the plan / contract workspace limit (Cloud only).
+        enforce_workspace_plan_limit(organization)
+
         # Validate emails and role
-        emails = request.validated_data.get("emails", [])
         role = request.validated_data.get("role", "")
-        if emails:
-            # Inviting members with the new workspace is a member change.
-            refuse_org_api_key_change(request)
 
         if not isinstance(emails, list):
             return self._gm.bad_request("Emails must be a list")
@@ -276,14 +504,25 @@ class WorkspaceManagementView(APIView):
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
-            # Create new workspace
-            workspace = Workspace.objects.create(
-                name=workspace_name,
-                display_name=request.validated_data.get("display_name", workspace_name),
-                description=request.validated_data.get("description", ""),
-                organization=organization,
-                created_by=user,
-            )
+            # Create new workspace under a per-org row lock so concurrent
+            # requests cannot race past the active workspace plan limit.
+            with transaction.atomic():
+                Organization.objects.select_for_update().get(pk=organization.pk)
+                if Workspace.objects.filter(
+                    name=workspace_name, organization=organization
+                ).exists():
+                    return self._gm.bad_request(
+                        "Workspace with this name already exists"
+                    )
+                workspace = Workspace.objects.create(
+                    name=workspace_name,
+                    display_name=request.validated_data.get(
+                        "display_name", workspace_name
+                    ),
+                    description=request.validated_data.get("description", ""),
+                    organization=organization,
+                    created_by=user,
+                )
 
             # Add creator as workspace admin
             create_workspace_membership(
@@ -299,7 +538,8 @@ class WorkspaceManagementView(APIView):
             added_users = []
             created_users = []
             failed_users = []
-            other_org_users = []
+            other_org_users: list[dict[str, str]] = []
+            pending_emails: list[tuple[str, str, dict, list[str], str]] = []
             for email in emails:
                 # Addresses are stored lower-case, as the other invite paths do.
                 email = email.strip().lower()
@@ -310,7 +550,10 @@ class WorkspaceManagementView(APIView):
                     matches = list(User.objects.filter(email__iexact=email)[:2])
                     if len(matches) > 1:
                         failed_users.append(
-                            {"email": email, "error": INVITE_FAILED_MESSAGE}
+                            {
+                                "email": email,
+                                "error": get_error_message("CANNOT_INVITE_ADDRESS"),
+                            }
                         )
                         continue
                     member = matches[0] if matches else None
@@ -351,10 +594,10 @@ class WorkspaceManagementView(APIView):
                     )
 
                     if user_in_other_org:
-                        other_org_users.append(
+                        failed_users.append(
                             {
                                 "email": email,
-                                "error": "User already exists in another organization. Workspace has been created.",
+                                "error": get_error_message("CANNOT_INVITE_ADDRESS"),
                             }
                         )
                         # return self._gm.bad_request(
@@ -450,51 +693,55 @@ class WorkspaceManagementView(APIView):
                                 # User will only have workspace-level access
                                 org_role = None
 
-                            # Create new user
-                            new_member = User.objects.create(
-                                email=email,
-                                name=name,
-                                organization=organization,
-                                organization_role=org_role,
-                                is_active=False,  # User needs to activate account
-                                invited_by=user,
-                                config={"defaultWorkspaceId": str(workspace.id)},
-                            )
+                            with transaction.atomic():
+                                # Create new user
+                                new_member = User.objects.create(
+                                    email=email,
+                                    name=name,
+                                    organization=organization,
+                                    organization_role=org_role,
+                                    is_active=False,  # User needs to activate account
+                                    invited_by=user,
+                                    config={"defaultWorkspaceId": str(workspace.id)},
+                                )
 
-                            # Set password
-                            new_member.set_password(password)
-                            new_member.save()
+                                # Set password
+                                new_member.set_password(password)
+                                new_member.save()
 
-                            # Add user to workspace
-                            create_workspace_membership(
-                                workspace=workspace,
-                                user=new_member,
-                                role=role,
-                                level=invite_level,
-                                invited_by=user,
-                            )
+                                # Add user to workspace
+                                create_workspace_membership(
+                                    workspace=workspace,
+                                    user=new_member,
+                                    role=role,
+                                    level=invite_level,
+                                    invited_by=user,
+                                )
 
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
                             token = invite_token_generator.make_token(new_member)
 
-                            # Send invitation email with credentials
+                            # Queue invitation email for delivery only after commit.
                             ssl_context = ssl.create_default_context()
-                            email_helper(
-                                f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
-                                "member_invite.html",
-                                {
-                                    "org_name": organization.display_name
-                                    or organization.name,
-                                    "workspace_name": workspace.name,
-                                    "invited_by": user.name,
-                                    "email": email,
-                                    "password": password,
-                                    "app_url": settings.APP_URL,
-                                    "ssl": ssl_context,
-                                    "uid": str(uidb64),
-                                    "token": token,
-                                },
-                                [email],
+                            pending_emails.append(
+                                (
+                                    f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
+                                    "member_invite.html",
+                                    {
+                                        "org_name": organization.display_name
+                                        or organization.name,
+                                        "workspace_name": workspace.name,
+                                        "invited_by": user.name,
+                                        "email": email,
+                                        "password": password,
+                                        "app_url": settings.APP_URL,
+                                        "ssl": ssl_context,
+                                        "uid": str(uidb64),
+                                        "token": token,
+                                    },
+                                    [email],
+                                    str(new_member.pk),
+                                )
                             )
 
                             created_users.append(email)
@@ -531,9 +778,23 @@ class WorkspaceManagementView(APIView):
                 "other_org_users": other_org_users,
             }
 
+            if pending_emails:
+                ws_id = str(workspace.id)
+                queued = list(pending_emails)
+                transaction.on_commit(
+                    lambda: _deliver_workspace_emails(
+                        queued,
+                        workspace_id=ws_id,
+                        event_name="workspace_new_member_email_failed",
+                    )
+                )
+
             return self._gm.create_response(response_data)
 
+        except FeatureUnavailable:
+            raise
         except Exception as e:
+            transaction.set_rollback(True)
             logger.exception(f"Failed to create workspace: {str(e)}")
             return self._gm.bad_request("Failed to create workspace")
 
@@ -646,20 +907,24 @@ class WorkspaceManagementView(APIView):
         if workspace.is_default:
             return self._gm.bad_request("Cannot delete default workspace")
 
-        # Soft delete workspace
-        workspace.is_active = False
-        workspace.save()
+        # Both writes land together or not at all, so a failure part way never
+        # leaves active memberships in an inactive workspace.
+        with transaction.atomic():
+            # Soft delete workspace
+            workspace.is_active = False
+            workspace.save()
 
-        # Remove all workspace memberships
-        WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
-            is_active=False
-        )
+            # Remove all workspace memberships
+            WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
+                is_active=False
+            )
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
 
 class WorkspaceMembershipView(APIView):
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -684,39 +949,46 @@ class WorkspaceMembershipView(APIView):
         except Workspace.DoesNotExist:
             return self._gm.not_found("Workspace not found")
 
-        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
-        org_role = resolve_org_role(user, organization)
-        has_org_permission = org_role and org_role in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]
+        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN,
+        # by the caller's stored levels; role text only where no membership
+        # row exists.
+        caller_membership = get_org_membership(user, organization=organization)
+        if caller_membership is not None:
+            has_org_permission = caller_membership.level_or_legacy >= Level.ADMIN
+        else:
+            org_role = resolve_org_role(user, organization)
+            has_org_permission = bool(
+                org_role
+                and org_role in [OrganizationRoles.OWNER, OrganizationRoles.ADMIN]
+            )
 
         has_workspace_permission = False
         if not has_org_permission:
-            try:
-                workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                    workspace=workspace, user=user, is_active=True
-                )
-                has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
-                )
-            except WorkspaceMembership.DoesNotExist:
-                pass
+            # A workspace_admin seat counts only while its holder is still in
+            # the organization: a seat granted after removal links to no membership.
+            ws_level = get_effective_workspace_level(
+                user, workspace.id, organization=organization
+            )
+            has_workspace_permission = (
+                ws_level is not None and ws_level >= Level.WORKSPACE_ADMIN
+            )
 
         if not (has_org_permission or has_workspace_permission):
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-        # Get workspace members
+        # Get workspace members. A seat left behind by someone no longer in the
+        # organization is neither listed nor found, as in the other member list.
         memberships = WorkspaceMembership.no_workspace_objects.filter(
             workspace=workspace, is_active=True
-        ).select_related("user")
+        ).select_related("user", "organization_membership")
         if member_id:
             memberships = memberships.filter(user_id=member_id)
-            if not memberships.exists():
-                return self._gm.not_found("User not found in workspace")
+        seats = seats_still_in_organization(memberships, organization)
+        if member_id and not seats:
+            return self._gm.not_found("User not found in workspace")
 
         members_data = []
-        for membership in memberships:
+        for membership in seats:
             members_data.append(
                 {
                     "user_id": str(membership.user.id),
@@ -831,6 +1103,14 @@ class WorkspaceMembershipView(APIView):
             if refusal is not None:
                 return refusal
 
+        emails = [
+            email
+            for user_data in users_data
+            if (email := (user_data.get("email") or "").strip().lower())
+        ]
+        if workspace_invite_has_deactivated_account(emails):
+            return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
+
         # Define organization-level and workspace-level roles
         organization_level_roles = [
             OrganizationRoles.OWNER,
@@ -840,6 +1120,7 @@ class WorkspaceMembershipView(APIView):
         ]
         added_users = []
         errors = []
+        pending_emails: list[tuple[str, str, dict, list[str], str]] = []
 
         for user_data in users_data:
             user_email = user_data.get("email", "").lower()
@@ -875,14 +1156,15 @@ class WorkspaceMembershipView(APIView):
                     else:
                         # Check if user exists in another organization
                         user_in_other_org = (
-                            User.objects.filter(email=user_email, is_active=True)
+                            User.objects.filter(email__iexact=user_email)
                             .exclude(organization=organization)
-                            .first()
+                            .exists()
                         )
 
                         if user_in_other_org:
+                            transaction.set_rollback(True)
                             return self._gm.bad_request(
-                                "User already exists in another organization"
+                                get_error_message("CANNOT_INVITE_ADDRESS")
                             )
                             # User exists in another organization - invite them to this organization
                             try:
@@ -964,44 +1246,50 @@ class WorkspaceMembershipView(APIView):
                                     # User will only have workspace-level access
                                     org_role = None
 
-                                # Create new user
-                                target_user = User.objects.create(
-                                    email=user_email,
-                                    name=name,
-                                    organization=organization,
-                                    invited_by=user,
-                                    organization_role=org_role,
-                                    is_active=False,  # User needs to activate account
-                                    config={"defaultWorkspaceId": str(workspace.id)},
-                                )
+                                with transaction.atomic():
+                                    # Create new user
+                                    target_user = User.objects.create(
+                                        email=user_email,
+                                        name=name,
+                                        organization=organization,
+                                        invited_by=user,
+                                        organization_role=org_role,
+                                        is_active=False,  # User needs to activate account
+                                        config={
+                                            "defaultWorkspaceId": str(workspace.id)
+                                        },
+                                    )
 
-                                # Set password
-                                target_user.set_password(password)
-                                target_user.save()
+                                    # Set password
+                                    target_user.set_password(password)
+                                    target_user.save()
 
                                 uidb64 = urlsafe_base64_encode(
                                     force_bytes(target_user.pk)
                                 )
                                 token = invite_token_generator.make_token(target_user)
 
-                                # Send invitation email with credentials
+                                # Queue invitation email for delivery only after commit.
                                 ssl_context = ssl.create_default_context()
-                                email_helper(
-                                    f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
-                                    "member_invite.html",
-                                    {
-                                        "org_name": organization.display_name
-                                        or organization.name,
-                                        "workspace_name": workspace.name,
-                                        "invited_by": user.name,
-                                        "email": user_email,
-                                        "password": password,
-                                        "app_url": settings.APP_URL,
-                                        "ssl": ssl_context,
-                                        "uid": str(uidb64),
-                                        "token": token,
-                                    },
-                                    [user_email],
+                                pending_emails.append(
+                                    (
+                                        f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
+                                        "member_invite.html",
+                                        {
+                                            "org_name": organization.display_name
+                                            or organization.name,
+                                            "workspace_name": workspace.name,
+                                            "invited_by": user.name,
+                                            "email": user_email,
+                                            "password": password,
+                                            "app_url": settings.APP_URL,
+                                            "ssl": ssl_context,
+                                            "uid": str(uidb64),
+                                            "token": token,
+                                        },
+                                        [user_email],
+                                        str(target_user.pk),
+                                    )
                                 )
 
                             except Exception as e:
@@ -1027,11 +1315,28 @@ class WorkspaceMembershipView(APIView):
 
                 if existing_membership:
                     # Update role if different; the level is written with it
+                    old_role = existing_membership.role
+                    old_level = existing_membership.level
                     role_changed = existing_membership.role != stored_role
                     if role_changed or existing_membership.level != stored_level:
                         existing_membership.role = stored_role
                         existing_membership.level = stored_level
                         existing_membership.save()
+                        from accounts.models.audit_log import AuditAction, AuditScope
+                        from tfc.utils.audit import log_audit
+
+                        log_audit(
+                            organization=workspace.organization,
+                            action=AuditAction.WS_MEMBER_ROLE_UPDATED,
+                            scope=AuditScope.WORKSPACE,
+                            target_id=target_user.id,
+                            changes={
+                                "workspace_id": str(workspace.id),
+                                "role": {"old": old_role, "new": stored_role},
+                                "level": {"old": old_level, "new": stored_level},
+                            },
+                            actor=user,
+                        )
                     added_users.append(
                         {
                             "email": target_user.email,
@@ -1050,6 +1355,21 @@ class WorkspaceMembershipView(APIView):
                         role=stored_role,
                         level=stored_level,
                         invited_by=user,
+                    )
+                    from accounts.models.audit_log import AuditAction, AuditScope
+                    from tfc.utils.audit import log_audit
+
+                    log_audit(
+                        organization=workspace.organization,
+                        action=AuditAction.WS_MEMBER_ADDED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=target_user.id,
+                        changes={
+                            "workspace_id": str(workspace.id),
+                            "role": stored_role,
+                            "level": stored_level,
+                        },
+                        actor=user,
                     )
                     added_users.append(
                         {
@@ -1074,8 +1394,21 @@ class WorkspaceMembershipView(APIView):
         }
 
         if errors:
+            transaction.set_rollback(True)
+            response_data["added_users"] = []
             response_data["errors"] = errors
             return self._gm.bad_request(response_data)
+
+        if pending_emails:
+            ws_id = str(workspace.id)
+            queued = list(pending_emails)
+            transaction.on_commit(
+                lambda: _deliver_workspace_emails(
+                    queued,
+                    workspace_id=ws_id,
+                    event_name="workspace_member_email_failed",
+                )
+            )
 
         return self._gm.create_response(response_data)
 
@@ -1142,15 +1475,15 @@ class WorkspaceMembershipView(APIView):
             # read after these locks, so a removal of the same member running
             # alongside is seen before anything is decided.
             lock_account_and_membership(organization, target_user)
-            # The member's row here and every active Workspace Admin row of
-            # this workspace, in one statement in id order, so two removals of
-            # different admins wait on each other and the second counts what
-            # the first left, and neither holds a row the other needs first.
+            # The member's active rows across the organization and every active
+            # Workspace Admin row of this workspace, in one statement in id
+            # order, so concurrent removals serialize and count what landed
+            # first without AB-BA deadlocks.
             list(
-                WorkspaceMembership.no_workspace_objects.select_for_update()
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
                 .filter(
-                    Q(user_id=member_id) | Q(role=OrganizationRoles.WORKSPACE_ADMIN),
-                    workspace=workspace,
+                    Q(user_id=member_id, workspace__organization=organization)
+                    | Q(workspace=workspace, role=OrganizationRoles.WORKSPACE_ADMIN),
                     is_active=True,
                 )
                 .order_by("pk")
@@ -1163,9 +1496,8 @@ class WorkspaceMembershipView(APIView):
             except WorkspaceMembership.DoesNotExist:
                 return self._gm.not_found("User not found in workspace")
 
-            # Below org Admin, the rules of WorkspaceMemberRemoveAPIView,
-            # checked before any write: org Admins and Owners and other
-            # Workspace Admins stay, and so does a member's last workspace.
+            # Below org Admin, org Admins and Owners and other Workspace Admins
+            # stay.
             if not has_org_permission:
                 refusal = self._sub_admin_removal_refusal(
                     organization, workspace, member_id
@@ -1184,6 +1516,17 @@ class WorkspaceMembershipView(APIView):
                     return self._gm.bad_request(
                         "Cannot remove the last admin from workspace"
                     )
+
+            # Every org member keeps at least one workspace, regardless of the
+            # caller's role; removing the member from the organization is the
+            # path to remove their access entirely.
+            active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
+                user_id=member_id,
+                workspace__organization=organization,
+                is_active=True,
+            ).count()
+            if active_ws_count <= 1:
+                return self._gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
 
             # Soft delete membership
             membership.is_active = False
@@ -1212,15 +1555,6 @@ class WorkspaceMembershipView(APIView):
             _refuse_peer_workspace_admin_rows(member_id, [workspace.id])
         except MemberRoleUpdateError as exc:
             return self._gm.forbidden_response(get_error_message(exc.code))
-        # Every org member keeps at least one workspace. Counted across all
-        # of them, not only the request's.
-        active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
-            user_id=member_id,
-            workspace__organization=organization,
-            is_active=True,
-        ).count()
-        if active_ws_count <= 1:
-            return self._gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
         return None
 
     def _sub_admin_grant_refusal(self, organization, workspace, users_data):

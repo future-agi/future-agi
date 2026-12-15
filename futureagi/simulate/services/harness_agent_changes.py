@@ -53,6 +53,7 @@ from simulate.services.harness_github import (
     ReadCredential,
     ReadStatus,
     _workspace_installation,
+    background_read_allowed,
     github_get,
     read_credential,
     read_refused,
@@ -86,6 +87,9 @@ _CAPPED_ASKS = ("rollback_unavailable", "validation_retry")
 _ROLLBACK_ASKS = 3
 # A pair read for a push is not read again for another this soon: the poller is.
 _PUSH_COOLDOWN = 60
+# Reads made in the background, by the poller or for a push: they leave GitHub's
+# shared anonymous limit a reserve for interactive reads.
+_BACKGROUND = ("poll", "webhook")
 # Agent settings a person may change, by connector; anything else is refused.
 # TODO: call_direction (read from the bundle contract, step 14), a different
 # assistant_id / agent_id (a different agent) and the LiveKit URL (a credential).
@@ -292,9 +296,8 @@ def read_head(
     purpose: str,
     credential: ReadCredential | None = None,
 ) -> HeadResult:
-    """The head of a watched source: a private one through its installation, any
-    other with the workspace's read credential (``credential`` when the caller holds
-    it already)."""
+    """Read private heads through their installation. For public heads, use the
+    caller's credential or request one with anonymous fallback."""
     if watched.installation_id is None:
         if credential is not None:
             return github_head(
@@ -304,7 +307,9 @@ def read_head(
                 purpose=purpose,
                 repository_id=watched.repository_id,
             )
-        with read_credential(watched.organization_id, watched.workspace_id) as held:
+        with read_credential(
+            watched.organization_id, watched.workspace_id, allow_public=True
+        ) as held:
             return github_head(
                 watched.repository,
                 watched.ref,
@@ -631,7 +636,15 @@ def _identified(
     key = f"harness:gh-repo-id:{watched.repository.lower()}"
     found = cache.get(key)
     if found is None:
-        with read_credential(watched.organization_id, watched.workspace_id) as held:
+        with read_credential(
+            watched.organization_id,
+            watched.workspace_id,
+            allow_public=watched.installation_id is None,
+        ) as held:
+            if purpose in _BACKGROUND and not background_read_allowed(held):
+                # The rest of the shared anonymous limit is kept for interactive
+                # reads: a later look identifies it.
+                return False
             found = _repository_id(
                 github_repository(watched.repository, credential=held, purpose=purpose)
             )
@@ -917,11 +930,13 @@ def poll_repository_heads(*, budget: int | None = None) -> dict[str, int]:
         credentials: dict[tuple[Any, Any], ReadCredential] = {}
         for read in order[:limit]:
             sources = groups[read]
-            head = read_head(
-                sources[0],
-                purpose="poll",
-                credential=_held_credential(held, credentials, sources[0]),
-            )
+            credential = _held_credential(held, credentials, sources[0])
+            if credential is None or background_read_allowed(credential):
+                head = read_head(sources[0], purpose="poll", credential=credential)
+            else:
+                # The rest of GitHub's shared anonymous limit is kept for interactive
+                # reads: the pair waits for the reset as if limited.
+                head = HeadResult("rate_limited")
             if head.status == "rate_limited":
                 counts[head.status] += 1
                 continue
@@ -946,7 +961,9 @@ def _held_credential(
         return None
     scope = (watched.organization_id, watched.workspace_id)
     if scope not in credentials:
-        credentials[scope] = held.enter_context(read_credential(*scope))
+        credentials[scope] = held.enter_context(
+            read_credential(*scope, allow_public=True)
+        )
     return credentials[scope]
 
 
@@ -993,11 +1010,15 @@ def receive_push(
             cache.delete(
                 _head_key(watched.repository, watched.ref, watched.repository_id)
             )
-            heads[read] = read_head(
-                watched,
-                purpose="webhook",
-                credential=_held_credential(held, credentials, watched),
-            )
+            credential = _held_credential(held, credentials, watched)
+            if credential is None or background_read_allowed(credential):
+                heads[read] = read_head(
+                    watched, purpose="webhook", credential=credential
+                )
+            else:
+                # As for the poller: the reserve is kept for interactive reads, and
+                # the poller reads this pair first once it may.
+                heads[read] = HeadResult("rate_limited")
             if heads[read].status == "rate_limited":
                 _poll_first(*read)
     counts: Counter[str] = Counter()

@@ -14,6 +14,7 @@ retryable, never a verdict on the bundle.
 
 from __future__ import annotations
 
+import copy
 import gzip
 import json
 import tarfile
@@ -23,6 +24,7 @@ from typing import Any
 
 import structlog
 from django.core.cache import cache
+from django.db.models import BooleanField, ExpressionWrapper, Q
 from minio.error import S3Error
 
 from simulate.models import HarnessAgentVersionRuntime
@@ -76,6 +78,7 @@ def sealed_pair(lock: HarnessLockedVersion) -> Any | None:
         (job.payload or {}).get("metadata") or {},
         lock.environment_version,
         lock.suite_version,
+        agent_version_id=lock.agent_version_id,
     )
 
 
@@ -186,18 +189,29 @@ def refusal(lock: HarnessLockedVersion) -> HostedHarnessError | None:
     return cua_rl_refusal(lock.environment)
 
 
-def _agent_runtime(job) -> Any | None:
-    """The facts the environment's default agent runs with."""
+def _agent_runtime(
+    job, *, agent_version_id: Any = None, credential_blob: bool = True
+) -> Any | None:
+    """The facts the target agent (defaulting to the environment's) runs with. Without
+    ``credential_blob`` the row comes without its blob, for a caller that only needs the
+    bundle key."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
-    if not job.agent_version_id:
+    target_id = agent_version_id or job.agent_version_id
+    if not target_id:
         return None
-    return effective_runtime(
-        job,
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=job.agent_version_id
-        ).first(),
+    rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=target_id
     )
+    if not credential_blob:
+        # Whether a discarded row was a legacy one, without reading its blob.
+        rows = rows.defer("credential_blob").annotate(
+            blobless=ExpressionWrapper(
+                Q(credential_blob__isnull=True) | Q(credential_blob=""),
+                output_field=BooleanField(),
+            )
+        )
+    return effective_runtime(job, rows.first())
 
 
 def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
@@ -217,7 +231,7 @@ def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
         if assembly.is_transient(exc):
             raise
         raise not_built() from exc
-    runtime = _agent_runtime(job)
+    runtime = _agent_runtime(job, agent_version_id=lock.agent_version_id)
     source, _commit = acquire_source_archive(
         job.organization_id,
         job.workspace_id,
@@ -232,22 +246,49 @@ def staged_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
 def serve_secrets(lock: HarnessLockedVersion) -> dict[str, dict[str, str]]:
     """The agent's configured secrets and environment as ``/rl/serve`` takes them, alias to
     its purpose and value: what a hosted run of the lock's environment resolves for its
-    agent, by the same resolver. Empty when the agent has none."""
+    pinned agent (falling back to the environment's default for older locks), by the same
+    resolver. Empty when the agent has none."""
+    from simulate.services.harness_agent_versions import (
+        own_credential_set,
+        version_credential_names,
+    )
+    from simulate.services.harness_credentials import agent_version_secret_ref
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
 
     job = lock.environment
     refs = ((job.payload or {}).get("agent") or {}).get("secret_refs") or {}
+    resolve_job = job
+    if lock.agent_version_id is not None:
+        runtime = _agent_runtime(job, agent_version_id=lock.agent_version_id)
+        if runtime is not None and own_credential_set(runtime):
+            refs = {
+                name: agent_version_secret_ref(name)
+                for name in version_credential_names(runtime)
+            }
+            resolve_job = copy.copy(job)
+            payload = dict(job.payload or {})
+            payload["agent"] = {
+                **(payload.get("agent") or {}),
+                "secret_refs": refs,
+            }
+            resolve_job.payload = payload
+    resolver = PlatformSecretResolver()
+    resolved = (
+        resolver.resolve(resolve_job, agent_version_id=lock.agent_version_id)
+        if lock.agent_version_id is not None
+        else resolver.resolve(resolve_job)
+    )
     return {
         alias: {"purpose": refs[alias]["purpose"], "value": value}
         # ALK refuses an empty value, and an agent reads an empty one as unset.
-        for alias, value in PlatformSecretResolver().resolve(job).items()
+        for alias, value in resolved.items()
         if value
     }
 
 
 def _bundle_key(lock: HarnessLockedVersion) -> str:
     """The assembly key of the agent bundle currently serving ``lock``, or ``""``."""
-    runtime = _agent_runtime(lock.environment)
+    runtime = _agent_runtime(lock.environment, agent_version_id=lock.agent_version_id)
     return (
         ""
         if runtime is None
@@ -299,6 +340,81 @@ def active_bundle_identity(
     digest = row.get("bundle_digest") or bundle
     data = row.get("rl_certify_data")
     return str(digest), (data if isinstance(data, dict) else None)
+
+
+def pair_unserved(
+    job: Any, environment_version: Any, suite_version: Any
+) -> frozenset[str]:
+    """The scenario keys the pair's sealed bundle says a trainer's sandbox cannot serve, as
+    its build listed them (``rl_certify_data``), for the environment's own agent.
+
+    Read before a lock exists, so a lock can split only what will be played. A bundle whose
+    build listed nothing takes what a sandbox of an earlier lock of the same pair and
+    bundle reported instead. Empty for a pair that is not built from an agent, has no READY
+    bundle, or about which neither says anything: such a pair locks as before. No archive
+    is read."""
+    kinds = (
+        getattr(environment_version, "hash_kind", None),
+        getattr(suite_version, "hash_kind", None),
+    )
+    if kinds != (HashKind.TREE_V1, HashKind.TREE_V1):
+        return frozenset()
+    # A lock preview calls this, and it never reads the agent's credential blob.
+    runtime = _agent_runtime(job, credential_blob=False)
+    if runtime is None:
+        return frozenset()
+    from simulate.models.harness_versioning import HarnessAssembledBundle
+
+    key = assembly.bundle_key(runtime, environment_version, suite_version)
+    row = (
+        HarnessAssembledBundle._base_manager.filter(
+            job_id=job.id,
+            assembly_key=key,
+            state=HarnessAssembledBundle.State.READY,
+            deleted=False,
+        )
+        .order_by("-updated_at")
+        .values("bundle_digest", "rl_certify_data")
+        .first()
+    )
+    if row is None:
+        return frozenset()
+    data = row["rl_certify_data"]
+    unserved = data.get("unserved") if isinstance(data, dict) else None
+    if not isinstance(unserved, dict):
+        # A report is about one bundle: a row without a digest has none to match it with.
+        digest = row["bundle_digest"]
+        unserved = (
+            _reported_unserved(job, environment_version, suite_version, digest)
+            if digest
+            else {}
+        )
+    return frozenset(map(str, unserved))
+
+
+def _reported_unserved(
+    job: Any, environment_version: Any, suite_version: Any, digest: str
+) -> dict[str, Any]:
+    """What a sandbox of the newest earlier lock of the pair reported it cannot serve
+    (``remember_unserved``), when that lock ran the bundle ``digest``. ``{}`` without one."""
+    reports = (
+        HarnessLockedVersion.no_workspace_objects.filter(
+            environment_id=job.id,
+            environment_version_id=environment_version.id,
+            suite_version_id=suite_version.id,
+            rl_unserved__isnull=False,
+        )
+        .order_by("-locked_at")
+        .values_list("rl_unserved", flat=True)
+    )
+    for stored in reports[:5]:
+        if (
+            isinstance(stored, dict)
+            and stored.get("bundle_digest") == digest
+            and isinstance(stored.get("unserved"), dict)
+        ):
+            return dict(stored["unserved"])
+    return {}
 
 
 def _filter_unserved_to_lock(
@@ -354,14 +470,8 @@ def remember_unserved(
         )
 
 
-def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
-    """The scenarios of this lock and bundle that cannot be served, with why.
-
-    Reads Redis first (so live sandbox ``remember_unserved`` reports win), then the lock's
-    persisted ``rl_unserved`` (when matching the active ``bundle_digest``), and finally the
-    READY ``HarnessAssembledBundle.rl_certify_data`` (warming only Redis; never writes DB on
-    GET and never reads archives).
-    """
+def _resolve_unserved(lock: HarnessLockedVersion) -> dict[str, str] | None:
+    """Return unserved scenarios for the active bundle if recorded, else ``None``."""
     digest, data = active_bundle_identity(lock)
     cached = cache.get(_unserved_key(lock, digest))
     if isinstance(cached, dict):
@@ -377,7 +487,24 @@ def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
         filtered = _filter_unserved_to_lock(lock, data["unserved"])
         cache.set(_unserved_key(lock, digest), filtered, _UNSERVED_SECONDS)
         return filtered
-    return {}
+    return None
+
+
+def unserved_known(lock: HarnessLockedVersion) -> bool:
+    """True when an unserved-scenarios report is recorded for ``lock``'s active bundle."""
+    return _resolve_unserved(lock) is not None
+
+
+def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
+    """The scenarios of this lock and bundle that cannot be served, with why.
+
+    Reads Redis first (so live sandbox ``remember_unserved`` reports win), then the lock's
+    persisted ``rl_unserved`` (when matching the active ``bundle_digest``), and finally the
+    READY ``HarnessAssembledBundle.rl_certify_data`` (warming only Redis; never writes DB on
+    GET and never reads archives).
+    """
+    resolved = _resolve_unserved(lock)
+    return resolved if resolved is not None else {}
 
 
 def published_tools(lock: HarnessLockedVersion) -> dict[str, Any]:

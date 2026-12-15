@@ -27,7 +27,7 @@ from simulate.models import (
     HarnessSuiteMember,
     HostedHarnessJob,
 )
-from simulate.pydantic_schemas.agent_fix import VARIATIONS_PER_CASE
+from simulate.pydantic_schemas.agent_fix import variations_per_case_for
 from simulate.pydantic_schemas.agent_fix_issue import (
     IssueJobEnding,
     IssueJobPhase,
@@ -63,6 +63,7 @@ from simulate.selectors.agent_fix_issue import (
 from simulate.selectors.evidence_import import (
     MAX_SOURCES,
     OPEN_CASE_STATUSES,
+    SessionTraces,
     import_evidence,
 )
 from simulate.services.agent_epoch_constraints import (
@@ -87,11 +88,13 @@ from simulate.services.agent_fix_tree import (
 )
 from simulate.services.evidence_drafts import start_drafting
 from simulate.services.evidence_import import (
+    RepeatReads,
     add_to_suite,
     create_evidence_import,
     discard_evidence_import,
     discard_open_cases,
     lock_import_environment,
+    read_promotion_candidates,
     read_repeat_candidates,
     redraft_stale_cases,
     sources_awaiting_review,
@@ -150,6 +153,7 @@ def create_issue_job(
     user: Any,
     endpoint_base_url: str,
     diagnosis_override: str | None = None,
+    traces: SessionTraces | None = None,
 ) -> AgentFixIssueJob:
     """Start an epoch from ``issue`` on ``environment``: import ``member_ids`` (the
     plan's picks, after any swap) as evidence and ask the builder to draft them.
@@ -252,6 +256,13 @@ def create_issue_job(
             keys=[(unit, issue.project_id, one) for one in sources],
             evidence=evidence,
         )
+        if traces is not None:
+            session_unit = EvidenceImport.SourceKind.SESSION.value
+            traces.preload(
+                project_id=issue.project_id,
+                sessions=sources if unit == session_unit else (),
+                traces=sources if unit != session_unit else (),
+            )
         # Other imports need not take the pick reservation. Recheck on the fresh,
         # locked environment before an import can retire another's waiting case.
         # A refusal here, or below for a pick that repeats another import's
@@ -431,7 +442,8 @@ def _launch_cases(
     suite = HarnessSuiteMember.no_workspace_objects.filter(
         suite_version_id=environment.suite_version_id
     ).count()
-    require_variation_room(suite + len(added), _variation_cases(len(keys)))
+    for failing_count in _variation_case_counts(len(keys)):
+        require_variation_room(suite + len(added), failing_count)
     return added, keys
 
 
@@ -457,10 +469,10 @@ def _check_baseline_tree(
     return check_tree(baseline_tree(environment))
 
 
-def _variation_cases(scenarios: int) -> int:
-    """The most failing cases an epoch from ``scenarios`` writes variations of: it
-    writes them only below the floor of failing cases."""
-    return min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
+def _variation_case_counts(scenarios: int) -> range:
+    """Failing case counts from ``scenarios`` that would launch and write variations."""
+    upper = min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
+    return range(fewest_failing_cases(), upper + 1)
 
 
 def _not_in_review() -> HostedHarnessError:
@@ -504,8 +516,16 @@ def run_issue_job(
     _require_review(job)
     try:
         tree_check = _check_baseline_tree(job.evidence_import, case_ids, launch)
+        promotion_reads = read_promotion_candidates(
+            job.evidence_import, open_only=True, exclude_case_ids=case_ids
+        )
         return _run(
-            job, case_ids=case_ids, launch=launch, user=user, tree_check=tree_check
+            job,
+            case_ids=case_ids,
+            launch=launch,
+            user=user,
+            tree_check=tree_check,
+            promotion_reads=promotion_reads,
         )
     except HostedHarnessError as exc:
         if exc.code in _ENDS_THE_JOB and _end(
@@ -588,6 +608,9 @@ def run_import_epoch(
     if not runnable_cases(evidence_import).exists():
         raise _not_in_review()
     tree_check = _check_baseline_tree(evidence_import, case_ids, launch)
+    promotion_reads = read_promotion_candidates(
+        evidence_import, open_only=True, exclude_case_ids=case_ids
+    )
     try:
         with transaction.atomic():
             # The environment, then the import, then the job: start_next_batch
@@ -608,7 +631,12 @@ def run_import_epoch(
                 created_by=user,
             )
             return _run(
-                job, case_ids=case_ids, launch=launch, user=user, tree_check=tree_check
+                job,
+                case_ids=case_ids,
+                launch=launch,
+                user=user,
+                tree_check=tree_check,
+                promotion_reads=promotion_reads,
             )
     except HostedHarnessError as exc:
         if exc.code == STALE_DRAFTS:
@@ -623,6 +651,7 @@ def _run(
     launch: IssueLaunch,
     user: Any,
     tree_check: TreeCheck,
+    promotion_reads: RepeatReads,
 ) -> AgentFixIssueJob:
     with transaction.atomic():
         # The job, then the environment, in the order advance_issue_job takes them
@@ -634,6 +663,10 @@ def _run(
         )
         environment = _launch_environment(locked.environment_id, lock=True)
         _require_review(locked)
+        from simulate.services.harness_provider import _refuse_paused_run
+
+        # Before the suite changes: the baseline run it starts would be refused too.
+        _refuse_paused_run(environment)
         added, keys = _launch_cases(
             environment, locked.evidence_import, case_ids, launch
         )
@@ -661,7 +694,7 @@ def _run(
             )
         # The drafts the person did not keep are discarded, so they hold back no
         # later import of their sources.
-        discard_open_cases(locked.evidence_import)
+        discard_open_cases(locked.evidence_import, promotion_reads=promotion_reads)
         environment.refresh_from_db()
         run, _created = create_selected_harness_run(
             environment,
@@ -683,9 +716,16 @@ def _run(
                 suite = HarnessSuiteMember.no_workspace_objects.filter(
                     suite_version_id=environment.suite_version_id
                 ).count()
+                floor = settings.AGENT_FIX_MIN_FAILING_CASES
                 # Every scenario of the suite is the epoch's to check, with variations of
-                # the most failing ones it can write them of.
-                variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
+                # whichever failing count below the floor would add the most variations.
+                variations = max(
+                    (
+                        failing_count * variations_per_case_for(failing_count, floor)
+                        for failing_count in _variation_case_counts(len(keys))
+                    ),
+                    default=0,
+                )
                 resolved_minutes = default_max_minutes(suite + variations)
             launch = launch.model_copy(update={"max_minutes": resolved_minutes})
         if launch.diagnosis_override is None:
@@ -836,6 +876,7 @@ def advance_issue_job(job_id: str) -> bool:
                 notify_user_ids=launch.notify_user_ids,
                 rca_synthesis=rca["synthesis"],
                 tree_check=tree_check,
+                proposer_model=launch.proposer_model,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.
@@ -909,6 +950,12 @@ def stop_issue_job(job: AgentFixIssueJob) -> AgentFixIssueJob:
     Epoch, its builder is retired and its import discarded as the job ends. Sandbox
     cleanup can retry independently. The scenarios Run Epoch added stay in the
     suite. A launched job's epoch stops on its own page."""
+    promotion_reads = (
+        read_promotion_candidates(job.evidence_import)
+        if issue_job_phase(job)
+        not in (IssueJobPhase.LAUNCHED, IssueJobPhase.ENDED, IssueJobPhase.MEASURING)
+        else RepeatReads()
+    )
     with transaction.atomic():
         locked = (
             AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
@@ -934,7 +981,11 @@ def stop_issue_job(job: AgentFixIssueJob) -> AgentFixIssueJob:
             )
         else:
             if phase != IssueJobPhase.MEASURING:
-                discard_evidence_import(locked.evidence_import, stop_builder=True)
+                discard_evidence_import(
+                    locked.evidence_import,
+                    stop_builder=True,
+                    promotion_reads=promotion_reads,
+                )
             # Ended first, under the job's lock, so the epoch cannot launch from it.
             _set_ending(locked, STOPPED)
             stray = locked.baseline_run if phase == IssueJobPhase.MEASURING else None

@@ -3,7 +3,7 @@ import traceback
 from datetime import datetime, timedelta
 
 import structlog
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, Exists, Max, Min, OuterRef, Q
 from django.http import Http404
@@ -64,6 +64,7 @@ from tracer.utils.monitor_graphs import (
     monitor_graph_postgres_budget,
     start_monitor_graph_deadline,
 )
+from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
@@ -374,13 +375,19 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria"
                 )
 
-            deleted_count = user_alert_objects.update(
-                deleted=True, deleted_at=timezone.now()
+            # Update on the un-annotated queryset: _base_monitor_queryset()
+            # attaches Count/Max aggregates, which Django rejects in UPDATE.
+            deleted_count = (
+                super()
+                .get_queryset()
+                .filter(id__in=matching_ids)
+                .update(deleted=True, deleted_at=timezone.now())
             )
 
             return self._gm.success_response(
@@ -420,6 +427,33 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     )
                 )
                 data = self._scope_safe_update_data(request, instance, partial=partial)
+                allow_resubscribe = bool(data.pop("allow_resubscribe", False))
+                if (
+                    "notification_emails" in data
+                    and isinstance(data["notification_emails"], list)
+                    and not allow_resubscribe
+                ):
+                    current_lower = {
+                        e.strip().lower()
+                        for e in (instance.notification_emails or [])
+                        if isinstance(e, str)
+                    }
+                    unsubscribed_lower = {
+                        entry.get("email", "").strip().lower()
+                        for entry in (instance.logs or [])
+                        if isinstance(entry, dict)
+                        and entry.get("type") == "UNSUBSCRIBE"
+                        and isinstance(entry.get("email"), str)
+                    } - current_lower
+                    if unsubscribed_lower:
+                        data["notification_emails"] = [
+                            e
+                            for e in data["notification_emails"]
+                            if not (
+                                isinstance(e, str)
+                                and e.strip().lower() in unsubscribed_lower
+                            )
+                        ]
 
                 serializer = self.get_serializer(instance, data=data, partial=partial)
                 if not serializer.is_valid():
@@ -434,6 +468,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
                 updated_instance.save(update_fields=["logs"])
                 return self._gm.success_response(serializer.data)
+        except ValidationError as exc:
+            detail = (
+                exc.message_dict
+                if hasattr(exc, "message_dict")
+                else {"slack_webhook_url": exc.messages}
+            )
+            return self._gm.bad_request(detail)
         except Exception as e:
             traceback.print_exc()
             logger.info(f"Error occurred while updating Alert Monitor: {str(e)}")
@@ -512,12 +553,43 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria."
                 )
 
-            updated_count = user_alert_objects.update(is_mute=is_mute)
+            # Update on the un-annotated queryset: _base_monitor_queryset()
+            # attaches Count/Max aggregates, which Django rejects in UPDATE.
+            if is_mute:
+                updated_count = (
+                    super()
+                    .get_queryset()
+                    .filter(id__in=matching_ids)
+                    .update(is_mute=True)
+                )
+            else:
+                # Bulk updates skip Model.save(). Check the same locked rows
+                # that will be enabled, before changing any of the selection.
+                unannotated = super().get_queryset().filter(id__in=matching_ids)
+                if hasattr(unannotated, "select_for_update"):
+                    selected = UserAlertMonitor.objects.filter(pk__in=matching_ids)
+                    with transaction.atomic():
+                        rows = (
+                            selected.select_for_update(of=("self",))
+                            .order_by("pk")
+                            .only("pk", "is_mute", "slack_webhook_url")
+                        )
+                        selected_ids = []
+                        for monitor in rows.iterator():
+                            if monitor.is_mute:
+                                validate_slack_webhook_url(monitor.slack_webhook_url)
+                            selected_ids.append(monitor.pk)
+                        updated_count = UserAlertMonitor.objects.filter(
+                            pk__in=selected_ids
+                        ).update(is_mute=False)
+                else:
+                    updated_count = unannotated.update(is_mute=False)
 
             action_str = "muted" if is_mute else "unmuted"
             return self._gm.success_response(
@@ -525,6 +597,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "message": f"{updated_count} User Alerts have been {action_str} successfully."
                 }
             )
+        except ValidationError as exc:
+            return self._gm.bad_request({"slack_webhook_url": exc.messages})
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Error occurred while updating User Alerts: {str(e)}"
@@ -650,8 +724,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             else:
                 return self._gm.bad_request(serializer.errors)
-        except Exception as e:
-            return self._gm.internal_server_error_response(str(e))
+        except Exception:
+            logger.exception("user_alert_monitor_create_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to create alert. Please try again."
+            )
 
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,
@@ -701,6 +778,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.bad_request(
                 {"name": f"An alert with the name '{new_name}' already exists."}
             )
+
+        try:
+            validate_slack_webhook_url(monitor.slack_webhook_url)
+        except ValidationError as exc:
+            return self._gm.bad_request({"slack_webhook_url": exc.messages})
 
         threshold_metric_value = monitor.threshold_metric_value
         if (

@@ -1,0 +1,735 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.marqeta.com/docs/core-api/introduction",
+    "sha256": "52882815db659c1d2979e8809e08f8d5d211e3a68d483bdcdb6aa9864bca397a"
+  },
+  "tools": [
+    {
+      "name": "list_marqeta_cardholders",
+      "title": "List Marqeta marqeta cardholders",
+      "description": "Retrieve a paginated list of marqeta cardholders from Marqeta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active holders"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum marqeta cardholders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_marqeta_cardholder",
+      "title": "Get Marqeta marqeta cardholder",
+      "description": "Fetch full details for one Marqeta marqeta cardholder by marqeta_cardholder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/{marqeta_cardholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active holders"
+          },
+          "marqeta_cardholder_id": {
+            "type": "string",
+            "description": "Marqeta marqeta cardholder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "marqeta_cardholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_marqeta_cardholder",
+      "title": "Create Marqeta marqeta cardholder",
+      "description": "Create a new marqeta cardholder record in Marqeta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active holders"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Cardholder first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Cardholder last name"
+          },
+          "token": {
+            "type": "string",
+            "description": "Unique user token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_marqeta_cardholder",
+      "title": "Update Marqeta marqeta cardholder",
+      "description": "Update fields on an existing Marqeta marqeta cardholder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/users/{marqeta_cardholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active holders"
+          },
+          "marqeta_cardholder_id": {
+            "type": "string",
+            "description": "Marqeta marqeta cardholder identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Cardholder first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Cardholder last name"
+          },
+          "token": {
+            "type": "string",
+            "description": "Unique user token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "marqeta_cardholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_marqeta_cards",
+      "title": "List Marqeta marqeta cards",
+      "description": "Retrieve a paginated list of marqeta cards from Marqeta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/TERMINATED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum marqeta cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_marqeta_card",
+      "title": "Get Marqeta marqeta card",
+      "description": "Fetch full details for one Marqeta marqeta card by marqeta_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/cards/{marqeta_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/TERMINATED"
+          },
+          "marqeta_card_id": {
+            "type": "string",
+            "description": "Marqeta marqeta card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "marqeta_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_marqeta_card",
+      "title": "Create Marqeta marqeta card",
+      "description": "Create a new marqeta card record in Marqeta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/TERMINATED"
+          },
+          "user_token": {
+            "type": "string",
+            "description": "Cardholder token"
+          },
+          "card_product_token": {
+            "type": "string",
+            "description": "Card product token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "user_token",
+          "card_product_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_marqeta_card",
+      "title": "Update Marqeta marqeta card",
+      "description": "Update fields on an existing Marqeta marqeta card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/cards/{marqeta_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/TERMINATED"
+          },
+          "marqeta_card_id": {
+            "type": "string",
+            "description": "Marqeta marqeta card identifier"
+          },
+          "user_token": {
+            "type": "string",
+            "description": "Cardholder token"
+          },
+          "card_product_token": {
+            "type": "string",
+            "description": "Card product token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "marqeta_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_marqeta_vel_controls",
+      "title": "List Marqeta marqeta vel controls",
+      "description": "Retrieve a paginated list of marqeta vel controls from Marqeta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/velocitycontrols"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active controls"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum marqeta vel controls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_marqeta_vel_control",
+      "title": "Get Marqeta marqeta vel control",
+      "description": "Fetch full details for one Marqeta marqeta vel control by marqeta_vel_control_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/velocitycontrols/{marqeta_vel_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active controls"
+          },
+          "marqeta_vel_control_id": {
+            "type": "string",
+            "description": "Marqeta marqeta vel control identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "marqeta_vel_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_marqeta_vel_control",
+      "title": "Create Marqeta marqeta vel control",
+      "description": "Create a new marqeta vel control record in Marqeta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/velocitycontrols"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active controls"
+          },
+          "amount_limit": {
+            "type": "number",
+            "description": "Spend ceiling amount"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "velocity_window": {
+            "type": "string",
+            "description": "DAY/WEEK/MONTH/LIFETIME"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "amount_limit",
+          "currency_code",
+          "velocity_window"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_marqeta_vel_control",
+      "title": "Update Marqeta marqeta vel control",
+      "description": "Update fields on an existing Marqeta marqeta vel control.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/velocitycontrols/{marqeta_vel_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active controls"
+          },
+          "marqeta_vel_control_id": {
+            "type": "string",
+            "description": "Marqeta marqeta vel control identifier"
+          },
+          "amount_limit": {
+            "type": "number",
+            "description": "Spend ceiling amount"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "velocity_window": {
+            "type": "string",
+            "description": "DAY/WEEK/MONTH/LIFETIME"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "marqeta_vel_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_marqeta_gpa_orders",
+      "title": "List Marqeta marqeta gpa orders",
+      "description": "Retrieve a paginated list of marqeta gpa orders from Marqeta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/gpaorders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "COMPLETION/DECLINED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum marqeta gpa orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_marqeta_gpa_order",
+      "title": "Get Marqeta marqeta gpa order",
+      "description": "Fetch full details for one Marqeta marqeta gpa order by marqeta_gpa_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/gpaorders/{marqeta_gpa_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "COMPLETION/DECLINED"
+          },
+          "marqeta_gpa_order_id": {
+            "type": "string",
+            "description": "Marqeta marqeta gpa order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "marqeta_gpa_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_marqeta_gpa_orders",
+      "title": "Search Marqeta marqeta gpa orders",
+      "description": "Search and filter Marqeta marqeta gpa orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/gpaorders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "COMPLETION/DECLINED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for marqeta gpa orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "transition_marqeta_card",
+      "title": "Transition Marqeta Card State",
+      "description": "Activate, suspend, or permanently terminate an issued card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/cardtransitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_token": {
+            "type": "string",
+            "description": "Marqeta card token"
+          },
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/TERMINATED"
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "Transition reason code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "card_token",
+          "state",
+          "reason_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_marqeta_gpa_balance",
+      "title": "Fetch Marqeta GPA Balance",
+      "description": "Retrieve available and pending ledger balance for a cardholder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/balances/{user_token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_token": {
+            "type": "string",
+            "description": "Cardholder token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "user_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "simulate_marqeta_auth",
+      "title": "Simulate Marqeta Card Auth",
+      "description": "Simulate a sandbox Visa/Mastercard authorization for testing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/simulate/authorization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_token": {
+            "type": "string",
+            "description": "Card token"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Auth dollar amount"
+          },
+          "mid": {
+            "type": "string",
+            "description": "Merchant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marqeta.com",
+        "required": [
+          "card_token",
+          "amount",
+          "mid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

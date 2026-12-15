@@ -164,7 +164,8 @@ test('OBS-E2E-013: a voice call with no recording says so', {
     id: 'OBS-E2E-013', area: 'observe',
     userGoal: 'A user opens a voice call that has no recording at all and sees a plain explanation',
     steps: ['create a scoped voice project through the public API and ingest a call with no recording attributes',
-      'open the exact seeded call detail drawer', 'see "No recording found" without a loader or recording error'],
+      'open the exact seeded call detail drawer',
+      'see "No recording for this call" without a loader or recording error'],
     backendChecks: ['the project is source=simulator in the actor organization and workspace',
       'the exact seeded conversation root is live in ClickHouse under that project and organization',
       'the browser voice list and detail select only the seeded call, with recording_available false and no recording URLs'],
@@ -193,7 +194,7 @@ test('OBS-E2E-013: a voice call with no recording says so', {
     expect(observed.detail.result.recording).toStrictEqual({ stereo_url: null, mono: {
       combined_url: null, customer_url: null, assistant_url: null,
     } });
-    await expect(page.getByText(/no recording found/i)).toBeVisible({ timeout: UI_READY });
+    await expect(page.getByText(/no recording for this call/i)).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText(LOADER_COPY)).toBeHidden();
     await expect(page.getByText(/recording unavailable/i)).toHaveCount(0);
     await testInfo.attach('recording-state', { body: await page.screenshot(), contentType: 'image/png' });
