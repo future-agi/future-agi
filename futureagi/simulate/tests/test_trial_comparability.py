@@ -141,7 +141,9 @@ class TestPassHatKLeavesOutTrialsThatDidNotStartClean:
         reliability = build_run_reliability(execution)
 
         assert reliability["excluded_not_comparable"] == 1
-        assert (reliability["k"], reliability["pass_hat_k"]) == (2, 100.0)
+        # k is the configured 3; the one scenario lost a trial, so none is left.
+        assert (reliability["k"], reliability["pass_hat_k"]) == (3, None)
+        assert reliability["pass_hat_k_excluded"] == 1
         assert reliability["rows"][0]["runs"] == 2
 
     def test_analytics_leave_it_out_of_reliability_and_the_trend(

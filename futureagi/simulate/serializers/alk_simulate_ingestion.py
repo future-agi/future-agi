@@ -87,6 +87,14 @@ class ALKSimulateResultSerializer(serializers.Serializer):
 
     provider_call_data = serializers.JSONField(required=False)
     call_metadata = serializers.JSONField(required=False)
+    persona = serializers.JSONField(required=False, allow_null=True)
+    scenario = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=2000
+    )
+    ideal_outcome = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=10000
+    )
+    allow_positional_mapping = serializers.BooleanField(required=False, default=False)
     benchmark_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
         required=False, allow_null=True
     )
@@ -98,6 +106,15 @@ class ALKSimulateResultSerializer(serializers.Serializer):
             raise serializers.ValidationError("provider_call_data must be a dict")
         if value and set(value.keys()).issubset(SupportedProviders):
             return value
+        return value
+
+    def validate_call_metadata(self, value):
+        # The service merges this with .items(); reject non-objects up front
+        # instead of failing later with a 500.
+        if value is None:
+            return value
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("call_metadata must be a JSON object")
         return value
 
 

@@ -124,6 +124,7 @@ from simulate.tests.test_hosted_harness_gateway import (
 GATEWAY = "simulate.services.hosted_harness_gateway"
 CONVERSATION = "simulate.services.hosted_harness_conversation"
 START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+RUNNING = "simulate.temporal.client.hosted_harness_gateway_workflow_running"
 AUTHORING = "simulate.services.harness_usage.require_harness_authoring"
 READ = "simulate.services.agent_reading_sandbox.read_version_contract"
 ACTIVITY_INFO = "tfc.logging.temporal.context.try_activity_info"
@@ -133,6 +134,14 @@ VERSION_ID = uuid.uuid4()
 READ_KEY = f"agent-contracts/{ORG_ID}/{uuid.uuid4()}/{VERSION_ID}/read.json"
 EDITED_KEY = f"environment-contracts/{ORG_ID}/{ENV_ID}/approved.json"
 BASE_URL = "https://platform.example.com"
+
+
+@pytest.fixture(autouse=True)
+def old_workflow_closed():
+    """A stopped build's previous gateway workflow has returned unless a test says not."""
+    with patch(RUNNING, return_value=False) as running:
+        yield running
+
 
 run_reading = read_agent_for_design_review._original_func
 
@@ -3958,6 +3967,100 @@ class TestRetryAnUnapprovedDesign:
         start.assert_called_once()
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.QUEUED
+
+    @pytest.mark.parametrize("stopped", ["canceled", "failed"])
+    @pytest.mark.parametrize(
+        ("lookup", "status", "code"),
+        [
+            ({"return_value": True}, 409, "build_still_stopping"),
+            (
+                {"side_effect": RuntimeError("temporal down")},
+                503,
+                "scheduler_unavailable",
+            ),
+            ({"return_value": False}, 202, None),
+        ],
+    )
+    def test_retry_waits_for_exiting_workflow_before_first_attempt(
+        self,
+        client,  # noqa: F811
+        user,
+        workspace,
+        stopped,
+        lookup,
+        status,
+        code,
+    ):
+        job = (
+            _canceled(user, workspace, review=APPROVED)
+            if stopped == "canceled"
+            else _failed_build(user, workspace, APPROVED)
+        )
+        assert job.current_attempt_number == 0
+        before = (
+            job.state,
+            job.current_stage,
+            job.failure,
+            job.terminal_at,
+            job.cancel_requested_at,
+            job.cancel_reason,
+        )
+
+        with (
+            patch(AUTHORING),
+            patch(RUNNING, **lookup) as running,
+            patch(START) as start,
+        ):
+            response = _retry(client, workspace, job)
+
+        assert response.status_code == status, response.content
+        running.assert_called_once_with(str(job.id))
+        job.refresh_from_db()
+        if code is None:
+            assert response.json()["resume_from"] == "start"
+            start.assert_called_once()
+            assert job.state == HostedHarnessJob.State.QUEUED
+            return
+        assert code.encode() in response.content
+        start.assert_not_called()
+        assert (
+            job.state,
+            job.current_stage,
+            job.failure,
+            job.terminal_at,
+            job.cancel_requested_at,
+            job.cancel_reason,
+        ) == before
+
+    def test_a_build_whose_reading_failed_is_not_asked_about_a_workflow(
+        self, user, workspace
+    ):
+        from simulate.services.harness_build_retry import _refuse_while_workflow_exits
+
+        job = _failed_build(user, workspace, READING_FAILED)
+
+        with patch(RUNNING, side_effect=RuntimeError("temporal down")) as running:
+            _refuse_while_workflow_exits(job)
+
+        running.assert_not_called()
+
+    def test_a_build_stopped_before_its_first_attempt_is_still_asked(
+        self, user, workspace
+    ):
+        from simulate.services.harness_build_retry import _refuse_while_workflow_exits
+
+        job = _failed_build(user, workspace, APPROVED)
+        assert job.current_attempt_number == 0
+
+        with (
+            patch(RUNNING, return_value=True) as running,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            _refuse_while_workflow_exits(job)
+
+        running.assert_called_once_with(str(job.id))
+        assert refused.value.code == "build_still_stopping"
+        assert refused.value.status_code == 409
 
 
 def _fail_the_reading(job):

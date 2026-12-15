@@ -77,18 +77,20 @@ from model_hub.utils.api_column_request import (
     send_api_request,
     vector_db_config_error,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.json_path_resolver import parse_json_safely, resolve_json_path
 from model_hub.utils.utils import (
     contains_sql,
     remove_empty_text_from_messages,
 )
-from model_hub.views.run_prompt import populate_placeholders
+from model_hub.views.run_prompt import TemplateRenderError, populate_placeholders
 
 # Define a Celery task for running the evaluation
 # Define a Celery task for running the evaluation
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -129,7 +131,8 @@ def _request_workspace(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = _request_workspace(request)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -1683,14 +1686,19 @@ class ConditionalColumnView(APIView):
             logger.error("traceback : ", traceback.format_exc())
             return False
 
-    def _process_branch(self, row, branch_config, org_id=None):
+    def _process_branch(self, row, branch_config, org_id=None, column_id=None):
         """Process a single branch configuration"""
         try:
             node_config = branch_config.get("branch_node_config", {})
             output_type = node_config.get("type")
             config = node_config.get("config", {})
 
-            logger.debug(f"Processing branch config: {config}")
+            logger.debug(
+                "conditional_branch_processing",
+                dataset_id=str(row.dataset_id),
+                row_id=str(row.id),
+                column_id=column_id,
+            )
 
             # Get source column if specified
             source_column = None
@@ -1757,7 +1765,7 @@ class ConditionalColumnView(APIView):
                     config.get("messages"),
                     dataset_id=row.dataset.id,
                     row_id=row.id,
-                    col_id=None,
+                    col_id=column_id,
                     model_name=config.get("model"),
                     template_format=config.get("configuration", {}).get(
                         "template_format"
@@ -1804,12 +1812,14 @@ class ConditionalColumnView(APIView):
             else:
                 return None, None
 
+        except TemplateRenderError:
+            raise
         except Exception as e:
             traceback.print_exc()
             logger.error(f"Error processing branch: {str(e)}")
             return None, None
 
-    def _process_row(self, row, config, org_id=None):
+    def _process_row(self, row, config, org_id=None, column_id=None):
         """Process a single row through all conditions"""
         try:
             final_value = None
@@ -1818,7 +1828,12 @@ class ConditionalColumnView(APIView):
             # Track if any condition has been met
             condition_met = False
 
-            logger.debug(f"Processing row with config: {config}")
+            logger.debug(
+                "conditional_row_processing",
+                dataset_id=str(row.dataset_id),
+                row_id=str(row.id),
+                column_id=column_id,
+            )
 
             for branch in config:
                 if not isinstance(branch, dict):
@@ -1846,7 +1861,7 @@ class ConditionalColumnView(APIView):
 
                 if should_execute:
                     value, value_infos = self._process_branch(
-                        row, branch, org_id=org_id
+                        row, branch, org_id=org_id, column_id=column_id
                     )
                     if value is not None:
                         final_value = value
@@ -1855,6 +1870,8 @@ class ConditionalColumnView(APIView):
 
             return final_value, final_value_infos
 
+        except TemplateRenderError as error:
+            return None, {"reason": str(error)}
         except Exception as e:
             logger.error("traceback : ", traceback.format_exc())
             logger.error(f"Error processing row: {str(e)}")
@@ -2557,6 +2574,7 @@ class RerunOperationView(APIView):
 def classify_column_async(
     column_id, labels, model, concurrency, dataset_id, new_column_id, is_rerun=False
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ClassifyColumnView()
     # Process cells concurrently with select_related for optimization
     source_cells = list(
@@ -2701,6 +2719,7 @@ def extract_async(
     new_column_id,
     is_rerun=False,
 ):
+    concurrency = bounded_concurrency(concurrency)
     # Process cells concurrently with select_related (optimization)
     source_cells = list(
         Cell.objects.filter(column_id=source_column_id, deleted=False).select_related(
@@ -2845,6 +2864,7 @@ def extract_async(
 def extract_json_async(
     column_id, json_key, concurrency, dataset_id, new_column_id, is_rerun=False
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ExtractJsonColumnView()
     # Process cells concurrently
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -2958,6 +2978,7 @@ def extract_json_async(
 def execute_python_code_async(
     code, dataset_id, concurrency, new_column_id, is_rerun=False
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ExecutePythonCodeView()
     # Process rows concurrently
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
@@ -3094,6 +3115,7 @@ def execute_python_code_async(
 def conditional_column_async(
     config, dataset_id, concurrency, new_column_id, is_rerun=False
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ConditionalColumnView()
     # Process rows
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
@@ -3112,7 +3134,9 @@ def conditional_column_async(
 
         with ThreadPoolExecutor(max_workers=concurrency) as executor:
             future_to_row = {
-                executor.submit(wrapped_process_row, row, config, organization_id): row
+                executor.submit(
+                    wrapped_process_row, row, config, organization_id, new_column_id
+                ): row
                 for row in rows
             }
 
@@ -3156,7 +3180,9 @@ def conditional_column_async(
 
         with ThreadPoolExecutor(max_workers=concurrency) as executor:
             future_to_row = {
-                executor.submit(wrapped_process_row, row, config, organization_id): row
+                executor.submit(
+                    wrapped_process_row, row, config, organization_id, new_column_id
+                ): row
                 for row in rows
             }
 
@@ -3222,6 +3248,7 @@ def add_vector_db_column_async(
     workspace_id=None,
     is_rerun=False,
 ):
+    concurrency = bounded_concurrency(concurrency)
     # Ensure config is properly deserialized if needed
     if isinstance(config, str):
         config = json.loads(config)
@@ -3285,6 +3312,7 @@ def add_vector_db_column_async(
 def add_api_column_async(
     config, dataset_id, concurrency, new_column_id, is_rerun=False
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = AddApiColumnView()
     # Loaded once so secrets are not looked up through each cell's dataset.
     datasets = Dataset.no_workspace_objects.select_related("workspace")

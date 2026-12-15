@@ -33,6 +33,8 @@ BACKEND_READS = (
     "INSTALLATION.md",
     "README.md",
     "docs/readme/**",
+    # simulate/tests/test_e2e_seed_chat_eval.py loads and runs it.
+    "e2e/lib/harness_environment_seed.py",
     "e2e/lib/managed-mock-background.py",
     # typesafe-live-provisioning.mjs imports these two.
     "e2e/lib/typesafe-*.ts",
@@ -47,6 +49,8 @@ BACKEND_READS = (
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
+    # tests/test_vercel_csp_headers.py reads its Content-Security-Policy header.
+    "frontend/vercel.json",
 )
 # What every backend test loads or runs on: a change here reaches every test.
 # ci_impact.py reads this tuple too.
@@ -241,7 +245,7 @@ futureagi/accounts/views/workspace.py futureagi/accounts/views/rbac_views.py
 futureagi/tfc/constants/** futureagi/tfc/permissions/** futureagi/tfc/middleware/**
 futureagi/tfc/utils/api_contracts.py futureagi/tfc/utils/api_serializers.py futureagi/tfc/utils/api_errors.py
 futureagi/tfc/utils/general_methods.py futureagi/tfc/utils/error_codes.py futureagi/tfc/utils/base_model.py
-futureagi/tfc/utils/email.py futureagi/tfc/utils/audit.py futureagi/tfc/urls.py futureagi/tfc/ee_loader.py futureagi/tfc/ee_gating.py
+futureagi/tfc/utils/email.py futureagi/tfc/utils/email_unsubscribe.py futureagi/tfc/utils/audit.py futureagi/tfc/urls.py futureagi/tfc/ee_loader.py futureagi/tfc/ee_gating.py
 futureagi/tfc/settings/** futureagi/tfc/capabilities/** futureagi/tfc/management/commands/bootstrap_install.py
 futureagi/tracer/views/_license.py futureagi/tfc/licensing/types.py futureagi/ee/licensing/** futureagi/ee/usage/**
 """.split()
@@ -297,7 +301,7 @@ futureagi/accounts/views/workspace.py futureagi/accounts/views/rbac_views.py
 futureagi/tfc/constants/** futureagi/tfc/permissions/** futureagi/tfc/middleware/**
 futureagi/tfc/utils/api_contracts.py futureagi/tfc/utils/api_serializers.py futureagi/tfc/utils/api_errors.py
 futureagi/tfc/utils/general_methods.py futureagi/tfc/utils/error_codes.py futureagi/tfc/utils/base_model.py
-futureagi/tfc/utils/email.py futureagi/tfc/utils/audit.py futureagi/tfc/urls.py futureagi/tfc/ee_loader.py futureagi/tfc/ee_gating.py
+futureagi/tfc/utils/email.py futureagi/tfc/utils/email_unsubscribe.py futureagi/tfc/utils/audit.py futureagi/tfc/urls.py futureagi/tfc/ee_loader.py futureagi/tfc/ee_gating.py
 futureagi/tfc/capabilities/**
 futureagi/tracer/views/_license.py futureagi/tfc/licensing/types.py futureagi/ee/licensing/** futureagi/ee/usage/**
 frontend/src/components/ComplexFilter/numeric-input.ts

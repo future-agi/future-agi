@@ -34,6 +34,13 @@ services:
       # deploy/standalone/bin/start so every E2E leg shares one frontend image.
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
+      VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
+      VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}
+      VITE_SKILL_INSTALL_DECISIONS: ${VITE_SKILL_INSTALL_DECISIONS:-}
+      VITE_SKILL_ROTATION: ${VITE_SKILL_ROTATION:-}
+      VITE_SKILLS_IMPORT_REVIEW: ${VITE_SKILLS_IMPORT_REVIEW:-}
+      VITE_PROMPT_SKILL_NAV: ${VITE_PROMPT_SKILL_NAV:-}
+      VITE_SKILL_LIBRARY_ORDERING: ${VITE_SKILL_LIBRARY_ORDERING:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       # Literal values: a value exported in the caller's shell would otherwise
       # replace the env file's loopback telemetry address.
@@ -50,9 +57,15 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       # Drafting starts a hosted builder turn, which needs an https callback URL (SIM-E2E-054).
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      # Standalone uses backend-slim (no optional `sandbox` extra and no mock-daytona container).
+      # Enable the E2E-only preflight seam in settings_e2e.py so Run Plan flows that enqueue
+      # jobs in Postgres (SIM-E2E-045, SIM-E2E-070, SIM-E2E-090) stay unblocked.
+      E2E_SIMULATE_MOCK_SANDBOX: "1"
       E2E_SKILLS_FIXTURES: "1"
       # J5 qualification only. Production and ordinary E2E runs remain off.
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      # Scheduled label-consequence job, as docker-compose.e2e.yml sets it for Distributed.
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       # Freeze pricing to the image's pinned LiteLLM catalog; no live GitHub fetch.
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and seed/worker processes must share one key to decrypt stored credentials (see docker-compose.e2e.yml).
@@ -101,7 +114,7 @@ services:
       - "agentcc-gateway:127.0.0.1"
     healthcheck:
       interval: 2s
-      start_interval: 2s
+      start_interval: 1s
     # A crash should fail the run loudly instead of restarting quietly.
     restart: "no"
   # Not started by bin/e2e (--profile ml); if it is, it reads the checkout's
@@ -116,9 +129,9 @@ services:
     command: >
       postgres
       -c max_connections=200
-      -c shared_buffers=128MB
+      -c shared_buffers=256MB
       -c effective_cache_size=256MB
-      -c work_mem=4MB
+      -c work_mem=16MB
       -c maintenance_work_mem=128MB
       -c wal_buffers=4MB
       -c max_wal_size=2GB
@@ -129,10 +142,18 @@ services:
       -c synchronous_commit=off
       -c full_page_writes=off
       -c checkpoint_timeout=1h
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
     ports:
       - "127.0.0.1:${PG_PORT:-25432}:5432"
     restart: "no"
   clickhouse:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
     ports:
       - "127.0.0.1:${CH_HTTP_PORT:-28123}:8123"
       - "127.0.0.1:${CH_PORT:-29000}:9000"
@@ -154,6 +175,7 @@ services:
     volumes:
       # Paths resolve against the project directory (repo root).
       - ./e2e/stack/mock-llm/server.mjs:/srv/server.mjs:ro
+      - ./e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     restart: "no"
 
   # Dedicated executor selection/fallback policy reuses the executor harness.

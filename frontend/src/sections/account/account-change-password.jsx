@@ -1,8 +1,10 @@
 import React from "react";
+import PropTypes from "prop-types";
 import * as Yup from "yup";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 
+import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import Stack from "@mui/material/Stack";
 import IconButton from "@mui/material/IconButton";
@@ -10,34 +12,45 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import InputAdornment from "@mui/material/InputAdornment";
 
 import { useBoolean } from "src/hooks/use-boolean";
+import { setRefreshToken, setSession } from "src/auth/context/jwt/utils";
 
 import Iconify from "src/components/iconify";
 import { useSnackbar } from "src/components/snackbar";
 import FormProvider, { RHFTextField } from "src/components/hook-form";
+import axios, { endpoints } from "src/utils/axios";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
 import logger from "src/utils/logger";
 
 // ----------------------------------------------------------------------
 
-export default function AccountChangePassword() {
+export default function AccountChangePassword({
+  onSuccess,
+  embedded = false,
+} = {}) {
   const { enqueueSnackbar } = useSnackbar();
 
   const password = useBoolean();
   const confirmNewPasswordVisibility = useBoolean();
 
   const ChangePassWordSchema = Yup.object().shape({
-    oldPassword: Yup.string().required("Old Password is required"),
+    oldPassword: Yup.string().required("Current password is required"),
     newPassword: Yup.string()
-      .required("New Password is required")
-      .min(6, "Password must be at least 6 characters")
+      .required("New password is required")
+      .min(8, "Password must be at least 8 characters")
+      .max(128, "Password must not exceed 128 characters")
+      .matches(/[a-zA-Z]/, "Password must contain at least one letter")
+      .matches(
+        /[\d\p{P}\p{S}]/u,
+        "Password must contain at least one number or special character",
+      )
       .test(
         "no-match",
-        "New password must be different than old password",
+        "New password must be different than current password",
         (value, { parent }) => value !== parent.oldPassword,
       ),
-    confirmNewPassword: Yup.string().oneOf(
-      [Yup.ref("newPassword")],
-      "Passwords must match",
-    ),
+    confirmNewPassword: Yup.string()
+      .required("Confirm new password is required")
+      .oneOf([Yup.ref("newPassword")], "Passwords must match"),
   });
 
   const defaultValues = {
@@ -59,27 +72,55 @@ export default function AccountChangePassword() {
 
   const onSubmit = handleSubmit(async (data) => {
     try {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      const response = await axios.post(endpoints.auth.changePassword, {
+        current_password: data.oldPassword,
+        new_password: data.newPassword,
+        repeat_password: data.confirmNewPassword,
+      });
+      const result = response?.data?.result || {};
+      if (result.access) {
+        setSession(result.access);
+      }
+      if (result.refresh) {
+        setRefreshToken(result.refresh);
+      }
       reset();
-      enqueueSnackbar("Update success!");
-      logger.debug("DATA", data);
+      enqueueSnackbar(result.message || "Password changed successfully.", {
+        variant: "success",
+      });
+      if (onSuccess) {
+        onSuccess();
+      }
     } catch (error) {
       logger.error("Failed to change password", error);
+      const message = getRequestErrorMessage(
+        error,
+        "Failed to change password. Please check your current password and try again.",
+      );
+      enqueueSnackbar(message, { variant: "error" });
     }
   });
 
+  const containerProps = embedded
+    ? { component: Box, spacing: 2.5, sx: { pt: 1 } }
+    : { component: Card, spacing: 3, sx: { p: 3 } };
+
   return (
     <FormProvider methods={methods} onSubmit={onSubmit}>
-      <Stack component={Card} spacing={3} sx={{ p: 3 }}>
+      <Stack {...containerProps}>
         <RHFTextField
           name="oldPassword"
           type={password.value ? "text" : "password"}
-          label="Old Password"
-          placeholder="Enter old password"
+          label="Current Password"
+          placeholder="Enter current password"
           InputProps={{
             endAdornment: (
               <InputAdornment position="end">
-                <IconButton onClick={password.onToggle} edge="end">
+                <IconButton
+                  onClick={password.onToggle}
+                  edge="end"
+                  aria-label="Toggle password visibility"
+                >
                   <Iconify
                     icon={
                       password.value
@@ -101,7 +142,11 @@ export default function AccountChangePassword() {
           InputProps={{
             endAdornment: (
               <InputAdornment position="end">
-                <IconButton onClick={password.onToggle} edge="end">
+                <IconButton
+                  onClick={password.onToggle}
+                  edge="end"
+                  aria-label="Toggle new password visibility"
+                >
                   <Iconify
                     icon={
                       password.value
@@ -120,7 +165,7 @@ export default function AccountChangePassword() {
                 width={16}
                 sx={{ mr: 0.5 }}
               />{" "}
-              Password must be minimum 6+
+              At least 8 characters with a letter and a number or symbol
             </Stack>
           }
         />
@@ -129,13 +174,14 @@ export default function AccountChangePassword() {
           name="confirmNewPassword"
           type={confirmNewPasswordVisibility.value ? "text" : "password"}
           label="Confirm New Password"
-          placeholder="Enter confirm new password"
+          placeholder="Confirm new password"
           InputProps={{
             endAdornment: (
               <InputAdornment position="end">
                 <IconButton
                   onClick={confirmNewPasswordVisibility.onToggle}
                   edge="end"
+                  aria-label="Toggle confirm password visibility"
                 >
                   <Iconify
                     icon={
@@ -156,9 +202,14 @@ export default function AccountChangePassword() {
           loading={isSubmitting}
           sx={{ ml: "auto" }}
         >
-          Save Changes
+          Change Password
         </LoadingButton>
       </Stack>
     </FormProvider>
   );
 }
+
+AccountChangePassword.propTypes = {
+  onSuccess: PropTypes.func,
+  embedded: PropTypes.bool,
+};

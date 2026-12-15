@@ -1,7 +1,6 @@
 import {
   Box,
   Divider,
-  Drawer,
   IconButton,
   List,
   ListItem,
@@ -17,7 +16,7 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import axios, { endpoints } from "src/utils/axios";
 import logger from "src/utils/logger";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const DerivedDatasetsDrawer = ({
   open,
@@ -56,22 +55,17 @@ const DerivedDatasetsDrawer = ({
     navigate(`individual-experiment/${id}`);
   };
 
-  const covered = useDrawerCovered(open);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
-        sx={coveredDrawerSx(covered)}
         onClose={onClose}
+        size="sm"
         PaperProps={{
           sx: {
             height: "100vh",
-            width: "480px",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -181,7 +175,7 @@ const DerivedDatasetsDrawer = ({
             </List>
           </Box>
         )}
-      </Drawer>
+      </SideDrawer>
     </>
   );
 };

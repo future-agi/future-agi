@@ -77,6 +77,7 @@ class TestGetUserTool:
             user=target,
             organization=tool_context.organization,
             workspace=tool_context.workspace,
+            support_session=False,
         )
         own_list = run_tool("list_organizations", {}, as_target)
         assert not own_list.is_error, own_list.content
@@ -250,6 +251,7 @@ def _acting_context(tool_context, *, legacy_role, level):
         user=actor,
         organization=tool_context.organization,
         workspace=tool_context.workspace,
+        support_session=False,
     )
 
 
@@ -357,6 +359,187 @@ def test_an_admin_of_the_organization_runs_user_write_tools(
     assert not result.is_error, result.content
 
 
+def test_a_support_session_cannot_create_an_api_key_through_the_assistant(
+    tool_context,
+):
+    import dataclasses
+
+    from accounts.models.user import OrgApiKey
+
+    support = dataclasses.replace(tool_context, support_session=True)
+    name = f"support-{uuid.uuid4().hex[:6]}"
+
+    refused = run_tool("create_api_key", {"name": name}, support)
+
+    assert refused.is_error, refused.content
+    assert refused.error_code == "PERMISSION_DENIED", refused.content
+    assert not OrgApiKey.no_workspace_objects.filter(name=name).exists()
+
+    own = run_tool("create_api_key", {"name": name}, tool_context)
+
+    assert not own.is_error, own.content
+    assert OrgApiKey.no_workspace_objects.filter(name=name).exists()
+
+
+@pytest.mark.parametrize("policy", ["off", "grace"])
+def test_the_assistant_creates_a_system_key_only_for_a_caller_with_2fa(
+    tool_context, policy
+):
+    """While the organization requires 2FA, grace period included, the system
+    key is created only for a caller with a second factor; with the policy off,
+    none is needed."""
+    import pyotp
+    from django.utils import timezone
+
+    from accounts.models.user import OrgApiKey
+    from accounts.services.totp_service import confirm_totp_device, create_totp_device
+
+    organization = tool_context.organization
+    if policy == "grace":
+        organization.require_2fa = True
+        organization.require_2fa_enforced_at = timezone.now()
+        organization.require_2fa_grace_period_days = 7
+        organization.save()
+    system_keys = OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="system", deleted=False
+    )
+    params = {"name": f"system-{uuid.uuid4().hex[:6]}", "key_type": "system"}
+
+    first = run_tool("create_api_key", params, tool_context)
+
+    if policy == "off":
+        assert not first.is_error, first.content
+        assert system_keys.count() == 1
+        return
+    assert first.is_error, first.content
+    assert first.error_code == "2fa_required", first.content
+    assert first.one_time_display is None
+    assert not system_keys.exists()
+
+    _device, _uri, secret = create_totp_device(tool_context.user)
+    confirm_totp_device(tool_context.user, pyotp.TOTP(secret).now())
+    created = run_tool("create_api_key", params, tool_context)
+
+    assert not created.is_error, created.content
+    assert system_keys.count() == 1
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "create_api_key",
+        "revoke_api_key",
+        "update_user_role",
+        "remove_user",
+        "deactivate_user",
+        "add_workspace_member",
+        "invite_users",
+    ],
+)
+def test_a_context_that_does_not_say_is_refused_by_member_and_key_tools(
+    tool_context, tool_name
+):
+    import dataclasses
+
+    params_for = dict(USER_WRITE_TOOLS)[tool_name]
+    target = _member_in_the_organization(tool_context)
+    params = params_for(tool_context, target)
+    unknown = dataclasses.replace(tool_context, support_session=None)
+    before = _members_and_keys(tool_context.organization)
+
+    refused = run_tool(tool_name, params, unknown)
+
+    assert refused.is_error, refused.content
+    assert refused.error_code == "PERMISSION_DENIED", refused.content
+    assert _members_and_keys(tool_context.organization) == before
+
+
+def _members_and_keys(organization):
+    """Everything the member, role, invite, seat and key tools write, as plain
+    values, so a refused call can be shown to have changed none of it."""
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import OrgApiKey, User
+    from accounts.models.workspace import WorkspaceMembership
+
+    return {
+        "users": sorted(User.objects.values_list("id", "is_active"), key=str),
+        "org_members": sorted(
+            OrganizationMembership.no_workspace_objects.filter(
+                organization=organization
+            ).values_list("user_id", "role", "level", "is_active"),
+            key=str,
+        ),
+        "seats": sorted(
+            WorkspaceMembership.no_workspace_objects.filter(
+                workspace__organization=organization
+            ).values_list("user_id", "workspace_id", "role", "is_active"),
+            key=str,
+        ),
+        "invites": OrganizationInvite._base_manager.filter(
+            organization=organization
+        ).count(),
+        "keys": sorted(
+            OrgApiKey.no_workspace_objects.filter(
+                organization=organization
+            ).values_list("id", "enabled"),
+            key=str,
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "create_api_key",
+        "revoke_api_key",
+        "update_user_role",
+        "remove_user",
+        "deactivate_user",
+        "add_workspace_member",
+        "invite_users",
+    ],
+)
+def test_a_support_session_cannot_change_members_roles_or_keys_through_the_assistant(
+    tool_context, tool_name
+):
+    import dataclasses
+
+    params_for = dict(USER_WRITE_TOOLS)[tool_name]
+    target = _member_in_the_organization(tool_context)
+    params = params_for(tool_context, target)
+    support = dataclasses.replace(tool_context, support_session=True)
+    before = _members_and_keys(tool_context.organization)
+
+    refused = run_tool(tool_name, params, support)
+
+    assert refused.is_error, refused.content
+    assert refused.error_code == "PERMISSION_DENIED", refused.content
+    assert "support" in refused.content
+    assert _members_and_keys(tool_context.organization) == before
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "create_api_key",
+        "revoke_api_key",
+        "update_user_role",
+        "remove_user",
+        "deactivate_user",
+        "add_workspace_member",
+        "invite_users",
+    ],
+)
+def test_the_same_tools_still_work_without_a_support_session(tool_context, tool_name):
+    params_for = dict(USER_WRITE_TOOLS)[tool_name]
+    target = _member_in_the_organization(tool_context)
+
+    result = run_tool(tool_name, params_for(tool_context, target), tool_context)
+
+    assert not result.is_error, result.content
+
+
 @pytest.mark.parametrize(
     ("inviter_role", "invited_role", "allowed"),
     [
@@ -451,13 +634,35 @@ def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
     _assert_invited_as(tool_context, created, org_role=org_role, ws_role=ws_role)
 
 
+def _assert_sent_the_join_link(tool_context, account, send, accept, inviter):
+    """The run left ``account``'s invite pending and emailed it, with the
+    invite, so the email carries the link that accepts it; it accepted
+    nothing. Returns the pending invite."""
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+    accept.assert_not_called()
+    assert not _has_active_access(account, tool_context.organization)
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization,
+        target_email__iexact=account.email,
+        status=InviteStatus.PENDING,
+    )
+    send.assert_called_once_with(
+        account.email.lower(), tool_context.organization, inviter, offer=invite
+    )
+    return invite
+
+
 @pytest.mark.parametrize("prefix", ["no-membership", "No-Membership"])
-def test_an_invite_through_the_assistant_makes_a_user_without_a_membership_a_member(
-    tool_context, prefix
+def test_an_invite_through_the_assistant_sends_a_user_without_a_membership_the_link(
+    tool_context, mocker, prefix
 ):
+    from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.user import User
     from tfc.constants.roles import OrganizationRoles
 
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
     existing = User.objects.create_user(
         email=f"{prefix}-{uuid.uuid4().hex[:8]}@example.com",
         password="testpassword123",
@@ -475,10 +680,71 @@ def test_an_invite_through_the_assistant_makes_a_user_without_a_membership_a_mem
     assert User.objects.get(email__iexact=email).pk == existing.pk
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    invite = _assert_sent_the_join_link(
+        tool_context, existing, send, accept, tool_context.user
+    )
+    assert _org_membership_of(existing, tool_context.organization) is None
+
+    # Following the link accepts this invite, which gives what a Members
+    # page invite gives.
+    invite.accept(existing)
     _assert_invited_as(
         tool_context, existing, org_role="Member", ws_role="workspace_member"
     )
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_an_invite_through_the_assistant_never_adds_an_active_account_by_itself(
+    tool_context, mocker, cancelled
+):
+    """An active account whose membership here waits on an earlier invite,
+    or was taken away when its invite was cancelled, is sent the link and
+    joins only by following it."""
+    from django.utils import timezone
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
+    actor = _actor_at(tool_context, "Owner")
+    account = _legacy_account(tool_context, "Member")
+    OrganizationMembership._base_manager.create(
+        user=account,
+        organization=tool_context.organization,
+        role="Member",
+        level=Level.MEMBER,
+        is_active=False,
+        deleted=cancelled,
+        deleted_at=timezone.now() if cancelled else None,
+    )
+    if cancelled:
+        OrganizationInvite.objects.create(
+            organization=tool_context.organization,
+            target_email=account.email,
+            level=Level.MEMBER,
+            workspace_access=[],
+            invited_by=actor.user,
+            status=InviteStatus.CANCELLED,
+        )
+    else:
+        # An earlier invite, not expired, that the row waits on.
+        _pending_invite_for(
+            tool_context, account, level=Level.MEMBER, seats=[], invited_by=actor.user
+        )
+
+    result = run_tool("invite_users", {"emails": [account.email]}, actor)
+
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    assert account.is_active
+    _assert_sent_the_join_link(tool_context, account, send, accept, actor.user)
+    membership = OrganizationMembership._base_manager.get(
+        user=account, organization=tool_context.organization
+    )
+    assert (membership.is_active, membership.deleted) == (False, cancelled)
 
 
 def test_an_admin_cannot_invite_an_active_owner_through_the_assistant(
@@ -593,8 +859,12 @@ def _actor_at(tool_context, org_role):
 )
 @pytest.mark.parametrize("role", [None, "Viewer"])
 def test_an_invite_through_the_assistant_keeps_a_legacy_role(
-    tool_context, actor_role, legacy_role, role
+    tool_context, mocker, actor_role, legacy_role, role
 ):
+    from accounts.models.organization_invite import OrganizationInvite
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
     actor = _actor_at(tool_context, actor_role)
     account = _legacy_account(tool_context, legacy_role)
     params = {"emails": [account.email]}
@@ -605,7 +875,10 @@ def test_an_invite_through_the_assistant_keeps_a_legacy_role(
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    # An account with no membership here joins from the invite email's link.
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    invite = _assert_sent_the_join_link(tool_context, account, send, accept, actor.user)
+    invite.accept(account)
     # Neither the default role (organization Member when the account has no
     # level) nor Viewer moves the legacy level.
     _assert_invited_as(
@@ -653,8 +926,12 @@ def test_an_admin_cannot_turn_a_legacy_owner_into_an_owner_membership(
     ],
 )
 def test_an_invite_through_the_assistant_raises_a_legacy_role(
-    tool_context, actor_role, legacy_role, role, org_role, ws_role
+    tool_context, mocker, actor_role, legacy_role, role, org_role, ws_role
 ):
+    from accounts.models.organization_invite import OrganizationInvite
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
     actor = _actor_at(tool_context, actor_role)
     account = _legacy_account(tool_context, legacy_role)
 
@@ -662,7 +939,9 @@ def test_an_invite_through_the_assistant_raises_a_legacy_role(
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    invite = _assert_sent_the_join_link(tool_context, account, send, accept, actor.user)
+    invite.accept(account)
     _assert_invited_as(tool_context, account, org_role=org_role, ws_role=ws_role)
     membership = _org_membership_of(account, tool_context.organization)
     assert membership.invited_by_id == actor.user.id
@@ -670,8 +949,10 @@ def test_an_invite_through_the_assistant_raises_a_legacy_role(
 
 @pytest.mark.parametrize("prefix", ["turned-off", "Turned-Off"])
 def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
-    tool_context, prefix
+    tool_context, prefix, mocker
 ):
+    from django.db.models.query import QuerySet
+
     from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.user import User
     from tfc.constants.roles import OrganizationRoles
@@ -688,11 +969,22 @@ def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
     account.save()
     assert account.is_deactivated
     email = account.email.lower()
+    # Refused before any invite is written for the address, not by a later
+    # check that rolls the write back.
+    written = []
+    get_or_create = QuerySet.get_or_create
 
+    def record_invite_writes(queryset, *args, **kwargs):
+        if queryset.model is OrganizationInvite:
+            written.append(kwargs.get("target_email"))
+        return get_or_create(queryset, *args, **kwargs)
+
+    mocker.patch.object(QuerySet, "get_or_create", record_invite_writes)
     result = run_tool(
         "invite_users", {"emails": [email], "role": "Member"}, tool_context
     )
 
+    assert written == []
     assert result.data["results"] == [], result.content
     assert result.data["errors"] == [
         {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
@@ -702,6 +994,66 @@ def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
     assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
     account.refresh_from_db()
     assert account.is_active is False
+
+
+@pytest.mark.parametrize("by", ["staff", "organization"])
+def test_an_invite_through_the_assistant_refuses_a_turned_off_fallback_only_account(
+    tool_context, by, mocker
+):
+    from django.db.models.query import QuerySet
+
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.user import DEACTIVATION_SOURCE_STAFF, User
+    from tfc.constants.roles import OrganizationRoles
+    from tfc.utils.error_codes import get_error_message
+
+    account = User.objects.create_user(
+        email=f"fallback-only-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name="Fallback Only",
+        organization=tool_context.organization,
+        organization_role=OrganizationRoles.MEMBER,
+        is_active=False,
+    )
+    source = (
+        DEACTIVATION_SOURCE_STAFF
+        if by == "staff"
+        else str(tool_context.organization.id)
+    )
+    User._base_manager.filter(pk=account.pk).update(
+        activated_at=None, deactivation_source=source
+    )
+    account.refresh_from_db()
+    # Active before activation was recorded: an organization and no inviter is
+    # the only proof it was ever on.
+    assert account.invited_by_id is None
+    assert account.activated_at is None
+    assert account.is_deactivated
+    email = account.email.lower()
+    # Refused before any invite is written for the address, not by a later
+    # check that rolls the write back.
+    written = []
+    get_or_create = QuerySet.get_or_create
+
+    def record_invite_writes(queryset, *args, **kwargs):
+        if queryset.model is OrganizationInvite:
+            written.append(kwargs.get("target_email"))
+        return get_or_create(queryset, *args, **kwargs)
+
+    mocker.patch.object(QuerySet, "get_or_create", record_invite_writes)
+    result = run_tool(
+        "invite_users", {"emails": [email], "role": "Member"}, tool_context
+    )
+
+    assert written == []
+    assert result.data["results"] == [], result.content
+    assert result.data["errors"] == [
+        {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
+    ]
+    assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
+    account.refresh_from_db()
+    assert account.is_active is False
+    assert account.deactivation_source == source
 
 
 @pytest.mark.parametrize("home", ["foreign", "none"])
@@ -1000,7 +1352,9 @@ def test_an_invite_through_the_assistant_leaves_a_new_invitee_pending(
             "level": Level.WORKSPACE_MEMBER,
         }
     ]
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=invite
+    )
     account.refresh_from_db()
     assert account.is_active is False
 
@@ -2158,7 +2512,9 @@ def test_an_invite_through_the_assistant_resends_an_expired_pending_invite(
     # The Owner sent it; the Admin's run, which refreshed it, is now its
     # inviter.
     assert pending.invited_by_id == actor.user.id
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=pending
+    )
     assert not _has_active_access(account, tool_context.organization)
 
 
@@ -2253,13 +2609,15 @@ def _removed_member(tool_context, org_role):
         ("Owner", "Owner", True),
     ],
 )
-def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
-    tool_context, actor_role, removed_role, allowed
+def test_an_invite_sends_a_removed_member_the_link_only_as_reactivate_would(
+    tool_context, mocker, actor_role, removed_role, allowed
 ):
     from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
     actor = _actor_at(tool_context, actor_role)
     removed = _removed_member(tool_context, removed_role)
 
@@ -2268,9 +2626,12 @@ def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
     membership = _org_membership_of(removed, tool_context.organization)
     if allowed:
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["existing"]
-        assert membership.is_active
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        # The removed member comes back only by following the emailed link.
+        _assert_sent_the_join_link(tool_context, removed, send, accept, actor.user)
+        assert membership.is_active is False
         return
+    send.assert_not_called()
     assert result.data["results"] == [], result.content
     assert [e["email"] for e in result.data["errors"]] == [removed.email]
     assert "Reactivate on the Members page" in result.data["errors"][0]["error"]
@@ -2296,13 +2657,14 @@ def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
         ("Admin", "Viewer"),
     ],
 )
-def test_a_removed_member_comes_back_at_the_invites_level(
-    tool_context, actor_role, removed_role
+def test_a_removed_member_comes_back_at_the_invites_level_from_the_link(
+    tool_context, mocker, actor_role, removed_role
 ):
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
+    mocker.patch("accounts.utils.send_invite_email")
     actor = _actor_at(tool_context, actor_role)
     removed = _removed_member(tool_context, removed_role)
 
@@ -2312,11 +2674,21 @@ def test_a_removed_member_comes_back_at_the_invites_level(
     assert result.data["errors"] == [], result.content
     [reported] = result.data["results"]
     assert (reported["status"], reported["organization_role"]) == (
-        "existing",
+        "pending",
         "Member",
     )
-    # The membership Reactivate would restore is active again at the
-    # invite's level, Member, not at the last level it held.
+    # Nothing is active until the removed member follows the link.
+    assert not _org_membership_of(removed, tool_context.organization).is_active
+    pending = OrganizationInvite.objects.get(
+        organization=tool_context.organization,
+        target_email__iexact=removed.email,
+        status=InviteStatus.PENDING,
+    )
+    # Following the link accepts the invite, as the join link's POST does.
+    pending.accept(removed)
+
+    # The membership comes back at the invite's level, Member, not at the
+    # last level it held.
     membership = _org_membership_of(removed, tool_context.organization)
     assert (membership.role, membership.level, membership.is_active) == (
         "Member",
@@ -2395,7 +2767,7 @@ def test_a_removed_account_not_yet_activated_comes_back_as_reactivate_would(
         assert [r["status"] for r in result.data["results"]] == ["pending"]
         assert [invite.status for invite in invites] == [InviteStatus.PENDING]
         send.assert_called_once_with(
-            account.email, tool_context.organization, actor.user
+            account.email, tool_context.organization, actor.user, offer=invites.get()
         )
         return
     assert result.data["results"] == [], result.content
@@ -2452,15 +2824,19 @@ def test_an_inactive_row_waits_only_on_an_unexpired_pending_invite(
     if not expired:
         # The row waits on the invite: the pending invite path, where the
         # Admin may change their own Admin invite. The account is active,
-        # so the invite is accepted.
+        # but it joins only from the link the invite email carries.
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["existing"]
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
         assert (pending.status, pending.level, pending.accepted_by_id) == (
-            InviteStatus.ACCEPTED,
+            InviteStatus.PENDING,
             Level.ADMIN,
-            account.id,
+            None,
         )
-        assert (membership.level, membership.is_active) == (Level.ADMIN, True)
+        assert (membership.level, membership.is_active) == (Level.ADMIN, False)
+        send.assert_called_once_with(
+            account.email, tool_context.organization, actor.user, offer=pending
+        )
+        assert not _has_active_access(account, tool_context.organization)
         return
     # An expired invite cannot be accepted, so the row is a removed Admin,
     # which an Admin does not bring back. The invite is left as it was.
@@ -2524,7 +2900,9 @@ def test_a_pending_invite_in_another_case_still_makes_the_row_wait(
         Level.ADMIN,
         pending.target_email,
     )
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=invite
+    )
     assert not _has_active_access(account, tool_context.organization)
 
 
@@ -2676,7 +3054,7 @@ def test_only_an_owner_changes_a_pending_invite_with_no_workspace_seats(
         ]
         assert pending.invited_by_id == actor.user.id
         send.assert_called_once_with(
-            account.email, tool_context.organization, actor.user
+            account.email, tool_context.organization, actor.user, offer=pending
         )
     else:
         assert result.data["results"] == [], result.content
@@ -2718,7 +3096,9 @@ def test_an_admin_changes_their_own_pending_invite_with_no_workspace_seats(
         }
     ]
     assert pending.invited_by_id == actor.user.id
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=pending
+    )
     assert not _has_active_access(account, tool_context.organization)
 
 
@@ -2756,7 +3136,9 @@ def test_an_admin_reruns_their_own_admin_invite_for_an_account_not_yet_activated
     pending.refresh_from_db()
     assert (pending.status, pending.level) == (InviteStatus.PENDING, Level.ADMIN)
     assert pending.invited_by_id == actor.user.id
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=pending
+    )
     assert not _has_active_access(account, tool_context.organization)
 
 
@@ -2838,7 +3220,10 @@ def test_an_invite_into_an_organization_the_caller_cannot_manage_is_refused(
         created_by=tool_context.user,
     )
     outside = ToolContext(
-        user=tool_context.user, organization=other_org, workspace=other_workspace
+        user=tool_context.user,
+        organization=other_org,
+        workspace=other_workspace,
+        support_session=False,
     )
     email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
 
@@ -2931,6 +3316,8 @@ def test_a_revoke_keeps_a_deletion_committed_after_its_lookup(tool_context, mock
 def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
     tool_context, mocker, django_capture_on_commit_callbacks
 ):
+    from accounts.models.user import OrgApiKey
+
     key = _someone_elses_key(tool_context)
     publish = mocker.patch("accounts.key_cache.publish_key_revocation")
 
@@ -2942,7 +3329,36 @@ def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
     publish.assert_called_once_with(key.api_key, key.secret_key)
     key.refresh_from_db()
     assert key.enabled is False
-    assert key.deleted is False
+    assert key.deleted is True
+    assert key.deleted_at is not None
+    assert not OrgApiKey.no_workspace_objects.filter(pk=key.pk).exists()
+
+
+def test_revoked_key_is_soft_deleted_and_cannot_be_reenabled(tool_context):
+    from rest_framework.test import APIClient
+
+    from accounts.models.user import OrgApiKey
+
+    key = _someone_elses_key(tool_context)
+    result = run_tool("revoke_api_key", {"key_id": str(key.id)}, tool_context)
+
+    assert not result.is_error, result.content
+    stored = OrgApiKey.all_objects.get(pk=key.pk)
+    assert stored.enabled is False
+    assert stored.deleted is True
+    assert stored.deleted_at is not None
+
+    client = APIClient()
+    client.force_authenticate(user=tool_context.user)
+    resp = client.post(
+        "/accounts/key/enable_key/",
+        {"key_id": str(key.id)},
+        format="json",
+    )
+    assert resp.status_code == 400
+    stored.refresh_from_db()
+    assert stored.enabled is False
+    assert stored.deleted is True
 
 
 def test_a_revoke_rereads_the_key_under_a_row_lock(tool_context):
@@ -3114,6 +3530,7 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
         user=target,
         organization=tool_context.organization,
         workspace=tool_context.workspace,
+        support_session=False,
     )
     refused = run_tool("create_api_key", {"name": "after demotion"}, as_target)
     assert refused.error_code == "PERMISSION_DENIED", refused.content

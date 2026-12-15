@@ -511,6 +511,8 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
         patch("simulate.tasks.alk_sim.close_old_connections"),
         patch.object(CallExecution.objects, "select_related", return_value=qs_voice),
         patch.object(alk_sim, "call_errored", return_value=False),
+        # No database here: the call's run is taken as one that keeps recordings.
+        patch.object(alk_sim, "call_recordings_kept", return_value=True),
         patch.object(
             alk_sim, "server_reachable_url", return_value="http://minio:9000/audio.wav"
         ),

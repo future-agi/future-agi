@@ -267,6 +267,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         bounded_sampling_rate: float | None = None,
         eval_count_mode: bool = False,
         simulation_filter: str = SIMULATION_FILTER_INCLUDE,
+        use_display_trace_name: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id=project_id, project_ids=project_ids, **kwargs)
@@ -277,6 +278,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         self.page_size = page_size
         self.filters = filters or []
         self.sort_params = sort_params or []
+        # Lists filter the name they display; graph membership uses the stored name.
+        self._use_display_trace_name = use_display_trace_name
         self._eval_config_ids_known = eval_config_ids is not None
         self.eval_config_ids = eval_config_ids or []
         self.project_version_id = project_version_id
@@ -438,6 +441,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         return partition_trace_filter_plans(
             filters,
             filter_builder_cls=self._FILTER_BUILDER_CLS,
+            use_display_trace_name=self._use_display_trace_name,
         )
 
     def _has_simulation_filter(self) -> bool:
@@ -5456,10 +5460,15 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         *,
         created_at_floor: datetime | None = None,
         created_at_ceiling: datetime | None = None,
+        project_eval_config_ids: tuple[str, ...] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered trace ids only — same root-span predicate/window as build(),
         no pagination/order. Lets the eval resolver select the same traces this
         list endpoint returns.
+
+        ``project_eval_config_ids`` (eval resolver only): when given, eval
+        membership filters match only evals of these project eval configs, so
+        a trace id shared with another project cannot borrow its evals.
 
         ``created_at_floor`` (continuous eval tasks only): floor the root-span
         scan on CH arrival time (``created_at``) instead of event time
@@ -5499,6 +5508,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # span history. Safe here: this builder always binds
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
+            strict_trace_project_correlation=project_eval_config_ids is not None,
+            trace_project_eval_config_ids=project_eval_config_ids,
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)

@@ -418,6 +418,98 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     _TRACE_TAGS_VERSION = "_version"
     _TRACE_TAGS_DELETED = "is_deleted"
 
+    @staticmethod
+    def _environment_expr() -> str:
+        return (
+            "multiIf("
+            "environment != '' AND environment != 'default', toString(environment), "
+            "mapContains(attrs_string, 'langfuse.environment') AND attrs_string['langfuse.environment'] != '', attrs_string['langfuse.environment'], "
+            "mapContains(attrs_string, 'deployment.environment.name') AND attrs_string['deployment.environment.name'] != '', attrs_string['deployment.environment.name'], "
+            "mapContains(attrs_string, 'deployment.environment') AND attrs_string['deployment.environment'] != '', attrs_string['deployment.environment'], "
+            "mapContains(attrs_string, 'environment') AND attrs_string['environment'] != '', attrs_string['environment'], "
+            "ifNull(resource_attrs.`langfuse.environment`.:String, '') != '', toString(resource_attrs.`langfuse.environment`.:String), "
+            "ifNull(resource_attrs.`deployment.environment.name`.:String, '') != '', toString(resource_attrs.`deployment.environment.name`.:String), "
+            "ifNull(resource_attrs.`deployment.environment`.:String, '') != '', toString(resource_attrs.`deployment.environment`.:String), "
+            "'default'"
+            ")"
+        )
+
+    @staticmethod
+    def _release_expr() -> str:
+        return (
+            "multiIf("
+            "release != '', toString(release), "
+            "mapContains(attrs_string, 'langfuse.release') AND attrs_string['langfuse.release'] != '', attrs_string['langfuse.release'], "
+            "mapContains(attrs_string, 'release') AND attrs_string['release'] != '', attrs_string['release'], "
+            "mapContains(attrs_string, 'service.version') AND attrs_string['service.version'] != '', attrs_string['service.version'], "
+            "ifNull(resource_attrs.`langfuse.release`.:String, '') != '', toString(resource_attrs.`langfuse.release`.:String), "
+            "ifNull(resource_attrs.`release`.:String, '') != '', toString(resource_attrs.`release`.:String), "
+            "ifNull(resource_attrs.`service.version`.:String, '') != '', toString(resource_attrs.`service.version`.:String), "
+            "''"
+            ")"
+        )
+
+    def _build_system_metric_condition(
+        self,
+        col_id: str,
+        filter_type: str | None,
+        filter_op: str | None,
+        filter_value: Any,
+    ) -> str | None:
+        if col_id in ("environment", "release"):
+            expr = (
+                self._environment_expr()
+                if col_id == "environment"
+                else self._release_expr()
+            )
+            inner: str | None
+            if filter_op == "is_null":
+                inner = (
+                    f"({expr} = '' OR {expr} = 'default')"
+                    if col_id == "environment"
+                    else f"({expr} = '')"
+                )
+            elif filter_op == "is_not_null":
+                inner = (
+                    f"({expr} != '' AND {expr} != 'default')"
+                    if col_id == "environment"
+                    else f"({expr} != '')"
+                )
+            else:
+                inner = self._build_expr_condition(
+                    expr,
+                    filter_op,
+                    filter_value,
+                    case_insensitive=False,
+                )
+            if not inner:
+                return None
+            if self.query_mode == self.QUERY_MODE_SPAN:
+                return inner
+            project_pred = (
+                "project_id IN %(project_ids)s"
+                if self._org_scoped
+                else "project_id = %(project_id)s"
+            )
+            candidate_filter = self._candidate_trace_filter()
+            version_filter = (
+                " AND project_version_id = %(project_version_id)s"
+                if self.span_version_scope
+                else ""
+            )
+            return (
+                f"trace_id IN ("
+                f"SELECT trace_id FROM {self.table} "
+                f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
+                f"{self._span_membership_date_filter()}"
+                f"{version_filter} "
+                f"{candidate_filter} "
+                f"AND {inner})"
+            )
+        return super()._build_system_metric_condition(
+            col_id, filter_type, filter_op, filter_value
+        )
+
     def _score_resolved_span_columns_sql(self) -> str:
         return "project_id, id, trace_id, start_time, observation_type, service_name"
 

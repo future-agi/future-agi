@@ -208,7 +208,9 @@ class TestInviteLogFields:
         ]
         assert INVITEE not in str(logs)
 
-    def test_delivery_failure_logs_the_class_only(self, user, organization):
+    def test_delivery_failure_logs_the_class_only(
+        self, user, organization, django_capture_on_commit_callbacks
+    ):
         invitee = _invitee(organization, user)
         with (
             patch(
@@ -216,6 +218,7 @@ class TestInviteLogFields:
                 side_effect=RuntimeError(f"550 recipient {INVITEE} refused"),
             ),
             capture_logs() as logs,
+            django_capture_on_commit_callbacks(execute=True),
         ):
             send_invite_email(INVITEE, organization, user)
 
@@ -247,6 +250,8 @@ class TestInviteLogFields:
             )
 
         assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["invited"] == []
+        assert INVITEE not in response.content.decode()
         failed = _events(logs, "invite_unexpected_error")
         assert len(failed) == 1
         assert failed[0]["error_type"] == "RuntimeError"

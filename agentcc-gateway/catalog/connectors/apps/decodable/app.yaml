@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "decodable"
+version: "1.0.0"
+name: "Decodable"
+description: "Managed Apache Flink SQL stream processing for real-time data transformations."
+vendor:
+  name: "Decodable"
+  domains:
+    - "decodable.co"
+eeCategory: "data"
+group: "other"
+categories:
+  - "stream-processing"
+  - "flink"
+  - "data-pipelines"
+tags:
+  - "decodable"
+  - "flink"
+  - "streaming-sql"
+  - "cdc"
+docsUrl: "https://docs.decodable.co"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.decodable.co"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

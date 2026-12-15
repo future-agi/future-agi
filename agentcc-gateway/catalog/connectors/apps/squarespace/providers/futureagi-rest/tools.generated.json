@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.squarespace.com/",
+    "sha256": "e9fb816d008c21953976a83281de44b793167ff58bc5bbc579175de9b7823ae8"
+  },
+  "tools": [
+    {
+      "name": "list_sq_profiles",
+      "title": "List Squarespace sq profiles",
+      "description": "Retrieve a paginated list of sq profiles from Squarespace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sq profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sq_profile",
+      "title": "Get Squarespace sq profile",
+      "description": "Fetch full details for one Squarespace sq profile by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Squarespace sq profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sq_profiles",
+      "title": "Search Squarespace sq profiles",
+      "description": "Search and filter Squarespace sq profiles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/profiles/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sq profiles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sq_profile",
+      "title": "Update Squarespace sq profile",
+      "description": "Update fields on an existing Squarespace sq profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Squarespace sq profile identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member or subscriber email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sq_webhooks",
+      "title": "List Squarespace sq webhooks",
+      "description": "Retrieve a paginated list of sq webhooks from Squarespace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/webhook_subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sq webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sq_webhook",
+      "title": "Get Squarespace sq webhook",
+      "description": "Fetch full details for one Squarespace sq webhook by subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/webhook_subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Squarespace sq webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sq_webhook",
+      "title": "Create Squarespace sq webhook",
+      "description": "Create a new sq webhook record in Squarespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/webhook_subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_url": {
+            "type": "string",
+            "description": "Callback HTTPS URL"
+          },
+          "topics": {
+            "type": "array",
+            "description": "Subscribed webhook topics",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "endpoint_url",
+          "topics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sq_webhook",
+      "title": "Update Squarespace sq webhook",
+      "description": "Update fields on an existing Squarespace sq webhook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/webhook_subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Squarespace sq webhook identifier"
+          },
+          "endpoint_url": {
+            "type": "string",
+            "description": "Callback HTTPS URL"
+          },
+          "topics": {
+            "type": "array",
+            "description": "Subscribed webhook topics",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sq_webhook",
+      "title": "Delete Squarespace sq webhook",
+      "description": "Permanently delete a sq webhook from Squarespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.0/webhook_subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Squarespace sq webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sq_pages",
+      "title": "List Squarespace sq pages",
+      "description": "Retrieve a paginated list of sq pages from Squarespace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sq pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sq_page",
+      "title": "Get Squarespace sq page",
+      "description": "Fetch full details for one Squarespace sq page by page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Squarespace sq page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sq_page",
+      "title": "Create Squarespace sq page",
+      "description": "Create a new sq page record in Squarespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Site page title"
+          },
+          "url_slug": {
+            "type": "string",
+            "description": "Page path slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "title",
+          "url_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sq_page",
+      "title": "Update Squarespace sq page",
+      "description": "Update fields on an existing Squarespace sq page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Squarespace sq page identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Site page title"
+          },
+          "url_slug": {
+            "type": "string",
+            "description": "Page path slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sq_form_entries",
+      "title": "List Squarespace sq form entries",
+      "description": "Retrieve a paginated list of sq form entries from Squarespace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/forms/{form_id}/submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Squarespace form id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sq form entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sq_form_entry",
+      "title": "Get Squarespace sq form entry",
+      "description": "Fetch full details for one Squarespace sq form entry by submission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/forms/{form_id}/submissions/{submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Squarespace form id parameter"
+          },
+          "submission_id": {
+            "type": "string",
+            "description": "Squarespace sq form entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "form_id",
+          "submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sq_form_entries",
+      "title": "Search Squarespace sq form entries",
+      "description": "Search and filter Squarespace sq form entries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/forms/{form_id}/submissions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Squarespace form id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sq form entries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "form_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sq_form_entry",
+      "title": "Delete Squarespace sq form entry",
+      "description": "Permanently delete a sq form entry from Squarespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.0/forms/{form_id}/submissions/{submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Squarespace form id parameter"
+          },
+          "submission_id": {
+            "type": "string",
+            "description": "Squarespace sq form entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "form_id",
+          "submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rotate_squarespace_webhook_secret",
+      "title": "Rotate Squarespace webhook secret",
+      "description": "Generate a fresh HMAC signing secret for a Squarespace webhook subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/webhook_subscriptions/{subscription_id}/actions/rotateSecret"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_squarespace_test_hook",
+      "title": "Send Squarespace test webhook",
+      "description": "Dispatch a synthetic verification payload to a Squarespace webhook URL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/webhook_subscriptions/{subscription_id}/actions/sendTestNotification"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription ID"
+          },
+          "topic": {
+            "type": "string",
+            "description": "Event topic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squarespace.com",
+        "required": [
+          "subscription_id",
+          "topic"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

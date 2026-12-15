@@ -65,20 +65,33 @@ export function extractFlows(entries) {
   return flows.sort((a, b) => a.id.localeCompare(b.id));
 }
 
+// Journey specs allocate one base flow id (`JRN-E2E-000`) and emit dotted leg
+// ids (`JRN-E2E-000.L1`, `JRN-E2E-004.L1.baseline`) dynamically from a loop.
+const baseFlowId = (id) => {
+  const dot = id.indexOf(".");
+  return dot === -1 ? id : id.slice(0, dot);
+};
+
 // [label, values] pairs where the Playwright-listed flows and the spec-text
 // reading (flow-ids.mjs) disagree; empty when they match.
 export function catalogDisagreements(flows, fromText) {
   const listedIds = [...new Set(flows.map((f) => f.id))].sort();
+  const listedSet = new Set(listedIds);
+  const listedBaseSet = new Set(listedIds.map(baseFlowId));
+  const fromTextIds = [...new Set(fromText.ids)].sort();
+  const fromTextSet = new Set(fromTextIds);
   const listedAreas = [...new Set(flows.map((f) => f.area))].sort();
   const missing = (a, b) => a.filter((x) => !b.includes(x));
   return [
     [
       "flow ids Playwright lists but spec text lacks",
-      missing(listedIds, fromText.ids),
+      listedIds.filter(
+        (id) => !fromTextSet.has(id) && !fromTextSet.has(baseFlowId(id)),
+      ),
     ],
     [
       "flow ids in spec text that Playwright does not list",
-      missing(fromText.ids, listedIds),
+      fromTextIds.filter((id) => !listedSet.has(id) && !listedBaseSet.has(id)),
     ],
     [
       "areas Playwright lists but spec text lacks",

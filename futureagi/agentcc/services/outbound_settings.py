@@ -41,6 +41,7 @@ from django.conf import settings
 
 from agentcc.services.url_safety import (
     METADATA_HOSTNAMES,
+    ensure_mcp_or_a2a_upstream_url_allowed,
     private_provider_urls_allowed,
 )
 from tfc.utils.ssrf_guard import IPClass, classify_ip, run_before_deadline
@@ -98,7 +99,17 @@ _NEVER_NETWORKS = (ipaddress.ip_network("64:ff9b:1::/48"),)
 # (serializers/guardrail_policy.py _extract_secrets). A push replaces it with
 # the secret saved under the check's name (services/config_push.py), so a
 # check left on can send a secret saved in another entry of the same name.
-SENSITIVE_KEYS = frozenset({"api_key", "secret_key", "access_key", "password"})
+SENSITIVE_KEYS = frozenset(
+    {
+        "api_key",
+        "secret_key",
+        "access_key",
+        "password",
+        "token",
+        "client_id",
+        "client_secret",
+    }
+)
 ENCRYPTED_SENTINEL = "__encrypted__"
 
 
@@ -783,3 +794,48 @@ def alerting_settings_error(value, path="alerting", lookups=None):
         if reason:
             return f"{child}.url {reason}"
     return None
+
+
+def _validate_upstream_entries(entries):
+    for child, item in entries:
+        if not isinstance(item, dict):
+            continue
+        for field in ("url", "endpoint"):
+            raw_url = item.get(field)
+            if raw_url is None or raw_url == "":
+                continue
+            try:
+                ensure_mcp_or_a2a_upstream_url_allowed(
+                    raw_url, label=f"{child}.{field}"
+                )
+            except ValueError as exc:
+                return str(exc)
+    return None
+
+
+def mcp_settings_error(value, path="mcp"):
+    """Reason MCP server settings may not be saved, or None."""
+    if not isinstance(value, dict):
+        return None
+    servers = value.get("servers")
+    if isinstance(servers, dict):
+        entries = [(f"{path}.servers.{key}", item) for key, item in servers.items()]
+    elif isinstance(servers, list):
+        entries = [(f"{path}.servers[{i}]", item) for i, item in enumerate(servers)]
+    else:
+        entries = []
+    return _validate_upstream_entries(entries)
+
+
+def a2a_settings_error(value, path="a2a"):
+    """Reason A2A agent settings may not be saved, or None."""
+    if not isinstance(value, dict):
+        return None
+    agents = value.get("agents")
+    if isinstance(agents, dict):
+        entries = [(f"{path}.agents.{key}", item) for key, item in agents.items()]
+    elif isinstance(agents, list):
+        entries = [(f"{path}.agents[{i}]", item) for i, item in enumerate(agents)]
+    else:
+        entries = []
+    return _validate_upstream_entries(entries)

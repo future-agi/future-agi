@@ -148,6 +148,9 @@ class RunTestNameView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
 
+            # Same workspace scope as chat-execute, so the id returned here is
+            # one the caller can run; another workspace's run test of the same
+            # name is not a match.
             qs = RunTest.no_workspace_objects.filter(
                 run_test_workspace_filter(request),
                 name=run_test_name,
@@ -160,6 +163,17 @@ class RunTestNameView(APIView):
                     run_test_name=run_test_name,
                     organization_id=str(organization.id),
                     count=count,
+                )
+                # With no workspace selected, an Admin or Owner reads every
+                # workspace of the organization (run_test_workspace_filter).
+                scope = (
+                    "workspace"
+                    if getattr(request, "workspace", None) is not None
+                    else "organization"
+                )
+                return self.gm.bad_request(
+                    f"{count} run tests are named '{run_test_name}' in your "
+                    f"{scope}. Rename one or run it by id."
                 )
             run_test = qs.first()
             if not run_test:
@@ -824,6 +838,7 @@ class ChatSendMessageView(APIView):
                 workspace=request.workspace,
                 messages=chat_request.messages,
                 metrics=chat_request.metrics,
+                final_turn=bool(chat_request.final_turn),
             )
             if response is None:
                 return self.gm.bad_request("Failed to send message")

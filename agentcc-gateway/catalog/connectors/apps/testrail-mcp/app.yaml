@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "testrail-mcp"
+version: "1.0.0"
+name: "TestRail QA MCP"
+description: "Remote MCP server for managing TestRail QA cases, release test runs, and pass/fail summaries."
+vendor:
+  name: "Idera"
+  domains:
+    - "testrail.com"
+    - "testrail.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "test-management"
+  - "qa-testing"
+  - "mcp"
+tags:
+  - "testrail"
+  - "test-cases"
+  - "milestones"
+  - "mcp"
+docsUrl: "https://support.testrail.com/hc/en-us/sections/7077199254420-API"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.testrail.com/hc/en-us/sections/7077199254420-API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -308,6 +308,42 @@ def check_gateway_redis(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_url_db(url: str) -> str:
+    """Return the integer DB index in a redis:// or rediss:// URL, defaulting to '0'."""
+    no_query = re.sub(r"[?#].*$", "", url or "")
+    match = re.search(r"/([0-9]+)$", no_query)
+    return match.group(1) if match else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB (FI_AUTH_REDIS_DB) must match the
+    Redis DB in the backend/worker REDIS_URL so usage:events reach the billing
+    consumer in every chart mode."""
+    failed = []
+    backend_redis_url = next(
+        (
+            env_values(pod_spec(d)["containers"][0]).get("REDIS_URL")
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        None,
+    )
+    if not backend_redis_url:
+        return failed
+    expected_db = _redis_url_db(backend_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment" or component(doc) != "fi-collector":
+            continue
+        values = env_values(pod_spec(doc)["containers"][0])
+        actual_db = values.get("FI_AUTH_REDIS_DB")
+        if actual_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector FI_AUTH_REDIS_DB={actual_db!r} does not match "
+                f"backend REDIS_URL db {expected_db!r} ({backend_redis_url!r})"
+            )
+    return failed
+
+
 def prestop_seconds(container: dict) -> int:
     pre = container.get("lifecycle", {}).get("preStop", {})
     if "sleep" in pre:
@@ -353,9 +389,10 @@ def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[s
     if pvc is None:
         return failed  # existingClaim: not ours to check
     rolling = doc["spec"].get("strategy", {}).get("rollingUpdate", {})
-    if "ReadWriteMany" not in pvc["spec"].get("accessModes", []) and rolling.get(
-        "maxSurge"
-    ) != 0:
+    if (
+        "ReadWriteMany" not in pvc["spec"].get("accessModes", [])
+        and rolling.get("maxSurge") != 0
+    ):
         failed.append(f"{where}: a ReadWriteOnce data claim with a surge rollout")
     annotations = pvc["metadata"].get("annotations") or {}
     if annotations.get("helm.sh/resource-policy") != "keep":
@@ -395,7 +432,9 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
                 r"(\d+)s", env_values(container).get("FI_SHUTDOWN_DRAIN_TIMEOUT", "")
             )
             if not drain:
-                failed.append(f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds")
+                failed.append(
+                    f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds"
+                )
             elif grace - prestop_seconds(container) - int(drain.group(1)) < 10:
                 failed.append(
                     f"{where}: grace {grace} leaves under 10s after the preStop "
@@ -430,7 +469,7 @@ def check_worker_queues(docs: list[dict]) -> list[str]:
     generic = env_values(pod_spec(deployments["worker"])["containers"][0])
     if (
         generic.get("TEMPORAL_EXCLUDED_QUEUES")
-        != "simulation_runner,tasks_xl,agent_compass"
+        != "simulation_runner,simulation_runner_launch,simulation_runner_poll,tasks_xl,agent_compass"
     ):
         failed.append(
             "worker-queues: the all-queues worker still polls the dedicated queues "
@@ -698,8 +737,64 @@ def check_local(docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_db_from_url(url: str) -> str:
+    path = (urlparse(url).path or "").lstrip("/")
+    return path if path.isdigit() else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB must match the backend/worker REDIS_URL."""
+    failed = []
+    app = next(
+        (
+            env_values(pod_spec(d)["containers"][0])
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        {},
+    )
+    app_redis_url = app.get("REDIS_URL") or ""
+    if not app_redis_url:
+        return failed
+    expected_db = _redis_db_from_url(app_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment":
+            continue
+        comp = component(doc)
+        values = env_values(pod_spec(doc)["containers"][0])
+        if comp != "fi-collector":
+            # Verify any worker Deployment carrying REDIS_URL uses the same DB as backend
+            worker_redis = values.get("REDIS_URL") or ""
+            if worker_redis and _redis_db_from_url(worker_redis) != expected_db:
+                failed.append(
+                    f"{name}: {comp} REDIS_URL DB {_redis_db_from_url(worker_redis)} != backend REDIS_URL DB {expected_db}"
+                )
+            continue
+        addr = values.get("FI_AUTH_REDIS_ADDR") or ""
+        explicit_db = values.get("FI_AUTH_REDIS_DB")
+        if explicit_db is None:
+            failed.append(
+                f"{name}: fi-collector missing FI_AUTH_REDIS_DB (expected {expected_db})"
+            )
+            continue
+        if addr.startswith(("redis://", "rediss://")):
+            url_path = (urlparse(addr).path or "").lstrip("/")
+            collector_db = url_path if url_path.isdigit() else str(explicit_db)
+        else:
+            collector_db = str(explicit_db)
+        if collector_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector Redis DB {collector_db} != backend REDIS_URL DB {expected_db}"
+            )
+    return failed
+
+
 def check_render(name: str, docs: list[dict]) -> list[str]:
-    failed = check_gateway_redis(name, docs) + check_scheduling(name, docs)
+    failed = (
+        check_gateway_redis(name, docs)
+        + check_collector_redis_db(name, docs)
+        + check_scheduling(name, docs)
+    )
     workloads = [d for d in docs if d["kind"] in WORKLOADS]
     job_hooks = [
         d["metadata"].get("annotations", {}).get("helm.sh/hook", "")
@@ -894,6 +989,29 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         # (secrets.existingSecret) only when the chart renders no copy of it.
         if ref not in secret_keys and (holders or ref[0] in rendered_secrets):
             failed.append(f"{name}: no Secret holds AGENTCC_WEBHOOK_SECRET {ref}")
+
+    # The gateway's Connected Accounts vault needs GATEWAY_POOL_MASTER_KEY and
+    # a writable GATEWAY_POOL_STORE_PATH.
+    pool_keys = []
+    for doc in workloads:
+        if component(doc) != "agentcc-gateway":
+            continue
+        for container in containers(doc):
+            if not env_values(container).get("GATEWAY_POOL_STORE_PATH"):
+                failed.append(f"{name}: gateway is missing GATEWAY_POOL_STORE_PATH")
+            found_key = None
+            for entry in container.get("env", []):
+                if entry["name"] == "GATEWAY_POOL_MASTER_KEY":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    found_key = (ref.get("name"), ref.get("key"))
+            if not found_key or not all(found_key):
+                failed.append(f"{name}: gateway is missing GATEWAY_POOL_MASTER_KEY")
+            else:
+                pool_keys.append(found_key)
+    pool_holders = {ref for ref in secret_keys if ref[1] == "GATEWAY_POOL_MASTER_KEY"}
+    for ref in set(pool_keys):
+        if ref not in secret_keys and (pool_holders or ref[0] in rendered_secrets):
+            failed.append(f"{name}: no Secret holds GATEWAY_POOL_MASTER_KEY {ref}")
 
     # The Secret comes back with `helm rollback`.
     for secret in (d for d in docs if d["kind"] == "Secret"):
@@ -1433,9 +1551,13 @@ def check_overrides(bundled: list[dict], overrides: list[dict]) -> list[str]:
                 failed.append(f"{render}: the collector claim {claim} does not render")
         else:
             if "emptyDir" not in data:
-                failed.append(f"{render}: the collector's data volume is not an emptyDir")
+                failed.append(
+                    f"{render}: the collector's data volume is not an emptyDir"
+                )
             if claim in pvcs:
-                failed.append(f"{render}: a collector claim renders with persistence off")
+                failed.append(
+                    f"{render}: a collector claim renders with persistence off"
+                )
             if (rolling.get("maxSurge"), rolling.get("maxUnavailable")) != (1, 0):
                 failed.append(
                     f"{render}: the collector without a volume does not roll out with surge 1/0"
@@ -1465,22 +1587,34 @@ def check_gitops(docs: list[dict]) -> list[str]:
     for doc in (d for d in docs if d["kind"] in WORKLOADS):
         for container in containers(doc):
             for entry in container.get("env", []):
-                if entry["name"] != "AGENTCC_WEBHOOK_SECRET":
+                if entry["name"] not in (
+                    "AGENTCC_WEBHOOK_SECRET",
+                    "GATEWAY_POOL_MASTER_KEY",
+                ):
                     continue
                 ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
                 if (ref.get("name"), ref.get("key")) != (
                     "futureagi-app",
-                    "AGENTCC_WEBHOOK_SECRET",
+                    entry["name"],
                 ):
                     failed.append(
                         f"gitops: {doc['kind']} {doc['metadata']['name']} reads "
-                        f"AGENTCC_WEBHOOK_SECRET from {ref}, not secrets.existingSecret"
+                        f"{entry['name']} from {ref}, not secrets.existingSecret"
+                    )
+                if (
+                    entry["name"] == "GATEWAY_POOL_MASTER_KEY"
+                    and ref.get("optional") is not True
+                ):
+                    failed.append(
+                        f"gitops: {doc['kind']} {doc['metadata']['name']} must mark "
+                        "GATEWAY_POOL_MASTER_KEY optional: true when using secrets.existingSecret"
                     )
     for secret in (d for d in docs if d["kind"] == "Secret"):
-        if "AGENTCC_WEBHOOK_SECRET" in (secret.get("data") or {}):
-            failed.append(
-                f"gitops: Secret {secret['metadata']['name']} generates AGENTCC_WEBHOOK_SECRET"
-            )
+        for key in ("AGENTCC_WEBHOOK_SECRET", "GATEWAY_POOL_MASTER_KEY"):
+            if key in (secret.get("data") or {}):
+                failed.append(
+                    f"gitops: Secret {secret['metadata']['name']} generates {key}"
+                )
     return failed
 
 
@@ -1816,6 +1950,167 @@ def check_native_tls(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
+# What eval code may never reach over IPv4: the except list of the code
+# sandbox's internet rule (templates/networkpolicy.yaml), as the executor
+# blocks it, before the cluster's own CIDRs.
+SANDBOX_BLOCKED_IPV4 = (
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+    "255.255.255.255/32",
+    "168.63.129.16/32",
+)
+
+
+def code_executor_env(docs: list[dict]) -> dict | None:
+    deployment = next(
+        (
+            d
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "code-executor"
+        ),
+        None,
+    )
+    if deployment is None:
+        return None
+    return env_values(pod_spec(deployment)["containers"][0])
+
+
+def code_executor_egress(docs: list[dict]) -> list[dict]:
+    """The egress rules of the NetworkPolicies that select the code sandbox."""
+    return [
+        rule
+        for d in docs
+        if d["kind"] == "NetworkPolicy"
+        and d["spec"]["podSelector"].get("matchLabels", {}).get(
+            "app.kubernetes.io/component"
+        )
+        == "code-executor"
+        and "Egress" in d["spec"].get("policyTypes", [])
+        for rule in d["spec"].get("egress", [])
+    ]
+
+
+def internet_rules(rules: list[dict]) -> list[dict]:
+    return [r for r in rules if any("ipBlock" in peer for peer in r.get("to", []))]
+
+
+def check_code_executor_network(name: str, docs: list[dict]) -> list[str]:
+    """The code sandbox's NetworkPolicy sends DNS to the cluster's DNS pods
+    only, and has an internet rule exactly when CODE_EXECUTOR_ALLOW_NETWORK is
+    on: 0.0.0.0/0 except every blocked range and the cluster's IPv4 CIDRs, on
+    TCP 80 and 443 only, with no IPv6 block."""
+    env = code_executor_env(docs)
+    if env is None:
+        return []
+    failed = []
+    where = f"{name}: code-executor"
+    allowed = env.get("CODE_EXECUTOR_ALLOW_NETWORK") == "true"
+    cidrs = [c for c in (env.get("CODE_EXECUTOR_BLOCKED_CIDRS") or "").split(",") if c]
+    if allowed and not cidrs:
+        failed.append(f"{where} has network access without CODE_EXECUTOR_BLOCKED_CIDRS")
+    rules = code_executor_egress(docs)
+    if not rules:
+        return failed  # networkPolicy.enabled=false
+    dns = 0
+    for rule in rules:
+        ports = {(p.get("port"), p.get("protocol", "TCP")) for p in rule.get("ports", [])}
+        peers = rule.get("to", [])
+        if not peers or not ports:
+            failed.append(f"{where}: an egress rule open to every destination or port: {rule}")
+        elif ports <= {(53, "UDP"), (53, "TCP")}:
+            dns += 1
+            for peer in peers:
+                if (
+                    "ipBlock" in peer
+                    or not peer.get("namespaceSelector", {}).get("matchLabels")
+                    or not peer.get("podSelector", {}).get("matchLabels")
+                ):
+                    failed.append(
+                        f"{where}: DNS goes to {peer}, not to the cluster's DNS pods "
+                        "(a namespaceSelector and a podSelector in one peer)"
+                    )
+        elif not all("ipBlock" in peer for peer in peers):
+            failed.append(f"{where}: an egress rule to pods other than DNS: {rule}")
+    if not dns:
+        failed.append(f"{where}: no DNS rule to the cluster's DNS pods")
+    internet = internet_rules(rules)
+    if allowed != bool(internet):
+        failed.append(
+            f"{where}: CODE_EXECUTOR_ALLOW_NETWORK is "
+            f"{env.get('CODE_EXECUTOR_ALLOW_NETWORK')!r}, and the NetworkPolicy has "
+            f"{len(internet)} internet rules"
+        )
+    wanted = set(SANDBOX_BLOCKED_IPV4) | {c for c in cidrs if ":" not in c}
+    for rule in internet:
+        ports = {(p.get("port"), p.get("protocol", "TCP")) for p in rule.get("ports", [])}
+        if ports != {(80, "TCP"), (443, "TCP")}:
+            failed.append(
+                f"{where}: the internet rule opens {sorted(ports, key=str)}, not TCP 80 and 443 only"
+            )
+        for peer in rule.get("to", []):
+            block = peer.get("ipBlock") or {}
+            excepted = set(block.get("except", []))
+            if block.get("cidr") != "0.0.0.0/0":
+                failed.append(
+                    f"{where}: an internet rule to {block.get('cidr')!r}, not 0.0.0.0/0 with exceptions"
+                )
+            if wanted - excepted:
+                failed.append(
+                    f"{where}: the internet rule does not leave out {sorted(wanted - excepted)}"
+                )
+            if any(":" in c for c in [block.get("cidr") or "", *excepted]):
+                failed.append(f"{where}: an IPv6 ipBlock {block}: no IPv6 egress rule")
+    return failed
+
+
+def check_code_executor_renders(renders: dict[str, list[dict]]) -> list[str]:
+    """The renders check_code_executor_network relies on: ci/all-components.yaml
+    runs the sandbox without network access, ci/code-executor-network.yaml
+    with it and the cluster's CIDRs (one IPv6)."""
+    failed = []
+    if "all-components" in renders:
+        docs = renders["all-components"]
+        env = code_executor_env(docs)
+        if env is None or not code_executor_egress(docs):
+            failed.append("all-components: no code sandbox and NetworkPolicy rendered")
+        elif "CODE_EXECUTOR_ALLOW_NETWORK" in env or internet_rules(code_executor_egress(docs)):
+            failed.append("all-components: the code sandbox has network access by default")
+    if "code-executor-network" in renders:
+        docs = renders["code-executor-network"]
+        env = code_executor_env(docs) or {}
+        if env.get("CODE_EXECUTOR_ALLOW_NETWORK") != "true" or env.get(
+            "CODE_EXECUTOR_BLOCKED_CIDRS"
+        ) != "10.96.0.0/12,10.244.0.0/16,fd00:10:96::/112":
+            failed.append(
+                "code-executor-network: the sandbox's environment does not follow "
+                "codeExecutor.allowNetwork and networkPolicy.clusterCIDRs"
+            )
+        internet = internet_rules(code_executor_egress(docs))
+        excepted = {
+            c
+            for rule in internet
+            for peer in rule.get("to", [])
+            for c in (peer.get("ipBlock") or {}).get("except", [])
+        }
+        if len(internet) != 1 or not {"10.96.0.0/12", "10.244.0.0/16"} <= excepted:
+            failed.append(
+                "code-executor-network: no internet rule leaving out the cluster's IPv4 CIDRs"
+            )
+    return failed
+
+
 def main() -> int:
     out = Path(sys.argv[1])
     compose = Path(sys.argv[3]) if sys.argv[2:3] == ["--compose"] else None
@@ -1830,6 +2125,7 @@ def main() -> int:
         failed += check_tls_key_mode(name, docs)
         failed += check_bootstrap_order(name, docs)
         failed += check_alb_health_checks(name, docs)
+        failed += check_code_executor_network(name, docs)
         # ci/all-components.yaml turns serviceAccount.automountServiceAccountToken on.
         failed += check_token_mounts(name, docs, mounted=name == "all-components")
     # examples/cloud/gke.yaml: the UI, API and collector; ci/gateway-api.yaml
@@ -1867,6 +2163,7 @@ def main() -> int:
         failed += check_all_components(renders["all-components"])
     if "dockerhub-mirror" in renders:
         failed += check_dockerhub_mirror(renders["dockerhub-mirror"])
+    failed += check_code_executor_renders(renders)
     # ci/all-components.yaml is an external MinIO (backend minio, mode external).
     for render, bundled in (("bundled", True), ("all-components", False)):
         if render in renders:

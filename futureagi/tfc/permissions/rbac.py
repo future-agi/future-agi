@@ -141,12 +141,17 @@ class CanManageTargetUser(BasePermission):
 
         from accounts.models.organization_membership import OrganizationMembership
 
-        try:
-            target_membership = OrganizationMembership.all_objects.get(
+        # A tombstone can sit beside a live row; rank the live row, and fall
+        # back to the newest tombstone only when no live row exists.
+        target_membership = (
+            OrganizationMembership.all_objects.filter(
                 user_id=target_user_id,
                 organization=actor_membership.organization,
             )
-        except OrganizationMembership.DoesNotExist:
+            .order_by("deleted", "-updated_at")
+            .first()
+        )
+        if target_membership is None:
             # Let the view handle non-existent users with a proper 400 error
             return True
 
@@ -174,18 +179,22 @@ def _get_request_workspace_id(request):
 BOUND_KEY_OTHER_WORKSPACE = "This API key can act only in its own workspace."
 
 
-def _is_workspace_bound_key(request) -> bool:
-    """Whether the request authenticated with a workspace-bound API key.
+def is_workspace_bound_org_key(org_api_key) -> bool:
+    """Whether ``org_api_key`` acts only in the workspace it carries.
 
     The organization's system key acts for the whole organization and is not
-    treated as bound.
+    treated as bound, whatever workspace id it holds.
     """
-    org_api_key = getattr(request, "org_api_key", None)
     return (
         org_api_key is not None
         and org_api_key.workspace_id is not None
         and org_api_key.type != "system"
     )
+
+
+def _is_workspace_bound_key(request) -> bool:
+    """Whether the request authenticated with a workspace-bound API key."""
+    return is_workspace_bound_org_key(getattr(request, "org_api_key", None))
 
 
 def bound_key_names_other_workspace(request, workspace_id) -> bool:

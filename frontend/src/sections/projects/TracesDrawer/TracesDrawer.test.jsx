@@ -162,7 +162,7 @@ describe("Session drawer navigation request", () => {
   });
   it.each([
     [0.000029999999999999997, "$0.00003"],
-    [3e-8, "< $0.0000001"],
+    [3e-8, "$0.00000003"],
     [2.37e-5, "$0.0000237"],
     [0, "$0.00"],
     [null, "N/A"],
@@ -188,15 +188,15 @@ describe("Session drawer navigation request", () => {
     const view = render(<TracesDrawer {...props} />);
     expect(screen.getByText("Observed Cost: $0.00", { exact: true })).toBeVisible();
     expect(screen.queryByText("Total Cost: $0.00", { exact: true })).not.toBeInTheDocument();
-    expect(screen.getByRole("note", { name: "Capture coverage" })).toHaveTextContent("0 observed requests");
+    expect(screen.getByRole("note", { name: "Capture coverage" })).toHaveTextContent("We haven't received any model calls");
     state.captureCoverage = { ...state.captureCoverage, request_count: 3 };
     state.totalCost = null;
     view.rerender(<TracesDrawer {...props} />);
     expect(screen.getByText("Observed Cost: N/A", { exact: true })).toBeVisible();
     const note = screen.getByRole("note", { name: "Capture coverage" });
-    expect(note).toHaveTextContent("3 observed requests");
-    expect(note).toHaveTextContent("Capture coverage unknown");
-    expect(note).toHaveTextContent("Source summaries are not added to request usage");
+    expect(note).toHaveTextContent("Usage counts only the 3 model calls we received");
+    expect(note).toHaveTextContent("Some calls may not have been sent");
+    expect(note).toHaveTextContent("the agent's own run summary isn't added");
   });
   it.each(["project-1", null])(
     "loads the same-workspace %s session using the provider contract",

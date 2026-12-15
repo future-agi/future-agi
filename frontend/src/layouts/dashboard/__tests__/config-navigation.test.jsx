@@ -46,7 +46,7 @@ function renderNavigation(capabilities = { metrics_enabled: true }) {
 
 function simulateItems(capabilities) {
   const { result } = renderNavigation(capabilities);
-  return result.current.find((s) => s.subheader === "Simulate").items;
+  return result.current.find((s) => s.subheader === "RL Environments").items;
 }
 
 function simulateTitles(capabilities) {

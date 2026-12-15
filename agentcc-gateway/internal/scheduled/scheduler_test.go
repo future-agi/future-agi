@@ -32,6 +32,7 @@ func TestExecuteJobDoesNotRequeueAToolRefusal(t *testing.T) {
 		{"wrapped refusal", fmt.Errorf("run: %w", models.ErrToolRefusal("unsupported_tool_policy", "x")), StatusFailed, 1},
 		{"same code from upstream", models.ErrBadRequest("invalid_tool_choice", "x"), StatusPending, 1},
 		{"ordinary failure", errors.New("upstream down"), StatusPending, 1},
+		{"metadata refusal", models.ErrBadRequest("metadata_required", "Missing required property: application"), StatusFailed, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := NewMemoryStore(10)

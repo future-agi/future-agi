@@ -1,9 +1,12 @@
 """Rolling a label back goes through the ordinary label or release-request path."""
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
+from django.db import close_old_connections, connection
 from django.urls import include, path, resolve
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -137,6 +140,26 @@ def test_a_note_is_kept_on_the_rollback_event(principal, hub_actor, moved):
     assert HubSkillLabelEvent.objects.get(pk=result["event_id"]).note == (
         "Failed requests rose."
     )
+
+
+def test_service_bounds_label_and_untrimmed_note(principal, hub_actor, moved):
+    skill = moved[0]
+    for version in (1, 2):
+        set_label(skill=skill, actor=hub_actor, name="a", version_number=version)
+    event = skill.label_events.get(label="a", from_version=1)
+
+    def rollback(label, note):
+        return send(
+            principal, hub_actor, moved, label=label, event_id=event.pk, note=note
+        )
+
+    note = "n" * 500
+    refused("invalid_label", 400, rollback, "", note)
+    refused("payload_too_large", 413, rollback, "a", " " + note)
+    assert pointer(skill, "a") == 2
+    result = rollback("a", note)
+    assert skill.label_events.get(pk=result["event_id"]).note == note
+    assert pointer(skill, "a") == 1
 
 
 @pytest.mark.parametrize(
@@ -605,6 +628,50 @@ def test_a_keyed_direct_rollback_records_its_move_and_replays_it(
     )
 
 
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_rollbacks_commit_one_event_and_receipt(principal, hub_actor, moved):
+    skill, _, _, event = moved
+    before = revision(skill)
+    start = Barrier(2)
+
+    def worker(key):
+        close_old_connections()
+        try:
+            preview = rollback_preview(
+                principal=principal, skill=skill, label="production", event_id=event.pk
+            )
+            # Both senders reviewed the same move, but these are not retries.
+            start.wait(timeout=10)
+            result = rollback_label(
+                principal=principal,
+                skill=skill,
+                actor=hub_actor,
+                label="production",
+                idempotency_key=key,
+                **body(preview),
+            )
+            return result["path"], result["event_id"]
+        except SkillsHubError as error:
+            return error.code, error.status
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = {key: pool.submit(worker, key) for key in (uuid4(), uuid4())}
+        outcomes = {key: future.result(timeout=30) for key, future in futures.items()}
+
+    rolled = skill.label_events.get(label="production", from_version=2, to_version=1)
+    operation = HubSkillContextOperation.objects.get(
+        operation="label_rollback", workspace_id=skill.workspace_id
+    )
+    assert outcomes.pop(operation.idempotency_key) == ("label_move", rolled.pk)
+    assert list(outcomes.values()) == [("rollback_stale", 409)]
+    assert operation.result_resource_id == rolled.pk
+    assert operation.response["rolled_back_event_id"] == str(event.pk)
+    assert rolled.release_revision == revision(skill) == before + 1
+    assert pointer(skill) == 1
+
+
 def test_a_keyed_direct_rollback_replays_after_the_label_became_protected(
     principal, hub_actor, moved
 ):
@@ -778,10 +845,108 @@ def body(preview, **changes):
     }
 
 
+def assert_error(response, status, code):
+    assert response.status_code == status, response.data
+    assert response.data["code"] == code, response.data
+
+
+def test_http_rollback_label_and_note_limits(make_client, moved, hub_actor):
+    skill = moved[0]
+    label = "a" * 40
+    for version in (2, 1):
+        set_label(skill=skill, actor=hub_actor, name=label, version_number=version)
+    event = skill.label_events.get(label=label, from_version=2)
+    client = make_client()
+    query = {"event_id": str(event.pk)}
+    response = client.get(url(skill, label), query)
+    assert response.status_code == 200, response.data
+    preview = response.data["result"]
+    assert preview["label"] == label and preview["expected_version"] == 1
+    long_url = url(skill, label + "a")
+    assert_error(client.get(long_url, query), 400, "invalid_label")
+    rejected = client.post(long_url, body(preview), format="json")
+    assert_error(rejected, 400, "invalid_label")
+
+    path = url(skill, label)
+    note = "n" * 500
+    over = client.post(path, body(preview, note=note + "n"), format="json")
+    assert_error(over, 413, "payload_too_large")
+    assert pointer(skill, label) == 1
+    sent = client.post(path, body(preview, note=note), format="json")
+    assert sent.status_code == 200, sent.data
+    rolled = skill.label_events.get(pk=sent.data["result"]["event_id"])
+    assert rolled.note == note and pointer(skill, label) == 2
+
+
+def test_http_rollback_precondition_bounds(make_client, moved):
+    skill, first, _, event = moved
+    client = make_client()
+    path = url(skill)
+    preview = client.get(path, {"event_id": str(event.pk)}).data["result"]
+    assert len(first.digest) == len("sha256:") + 64
+    key = str(uuid4())
+
+    def post(op_key=key, **changes):
+        data = body(preview, **changes)
+        return client.post(path, data, format="json", HTTP_IDEMPOTENCY_KEY=op_key)
+
+    for change in (
+        {"expected_version": 0},
+        {"expected_release_revision": -1},
+        {"expected_digest": first.digest[:-1]},
+        {"expected_digest": first.digest + "a"},
+        {"event_id": str(event.pk) + "0"},
+        {"op_key": key + "0"},
+    ):
+        assert_error(post(**change), 400, "invalid_selector")
+    # Zero is a valid revision, but it predates this move.
+    assert_error(post(expected_release_revision=0), 409, "release_conflict")
+    assert pointer(skill) == 2
+    assert not HubSkillContextOperation.objects.filter(idempotency_key=key).exists()
+    sent = post()
+    assert sent.status_code == 200, sent.data
+    assert pointer(skill) == 1
+
+
 def test_route_is_mounted_beside_the_label_routes(moved):
     match = resolve(url(moved[0]), urlconf=__name__)
     assert match.url_name == "skills-label-rollback"
     assert match.kwargs["label"] == "production"
+
+
+def test_http_rollback_beyond_a_full_history_page(make_client, moved):
+    skill, _, _, event = moved
+    verdict = {"verdict": "no_change", "complete": True}
+    settle(event, "held", verdict, now=timezone.now())
+    # Later moves of another label fill a page, but do not supersede production.
+    HubSkillLabelEvent.objects.bulk_create(
+        [
+            HubSkillLabelEvent(
+                skill=skill,
+                label="staging",
+                from_version=1 + index % 2,
+                to_version=2 - index % 2,
+            )
+            for index in range(100)
+        ]
+    )
+    client = make_client()
+    history = f"{BASE}{skill.pk}/labels/history/"
+    for query in ({"page_size": 101}, {"page_size": 0}, {"page": 0}):
+        assert_error(client.get(history, query), 400, "invalid_selector")
+    first = client.get(history, {"page_size": 100, "page": 1}).data["result"]
+    assert len(first["results"]) == 100 and first["total_pages"] == 2
+    assert all(row["label"] == "staging" for row in first["results"])
+    page = client.get(history, {"page_size": 100, "page": 2}).data["result"]
+    move = page["results"][0]
+    assert move["event_id"] == str(event.pk)
+    assert move["consequence"]["outcome"] == "held"
+    single = client.get(history, {"page_size": 1, "page": 101}).data["result"]
+    assert single["results"] == [move]
+    preview = client.get(url(skill), {"event_id": move["event_id"]}).data["result"]
+    assert preview["consequence"] == move["consequence"]
+    sent = client.post(url(skill), body(preview), format="json")
+    assert sent.status_code == 200 and pointer(skill) == 1
 
 
 def test_http_preview_then_rollback_moves_an_unprotected_label(make_client, moved):
@@ -826,6 +991,110 @@ def test_http_protected_rollback_requires_a_key_and_creates_a_request(
     assert sent.data["result"]["path"] == "release_request"
     assert sent.data["result"]["request"]["status"] == "pending"
     assert pointer(skill) == 2
+
+
+def test_http_rollback_reviewer_and_fingerprint_limits(
+    make_client, protected, principal, hub_actor, actor_for_workspace, workspace
+):
+    skill, _, _, event = protected
+    client = make_client()
+    path = url(skill)
+    preview = client.get(path, {"event_id": str(event.pk)}).data["result"]
+    packet = preview["release"]["packet"]
+    fingerprint = preview["release"]["fingerprint"]
+    assert len(fingerprint) == len("sha256:") + 64
+    reviewers = [actor_for_workspace(workspace).user.pk for _ in range(21)]
+    key = uuid4()
+
+    def post(ids, expected=fingerprint, note=""):
+        data = body(
+            preview,
+            packet=packet,
+            expected_fingerprint=expected,
+            recipient_ids=ids,
+            note=note,
+        )
+        return client.post(path, data, format="json", HTTP_IDEMPOTENCY_KEY=str(key))
+
+    assert_error(post(reviewers[:1], note="n"), 400, "rollback_note_unsupported")
+    for ids in ([], reviewers):
+        assert_error(post(ids), 400, "invalid_selector")
+    for invalid in (fingerprint[:-1], fingerprint + "a"):
+        assert_error(post(reviewers[:1], invalid), 400, "invalid_selector")
+    # The release service has its own reviewer bound below the wire contract.
+    refused(
+        "invalid_release_request",
+        400,
+        send,
+        principal,
+        hub_actor,
+        protected,
+        packet=packet,
+        expected_fingerprint=fingerprint,
+        recipient_ids=reviewers,
+        idempotency_key=key,
+    )
+    assert not HubSkillReleaseRequest.objects.exists()
+    assert not HubSkillContextOperation.objects.filter(idempotency_key=key).exists()
+
+    sent = post(reviewers[:20])
+    assert sent.status_code == 201, sent.data
+    found = client.get(f"{path}receipts/{key}/")
+    assert found.status_code == 200, found.data
+    assert found.data["result"]["recipient_ids"] == sorted(map(str, reviewers[:20]))
+    assert HubSkillReleaseRequest.objects.count() == 1 and pointer(skill) == 2
+
+
+def test_http_rollback_accepts_a_full_release_packet(
+    make_client, protected, principal, reviewer
+):
+    from model_hub.tests.skills_hub.r3_l05 import test_release_requests as reviews
+
+    skill, target, _, _ = protected
+    runs = [reviews.text_run(principal, skill, target) for _ in range(20)]
+    external = {
+        "url": "https://ci.example.test/".ljust(2000, "a"),
+        "configuration_identity": "c" * 255,
+        "decision": "d" * 2000,
+        "trust": "operator_recorded_unimported",
+    }
+    release = reviews.preview(
+        principal,
+        skill,
+        target,
+        evidence=[
+            {"source": "skills_text", "source_id": run.pk, "annotation_revision": 0}
+            for run in runs
+        ],
+        external_pipeline=external,
+    )
+    preview = review(principal, protected)
+    client = make_client()
+    key = str(uuid4())
+
+    def post(packet):
+        data = body(
+            preview,
+            packet=packet,
+            expected_fingerprint=release["fingerprint"],
+            recipient_ids=[reviewer.pk],
+        )
+        return client.post(url(skill), data, format="json", HTTP_IDEMPOTENCY_KEY=key)
+
+    packet = release["packet"]
+    for field in ("url", "configuration_identity", "decision"):
+        over = deepcopy(packet)
+        over["external_pipeline"][field] += "a"
+        assert_error(post(over), 400, "invalid_selector")
+    extra = {**packet["evidence"][0], "source_id": str(uuid4())}
+    over = {**packet, "evidence": [*packet["evidence"], extra]}
+    assert_error(post(over), 400, "invalid_selector")
+    for schema in (0, 2):
+        assert_error(post({**packet, "schema": schema}), 400, "invalid_selector")
+    assert not HubSkillReleaseRequest.objects.exists()
+    sent = post(packet)
+    assert sent.status_code == 201, sent.data
+    assert HubSkillReleaseRequest.objects.count() == 1 and pointer(skill) == 2
 
 
 def test_http_status_read_returns_this_keys_request_only(

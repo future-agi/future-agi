@@ -1,0 +1,661 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.tryvital.io/",
+    "sha256": "cbade41b28ad96c2163f4dd2c6181e2fac99d0c65272cfb3b672c733f001dd52"
+  },
+  "tools": [
+    {
+      "name": "list_vital_users",
+      "title": "List Vital vital users",
+      "description": "Retrieve a paginated list of vital users from Vital.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vital users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vital_user",
+      "title": "Get Vital vital user",
+      "description": "Fetch full details for one Vital vital user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/user/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Vital vital user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vital_user",
+      "title": "Create Vital vital user",
+      "description": "Create a new vital user record in Vital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_user_id": {
+            "type": "string",
+            "description": "External application user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "client_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vital_user",
+      "title": "Delete Vital vital user",
+      "description": "Permanently delete a vital user from Vital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/user/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Vital vital user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lab_orders",
+      "title": "List Vital lab orders",
+      "description": "Retrieve a paginated list of lab orders from Vital.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lab orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lab_order",
+      "title": "Get Vital lab order",
+      "description": "Fetch full details for one Vital lab order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Vital lab order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lab_order",
+      "title": "Create Vital lab order",
+      "description": "Create a new lab order record in Vital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Vital user UUID"
+          },
+          "lab_test_id": {
+            "type": "string",
+            "description": "Configured biomarker panel ID"
+          },
+          "collection_method": {
+            "type": "string",
+            "description": "walk_in_test, at_home_phlebotomy, or testkit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "user_id",
+          "lab_test_id",
+          "collection_method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lab_order",
+      "title": "Update Vital lab order",
+      "description": "Update fields on an existing Vital lab order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Vital lab order identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Vital user UUID"
+          },
+          "lab_test_id": {
+            "type": "string",
+            "description": "Configured biomarker panel ID"
+          },
+          "collection_method": {
+            "type": "string",
+            "description": "walk_in_test, at_home_phlebotomy, or testkit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lab_order",
+      "title": "Delete Vital lab order",
+      "description": "Permanently delete a lab order from Vital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Vital lab order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sleep_summaries",
+      "title": "List Vital sleep summaries",
+      "description": "Retrieve a paginated list of sleep summaries from Vital.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/summary/sleep/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Vital user UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sleep summaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sleep_summary",
+      "title": "Get Vital sleep summary",
+      "description": "Fetch full details for one Vital sleep summary by sleep_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/summary/sleep/{user_id}/{sleep_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Vital user UUID"
+          },
+          "sleep_id": {
+            "type": "string",
+            "description": "Vital sleep summary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "user_id",
+          "sleep_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_biomarker_panels",
+      "title": "List Vital biomarker panels",
+      "description": "Retrieve a paginated list of biomarker panels from Vital.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/lab_tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum biomarker panels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_biomarker_panel",
+      "title": "Get Vital biomarker panel",
+      "description": "Fetch full details for one Vital biomarker panel by lab_test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/lab_tests/{lab_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lab_test_id": {
+            "type": "string",
+            "description": "Vital biomarker panel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "lab_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_biomarker_panel",
+      "title": "Create Vital biomarker panel",
+      "description": "Create a new biomarker panel record in Vital.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/lab_tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom biomarker panel title"
+          },
+          "marker_ids": {
+            "type": "array",
+            "description": "LOINC biomarker IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "name",
+          "marker_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_biomarker_panel",
+      "title": "Update Vital biomarker panel",
+      "description": "Update fields on an existing Vital biomarker panel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/lab_tests/{lab_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lab_test_id": {
+            "type": "string",
+            "description": "Vital biomarker panel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom biomarker panel title"
+          },
+          "marker_ids": {
+            "type": "array",
+            "description": "LOINC biomarker IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "lab_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vital_link_token",
+      "title": "Create Vital wearable link token",
+      "description": "Generate a short-lived Vital Link token to connect Apple Health, Oura, or Dexcom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/link/token"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Vital user UUID"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Optional target wearable slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lab_biomarkers",
+      "title": "Fetch parsed Vital lab results",
+      "description": "Retrieve structured biomarker readings, reference ranges, and PDF report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/order/{order_id}/result/metadata"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Vital lab order UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_glucose_timeseries",
+      "title": "Get Vital CGM glucose stream",
+      "description": "Fetch high-frequency continuous glucose readings for a connected user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/timeseries/{user_id}/glucose"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Vital user UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryvital.io",
+        "required": [
+          "user_id",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

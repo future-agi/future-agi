@@ -359,7 +359,7 @@ test('EVAL-E2E-007: choosing a Jev model without a TypeSafe key opens the keys d
     const card = drawer.locator('form').filter({ has: page.getByText('TypeSafe', { exact: true }) });
     const add = card.getByRole('button', { name: 'save' });
     await ui(add).toBeDisabled();
-    const key = card.getByLabel('API Key');
+    const key = card.getByLabel('API Key', { exact: true });
     await key.fill('e2e-not-a-typesafe-key');
     await ui(key).toHaveValue('e2e-not-a-typesafe-key');
     await ui(add).toBeEnabled();

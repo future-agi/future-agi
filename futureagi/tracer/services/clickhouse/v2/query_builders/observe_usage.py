@@ -79,7 +79,9 @@ class ObserveUsageFilterBuilderV2(ClickHouseFilterBuilderV2):
 class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
     _FILTER_BUILDER_CLS = ObserveUsageFilterBuilderV2
 
-    def build_usage_sorted_query(self, sort_params, *, count_only=False):
+    def build_usage_sorted_query(
+        self, sort_params, *, count_only=False, include_total=False
+    ):
         """Exact global usage order, never a page-local/client-side sort.
 
         Only project-scoped usage/time predicates are supported. The root time
@@ -199,8 +201,9 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
         )
         params["limit"] = self.page_size
         params["offset"] = self.page_number * self.page_size
+        total_col = ", count() OVER () AS _total_rows" if include_total else ""
         return (
-            f"""SELECT * FROM ({source})
+            f"""SELECT *{total_col} FROM ({source})
             {order}, start_time DESC, trace_id DESC, project_id DESC
             LIMIT %(limit)s OFFSET %(offset)s""",
             params,

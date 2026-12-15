@@ -27,7 +27,7 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import "src/styles/clean-data-table.css";
 import CreateRuleDialog from "./create-rule-dialog";
-import { TRIGGER_FREQUENCY_OPTIONS } from "../constants";
+import { SOURCE_OPTIONS, TRIGGER_FREQUENCY_OPTIONS } from "../constants";
 import EditRuleDialog from "./edit-rule-dialog";
 
 // ---------------------------------------------------------------------------
@@ -71,10 +71,16 @@ function NameCellRenderer({ data }) {
 
 function SourceCellRenderer({ data }) {
   if (!data) return null;
+  // Same labels as the Source type options in the Add Rule dialog; a stored
+  // value with no label shows as stored.
+  const sourceOption = SOURCE_OPTIONS.find(
+    (option) => option.value === data.source_type,
+  );
+  const label = sourceOption?.label ?? data.source_type;
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       <Typography variant="body2" color="text.secondary">
-        {data.source_type}
+        {label}
       </Typography>
     </Box>
   );
@@ -113,6 +119,15 @@ function TriggersCellRenderer({ data }) {
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       <Typography variant="body2">{data.trigger_count || 0}</Typography>
+    </Box>
+  );
+}
+
+function RoutedCountCellRenderer({ data }) {
+  if (!data) return null;
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+      <Typography variant="body2">{data.routed_count ?? 0}</Typography>
     </Box>
   );
 }
@@ -156,7 +171,15 @@ function ActionsCellRenderer({ data, context }) {
             onClick={(e) => {
               if (isRunning) return;
               e.stopPropagation();
-              evaluateRule({ queueId: context?.queueId, ruleId: data?.id });
+              evaluateRule({
+                queueId: context?.queueId,
+                ruleId: data?.id,
+                rule: {
+                  destination: data?.destination,
+                  dataset: data?.dataset,
+                  queue: data?.queue ?? context?.queueId,
+                },
+              });
             }}
             disabled={runDisabled}
             sx={{
@@ -176,6 +199,7 @@ function ActionsCellRenderer({ data, context }) {
         className="row-hover-action"
         size="small"
         color="error"
+        aria-label="Delete rule"
         onClick={(e) => {
           e.stopPropagation();
           context?.onDeleteConfirm(data);
@@ -241,6 +265,14 @@ export default function AutomationRulesTab({ queueId, queue }) {
         flex: 1,
         minWidth: 130,
         cellRenderer: isLoading ? SkeletonCell : TriggerFrequencyCellRenderer,
+      },
+      {
+        field: "routed_count",
+        headerName: "Items routed",
+        cellStyle: { fontVariantNumeric: "tabular-nums" },
+        flex: 0.8,
+        minWidth: 120,
+        cellRenderer: isLoading ? SkeletonCell : RoutedCountCellRenderer,
       },
       {
         field: "trigger_count",

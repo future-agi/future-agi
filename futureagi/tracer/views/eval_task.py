@@ -50,7 +50,7 @@ from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, withholds_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -86,6 +86,7 @@ from tracer.serializers.eval_task import (
     EvalTaskUsageQuerySerializer,
     EvalTaskUsageResponseSerializer,
 )
+from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.eval_tasks.edit_options import validate_edit_action
 from tracer.services.eval_tasks.entries import (
@@ -1743,6 +1744,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         workspace = getattr(self.request, "workspace", None)
         queryset = queryset.filter(organization_id=organization_id, deleted=False)
         if not workspace:
+            # A request that reads no workspace rows reads no project.
+            if withholds_workspace_rows(self.request):
+                return queryset.none()
             return queryset
         if getattr(workspace, "is_default", False):
             return queryset.filter(
@@ -1940,9 +1944,12 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         kwargs["partial"] = True
         return self._locked_detail_edit(request, *args, **kwargs)
 
+    @transaction.atomic
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
         # don't outlive the deleted task (mirrors mark_eval_tasks_deleted).
+        # Its Instant eval run ends with it; the workflow pauses on commit.
+        end_instant_runs([instance.id])
         now = timezone.now()
         EvalTaskLogger.objects.filter(eval_task_id=instance.id).update(
             deleted=True, deleted_at=now
@@ -2343,8 +2350,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "id", "project_id"
             )
             if query_data["include_summary"] and not is_aggregation:
-                configured_evals_qs = CustomEvalConfig.objects.select_related(
-                    "eval_template"
+                configured_evals_qs = self._scope_custom_eval_config_queryset(
+                    CustomEvalConfig.objects.select_related("eval_template")
                 ).only(
                     "id",
                     "name",
@@ -2852,16 +2859,21 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 str(task_id) for task_id in eval_tasks.values_list("id", flat=True)
             ]
 
-            eval_tasks.update(
-                deleted=True, deleted_at=timezone.now(), status=EvalTaskStatus.DELETED
-            )
+            with transaction.atomic():
+                # Their Instant eval runs end with them; workflows pause on commit.
+                end_instant_runs(scoped_task_ids)
+                eval_tasks.update(
+                    deleted=True,
+                    deleted_at=timezone.now(),
+                    status=EvalTaskStatus.DELETED,
+                )
 
-            EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
-                deleted=True, deleted_at=timezone.now()
-            )
-            soft_delete_eval_results(
-                EvalLogger.objects.filter(eval_task_id__in=scoped_task_ids)
-            )
+                EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
+                    deleted=True, deleted_at=timezone.now()
+                )
+                soft_delete_eval_results(
+                    EvalLogger.objects.filter(eval_task_id__in=scoped_task_ids)
+                )
 
             return self._gm.success_response(
                 {"message": "Eval tasks marked as deleted successfully"}
@@ -3148,7 +3160,27 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Cannot update a deleted evaluation task."
                     )
 
-                original_evals = set(eval_task.evals.values_list("id", flat=True))
+                # Compare only the project's editable links. Preserve live
+                # links outside that set only within the task's organization.
+                original_evals = set(
+                    CustomEvalConfig.objects.using("default")
+                    .filter(
+                        eval_tasks=eval_task,
+                        deleted=False,
+                        project__deleted=False,
+                        project__organization_id=eval_task.project.organization_id,
+                    )
+                    .values_list("id", flat=True)
+                )
+                visible_original_evals = set(
+                    self._scope_custom_eval_config_queryset(
+                        CustomEvalConfig.objects.using("default"),
+                        project_id=eval_task.project_id,
+                    )
+                    .filter(eval_tasks=eval_task)
+                    .values_list("id", flat=True)
+                )
+                preserved_hidden_evals = original_evals - visible_original_evals
                 original_run_type = eval_task.run_type
                 update_fields = self._extract_update_fields(validated_data)
                 if edit_type == "fresh_run":
@@ -3174,10 +3206,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 new_evals = (
                     set(requested_evals)
                     if requested_evals is not None
-                    else original_evals
+                    else visible_original_evals
                 )
                 evals_changed = (
-                    requested_evals is not None and new_evals != original_evals
+                    requested_evals is not None and new_evals != visible_original_evals
                 )
                 # Resolve against the locked task once. The guard and save must use
                 # these very same values: a second wire parse can turn an implicit
@@ -3269,6 +3301,25 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     # validation on percentage-only tasks, as before.
                     task_serializer.is_valid(raise_exception=True)
                 eval_task = task_serializer.save()
+                if requested_evals is not None:
+                    if preserved_hidden_evals and eval_task.sampling_policy:
+                        # A sampling task may link only its own project's
+                        # evaluators; keeping a legacy cross-project link
+                        # would fail the serializer check on the next edit.
+                        preserved_hidden_evals = set(
+                            CustomEvalConfig.objects.using("default")
+                            .filter(
+                                id__in=preserved_hidden_evals,
+                                project_id=eval_task.project_id,
+                            )
+                            .values_list("id", flat=True)
+                        )
+                    if preserved_hidden_evals:
+                        eval_task.evals.add(*preserved_hidden_evals)
+                    kept_eval_ids = new_evals | preserved_hidden_evals
+                    EvalTask.evals.through.objects.using("default").filter(
+                        evaltask_id=eval_task.id
+                    ).exclude(customevalconfig_id__in=kept_eval_ids).delete()
 
                 effective_run_type = update_fields.get("run_type", original_run_type)
                 if effective_run_type == RunType.CONTINUOUS and (
