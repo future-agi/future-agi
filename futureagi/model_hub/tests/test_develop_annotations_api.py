@@ -25,6 +25,7 @@ from rest_framework.test import APIClient
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models import AIModel, AnnotationTask
 from model_hub.models.choices import (
     AnnotationTypeChoices,
@@ -116,10 +117,11 @@ def other_org_user(db, other_organization):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
-    return client
+    client.set_workspace(workspace)
+    yield client
+    client.stop_workspace_injection()
 
 
 def _create_annotation_task(organization, workspace, user, name="Task"):
@@ -1046,6 +1048,13 @@ class TestAnnotationsViewSetActions:
 @pytest.mark.django_db
 class TestUserViewSet:
     """Tests for UserViewSet."""
+
+    @pytest.fixture
+    def auth_client(self, user, workspace):
+        client = APIClient()
+        client.force_authenticate(user=user)
+        set_workspace_context(workspace=workspace, organization=user.organization)
+        return client
 
     def test_list_users_in_organization(self, auth_client, organization, user):
         """Test listing users in an organization."""

@@ -377,12 +377,15 @@ def automation_rule_scope_is_allowed(
     if workspace is None:
         return False
     if not queue.is_default:
-        if queue.dataset_id and source_type not in ("dataset_row", "prototype_run"):
-            return False
-        if queue.project_id and source_type not in _CH_NATIVE_SOURCE_TYPES:
-            return False
-        if queue.agent_definition_id and source_type != "call_execution":
-            return False
+        if source_type in ("dataset_row", "prototype_run"):
+            if not queue.dataset_id and (queue.project_id or queue.agent_definition_id):
+                return False
+        elif source_type in _CH_NATIVE_SOURCE_TYPES:
+            if not queue.project_id and (queue.dataset_id or queue.agent_definition_id):
+                return False
+        elif source_type == "call_execution":
+            if not queue.agent_definition_id and (queue.dataset_id or queue.project_id):
+                return False
     if conditions is not None and not isinstance(conditions, dict):
         return False
     scope = (conditions or {}).get("scope") or {}
@@ -1534,26 +1537,69 @@ def _queue_item_source_project_ids(
     if item is None:
         return []
     queue = getattr(item, "queue", None)
-    scope_workspace = _queue_scope_workspace(queue)
-    if scope_workspace is None:
-        return []
-    if organization is not None and str(organization.pk) != str(queue.organization_id):
-        return []
-    projects = Project.no_workspace_objects.filter(
-        _queue_source_workspace_q(scope_workspace),
-        organization_id=queue.organization_id,
-        deleted=False,
-    )
+    if queue is not None:
+        scope_workspace = _queue_scope_workspace(queue)
+        if scope_workspace is None:
+            return []
+        scope_org_id = queue.organization_id
+        if organization is not None and str(organization.pk) != str(scope_org_id):
+            return []
+        projects = Project.no_workspace_objects.filter(
+            _queue_source_workspace_q(scope_workspace),
+            organization_id=scope_org_id,
+            deleted=False,
+        )
+    else:
+        if getattr(item, "queue_id", None) is not None:
+            return []
+        item_org = (
+            getattr(item, "organization", None)
+            if getattr(item, "organization_id", None)
+            else None
+        )
+        if (
+            organization is not None
+            and item_org is not None
+            and str(organization.pk) != str(item_org.pk)
+        ):
+            return []
+        scope_org = organization or item_org
+        if scope_org is None:
+            return []
+        scope_org_id = scope_org.pk
+        item_ws = (
+            getattr(item, "workspace", None)
+            if getattr(item, "workspace_id", None)
+            else None
+        )
+        scope_ws = workspace if workspace is not None else item_ws
+        if (
+            workspace is not None
+            and item_ws is not None
+            and workspace.pk != item_ws.pk
+            and not (
+                getattr(workspace, "is_default", False)
+                and getattr(item_ws, "is_default", False)
+            )
+        ):
+            return []
+        projects = Project.no_workspace_objects.filter(
+            organization_id=scope_org_id,
+            deleted=False,
+        )
+        if scope_ws is not None:
+            ws_org_id = getattr(scope_ws, "organization_id", None)
+            if ws_org_id is not None and str(ws_org_id) != str(scope_org_id):
+                return []
+            projects = projects.filter(_queue_source_workspace_q(scope_ws))
     if item.project_id:
         projects = projects.filter(pk=item.project_id)
     found = list(projects.select_related("workspace")[: _MAX_SOURCE_SCOPE_PROJECTS + 1])
     if len(found) > _MAX_SOURCE_SCOPE_PROJECTS:
-        logger.warning(
-            "ch_source_scope_too_large", organization=str(queue.organization_id)
-        )
+        logger.warning("ch_source_scope_too_large", organization=str(scope_org_id))
         if raise_on_too_large:
             raise SourceProjectScopeTooLarge(
-                f"Organization {queue.organization_id} exceeds the "
+                f"Organization {scope_org_id} exceeds the "
                 f"{_MAX_SOURCE_SCOPE_PROJECTS}-project source scope limit."
             )
         return []
@@ -1563,7 +1609,7 @@ def _queue_item_source_project_ids(
             for project in found
             if project_accessible_in_scope(
                 project,
-                organization_id=queue.organization_id,
+                organization_id=scope_org_id,
                 workspace=workspace,
             )
         ]
@@ -1866,7 +1912,13 @@ def queue_item_source_is_available(
 ):
     """Re-authorize a stored locator before returning any captured/live content."""
     try:
-        auth = ch_cache.source_authorization if ch_cache is not None else None
+        if getattr(item, "queue_id", None) is None:
+            return True
+        auth = (
+            getattr(ch_cache, "source_authorization", None)
+            if ch_cache is not None
+            else None
+        )
         if auth is None:
             auth = QueueSourceAuthorization.for_items([item], request=request)
         if not auth.workspace_allowed(item):
@@ -2423,11 +2475,20 @@ def _newest_ch_source_projects(
                     )
                 )
             for start in range(0, len(trace_ids), _CH_TRACE_ID_BATCH):
-                trace_projects.update(
-                    reader.newest_trace_projects(
-                        trace_ids[start : start + _CH_TRACE_ID_BATCH], project_ids
+                batch = trace_ids[start : start + _CH_TRACE_ID_BATCH]
+                if hasattr(reader, "newest_trace_projects"):
+                    trace_projects.update(
+                        reader.newest_trace_projects(batch, project_ids)
                     )
-                )
+                elif hasattr(reader, "root_ids_by_trace_ids"):
+                    roots = reader.root_ids_by_trace_ids(batch, project_ids=project_ids)
+                    trace_projects.update(
+                        {
+                            tid: pid
+                            for tid, (_sid, pid) in roots.items()
+                            if pid is not None
+                        }
+                    )
     except Exception as exc:
         _ch_batch_read_failed(
             exc,
@@ -2619,10 +2680,11 @@ class CollectorSourceCache:
             source_type = getattr(item, "source_type", None)
             if source_type not in _CH_NATIVE_SOURCE_TYPES:
                 continue
-            if not source_authorization.workspace_allowed(item):
+            has_queue = getattr(item, "queue_id", None) is not None
+            if has_queue and not source_authorization.workspace_allowed(item):
                 continue
             pid = getattr(item, "project_id", None)
-            if not source_authorization.project_ids(item):
+            if has_queue and not source_authorization.project_ids(item):
                 continue
             if pid:
                 if _needs_scope_check(item) and not _item_project_accessible(
@@ -2657,13 +2719,19 @@ class CollectorSourceCache:
                 buckets["traces"].add(str(item.trace_id))
 
         for buckets in unattributed.values():
+            bucket_item = buckets["item"]
+            auth_pids = (
+                list(source_authorization.project_ids(bucket_item))
+                if getattr(bucket_item, "queue_id", None) is not None
+                else None
+            )
             span_projects, trace_projects = _newest_ch_source_projects(
                 buckets["spans"],
                 buckets["traces"],
-                item=buckets["item"],
+                item=bucket_item,
                 caller=caller,
                 raise_on_error=raise_on_error,
-                project_ids=list(source_authorization.project_ids(buckets["item"])),
+                project_ids=auth_pids,
                 organization=organization,
                 workspace=workspace,
                 raise_on_scope_too_large=strict_scope,
@@ -2757,7 +2825,10 @@ class CollectorSourceCache:
                     .get(item.source_type, {})
                     .get(source_id)
                 )
-            if pid and str(pid) in source_authorization.project_ids(item):
+            if pid and (
+                getattr(item, "queue_id", None) is None
+                or str(pid) in source_authorization.project_ids(item)
+            ):
                 cache._item_projects[key] = str(pid)
         return cache
 
@@ -4459,7 +4530,7 @@ def assign_items_to_all_annotators(queue, items, *, deadline_check=None):
         return 0
 
     roles = [AnnotatorRole.ANNOTATOR.value]
-    if queue.mode == "pairwise":
+    if getattr(queue, "mode", None) == "pairwise":
         roles.extend([AnnotatorRole.REVIEWER.value, AnnotatorRole.MANAGER.value])
     annotator_ids = list(
         active_queue_annotators(queue, queue.queue_annotators.filter(deleted=False))
@@ -5506,21 +5577,30 @@ def _filter_dataset_cells(cells, filter_type, filter_op, filter_value, column_ty
 
 
 def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
-    from model_hub.models.develop_dataset import Cell, Column, Dataset
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
-    if not automation_rule_scope_is_allowed(
-        rule.queue,
-        rule.source_type,
-        {"scope": {"dataset_id": dataset_id}},
-    ):
-        raise ValueError(AUTOMATION_RULE_SCOPE_ERROR)
-    dataset = Dataset.no_workspace_objects.get(
-        _queue_source_workspace_q(_queue_scope_workspace(rule.queue)),
-        id=dataset_id,
-        organization=rule.organization,
-        deleted=False,
-    )
-    rows = _queue_source_queryset(rule.queue, "dataset_row").filter(dataset=dataset)
+    queue = getattr(rule, "queue", None)
+    if queue is not None:
+        if not automation_rule_scope_is_allowed(
+            queue,
+            rule.source_type,
+            {"scope": {"dataset_id": dataset_id}},
+        ):
+            raise ValueError(AUTOMATION_RULE_SCOPE_ERROR)
+        dataset = Dataset.no_workspace_objects.get(
+            _queue_source_workspace_q(_queue_scope_workspace(queue)),
+            id=dataset_id,
+            organization=rule.organization,
+            deleted=False,
+        )
+        rows = _queue_source_queryset(queue, "dataset_row").filter(dataset=dataset)
+    else:
+        dataset = Dataset.objects.get(
+            id=dataset_id,
+            organization=rule.organization,
+            deleted=False,
+        )
+        rows = Row.objects.filter(dataset=dataset, deleted=False)
     columns = {
         str(col.id): col
         for col in Column.objects.filter(dataset=dataset, deleted=False)
@@ -5724,7 +5804,8 @@ def _add_source_ids_to_queue(
         "added": added,
         "duplicates": duplicates,
     }
-    result["sampled"] = len(candidate_ids)
+    if total_matching > len(candidate_ids):
+        result["truncated"] = True
     return result
 
 
@@ -6288,7 +6369,7 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
     if rule.sampling_rate == 0:
         if not dry_run:
             _update_rule_stats(rule, 0)
-        return {"matched": 0, "sampled": 0, "added": 0, "duplicates": 0}
+        return {"matched": 0, "added": 0, "duplicates": 0}
     qs = _queue_source_queryset(queue, rule.source_type)
     scope = (rule.conditions or {}).get("scope") or {}
     if rule.source_type == "dataset_row" and scope.get("dataset_id"):

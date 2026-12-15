@@ -506,19 +506,21 @@ def secure_dataset_routes(patterns):
             continue
 
         def wrap(handler):
-            @sharing.respond_to_refusal
             @wraps(handler)
             def checked(self, request, *args, **kwargs):
-                # A view may refuse a malformed request that needs no data to judge,
-                # before the checks below read anything. It never grants access.
-                refuse = getattr(self, "refuse_before_acl", None)
-                if refuse is not None:
-                    response = refuse(request)
-                    if response is not None:
-                        return response
-                # Internal handoffs do not run DRF setup or set self.kwargs.
-                enforce_dataset_operation(request, self, kwargs)
-                return handler(self, request, *args, **kwargs)
+                try:
+                    # A view may refuse a malformed request that needs no data to judge,
+                    # before the checks below read anything. It never grants access.
+                    refuse = getattr(self, "refuse_before_acl", None)
+                    if refuse is not None:
+                        response = refuse(request)
+                        if response is not None:
+                            return response
+                    # Internal handoffs do not run DRF setup or set self.kwargs.
+                    enforce_dataset_operation(request, self, kwargs)
+                    return handler(self, request, *args, **kwargs)
+                except sharing.SharingRefusal as exc:
+                    return sharing.refusal_response(exc)
 
             checked._dataset_acl_boundary = True
             return checked

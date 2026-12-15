@@ -63,6 +63,9 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.span_notes import SpanNotes
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 from tracer.utils.annotation_validation import validate_annotation_value
 
 logger = structlog.get_logger(__name__)
@@ -918,23 +921,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                         f"Span notes source not found: {span_notes_source_id}"
                     )
 
-        # Resolve queue context once per request — every score in this bulk
-        # call shares the same source, so they all land in the same
-        # queue_item. See create() for the rationale on requiring queue_item.
-        queue_item = _resolve_queue_item(
-            data.get("queue_item_id"),
-            source_type,
-            source_obj,
-            request.organization,
-            request.user,
-        )
-        if queue_item is None:
-            return self._gm.bad_request(
-                "Cannot resolve a default annotation queue for this source. "
-                "Pass an explicit queue_item_id or score from a queue flow."
-            )
-        # Atomic handlers roll back default-queue setup if its provenance is denied.
-        require_score_dataset_access(request, source_type, source_obj, queue_item)
+        label_ids = {score_data["label_id"] for score_data in data["scores"]}
         tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
         created_scores = []
         errors = []
@@ -954,8 +941,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             else None
         )
 
-        label_ids = {score_data["label_id"] for score_data in data["scores"]}
-        with transaction.atomic():
+        with cooperative_pg_response_writer(), transaction.atomic():
             locked_labels = (
                 AnnotationsLabels.all_objects.filter(
                     organization=request.organization, pk__in=label_ids
@@ -964,6 +950,48 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 .select_for_update(of=("self",), no_key=True)
             )
             labels = {label.pk: label for label in locked_labels}
+            active_label_ids = [
+                label.pk for label in labels.values() if not label.deleted
+            ]
+            # Don't start a review for a stale form with nothing left to save.
+            if (
+                not active_label_ids
+                and label_ids == labels.keys()
+                and span_notes is None
+                and not data.get("queue_item_id")
+            ):
+                return self._gm.success_response({"scores": [], "errors": []})
+
+            # Resolve queue context once per request — every score in this bulk
+            # call shares the same source, so they all land in the same
+            # queue_item. See create() for the rationale on requiring queue_item.
+            queue_item = _resolve_queue_item(
+                data.get("queue_item_id"),
+                source_type,
+                source_obj,
+                request.organization,
+                request.user,
+            )
+            if queue_item is None:
+                return self._gm.bad_request(
+                    "Cannot resolve a default annotation queue for this source. "
+                    "Pass an explicit queue_item_id or score from a queue flow."
+                )
+            # Atomic handlers roll back default-queue setup if its provenance is denied.
+            require_score_dataset_access(request, source_type, source_obj, queue_item)
+            conflict = _score_project_conflict(
+                queue_item,
+                tracer_project_id,
+                source_lookup={f"{fk_field}_id": source_obj.pk},
+                label_ids=active_label_ids,
+                annotator_id=request.user.pk,
+            )
+            if conflict:
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT,
+                    conflict,
+                    code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+                )
             # This annotator's stored answers on this item. An answer left as it
             # was stored is not checked again: the label's limits may have
             # changed since it was saved, and it must not block the others.

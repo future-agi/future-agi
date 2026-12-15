@@ -3942,32 +3942,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         query_params = getattr(self, "_validated_queue_list_query", {})
         archived = bool(query_params.get("archived")) if is_list_action else False
         if archived:
-            queryset = AnnotationQueue.all_objects.filter(deleted=True)
-            request = getattr(self, "request", None)
-            workspace = getattr(request, "workspace", None)
-            if workspace:
-                if getattr(workspace, "is_default", False):
-                    queryset = queryset.filter(
-                        Q(workspace=workspace)
-                        | Q(
-                            workspace__is_default=True,
-                            workspace__organization=workspace.organization,
-                        )
-                        | Q(
-                            workspace__isnull=True,
-                            organization=workspace.organization,
-                        )
-                    )
-                else:
-                    queryset = queryset.filter(workspace=workspace)
-
-            org = getattr(request, "organization", None) or getattr(
-                getattr(request, "user", None),
-                "organization",
-                None,
+            queryset = self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(deleted=True)
             )
-            if org:
-                queryset = queryset.filter(organization=org)
         else:
             queryset = super().get_queryset()
 
@@ -4149,11 +4126,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     @action(detail=True, methods=["post"], url_path="restore")
     def restore(self, request, pk=None):
         try:
-            queue = AnnotationQueue.all_objects.get(
-                pk=pk,
-                deleted=True,
-                organization=request.organization,
-            )
+            queue = self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(deleted=True)
+            ).get(pk=pk)
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found or not archived.")
 
@@ -6235,6 +6210,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return denied
         if queue.mode == "pairwise":
             return self._gm.bad_request("Use add-pairs for a pairwise queue.")
+        user_field_error = _queue_item_user_fields_error(queue, request.data)
+        if user_field_error:
+            return self._gm.bad_request(user_field_error)
         return super().create(request, *args, **kwargs)
 
     @validated_request(
@@ -6933,18 +6911,6 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             "errors": errors,
             "queue_status": new_status,
         }
-        if added == 0 and duplicates == 0 and errors:
-            return Response(
-                {
-                    "status": False,
-                    "result": result_payload,
-                    "message": errors[0]
-                    if len(errors) == 1
-                    else "No items could be added.",
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         return self._gm.success_response(result_payload)
 
     def _add_items_filter_mode(self, request, queue, selection, *, deadline=None):
@@ -10364,6 +10330,14 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                     "/annotation-queues/<id>/restore/) before evaluating "
                     "rules attached to it."
                 ),
+            )
+
+        # The scheduled evaluator only runs switched-on rules; a manual run of
+        # a switched-off rule would add items its owner turned off.
+        if not rule.enabled:
+            return self._gm.custom_error_response(
+                status_code=status.HTTP_409_CONFLICT,
+                result="This rule is switched off. Switch it on before running it.",
             )
 
         check = automation_rule_entitlement_check(rule)

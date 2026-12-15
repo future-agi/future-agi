@@ -236,6 +236,16 @@ def resolve_unreceipted_ids(rule, source_scope, resolver, *, cap, **kwargs):
                     )
         if continuation is None:
             seen_rows = cursor.seen_rows if cursor is not None else 0
+            if cursor is None and not receipted and getattr(result, "truncated", False):
+                total_matching = max(
+                    int(getattr(result, "total_matching", 0) or 0),
+                    len(selected) + 1,
+                )
+                return ResolveResult(
+                    ids=list(selected)[:cap],
+                    total_matching=total_matching,
+                    truncated=True,
+                )
             if getattr(
                 result, "truncated", False
             ) or result.total_matching > seen_rows + len(ids):

@@ -652,9 +652,10 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 logger.debug("emit_annotation_event_failed")
 
             return self._gm.success_response("Annotation created successfully")
-        except Http404:
+        except (Http404, NotFound) as exc:
             transaction.set_rollback(True)
-            return self._gm.not_found("Dataset not found")
+            detail = getattr(exc, "detail", None)
+            return self._gm.not_found(str(detail or "Dataset not found"))
         except (ValidationError, serializers.ValidationError):
             transaction.set_rollback(True)
             return self._gm.bad_request(get_error_message("ANNOTATION_CREATION_FAILED"))
@@ -895,9 +896,12 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 self.process_new_annotaion(annotation, added_labels, label_requirements)
 
             return self._gm.success_response("Annotation updated successfully")
-        except Http404:
+        except (Http404, NotFound) as exc:
             transaction.set_rollback(True)
-            return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
+            detail = getattr(exc, "detail", None)
+            return self._gm.not_found(
+                str(detail) if detail else get_error_message("ANNOTATION_NOT_FOUND")
+            )
         except (ValidationError, serializers.ValidationError):
             transaction.set_rollback(True)
             return self._gm.bad_request(

@@ -36,6 +36,11 @@ def fail(status, message, **extra):
     raise error
 
 
+def refusal_response(exc):
+    set_rollback()
+    return Response(exc.detail, status=exc.status_code)
+
+
 def respond_to_refusal(handler):
     """Keep sharing details intact at non-SharingView HTTP boundaries."""
 
@@ -44,8 +49,7 @@ def respond_to_refusal(handler):
         try:
             return handler(*args, **kwargs)
         except SharingRefusal as exc:
-            set_rollback()
-            return Response(exc.detail, status=exc.status_code)
+            return refusal_response(exc)
 
     return wrapped
 

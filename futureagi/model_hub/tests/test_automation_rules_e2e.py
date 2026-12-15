@@ -692,7 +692,7 @@ class TestAutomationRulesE2E:
             "model_hub.services.bulk_selection.resolve_filtered_trace_ids",
             return_value=ResolveResult(ids=[t1.id], total_matching=2, truncated=True),
         ):
-            result = _h.evaluate_rule(rule, dry_run=True, cap=1)
+            result = _h.evaluate_rule(rule, dry_run=True, user=rule.created_by, cap=1)
 
         assert result.get("truncated") is True, (
             f"dry_run must propagate truncated from the resolver; got {result!r}"
@@ -731,7 +731,7 @@ class TestAutomationRulesE2E:
                 truncated=True,
             ),
         ):
-            result = evaluate_rule(rule, cap=10_000)
+            result = evaluate_rule(rule, user=rule.created_by, cap=10_000)
 
         assert result == {
             "matched": 10_001,
@@ -2962,7 +2962,7 @@ class TestAutomationRulesE2E:
             # queries inside evaluate_rule resolve.
             set_workspace_context(workspace=workspace, organization=organization)
             try:
-                results.append(evaluate_rule(rule))
+                results.append(evaluate_rule(rule, user=rule.created_by))
             except Exception as exc:  # pragma: no cover - shouldn't fire
                 errors.append(repr(exc))
             finally:
@@ -3279,7 +3279,10 @@ class TestAutomationRuleEvaluateAsyncContract:
                 "model_hub.utils.annotation_queue_helpers.send_rule_completion_email"
             ) as send_email,
         ):
-            result = activity(str(rule_id))
+            rule_obj = AutomationRule.no_workspace_objects.get(pk=rule_id)
+            result = activity(
+                str(rule_id), triggered_by_user_id=str(rule_obj.created_by_id)
+            )
 
         assert result["added"] == 0
         assert result["error"] == AUTOMATION_RULE_MATCH_LIMIT_ERROR

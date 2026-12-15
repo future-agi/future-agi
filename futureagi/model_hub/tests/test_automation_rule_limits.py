@@ -155,8 +155,11 @@ def test_automation_rule_query_timeout_shrinks_before_each_statement():
 def test_automation_rule_list_and_detail_reads_share_the_action_deadline():
     wrapper_code = _bounded_automation_rule_read(lambda *_args: None).__code__
 
-    assert AutomationRuleViewSet.list.__code__ is wrapper_code
-    assert AutomationRuleViewSet.retrieve.__code__ is wrapper_code
+    def _inner(fn):
+        return fn.__wrapped__ if getattr(fn, "_dataset_acl_boundary", False) else fn
+
+    assert _inner(AutomationRuleViewSet.list).__code__ is wrapper_code
+    assert _inner(AutomationRuleViewSet.retrieve).__code__ is wrapper_code
 
 
 def test_automation_rule_read_failures_are_sanitized(monkeypatch):
