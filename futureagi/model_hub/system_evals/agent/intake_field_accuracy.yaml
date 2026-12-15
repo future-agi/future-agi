@@ -1,5 +1,6 @@
 eval_id: 208
 name: intake_field_accuracy
+display_name: "Intake Field Accuracy"
 description: "Checks faithful capture of user information, retained corrections, and applicable collection or confirmation requirements."
 criteria: |-
   Evaluate how faithfully the agent captures user-provided information, using the conversation as the reference.

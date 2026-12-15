@@ -45,7 +45,7 @@ from model_hub.utils.file_reader import FileProcessor
 from model_hub.validators import dataset_validators
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
-    dataset_row_limit_reached_response,
+    dataset_row_add_refusal,
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -1076,11 +1076,11 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                     config={"total_rows": rows_in_dataset},
                     workspace=workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
 
             # Upload file to Minio immediately
             _org = organization

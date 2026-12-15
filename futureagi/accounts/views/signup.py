@@ -1448,20 +1448,23 @@ def reset_password_confirm(request, uidb64, token):
         for access_id in access_ids:
             cache.delete(f"access_token_{access_id}")
         # Verification attempts counted before the reset no longer count
-        # against the account's second-factor limits.
-        clear_account_limits(user)
-        # It also clears the account's sign-in count and block, and those of
-        # this peer for the account, so the owner signs in with the new
-        # password at once, from this peer as from any other.
-        cache.delete_many(
-            [
-                *account_attempt_keys(user.email),
-                *login_attempt_keys(user.email, get_auth_peer(request)),
-            ]
-        )
-        # A sign-in that passed the old password and still waits for its
-        # second factor cannot finish now (marked again, after the commit).
-        invalidate_challenges(user)
+        # against the account's second-factor limits. Always invalidate open
+        # challenges even if cache cleanup raises.
+        try:
+            clear_account_limits(user)
+            # It also clears the account's sign-in count and block, and those of
+            # this peer for the account, so the owner signs in with the new
+            # password at once, from this peer as from any other.
+            cache.delete_many(
+                [
+                    *account_attempt_keys(user.email),
+                    *login_attempt_keys(user.email, get_auth_peer(request)),
+                ]
+            )
+        finally:
+            # A sign-in that passed the old password and still waits for its
+            # second factor cannot finish now (marked again, after the commit).
+            invalidate_challenges(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
@@ -1609,14 +1612,16 @@ def change_password(request):
         for access_id in access_ids:
             cache.delete(f"access_token_{access_id}")
         cache.delete(attempt_key)
-        clear_account_limits(user)
-        cache.delete_many(
-            [
-                *account_attempt_keys(user.email),
-                *login_attempt_keys(user.email, get_auth_peer(request)),
-            ]
-        )
-        invalidate_challenges(user)
+        try:
+            clear_account_limits(user)
+            cache.delete_many(
+                [
+                    *account_attempt_keys(user.email),
+                    *login_attempt_keys(user.email, get_auth_peer(request)),
+                ]
+            )
+        finally:
+            invalidate_challenges(user)
 
         return _gm.success_response(
             {
@@ -1941,7 +1946,11 @@ def resend_invitation_emails(request):
 
 
 def _account_deletion_error(
-    actor: User, target: User, organization: Organization
+    actor: User,
+    target: User,
+    organization: Organization,
+    *,
+    check_dependents: bool = True,
 ) -> str | None:
     from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
@@ -1989,7 +1998,9 @@ def _account_deletion_error(
         or (actor_level < Level.OWNER and actor_level <= max(target_levels))
     ):
         return "You cannot delete a user at or above your own level."
-    if has_other_membership or _account_has_deletion_dependents(target):
+    if has_other_membership or (
+        check_dependents and _account_has_deletion_dependents(target)
+    ):
         return "This account cannot be deleted from this organization."
     return None
 
@@ -2022,7 +2033,9 @@ def _account_has_deletion_dependents(target: User) -> bool:
 @transaction.atomic
 def _delete_organization_user(
     actor_id: str, user_id: str, organization: Organization
-) -> str | None:
+) -> tuple[str | None, list[dict[str, str]]]:
+    from accounts.services.gateway_key_refs import list_member_created_gateway_keys
+
     rows = (
         User.objects.select_for_update()
         .filter(Q(pk=actor_id) | Q(pk=user_id, organization=organization))
@@ -2031,13 +2044,17 @@ def _delete_organization_user(
     accounts = {str(row.pk): row for row in rows}
     actor = accounts.get(actor_id)
     if actor is None or not actor.is_active:
-        return IsOrganizationAdmin.message
+        return IsOrganizationAdmin.message, []
     target = accounts.get(user_id)
     if target is None:
-        return "User does not exist."
+        return "User does not exist.", []
     error = _account_deletion_error(actor, target, organization)
     if error:
-        return error
+        return error, []
+
+    # Capture org-shared gateway keys created by this user before target.delete()
+    # clears AgentccAPIKey.user via SET_NULL.
+    created_gateway_keys = list_member_created_gateway_keys(organization, target.pk)
 
     # Account deletion includes keys in every workspace, whether held directly
     # by the user or minted on their authority.
@@ -2052,7 +2069,7 @@ def _delete_organization_user(
     for api_key, secret_key in keys:
         revoke = partial(key_cache.publish_key_revocation, api_key, secret_key)
         transaction.on_commit(revoke)
-    return None
+    return None, created_gateway_keys
 
 
 @swagger_auto_schema(
@@ -2076,7 +2093,7 @@ def _delete_organization_user(
 )
 def delete_users(request):
     user_ids = [str(user_id) for user_id in request.validated_data.get("user_ids", [])]
-    responses = []
+    responses: list[dict[str, object]] = []
 
     # Validate that user is not trying to delete themselves
     actor_id = str(request.user.pk)
@@ -2090,13 +2107,19 @@ def delete_users(request):
 
     for user_id in user_ids:
         try:
-            error = _delete_organization_user(actor_id, user_id, organization)
+            error, created_gateway_keys = _delete_organization_user(
+                actor_id, user_id, organization
+            )
             if error:
                 responses.append({"user_id": user_id, "error": error})
             else:
-                responses.append(
-                    {"user_id": user_id, "message": "User deleted successfully."}
-                )
+                item: dict[str, object] = {
+                    "user_id": user_id,
+                    "message": "User deleted successfully.",
+                }
+                if created_gateway_keys:
+                    item["created_gateway_keys"] = created_gateway_keys
+                responses.append(item)
         except Exception:
             logger.exception("Failed to delete user_id=%s", user_id)
             responses.append({"user_id": user_id, "error": "Failed to delete user."})

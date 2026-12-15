@@ -339,14 +339,16 @@ from tfc.constants.api_calls import (
 
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
-from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required, uses_db
 from tfc.settings.settings import HUGGINGFACE_API_TOKEN
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
-from tfc.utils.base_viewset import no_workspace_q
+from tfc.utils.base_viewset import (
+    limit_to_readable_workspace,
+    no_workspace_q,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import (
     calculate_column_average,
@@ -382,14 +384,27 @@ logger = structlog.get_logger(__name__)
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return getattr(request, "organization", None)
 
 
-def _request_workspace_filter(request, field_name="workspace"):
-    workspace = getattr(request, "workspace", None) or get_current_workspace()
+def _request_workspace_filter(
+    request, field_name="workspace", *, organization_lookup="organization"
+):
+    organization = _request_organization(request)
+    if organization is None or not hasattr(request, "workspace"):
+        return Q(pk__in=[])
+
+    workspace = getattr(request, "workspace", None)
     if not workspace:
         # Every workspace for an organization Admin or Owner, else none.
-        return no_workspace_q(request)
+        return no_workspace_q(
+            request,
+            organization=organization,
+            organization_lookup=organization_lookup,
+        )
+
+    if workspace.organization_id != organization.pk:
+        return Q(pk__in=[])
 
     if getattr(workspace, "is_default", False):
         return (
@@ -420,26 +435,43 @@ def _cached_comparison_matches_selection(
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
 
 def _request_column_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Column.no_workspace_objects.none()
     return Column.no_workspace_objects.filter(
-        _request_workspace_filter(request, field_name="dataset__workspace"),
-        dataset__organization=_request_organization(request),
+        _request_workspace_filter(
+            request,
+            field_name="dataset__workspace",
+            organization_lookup="dataset__organization",
+        ),
+        dataset__organization=organization,
         dataset__deleted=False,
         deleted=False,
     )
 
 
 def _request_row_queryset(request, dataset=None):
+    organization = _request_organization(request)
+    if organization is None:
+        return Row.no_workspace_objects.none()
     queryset = Row.no_workspace_objects.filter(
-        _request_workspace_filter(request, field_name="dataset__workspace"),
-        dataset__organization=_request_organization(request),
+        _request_workspace_filter(
+            request,
+            field_name="dataset__workspace",
+            organization_lookup="dataset__organization",
+        ),
+        dataset__organization=organization,
         dataset__deleted=False,
         deleted=False,
     )
@@ -449,17 +481,27 @@ def _request_row_queryset(request, dataset=None):
 
 
 def _request_feedback_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Feedback.no_workspace_objects.none()
     return Feedback.no_workspace_objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
 
 def _request_user_eval_metric_queryset(request, dataset_id=None):
+    organization = _request_organization(request)
+    if organization is None:
+        return UserEvalMetric.objects.none()
     queryset = UserEvalMetric.objects.filter(
-        _request_workspace_filter(request, field_name="dataset__workspace"),
-        organization=_request_organization(request),
+        _request_workspace_filter(
+            request,
+            field_name="dataset__workspace",
+            organization_lookup="organization",
+        ),
+        organization=organization,
         dataset__deleted=False,
         deleted=False,
     )
@@ -470,14 +512,22 @@ def _request_user_eval_metric_queryset(request, dataset_id=None):
 
 def _request_experiment_dataset_queryset(request):
     organization = _request_organization(request)
+    if organization is None:
+        return ExperimentDatasetTable.objects.none()
     fk_scope = Q(experiment__dataset__organization=organization) & (
-        _request_workspace_filter(request, field_name="experiment__dataset__workspace")
+        _request_workspace_filter(
+            request,
+            field_name="experiment__dataset__workspace",
+            organization_lookup="experiment__dataset__organization",
+        )
     )
     legacy_scope = Q(
         experiments_datasets_created__dataset__organization=organization
     ) & (
         _request_workspace_filter(
-            request, field_name="experiments_datasets_created__dataset__workspace"
+            request,
+            field_name="experiments_datasets_created__dataset__workspace",
+            organization_lookup="experiments_datasets_created__dataset__organization",
         )
     )
     return ExperimentDatasetTable.objects.filter(
@@ -502,9 +552,16 @@ def _bounded_dataset_error(*, status_code, code, detail):
 
 
 def _request_experiment_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return ExperimentsTable.objects.none()
     return ExperimentsTable.objects.filter(
-        _request_workspace_filter(request, field_name="dataset__workspace"),
-        dataset__organization=_request_organization(request),
+        _request_workspace_filter(
+            request,
+            field_name="dataset__workspace",
+            organization_lookup="dataset__organization",
+        ),
+        dataset__organization=organization,
         dataset__deleted=False,
         deleted=False,
     )
@@ -557,9 +614,13 @@ def _experiment_for_dataset(experiment_dataset):
 
 
 def _request_eval_template_queryset(request, include_system=True):
-    organization_filter = Q(organization=_request_organization(request)) & (
-        _request_workspace_filter(request)
-    )
+    organization = _request_organization(request)
+    if organization is None:
+        organization_filter = Q(pk__in=[])
+    else:
+        organization_filter = Q(organization=organization) & (
+            _request_workspace_filter(request)
+        )
     if not include_system:
         return EvalTemplate.no_workspace_objects.filter(
             organization_filter,
@@ -567,7 +628,11 @@ def _request_eval_template_queryset(request, include_system=True):
         )
 
     return EvalTemplate.no_workspace_objects.filter(
-        Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True)
+        Q(
+            owner=OwnerChoices.SYSTEM.value,
+            organization__isnull=True,
+            workspace__isnull=True,
+        )
         | organization_filter,
         deleted=False,
     )
@@ -1888,15 +1953,7 @@ class ColumnConfigView(APIView):
         responses={200: ColumnConfigResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def get(self, request, column_id):
-        from model_hub.utils.workspace_scope import request_workspace_filter
-
-        column = get_object_or_404(
-            Column,
-            request_workspace_filter(request, field_name="dataset__workspace"),
-            id=column_id,
-            dataset__organization=getattr(request, "organization", None)
-            or request.user.organization,
-        )
+        column = get_object_or_404(_request_column_queryset(request), id=column_id)
 
         if column.source == SourceChoices.EXPERIMENT.value:
             config = self.get_experiment_config(column)
@@ -2052,11 +2109,13 @@ class GetDatasetsView(APIView):
             # (number_of_datapoints/experiments/optimisations/derived)
             # inherit the alias because they're compiled into the same
             # SELECT, not separate related-manager calls.
-            queryset = (
-                Dataset.objects.db_manager(DATABASE_FOR_DATASET_LIST)
-                .filter(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+            organization = _request_organization(request)
+            base_dataset_qs = (
+                Dataset.objects.db_manager(DATABASE_FOR_DATASET_LIST).none()
+                if organization is None
+                else Dataset.objects.db_manager(DATABASE_FOR_DATASET_LIST).filter(
+                    _request_workspace_filter(request),
+                    organization=organization,
                     deleted=False,
                     source__in=[
                         DatasetSourceChoices.DEMO.value,
@@ -2064,56 +2123,55 @@ class GetDatasetsView(APIView):
                         DatasetSourceChoices.OBSERVE.value,
                     ],
                 )
-                .exclude(
-                    # Exclude datasets that are linked to scenarios
-                    scenarios__isnull=False
-                )
-                .annotate(
-                    number_of_datapoints=Coalesce(
-                        Subquery(
-                            Row.objects.filter(dataset=OuterRef("pk"), deleted=False)
-                            .values("dataset")
-                            .annotate(count=Count("id"))
-                            .values("count")[:1]
-                        ),
-                        Value(0),
+            )
+            queryset = base_dataset_qs.exclude(
+                # Exclude datasets that are linked to scenarios
+                scenarios__isnull=False
+            ).annotate(
+                number_of_datapoints=Coalesce(
+                    Subquery(
+                        Row.objects.filter(dataset=OuterRef("pk"), deleted=False)
+                        .values("dataset")
+                        .annotate(count=Count("id"))
+                        .values("count")[:1]
                     ),
-                    number_of_experiments=Coalesce(
-                        Subquery(
-                            ExperimentsTable.objects.filter(
-                                dataset=OuterRef("pk"), deleted=False
-                            )
-                            .values("dataset")
-                            .annotate(count=Count("id"))
-                            .values("count")[:1]
-                        ),
-                        Value(0),
+                    Value(0),
+                ),
+                number_of_experiments=Coalesce(
+                    Subquery(
+                        ExperimentsTable.objects.filter(
+                            dataset=OuterRef("pk"), deleted=False
+                        )
+                        .values("dataset")
+                        .annotate(count=Count("id"))
+                        .values("count")[:1]
                     ),
-                    number_of_optimisations=Coalesce(
-                        Subquery(
-                            OptimizeDataset.objects.filter(
-                                column__dataset=OuterRef("pk"), deleted=False
-                            )
-                            .values("column__dataset")
-                            .annotate(count=Count("id"))
-                            .values("count")[:1]
-                        ),
-                        Value(0),
+                    Value(0),
+                ),
+                number_of_optimisations=Coalesce(
+                    Subquery(
+                        OptimizeDataset.objects.filter(
+                            column__dataset=OuterRef("pk"), deleted=False
+                        )
+                        .values("column__dataset")
+                        .annotate(count=Count("id"))
+                        .values("count")[:1]
                     ),
-                    derived_datasets_count=Coalesce(
-                        Subquery(
-                            ExperimentDatasetTable.objects.filter(
-                                experiment__dataset=OuterRef("pk"),
-                                experiment__deleted=False,
-                                deleted=False,
-                            )
-                            .values("experiment__dataset")
-                            .annotate(count=Count("id", distinct=True))
-                            .values("count")[:1]
-                        ),
-                        Value(0),
+                    Value(0),
+                ),
+                derived_datasets_count=Coalesce(
+                    Subquery(
+                        ExperimentDatasetTable.objects.filter(
+                            experiment__dataset=OuterRef("pk"),
+                            experiment__deleted=False,
+                            deleted=False,
+                        )
+                        .values("experiment__dataset")
+                        .annotate(count=Count("id", distinct=True))
+                        .values("count")[:1]
                     ),
-                )
+                    Value(0),
+                ),
             )
             # Apply search filter if search_text is provided
             if search_text:
@@ -2202,6 +2260,31 @@ def calculate_column_avg_score(column_id):
         else:
             logger.info("no values found")
     return avg_score
+
+
+# Column statuses an evaluation run ends with when some or all of its cells
+# errored.
+ERRORED_EVAL_COLUMN_STATUSES = (
+    StatusType.FAILED.value,
+    StatusType.PARTIAL_COMPLETED.value,
+)
+
+
+def grid_eval_column_status(metric_status, column_status):
+    """The status the dataset grid shows for an evaluation column.
+
+    An evaluation records each row's error in its cell and finishes with the
+    metric COMPLETED, while the column ends FAILED when every cell errored and
+    PARTIAL_COMPLETED when some did. Once the metric has completed, the column
+    status says how the run went. Any other metric status (running, queued,
+    failed) is shown as it is.
+    """
+    if (
+        metric_status == StatusType.COMPLETED.value
+        and column_status in ERRORED_EVAL_COLUMN_STATUSES
+    ):
+        return column_status
+    return metric_status
 
 
 class GetDatasetTableView(APIView):
@@ -2693,6 +2776,9 @@ class GetDatasetTableView(APIView):
                         status=status.HTTP_503_SERVICE_UNAVAILABLE,
                     )
             # Get base dataset and rows
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
             try:
                 exact_checkpoint(before_statement=True)
                 dataset_query = Dataset.objects.select_related("organization")
@@ -2708,12 +2794,11 @@ class GetDatasetTableView(APIView):
                         # can contain an unbounded generated summary.
                         "eval_reasons",
                     )
-                dataset = dataset_query.get(
-                    id=dataset_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                dataset = dataset_query.filter(
+                    _request_workspace_filter(request),
+                    organization=organization,
                     deleted=False,
-                )
+                ).get(id=dataset_id)
             except Dataset.DoesNotExist:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
@@ -2888,6 +2973,7 @@ class GetDatasetTableView(APIView):
                 optimisation_map,
                 experiment_map,
                 columns_map,
+                eval_cell_counts=None,
             ):
                 try:
                     exact_checkpoint()
@@ -2927,7 +3013,13 @@ class GetDatasetTableView(APIView):
                         )
                         user_eval_metric = uem_map.get(column.source_id)
                         if user_eval_metric:
-                            status = user_eval_metric.status
+                            status = grid_eval_column_status(
+                                user_eval_metric.status, column.status
+                            )
+                            cell_counts = (eval_cell_counts or {}).get(column.id)
+                            if status in ERRORED_EVAL_COLUMN_STATUSES and cell_counts:
+                                metadata["error_count"] = cell_counts["error"]
+                                metadata["cell_count"] = cell_counts["total"]
                             eval_tag = user_eval_metric.template.eval_tags
                             tmpl_cfg = user_eval_metric.template.config or {}
                             choices_map = tmpl_cfg.get("choices_map", {})
@@ -3188,6 +3280,30 @@ class GetDatasetTableView(APIView):
                     )
                 }
 
+            # Cell counts for the evaluation columns whose run ended with
+            # errored cells, so the header can say how many cells errored.
+            eval_cell_counts = {}
+            errored_eval_column_ids = [
+                column.id
+                for column in columns
+                if column.source == SourceChoices.EVALUATION.value
+                and column.source_id in uem_map
+                and column.status in ERRORED_EVAL_COLUMN_STATUSES
+            ]
+            if errored_eval_column_ids:
+                exact_checkpoint(before_statement=True)
+                eval_cell_counts = {
+                    counts["column_id"]: counts
+                    for counts in Cell.objects.filter(
+                        column_id__in=errored_eval_column_ids, deleted=False
+                    )
+                    .values("column_id")
+                    .annotate(
+                        total=Count("id"),
+                        error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+                    )
+                }
+
             if source_ids["run_prompter"] and not snapshot_bound:
                 exact_checkpoint(before_statement=True)
                 run_prompter_map = {
@@ -3235,6 +3351,7 @@ class GetDatasetTableView(APIView):
                     optimisation_map,
                     experiment_map,
                     columns_map,
+                    eval_cell_counts,
                 )
 
             # Collect results in correct order
@@ -4450,8 +4567,11 @@ class GetColumnDetailView(APIView):
                             SourceChoices.OTHERS.value,
                             SourceChoices.RUN_PROMPT.value,
                         ]
-                columns = Column.objects.filter(
-                    id__in=column_order, deleted=False, source__in=sources
+                columns = Column.no_workspace_objects.filter(
+                    dataset=dataset,
+                    id__in=column_order,
+                    deleted=False,
+                    source__in=sources,
                 ).order_by(
                     Case(
                         *[
@@ -4623,33 +4743,23 @@ class GetDatasetsNamesView(APIView):
             base_column_name = request.GET.get("base_column_name", None)
             datasets = []
 
+            dataset_sources = [
+                DatasetSourceChoices.DEMO.value,
+                DatasetSourceChoices.BUILD.value,
+                DatasetSourceChoices.OBSERVE.value,
+            ]
             if base_column_name:
-                base_columns = Column.objects.filter(
-                    name=base_column_name, deleted=False
-                ).select_related("dataset")
+                base_columns = _request_column_queryset(request).filter(
+                    name=base_column_name
+                )
                 dataset_ids = base_columns.values_list("dataset_id", flat=True)
-                queryset = Dataset.objects.filter(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                queryset = _request_dataset_queryset(request).filter(
                     id__in=dataset_ids,
-                    deleted=False,
-                    source__in=[
-                        DatasetSourceChoices.DEMO.value,
-                        DatasetSourceChoices.BUILD.value,
-                        DatasetSourceChoices.OBSERVE.value,
-                    ],
+                    source__in=dataset_sources,
                 )
             else:
-                # Query datasets for the current user's organization
-                queryset = Dataset.objects.filter(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
-                    source__in=[
-                        DatasetSourceChoices.DEMO.value,
-                        DatasetSourceChoices.BUILD.value,
-                        DatasetSourceChoices.OBSERVE.value,
-                    ],
+                queryset = _request_dataset_queryset(request).filter(
+                    source__in=dataset_sources,
                 )
             # Exclude specified datasets
             if excluded_datasets:
@@ -5810,6 +5920,29 @@ class AddDataRowsView(APIView):
                         f"{', '.join(unknown)}. Create the columns before adding rows."
                     )
 
+            # Support idempotent retries when callers supply stable row IDs.
+            # Only rows already present in this exact dataset are skipped;
+            # identical cell values without matching IDs still create new rows.
+            provided_ids = [row_data["id"] for row_data in rows if row_data.get("id")]
+            existing_in_dataset = (
+                set(
+                    Row.objects.filter(
+                        dataset=dataset, id__in=provided_ids, deleted=False
+                    ).values_list("id", flat=True)
+                )
+                if provided_ids
+                else set()
+            )
+            rows_to_insert = [
+                row_data
+                for row_data in rows
+                if not (row_data.get("id") and row_data["id"] in existing_in_dataset)
+            ]
+            if not rows_to_insert:
+                return self._gm.success_response(
+                    {"message": get_error_message("ROW_ADDED_SUCCESSFULLY")}
+                )
+
             # Validate row limit
             organization = (
                 getattr(request, "organization", None) or request.user.organization
@@ -5817,7 +5950,7 @@ class AddDataRowsView(APIView):
             existing_rows_count = Row.objects.filter(
                 dataset=dataset, deleted=False
             ).count()
-            new_rows_count = len(rows)
+            new_rows_count = len(rows_to_insert)
             prospective_total = existing_rows_count + new_rows_count
 
             if log_and_deduct_cost_for_resource_request is not None:
@@ -5844,8 +5977,21 @@ class AddDataRowsView(APIView):
                 max_order = -1
             # A failed batch must not leave earlier rows behind for a retry.
             with transaction.atomic():
+                # Re-check inside the transaction in case a timed-out first
+                # attempt committed concurrently with this retry.
+                if provided_ids:
+                    committed_ids = set(
+                        Row.objects.filter(
+                            dataset=dataset, id__in=provided_ids, deleted=False
+                        ).values_list("id", flat=True)
+                    )
+                    rows_to_insert = [
+                        row_data
+                        for row_data in rows_to_insert
+                        if not (row_data.get("id") and row_data["id"] in committed_ids)
+                    ]
                 # Create rows and cells
-                for index, row_data in enumerate(rows):
+                for index, row_data in enumerate(rows_to_insert):
                     new_row = Row.objects.create(
                         id=row_data.get("id", str(uuid.uuid4())),
                         dataset=dataset,
@@ -7621,12 +7767,10 @@ class DownloadDatasetView(APIView):
         }
     )
     def get(self, request, dataset_id, *args, **kwargs):
-        # Get dataset and verify it exists in the caller's organization
+        # Get dataset and verify it exists in the caller's readable scope
         dataset = get_object_or_404(
-            Dataset,
+            _request_dataset_queryset(request),
             id=dataset_id,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
         )
 
         try:
@@ -7739,8 +7883,12 @@ class GetFunctionList(APIView):
     def get(self, request, *args, **kwargs):
         try:
             eval_templates = EvalTemplate.no_workspace_objects.filter(
-                name__in=FUNCTION_CONFIG_EVALS
-            ).all()
+                name__in=FUNCTION_CONFIG_EVALS,
+                owner=OwnerChoices.SYSTEM.value,
+                organization__isnull=True,
+                workspace__isnull=True,
+                deleted=False,
+            )
 
             # Serialize the eval templates
             serializer = EvalTemplateSerializer(eval_templates, many=True)
@@ -8322,11 +8470,9 @@ class GetEvalConfigView(APIView):
     def get(self, request, *args, **kwargs):
         try:
             eval_id = request.validated_query_data["eval_id"]
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
 
-            template = self._get_accessible_template(eval_id, organization)
+            template = self._get_accessible_template(eval_id, request)
             if template is None:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
             if template.owner == "user":
@@ -8334,7 +8480,7 @@ class GetEvalConfigView(APIView):
                 eval_data.update({"owner": "user", "type": "user_built"})
                 return self._gm.success_response(eval_data)
             else:
-                eval_data = self._get_preset_structure(template, organization)
+                eval_data = self._get_preset_structure(template, organization, request)
                 eval_data.update({"owner": "system", "type": "futureagi_built"})
                 return self._gm.success_response(eval_data)
 
@@ -8344,17 +8490,14 @@ class GetEvalConfigView(APIView):
                 get_error_message("FAILED_TO_GET_EVAL_STRUCTURE")
             )
 
-    def _get_accessible_template(self, template_id, organization):
+    def _get_accessible_template(self, template_id, request):
         return (
-            EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
-            .filter(
-                Q(owner=OwnerChoices.SYSTEM.value)
-                | Q(owner=OwnerChoices.USER.value, organization=organization)
-            )
+            _request_eval_template_queryset(request, include_system=True)
+            .filter(id=template_id)
             .first()
         )
 
-    def _get_preset_structure(self, template, organization):
+    def _get_preset_structure(self, template, organization, request=None):
         try:
             from copy import deepcopy
 
@@ -8402,10 +8545,14 @@ class GetEvalConfigView(APIView):
                 "kb_id": None,
                 "error_localizer": template.error_localizer_enabled,
                 "api_key_available": (
-                    True
-                    if ApiKey.objects.filter(
-                        organization=organization, provider="openai"
+                    limit_to_readable_workspace(
+                        ApiKey.objects.filter(
+                            organization=organization, provider="openai"
+                        ),
+                        request,
+                        organization=organization,
                     ).exists()
+                    if organization is not None and request is not None
                     else False
                 ),
             }
@@ -9110,6 +9257,34 @@ class EditAndRunUserEvalView(APIView):
                         workspace=getattr(request, "workspace", None),
                     )
 
+                # Validate a requested instance name before any operation that can
+                # write data. Returning from transaction.atomic() commits, so a
+                # validation failure later in this method could leave side effects.
+                new_name = None
+                if not save_as_template:
+                    requested_name = (request_data.get("name") or "").strip()
+                    if requested_name and requested_name != eval_metric.name:
+                        from model_hub.utils.eval_validators import validate_eval_name
+
+                        try:
+                            new_name = validate_eval_name(requested_name)
+                        except ValueError as e:
+                            return self._gm.bad_request(str(e))
+
+                        if (
+                            UserEvalMetric.objects.filter(
+                                name=new_name,
+                                organization=eval_metric.organization,
+                                dataset_id=eval_metric.dataset_id,
+                                deleted=False,
+                            )
+                            .exclude(id=eval_metric.id)
+                            .exists()
+                        ):
+                            return self._gm.bad_request(
+                                get_error_message("EVAL_NAME_EXISTS")
+                            )
+
                 if save_as_template:
                     template = eval_metric.template
 
@@ -9410,6 +9585,69 @@ class EditAndRunUserEvalView(APIView):
                             column__dataset=eval_metric.dataset,
                             deleted=False,
                         ).update(status=CellStatus.RUNNING.value)
+
+                if new_name:
+                    old_name = eval_metric.name
+                    eval_metric.name = new_name
+
+                    # The dataset eval column (and, for experiments with a
+                    # base column, the base eval column on the snapshot
+                    # dataset) is named exactly after the metric.
+                    Column.objects.filter(
+                        source=SourceChoices.EVALUATION.value,
+                        source_id=str(eval_metric.id),
+                        dataset=eval_metric.dataset,
+                        deleted=False,
+                    ).update(name=new_name)
+
+                    if not experiment_id:
+                        Column.objects.filter(
+                            source=SourceChoices.EVALUATION_REASON.value,
+                            source_id__endswith=f"-sourceid-{eval_metric.id}",
+                            dataset=eval_metric.dataset,
+                            deleted=False,
+                        ).update(name=f"{new_name}-reason")
+                    else:
+                        # Per-EDT experiment eval columns are named
+                        # "{metric}-{output column}", and every reason column
+                        # starts with "{metric}-". The runners and this view
+                        # look them up with get_or_create(name=...), so leaving
+                        # the old prefix would spawn duplicate columns on
+                        # re-run. The reason columns this view creates above
+                        # are "{metric}-{eval column}-reason", which carry the
+                        # metric prefix twice, so both copies are renamed.
+                        old_prefix = f"{old_name}-"
+                        exp_cols = list(
+                            Column.objects.filter(
+                                source__in=[
+                                    SourceChoices.EXPERIMENT_EVALUATION.value,
+                                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+                                    SourceChoices.EVALUATION_REASON.value,
+                                ],
+                                source_id__endswith=f"-sourceid-{eval_metric.id}",
+                                dataset=eval_metric.dataset,
+                                deleted=False,
+                            )
+                        )
+                        old_eval_col_names = {
+                            col.name
+                            for col in exp_cols
+                            if col.source != SourceChoices.EVALUATION_REASON.value
+                        }
+                        renamed = []
+                        for col in exp_cols:
+                            if not col.name.startswith(old_prefix):
+                                continue
+                            rest = col.name.removeprefix(old_prefix)
+                            if (
+                                col.source == SourceChoices.EVALUATION_REASON.value
+                                and rest.removesuffix("-reason") in old_eval_col_names
+                            ):
+                                rest = f"{new_name}-{rest.removeprefix(old_prefix)}"
+                            col.name = f"{new_name}-{rest}"
+                            renamed.append(col)
+                        if renamed:
+                            Column.objects.bulk_update(renamed, ["name"])
 
                 eval_metric.save()
                 return self._gm.success_response(
@@ -10233,11 +10471,16 @@ class GetProviderStatusView(APIView):
             # Get all providers from choices
             providers = LiteLlmModelProvider.get_choices()
 
-            # Get existing API keys for the organization
-            existing_keys = ApiKey.objects.filter(
-                organization=getattr(request, "organization", None)
-                or request.user.organization
-            )
+            # Get existing API keys for the caller's readable workspace scope
+            organization = _request_organization(request)
+            if organization is None:
+                existing_keys = ApiKey.objects.none()
+            else:
+                existing_keys = limit_to_readable_workspace(
+                    ApiKey.objects.filter(organization=organization),
+                    request,
+                    organization=organization,
+                )
 
             # Create a dictionary for quick lookup of actual keys. A workspace's
             # own key wins over the organization-level key (no workspace), as it
@@ -11263,7 +11506,15 @@ class AddApiColumnView(APIView):
                 return redirect_message(response.status_code), {
                     "response_status": response.status_code
                 }
-            response.raise_for_status()
+            if response.status_code >= 400:
+                reason = (getattr(response, "reason", None) or "").strip()
+                detail = f" ({reason})" if reason else ""
+                message = (
+                    f"API request failed with status {response.status_code}{detail}."
+                )
+                if raise_errors:
+                    raise ApiColumnError(message)
+                return message, {"response_status": response.status_code}
             text = response_text(response)
 
             # Process response based on output_type
@@ -14421,10 +14672,10 @@ class GetBaseColumnsView(APIView):
                 "dataset_ids", []
             ) or request.query_params.getlist("datasetIds", [])
 
-            # Verify all datasets exist and aren't deleted in one query
-            dataset_count = Dataset.objects.filter(
-                id__in=dataset_ids, deleted=False
-            ).count()
+            # Verify all datasets exist in the caller's readable scope
+            dataset_count = (
+                _request_dataset_queryset(request).filter(id__in=dataset_ids).count()
+            )
             if dataset_count != len(dataset_ids):
                 return self._gm.bad_request(get_error_message("INVALID_DATASET_IDS"))
 
@@ -14441,7 +14692,8 @@ class GetBaseColumnsView(APIView):
             ]
 
             columns = (
-                Column.objects.filter(dataset_id__in=dataset_ids, deleted=False)
+                _request_column_queryset(request)
+                .filter(dataset_id__in=dataset_ids)
                 .exclude(source__in=excluded_sources)
                 .values("dataset_id", "name")
             )
@@ -17445,7 +17697,7 @@ class GetKnowledgeBaseDetailsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
             query_serializer = LegacyKnowledgeBaseTableQuerySerializer(
                 data=request.query_params
             )
@@ -17485,12 +17737,13 @@ class GetKnowledgeBaseDetailsView(APIView):
                     {"id": f"column_{i}", "name": col}
                     for i, col in enumerate(required_columns)
                 ]
+                kb_workspace_filter = _request_workspace_filter(request)
                 kbs = KnowledgeBaseFile.objects.filter(
-                    organization_id=org.id, deleted=False
+                    kb_workspace_filter, organization_id=org.id, deleted=False
                 ).prefetch_related("files")
                 if not kbs:
                     if KnowledgeBaseFile.all_objects.filter(
-                        organization=org, deleted=True
+                        kb_workspace_filter, organization=org, deleted=True
                     ).exists():
                         return self._gm.success_response(
                             {"column_config": column_config}
@@ -17606,18 +17859,19 @@ class ListKnowledgeBaseDetailsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
+            if not org:
+                return self._gm.success_response({"table_data": []})
             search = request.GET.get("search", None)
 
             status = request.GET.get("status", False)
+            kbs = KnowledgeBaseFile.objects.filter(
+                _request_workspace_filter(request),
+                organization_id=org.id,
+                deleted=False,
+            )
             if search:
-                kbs = KnowledgeBaseFile.objects.filter(
-                    name__icontains=search, organization_id=org.id, deleted=False
-                )
-            else:
-                kbs = KnowledgeBaseFile.objects.filter(
-                    organization_id=org.id, deleted=False
-                )
+                kbs = kbs.filter(name__icontains=search)
 
             if status:
                 kbs = list(
@@ -17659,7 +17913,7 @@ class ExistingKnowledgeBaseView(APIView):
     )
     def post(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = _request_organization(request)
             request_data = request.validated_data
             kb_id = request_data.get("kb_id", None)
             search = request_data.get("search", None)
@@ -17672,7 +17926,10 @@ class ExistingKnowledgeBaseView(APIView):
                     get_error_message("MISSING_KNOWLEDGE_BASE_ID_OR_ORGANIZATION")
                 )
             kb = KnowledgeBaseFile.objects.prefetch_related("files").filter(
-                id=kb_id, organization=org, deleted=False
+                _request_workspace_filter(request),
+                id=kb_id,
+                organization=org,
+                deleted=False,
             )
 
             if not kb:
@@ -18167,11 +18424,8 @@ class GetJsonColumnSchemaView(APIView):
     )
     def get(self, request, dataset_id, *args, **kwargs):
         dataset = get_object_or_404(
-            Dataset,
+            _request_dataset_queryset(request),
             id=dataset_id,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
-            deleted=False,
         )
 
         result = get_json_column_schemas(dataset)

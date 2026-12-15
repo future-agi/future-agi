@@ -94,6 +94,7 @@ from accounts.utils import (
     generate_password,
     invite_resend_skip_event,
     lock_account_and_membership,
+    lock_accounts_memberships_and_seats,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
     removed_membership_refusal,
@@ -491,6 +492,9 @@ class WorkspaceInviteAPIView(APIView):
             if not workspaces.exists():
                 return self._gm.bad_request("No valid workspaces found for invitation")
 
+            workspaces = workspaces.order_by("pk")
+            target_workspace_ids = list(workspaces.values_list("id", flat=True))
+
             # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN for all target workspaces
             org_role = resolve_org_role(user, organization)
             has_org_permission = org_role and org_role in [
@@ -703,15 +707,17 @@ class WorkspaceInviteAPIView(APIView):
             pending_emails: list[tuple[str, str, dict, list[str]]] = []
 
             with transaction.atomic():
+                # Batch-lock ALL existing target users -> org memberships ->
+                # workspace seats in canonical PK order before iterating so
+                # concurrent multi-user invites cannot deadlock AB-BA.
+                locked_org_mems, _locked_seats = lock_accounts_memberships_and_seats(
+                    organization,
+                    [target for _, target in resolved_batch if target is not None],
+                    workspace_ids=target_workspace_ids,
+                )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
-                        # Activate the org membership of a pending invitee.
-                        # Without this, login returns requires_org_setup=True.
-                        org_mem = OrganizationMembership.all_objects.filter(
-                            user=target_user,
-                            organization=organization,
-                            deleted=False,
-                        ).first()
+                        org_mem = locked_org_mems.get(target_user.pk)
                         if org_mem and not org_mem.is_active:
                             org_mem.is_active = True
                             org_mem.deleted = False
@@ -987,7 +993,9 @@ class UserListAPIView(APIView):
                         )
                     except Workspace.DoesNotExist:
                         return self._gm.bad_request("No workspace context available")
-            if bound_key_names_other_workspace(request, current_workspace.id):
+            if bound_key_names_other_workspace(
+                request, getattr(current_workspace, "id", None)
+            ):
                 return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
             # Check permissions: organization Member or above, or workspace
@@ -2033,6 +2041,72 @@ def _actor_outranks_target_for_org_action(actor, target, organization) -> bool:
     return target_level < actor_level
 
 
+def _org_account_delete_refusal(actor, target, organization) -> tuple[int, str] | None:
+    """Locked checks before deleting ``target``'s account from ``organization``.
+
+    Call inside the transaction that deletes the account, before any write.
+    The legacy Owner accounts are locked with both accounts in one statement
+    in id order, account rows before membership rows. Then the deletion is
+    refused for an inactive actor, a target no longer in ``organization``,
+    the last Owner, a target the actor does not outrank, and an account that
+    also belongs to another organization: the ``delete-users`` checks,
+    without its linked-row check, so these routes keep clearing ``invited_by``
+    and ``created_by`` on delete. Returns ``(status, message)`` on refusal.
+    """
+    from accounts.views.signup import _account_deletion_error
+
+    lock_owner_accounts(organization, actor.pk, target.pk)
+    if not User.objects.filter(pk=actor.pk, is_active=True).exists():
+        return (403, get_error_message("UNAUTHORIZED_ACCESS"))
+    if not User.objects.filter(pk=target.pk, organization=organization).exists():
+        return (404, "User not found in organization")
+    # Prevent deleting the last owner, counted from the membership rows
+    # before anything is written.
+    if is_last_active_owner(target, organization):
+        return (400, "Cannot delete the last owner")
+    if not _actor_outranks_target_for_org_action(actor, target, organization):
+        return (403, "Only organization owners can delete another owner or admin")
+    error = _account_deletion_error(actor, target, organization, check_dependents=False)
+    if error == "You cannot delete a user at or above your own level.":
+        return (403, error)
+    if error:
+        return (400, error)
+    return None
+
+
+def _org_delete_refusal_response(gm, refusal):
+    code, message = refusal
+    if code == 403:
+        return gm.forbidden_response(message)
+    if code == 404:
+        return gm.not_found(message)
+    return gm.bad_request(message)
+
+
+def _publish_key_revocations_on_commit(target) -> None:
+    """Lock the API keys ``target`` holds or minted, in every workspace, and
+    publish their revocations once the surrounding transaction commits.
+
+    Call before deleting the account: the key rows are deleted with it, and
+    collectors must drop their cached copies too.
+    """
+    from functools import partial
+
+    from accounts import key_cache
+    from accounts.models.user import OrgApiKey
+
+    keys = list(
+        OrgApiKey._base_manager.select_for_update()
+        .filter(Q(user=target) | Q(minted_by=target))
+        .order_by("pk")
+        .values_list("api_key", "secret_key")
+    )
+    for api_key, secret_key in keys:
+        transaction.on_commit(
+            partial(key_cache.publish_key_revocation, api_key, secret_key)
+        )
+
+
 class DeleteUserAPIView(APIView):
     """API for deleting users or removing invites at both organization and workspace levels"""
 
@@ -2151,17 +2225,11 @@ class DeleteUserAPIView(APIView):
             else:
                 # Organization-level deletion - remove from all workspaces and delete user
                 with transaction.atomic():
-                    lock_owner_accounts(organization, user.pk, target_user.pk)
-                    # Prevent deleting the last owner, counted from the
-                    # membership rows before anything is written.
-                    if is_last_active_owner(target_user, organization):
-                        return self._gm.bad_request("Cannot delete the last owner")
-                    if not _actor_outranks_target_for_org_action(
+                    refusal = _org_account_delete_refusal(
                         user, target_user, organization
-                    ):
-                        return self._gm.forbidden_response(
-                            "Only organization owners can delete another owner or admin"
-                        )
+                    )
+                    if refusal is not None:
+                        return _org_delete_refusal_response(self._gm, refusal)
 
                     # Clear Redis cache for immediate logout (fail closed if cache down)
                     clear_user_redis_cache(target_user_id, fail_closed=True)
@@ -2170,6 +2238,8 @@ class DeleteUserAPIView(APIView):
                     WorkspaceMembership.no_workspace_objects.filter(
                         user=target_user, workspace__organization=organization
                     ).update(is_active=False, deleted=True)
+
+                    _publish_key_revocations_on_commit(target_user)
 
                     # Delete user
                     target_user.delete()
@@ -3194,13 +3264,18 @@ class ManageTeamView(APIView):
                 # Remove from all workspaces and organization (full removal)
                 try:
                     with transaction.atomic():
-                        # Lock account row before membership rows in canonical order.
-                        lock_account_and_membership(organization, member)
+                        # Account rows before membership rows, in canonical order.
+                        refusal = _org_account_delete_refusal(
+                            user, member, organization
+                        )
+                        if refusal is not None:
+                            return _org_delete_refusal_response(self._gm, refusal)
                         WorkspaceMembership.no_workspace_objects.filter(
                             user=member, workspace__organization=organization
                         ).update(is_active=False)
                         revoke_user_sessions_in_atomic(member.id)
                         transaction.on_commit(lambda: clear_user_redis_cache(member.id))
+                        _publish_key_revocations_on_commit(member)
                         member.delete()
                 except SessionCacheUnavailableError:
                     return Response(

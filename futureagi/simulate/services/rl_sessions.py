@@ -25,6 +25,7 @@ and relays each episode call to it with the sandbox's own bearer token.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import http.client
 import io
@@ -38,7 +39,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 import requests
 import structlog
@@ -69,7 +70,11 @@ from simulate.services.harness_usage import (
     require_harness_call_usage,
     usage_limit_error,
 )
-from simulate.services.harness_versioning.locked_versions import locked_version_splits
+from simulate.services.harness_versioning.locked_versions import (
+    lock_drift,
+    locked_version_splits,
+)
+from simulate.services.harness_versioning.versions import default_pair
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
@@ -132,6 +137,9 @@ _ISOLATION_OPERATOR_HINT = (
 _READY_TIMEOUT_SECONDS = 120
 # A tool call streams for as long as the episode's world takes; the gap between chunks is bounded.
 _RELAY_TIMEOUT = (10.0, 300.0)
+# SSE comment heartbeat so idle 60s proxies do not drop long-running grading calls.
+_SSE_KEEPALIVE_SECONDS = 15.0
+_SSE_KEEPALIVE_BYTES = b": keepalive\n\n"
 _LIVE = (RlSession.State.OPEN, RlSession.State.STARTING, RlSession.State.READY)
 LIVE_STATES = _LIVE
 _TERMINAL = (
@@ -150,6 +158,14 @@ _BOOT_TIMED_OUT = {
     "code": "sandbox_start_timed_out",
     "message": "the session's sandbox did not start in time",
 }
+
+
+def _session_ttl_seconds() -> int:
+    """Sandbox lifetime for an RL session, clamped to the active provider's max TTL."""
+    max_ttl = hosted_sandbox.sandbox_runtime_policy().max_ttl_seconds
+    if max_ttl is not None and max_ttl > 0:
+        return min(MAX_SESSION_SECONDS, max_ttl)
+    return MAX_SESSION_SECONDS
 
 
 def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
@@ -193,7 +209,7 @@ def rl_scope(request, queryset, environment: str):
     return scoped
 
 
-def _rl_environments(request):
+def rl_environments(request):
     """The environments (not their copies) the caller may train on."""
     return rl_scope(
         request,
@@ -414,7 +430,7 @@ def active_locks(request):
     """Active locks of environments the caller may see, latest first. A key bound to one
     environment sees only that environment's."""
     return HarnessLockedVersion.no_workspace_objects.filter(
-        unlocked_at__isnull=True, environment__in=_rl_environments(request)
+        unlocked_at__isnull=True, environment__in=rl_environments(request)
     ).order_by("-locked_at")
 
 
@@ -841,7 +857,7 @@ def _was_unlocked(request, env_name: str) -> bool:
         environment_version__hash__in=_named_releases(request)
         .filter(name=env_name)
         .values("digest"),
-        environment__in=_rl_environments(request),
+        environment__in=rl_environments(request),
     )
     return unlocked.exists()
 
@@ -1172,7 +1188,7 @@ def touch_session(session: RlSession) -> RlSession:
             # Never past the sandbox's own lifetime, nor a starting session past its boot's.
             # Postgres's LEAST skips the NULL a session that is not starting gives.
             expires_at=Least(
-                F("created_at") + timedelta(seconds=MAX_SESSION_SECONDS),
+                F("created_at") + timedelta(seconds=_session_ttl_seconds()),
                 Value(now + timedelta(seconds=IDLE_SECONDS)),
                 Case(
                     When(
@@ -2461,7 +2477,7 @@ def _boot(
         simulator_env = _with_ephemeral_sandbox_key(
             _platform_simulator_material(),
             run_id=key_run_id,
-            ttl_seconds=MAX_SESSION_SECONDS,
+            ttl_seconds=_session_ttl_seconds(),
         )
         try:
             # A ready environment has no job of the organization's: no customer egress of its own.
@@ -2499,7 +2515,7 @@ def _boot(
                 cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
                 memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
                 disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
-                ttl_seconds=MAX_SESSION_SECONDS,
+                ttl_seconds=_session_ttl_seconds(),
                 os_user=str(
                     getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")
                 ),
@@ -2554,7 +2570,7 @@ def _boot(
                         activate_slot(
                             slot.id,
                             provider_ref=exc.unverified_sandbox_id,
-                            ttl_seconds=MAX_SESSION_SECONDS,
+                            ttl_seconds=_session_ttl_seconds(),
                             kind=SandboxSlot.Kind.RL_SESSION,
                             owner_id=str(session.id),
                             organization_id=session.organization_id,
@@ -2583,7 +2599,7 @@ def _boot(
                         activate_slot(
                             slot.id,
                             provider_ref=unverified_id,
-                            ttl_seconds=MAX_SESSION_SECONDS,
+                            ttl_seconds=_session_ttl_seconds(),
                             kind=SandboxSlot.Kind.RL_SESSION,
                             owner_id=str(session.id),
                             organization_id=session.organization_id,
@@ -2595,7 +2611,7 @@ def _boot(
             activate_slot(
                 slot.id,
                 provider_ref=str(sandbox.id),
-                ttl_seconds=MAX_SESSION_SECONDS,
+                ttl_seconds=_session_ttl_seconds(),
                 kind=SandboxSlot.Kind.RL_SESSION,
                 owner_id=str(session.id),
                 organization_id=session.organization_id,
@@ -2680,7 +2696,7 @@ def _boot(
         )
         raise _refuse(SANDBOX_ISOLATION_UNAVAILABLE, ISOLATION_MESSAGE, 503) from exc
     preview = provider.create_preview_url(
-        sandbox, SANDBOX_PORT, expires_in_seconds=MAX_SESSION_SECONDS
+        sandbox, SANDBOX_PORT, expires_in_seconds=_session_ttl_seconds()
     )
     health = _wait_until_up(preview)
     isolation = health.get("isolation")
@@ -3038,12 +3054,19 @@ async def _chunks(
     on_done=None,
     prefix: bytes = b"",
     prefix_eof: bool = False,
+    keepalive_seconds: float | None = None,
 ) -> AsyncIterator[bytes]:
     # Off the request's thread: a slow chunk must hold neither it nor its teardown.
     read = sync_to_async(_next_chunk, thread_sensitive=False)
     chunks = None if prefix_eof else upstream.iter_content(chunk_size=None)
     sent = 0
     seen: list[bytes] = []
+    heartbeat = (
+        _SSE_KEEPALIVE_SECONDS if keepalive_seconds is None else keepalive_seconds
+    )
+    pending: asyncio.Task[bytes | None] | None = None
+    at_boundary = True
+    tail = b""
     try:
         if prefix:
             sent += len(prefix)
@@ -3057,8 +3080,24 @@ async def _chunks(
                 raise _too_large()
             if on_done is not None:
                 seen.append(prefix)
+            tail = (tail + prefix)[-4:]
+            at_boundary = tail.endswith((b"\n\n", b"\r\n\r\n"))
             yield prefix
-        while chunks is not None and (chunk := await read(chunks)) is not None:
+        while chunks is not None:
+            if event_stream and heartbeat > 0:
+                pending = asyncio.create_task(read(chunks))
+                while True:
+                    done, _ = await asyncio.wait({pending}, timeout=heartbeat)
+                    if done:
+                        chunk = pending.result()
+                        pending = None
+                        break
+                    if at_boundary:
+                        yield _SSE_KEEPALIVE_BYTES
+            else:
+                chunk = await read(chunks)
+            if chunk is None:
+                break
             sent += len(chunk)
             if sent > MAX_RESPONSE_BYTES:
                 # The status is sent, so the trainer must see the cut, never a short success.
@@ -3071,6 +3110,8 @@ async def _chunks(
                 raise _too_large()
             if on_done is not None:
                 seen.append(chunk)
+            tail = (tail + chunk)[-4:]
+            at_boundary = tail.endswith((b"\n\n", b"\r\n\r\n"))
             yield chunk
         if on_done is not None:
             try:
@@ -3079,6 +3120,9 @@ async def _chunks(
             except Exception:  # noqa: BLE001 - the trainer has its answer; the record is ours
                 logger.exception("rl_episode_record_failed")
     finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
         upstream.close()
 
 
@@ -3957,7 +4001,9 @@ def rl_api_base_url(request: HttpRequest) -> str:
 
     When ``RL_API_HOSTS`` is configured, return ``<scheme>://<first RL host>``
     using the scheme from ``BASE_URL`` (preserving any non-default port from
-    ``request.get_host()``); otherwise fall back to ``/simulate/api/rl/v1``.
+    ``request.get_host()``); otherwise fall back to ``/simulate/api/rl/v1`` on the
+    request's host, with the scheme the caller used (``_rl_fallback_scheme``): behind a
+    TLS-terminating proxy the request itself arrives as plain http.
     """
     rl_hosts = getattr(settings, "RL_API_HOSTS", ()) or ()
     for raw_host in rl_hosts:
@@ -3968,7 +4014,64 @@ def rl_api_base_url(request: HttpRequest) -> str:
         _, req_port = split_domain_port(request.get_host())
         netloc = f"{rl_domain}:{req_port}" if req_port else rl_domain
         return f"{_rl_base_scheme(request)}://{netloc}"
-    return request.build_absolute_uri("/simulate/api/rl/v1")
+    absolute = urlsplit(request.build_absolute_uri("/simulate/api/rl/v1"))
+    return urlunsplit(absolute._replace(scheme=_rl_fallback_scheme(request, absolute)))
+
+
+def _rl_fallback_scheme(request: HttpRequest, absolute: SplitResult) -> str:
+    """The scheme the caller reached us on. A request for ``BASE_URL``'s own host takes
+    ``BASE_URL``'s scheme whatever it arrived as: TLS ends at the load balancer, and the
+    proxy behind it forwards plain http. Any other host takes https only when a proxy
+    says so (``X-Forwarded-Proto: https``), else the request's own scheme, so a LAN
+    address or localhost serving plain http is never handed an https address. The
+    header only shapes the address handed back to the same caller. With the self-hosted
+    default ``BASE_URL`` of ``http://localhost:8000`` behind a TLS proxy the address stays
+    http; set ``BASE_URL`` to the https address to get https."""
+    base_url = getattr(settings, "BASE_URL", "") or ""
+    base_host = (urlsplit(base_url).hostname or "").rstrip(".")
+    if base_host and (absolute.hostname or "").rstrip(".") == base_host:
+        return _rl_base_scheme(request)
+    forwarded = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip()
+    if forwarded.lower() == "https":
+        return "https"
+    return absolute.scheme
+
+
+def trainer_key_of(environment: HostedHarnessJob) -> dict[str, Any] | None:
+    """The active RL trainer key a trainer can use on ``environment``, masked, or None so the
+    screen offers to make one. A key bound to this environment comes before one that reaches
+    every environment of its workspace; the newest of each first. A key with no workspace is
+    left out: which workspace it reaches is decided per call."""
+    from accounts.models import OrgApiKey
+    from model_hub.models.api_key import mask_key
+
+    reaches = Q(simulation_environment_id=environment.id)
+    if environment.workspace_id is not None:
+        reaches |= Q(
+            simulation_environment_id__isnull=True,
+            workspace=environment.workspace_id,
+        )
+    key = (
+        OrgApiKey.no_workspace_objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
+            reaches,
+            organization=environment.organization_id,
+            type="rl_trainer",
+            enabled=True,
+        )
+        .order_by(F("simulation_environment_id").desc(nulls_last=True), "-created_at")
+        .first()
+    )
+    if key is None:
+        return None
+    return {
+        "id": str(key.id),
+        "name": key.name,
+        "api_key": mask_key(key.api_key),
+        "scope": "environment" if key.simulation_environment_id else "workspace",
+        "created_at": key.created_at.isoformat(),
+        "expires_at": key.expires_at.isoformat() if key.expires_at else None,
+    }
 
 
 def rl_access(
@@ -3987,7 +4090,7 @@ def rl_access(
     )
     from simulate.services.harness_environment import environment_name
 
-    environment = _rl_environments(request).filter(id=environment_id).first()
+    environment = rl_environments(request).filter(id=environment_id).first()
     if environment is None:
         return None
     from simulate.services.hosted_harness import (
@@ -4014,6 +4117,7 @@ def rl_access(
         "locked": lock is not None,
         "lock": None,
         "surface": env_surface,
+        "trainer_key": trainer_key_of(environment),
         "sessions": [],
     }
     if lock is None:
@@ -4027,7 +4131,12 @@ def rl_access(
         and rl_built.cua_rl_refusal(environment) is None
     )
     body["lock"] = {
+        "id": str(lock.id),
         "label": lock.label,
+        "locked_at": lock.locked_at.isoformat(),
+        # Whether the environment has a newer scenario or environment version than the
+        # lock froze, and since when.
+        **lock_drift(lock, environment, default_pair(environment)),
         "train_tasks": splits.count("train"),
         "test_tasks": splits.count("test"),
         "servable_train_tasks": len(train_tasks),

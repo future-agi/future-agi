@@ -62,7 +62,7 @@ def access_token(user):
     return issue_tokens(user)["access"]
 
 
-async def falcon_socket(user, query="", *, path="/ws/falcon-ai/", subprotocol=False):
+async def falcon_socket(user, query="", *, path="/ws/falcon-ai/", subprotocol=True):
     token = await sync_to_async(access_token)(user)
     if subprotocol:
         # The browser handshake: the token travels as a subprotocol offer.
@@ -85,7 +85,9 @@ async def assert_usable(socket):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("subprotocol", [False, True], ids=["legacy", "subprotocol"])
-def test_valid_connection_is_accepted(falcon_environment, subprotocol):
+def test_valid_connection_is_accepted(settings, falcon_environment, subprotocol):
+    if not subprotocol:
+        settings.WS_ALLOW_QUERY_TOKEN_AUTH = True
     _, owner, workspace, _ = create_organization()
 
     async def run():
@@ -149,8 +151,10 @@ def test_malformed_saved_workspace_falls_back_instead_of_failing(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("subprotocol", [False, True], ids=["legacy", "subprotocol"])
 def test_feature_unavailable_is_refused_with_a_visible_code(
-    falcon_environment, subprotocol
+    settings, falcon_environment, subprotocol
 ):
+    if not subprotocol:
+        settings.WS_ALLOW_QUERY_TOKEN_AUTH = True
     _, owner, workspace, _ = create_organization()
     falcon_environment.side_effect = FeatureUnavailable("falcon_ai")
 

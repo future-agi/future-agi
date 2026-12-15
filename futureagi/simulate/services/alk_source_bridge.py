@@ -14,8 +14,9 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
     read_file_head,
 )
+from simulate.services.hosted_sandbox.guest_files import SandboxFileTooLargeError
 
-MAX_RESPONSE_BYTES = 512 * 1024 * 1024
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 RESPONSE_VERSION = "environment-sources.response.v1"
 # How much of the processor's stderr a failure log keeps, from the end.
 STDERR_TAIL_CHARS = 1000
@@ -234,9 +235,23 @@ def execute_source_request(payload: dict) -> dict:
                 _log_processor_failure(run, "the processor exited with an error")
                 raise ValueError("source processor exited with an error")
             # Guest code writes this file and sets its size: read no further than the cap.
-            body = read_file_head(
-                sandbox, "/work/source-response.json", MAX_RESPONSE_BYTES, timeout=30
-            )
+            try:
+                body = read_file_head(
+                    sandbox,
+                    "/work/source-response.json",
+                    MAX_RESPONSE_BYTES,
+                    timeout=30,
+                )
+            except SandboxFileTooLargeError as exc:
+                _log_processor_failure(
+                    run, "the processor response exceeded the maximum size"
+                )
+                raise HostedHarnessError(
+                    "source_response_too_large",
+                    "Environment source processing returned a response over the size limit.",
+                    status_code=413,
+                    retryable=False,
+                ) from exc
             if not body or not body.strip():
                 _log_processor_failure(run, "the processor wrote no response")
                 raise ValueError("empty response")

@@ -62,6 +62,7 @@ export const useFalconSocket = ({ onWidgetRender } = {}) => {
   const socketIdRef = useRef(0);
   const refreshingRef = useRef(null);
   const pendingPayloadsRef = useRef([]);
+  const lastSeqByConversationRef = useRef({});
   // Held in a ref so a new callback each render does not reopen the socket.
   const onWidgetRenderRef = useRef(onWidgetRender);
   useEffect(() => {
@@ -202,6 +203,9 @@ export const useFalconSocket = ({ onWidgetRender } = {}) => {
           JSON.stringify({
             type: "reconnect",
             conversation_id: store.currentConversationId,
+            last_seq:
+              lastSeqByConversationRef.current[store.currentConversationId] ||
+              0,
           }),
         );
       }
@@ -225,7 +229,7 @@ export const useFalconSocket = ({ onWidgetRender } = {}) => {
       retriesRef.current = 0;
       authFailuresRef.current = 0;
       try {
-        const { type, data } = parsed;
+        const { type, data, seq } = parsed;
 
         // Filter: ignore events from a different conversation
         if (data?.conversation_id) {
@@ -236,6 +240,20 @@ export const useFalconSocket = ({ onWidgetRender } = {}) => {
           ) {
             // Event belongs to a different conversation — ignore it
             return;
+          }
+        }
+
+        // Deduplicate sequenced stream events across reconnect replay and live fan-out
+        if (typeof seq === "number" && seq > 0) {
+          const seqConvId =
+            data?.conversation_id ||
+            useFalconStore.getState().currentConversationId;
+          if (seqConvId) {
+            const seenSeq = lastSeqByConversationRef.current[seqConvId] || 0;
+            if (seq <= seenSeq) {
+              return;
+            }
+            lastSeqByConversationRef.current[seqConvId] = seq;
           }
         }
 
@@ -471,6 +489,9 @@ export const useFalconSocket = ({ onWidgetRender } = {}) => {
     }
 
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+      if (conversationId) {
+        lastSeqByConversationRef.current[conversationId] = 0;
+      }
       socketRef.current.send(JSON.stringify(payload));
       return true;
     }
@@ -486,10 +507,15 @@ export const useFalconSocket = ({ onWidgetRender } = {}) => {
   }, []);
 
   const sendStop = useCallback(() => {
+    const conversationId = useFalconStore.getState().currentConversationId;
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      socketRef.current.send(JSON.stringify({ type: "stop" }));
+      const payload = conversationId
+        ? { type: "stop", conversation_id: conversationId }
+        : { type: "stop" };
+      socketRef.current.send(JSON.stringify(payload));
+      return;
     }
-    // Optimistically clear streaming state so user isn't stuck
+    // Only clear locally when no open socket can deliver a server acknowledgement.
     useFalconStore.getState().setStreaming(false);
   }, []);
 
