@@ -1478,7 +1478,10 @@ def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] 
         if isinstance(neg, dict) and neg.get("kind") == "failed":
             raise HostedHarnessError(
                 str(neg.get("code") or "sandbox_start_failed"),
-                str(neg.get("message") or "the environment's sandbox could not be started"),
+                str(
+                    neg.get("message")
+                    or "the environment's sandbox could not be started"
+                ),
                 status_code=int(neg.get("status") or 503),
                 retryable=bool(neg.get("retryable")),
             )
