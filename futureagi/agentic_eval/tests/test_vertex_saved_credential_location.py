@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from agentic_eval.core.llm.llm import LiteLLMHandler
+from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.payload_builder import (
     PayloadBuilder,
@@ -78,29 +78,32 @@ def test_model_configs_get_vertex_location_handles_gemini4_variants():
         ("europe-west4", "europe-west4"),
     ],
 )
-def test_litellm_handler_call_llm_applies_vertex_location_default(
+def test_llm_call_llm_applies_vertex_location_default(
     saved_location, expected_location
 ):
-    handler = LiteLLMHandler.__new__(LiteLLMHandler)
+    handler = LLM.__new__(LLM)
     handler.provider = "vertex_ai"
     handler.model_name = "vertex_ai/gemini-4-hydrogen"
     handler.api_key = _vertex_service_account(location=saved_location)
     handler.temperature = 0.2
     handler.max_tokens = 256
-    handler.response_format = None
-    handler.timeout = 30
-    handler.enable_telemetry = False
-    handler.custom_model_id = None
-    handler.organization_id = None
-    handler.user_id = None
-    handler.project_id = None
+    handler.token_usage = {}
+    handler.cost = {}
+    handler._requires_managed_transport = MagicMock(return_value=False)
+    handler._validate_judge_choice = MagicMock()
+    handler._update_token_usage = MagicMock()
+    handler._update_cost = MagicMock()
 
     captured = {}
 
     def _fake_completion(**kwargs):
         captured.update(kwargs)
         return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))],
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="ok"), finish_reason="stop"
+                )
+            ],
             usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
         )
 
@@ -113,6 +116,9 @@ def test_litellm_handler_call_llm_applies_vertex_location_default(
             MagicMock(),
         ),
     ):
-        handler.call_llm([{"role": "user", "content": "hi"}])
+        result = handler.call_llm(
+            [{"role": "user", "content": "hi"}], provider="vertex_ai"
+        )
 
+    assert result == "ok"
     assert captured["vertex_location"] == expected_location
