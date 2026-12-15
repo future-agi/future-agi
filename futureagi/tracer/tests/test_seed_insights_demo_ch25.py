@@ -348,7 +348,11 @@ def test_the_ask_summary_counts_the_real_sample(
         assert response.status_code == status.HTTP_200_OK, response.content
         summary = response.json()["result"]
         config_id = str(seed.ask_id(support, question.key, "config"))
-        assert summary["counts"][config_id] == dict(Counter(map(label, rows)))
+        # The summary always lists the sessions Jev could not answer, here 0.
+        assert summary["counts"][config_id] == {
+            **Counter(map(label, rows)),
+            "__error__": 0,
+        }
         assert (summary["total"], summary["answered"], summary["pending"]) == (
             len(rows),
             len(rows),

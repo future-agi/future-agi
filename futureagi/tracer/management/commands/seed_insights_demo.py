@@ -2690,11 +2690,17 @@ def reset(projects: list[Project], batch: int) -> int:
     the commit (``_insights_demo_spans``)."""
     removed = 0
     # An Ask run's answers name their task by id only (no foreign key in the
-    # database), so they go by that id first.
+    # database), so they go by that id first. Their Error Feed memberships are
+    # retired through the service; the rows then go, because a reseed writes
+    # the same ids again.
+    from tracer.services.eval_tasks.entries import soft_delete_eval_results
+
     tasks = [ask_id(projects[0].id, key, "task") for key in ASK_KEYS]
-    removed += EvalLogger._base_manager.filter(
+    answers = EvalLogger._base_manager.filter(
         eval_task_id__in=[str(task) for task in tasks]
-    ).delete()[0]
+    )
+    soft_delete_eval_results(answers)
+    removed += answers.delete()[0]
     removed += InstantEvalAnswer.objects.filter(task_id__in=tasks).delete()[0]
     removed += InstantEvalRow.objects.filter(task_id__in=tasks).delete()[0]
     for project in projects:

@@ -696,7 +696,7 @@ def test_the_digest_reads_the_topics_with_no_scope_bound(observe_project, cache)
     from tfc.middleware.workspace_context import clear_workspace_context
 
     refunds = topic(observe_project, "Refund status")
-    topic(observe_project, "Login")
+    login = topic(observe_project, "Login")
     topic(observe_project, "Ended badly", lens="short")
     # As in the sweep's activity: no organization or workspace is bound.
     clear_workspace_context()
@@ -721,5 +721,6 @@ def test_the_digest_reads_the_topics_with_no_scope_bound(observe_project, cache)
     renamed = hurt_snapshot.topics_digest(observe_project, "want")
     assert renamed != first
     assert look(observe_project) is None
-    Topic.objects.filter(pk=refunds.pk).update(status="merged")
+    # A merged topic names its target (topic_merged_needs_target).
+    Topic.objects.filter(pk=refunds.pk).update(status="merged", merged_into=login)
     assert hurt_snapshot.topics_digest(observe_project, "want") != renamed

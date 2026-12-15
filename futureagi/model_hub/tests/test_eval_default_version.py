@@ -237,8 +237,10 @@ def test_every_caller_states_make_default():
             ):
                 calls.append((relative, node.lineno, node))
 
-    assert len(calls) == 15, (
-        f"expected 15 EvalTemplateVersion.objects.create_version calls, "
+    # 16 includes the Insights demo seed's Ask evaluators
+    # (tracer/management/commands/_insights_demo_ask.py).
+    assert len(calls) == 16, (
+        f"expected 16 EvalTemplateVersion.objects.create_version calls, "
         f"found {len(calls)}: {[(str(r), ln) for r, ln, _ in calls]}"
     )
 

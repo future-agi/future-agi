@@ -419,12 +419,15 @@ def test_the_quote_matches_the_worker_events_for_both_pins(
                 eval_task_id=made.eval_task_id,
                 run_params={"input": "Hello"},
             )
-    assert [event.event_type for event in emitted] == ["jev_evaluator"] * 4
-    assert [event.properties["requested_model"] for event in emitted] == [
+    # The usage emitter also reports each result's size (eval_result_bytes);
+    # the charge is the jev_evaluator events.
+    billed = [event for event in emitted if event.event_type == "jev_evaluator"]
+    assert len(billed) == 4
+    assert [event.properties["requested_model"] for event in billed] == [
         tone.v3.model,
         tone.v4.model,
     ] * len(traces)
-    assert sum(event.amount for event in emitted) == pytest.approx(quote["credits"])
+    assert sum(event.amount for event in billed) == pytest.approx(quote["credits"])
     assert checked == [("jev_evaluator", quote["credits"])] * 2
     assert quote["credits"] == made.credits_estimate
 

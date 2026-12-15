@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import statistics
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -97,11 +97,21 @@ def _canonical(value) -> str:
     return canonical_unit_id(value)
 
 
+def _as_utc(value: datetime) -> datetime:
+    """ClickHouse hands span times back naive (UTC); windows are aware."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
 def _in_window(span, window) -> bool:
     if not window:
         return True
     start = getattr(span, "start_time", None)
-    return start is None or start < window[1]
+    if start is None:
+        return True
+    end = window[1]
+    if isinstance(start, datetime) and isinstance(end, datetime):
+        return _as_utc(start) < _as_utc(end)
+    return start < end
 
 
 def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list]:

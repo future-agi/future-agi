@@ -7,6 +7,11 @@ its error, notice and Retry states.
     manage.py topics_fault --clear [overview|changes|explore]
     manage.py topics_fault --status
 
+On the E2E stack the startup guard lets only ``shell`` run in the backend
+container, so call it from ``manage.py shell`` with
+``NO_STARTUP_DB_MUTATIONS=false``, via ``call_command("topics_fault", ...)``
+(e2e/demo/insights/README.md).
+
 Prints one JSON line. Refused while any lock of
 ``tracer.services.topics.faults`` is shut, and refused on a cache local to
 this process, which the API workers would never see.

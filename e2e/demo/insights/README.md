@@ -61,7 +61,15 @@ The Topics landing has error, notice and Retry states that a healthy stack never
 
 The switch is test-only and locked four ways. It opens only on the E2E settings (`tfc.settings.e2e`), with `TOPICS_FAULT_SWITCH=1` on the backend container (the E2E Compose file passes it through, off by default), `ENV_TYPE` local or test, and an install that is not hosted. The command also needs the shared Redis cache: it refuses a cache local to one process, which the API workers would never see.
 
-Start the stack with `TOPICS_FAULT_SWITCH=1` and Topics live. Run the commands below in the backend container (`python manage.py topics_fault …`). The project id is the one in the page's address, `/dashboard/insights/<project id>/topics`.
+Start the stack with `TOPICS_FAULT_SWITCH=1` and Topics live. The project id is the one in the page's address, `/dashboard/insights/<project id>/topics`. The backend container's startup guard lets only `shell` run there, so pass each command to it on stdin, as for the demo seed:
+
+```sh
+printf '%s\n' 'from django.core.management import call_command' \
+  'call_command("topics_fault", "overview", "--seconds", "90", "--project", "<id>")' |
+  docker compose exec -T -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py shell
+```
+
+The steps below write each command as `topics_fault <arguments>`; pass those arguments to `call_command` the same way.
 
 - Always pass `--project`, and `--view` for Explore, so other recordings on the stack are not affected. An arming expires by itself after `--seconds` (at most 600), and must outlast the page's one automatic retry.
 - Run `topics_fault --clear` after each shot. `topics_fault --status` shows what is armed. Each command prints one JSON line.
