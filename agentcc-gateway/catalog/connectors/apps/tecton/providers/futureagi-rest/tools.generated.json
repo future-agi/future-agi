@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.tecton.ai",
+    "sha256": "33e92024b886cb77ebfc9a167732fe4b3ec5e5cced7f3691d30b092889cfad99"
+  },
+  "tools": [
+    {
+      "name": "list_feature_views",
+      "title": "List Tecton feature views",
+      "description": "Retrieve a paginated list of feature views from Tecton.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/feature-views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feature views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feature_view",
+      "title": "Get Tecton feature view",
+      "description": "Fetch full details for one Tecton feature view by feature_view_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/feature-views/{feature_view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_view_id": {
+            "type": "string",
+            "description": "Tecton feature view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "feature_view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feature_view",
+      "title": "Create Tecton feature view",
+      "description": "Create a new feature view record in Tecton.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/feature-views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Feature view name"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Tecton workspace"
+          },
+          "mode": {
+            "type": "string",
+            "description": "batch, stream, or on_demand"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "name",
+          "workspace",
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_feature_view",
+      "title": "Update Tecton feature view",
+      "description": "Update fields on an existing Tecton feature view.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/feature-views/{feature_view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_view_id": {
+            "type": "string",
+            "description": "Tecton feature view identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature view name"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Tecton workspace"
+          },
+          "mode": {
+            "type": "string",
+            "description": "batch, stream, or on_demand"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "feature_view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_feature_view",
+      "title": "Delete Tecton feature view",
+      "description": "Permanently delete a feature view from Tecton.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/feature-views/{feature_view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_view_id": {
+            "type": "string",
+            "description": "Tecton feature view identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "feature_view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_feature_services",
+      "title": "List Tecton feature services",
+      "description": "Retrieve a paginated list of feature services from Tecton.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/feature-services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feature services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feature_service",
+      "title": "Get Tecton feature service",
+      "description": "Fetch full details for one Tecton feature service by feature_service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/feature-services/{feature_service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_service_id": {
+            "type": "string",
+            "description": "Tecton feature service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "feature_service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feature_service",
+      "title": "Create Tecton feature service",
+      "description": "Create a new feature service record in Tecton.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/feature-services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Feature service name"
+          },
+          "features": {
+            "type": "array",
+            "description": "Included feature view refs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "name",
+          "features"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_feature_service",
+      "title": "Update Tecton feature service",
+      "description": "Update fields on an existing Tecton feature service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/feature-services/{feature_service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_service_id": {
+            "type": "string",
+            "description": "Tecton feature service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature service name"
+          },
+          "features": {
+            "type": "array",
+            "description": "Included feature view refs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "feature_service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tecton_entities",
+      "title": "List Tecton tecton entities",
+      "description": "Retrieve a paginated list of tecton entities from Tecton.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tecton entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tecton_entity",
+      "title": "Get Tecton tecton entity",
+      "description": "Fetch full details for one Tecton tecton entity by tecton_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entities/{tecton_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tecton_entity_id": {
+            "type": "string",
+            "description": "Tecton tecton entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "tecton_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tecton_entity",
+      "title": "Create Tecton tecton entity",
+      "description": "Create a new tecton entity record in Tecton.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Entity name"
+          },
+          "join_keys": {
+            "type": "array",
+            "description": "Entity join key columns",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "name",
+          "join_keys"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tecton_entity",
+      "title": "Update Tecton tecton entity",
+      "description": "Update fields on an existing Tecton tecton entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/entities/{tecton_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tecton_entity_id": {
+            "type": "string",
+            "description": "Tecton tecton entity identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Entity name"
+          },
+          "join_keys": {
+            "type": "array",
+            "description": "Entity join key columns",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "tecton_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_materialization_jobs",
+      "title": "List Tecton materialization jobs",
+      "description": "Retrieve a paginated list of materialization jobs from Tecton.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/materializations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum materialization jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_materialization_job",
+      "title": "Get Tecton materialization job",
+      "description": "Fetch full details for one Tecton materialization job by materialization_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/materializations/{materialization_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "materialization_job_id": {
+            "type": "string",
+            "description": "Tecton materialization job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "materialization_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_materialization_jobs",
+      "title": "Search Tecton materialization jobs",
+      "description": "Search and filter Tecton materialization jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/materializations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for materialization jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_online_features",
+      "title": "Fetch Tecton online features",
+      "description": "Retrieve sub-10ms online feature vectors for real-time inference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/feature-service/get-features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "feature_service_name": {
+            "type": "string",
+            "description": "Feature service name"
+          },
+          "join_key_map": {
+            "type": "object",
+            "description": "Entity join key values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "workspace_name",
+          "feature_service_name",
+          "join_key_map"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_feature_backfill",
+      "title": "Trigger Tecton backfill",
+      "description": "Backfill offline and online feature stores over a time range.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/feature-views/{feature_view_id}/backfill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_view_id": {
+            "type": "string",
+            "description": "Feature view ID"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "ISO-8601 start time"
+          },
+          "end_time": {
+            "type": "string",
+            "description": "ISO-8601 end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tecton.ai",
+        "required": [
+          "feature_view_id",
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

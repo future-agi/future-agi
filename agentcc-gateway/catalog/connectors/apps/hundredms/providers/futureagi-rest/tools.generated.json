@@ -1,0 +1,645 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.100ms.live/docs/server-side/v2/api-reference/overview",
+    "sha256": "0fecf6dc26ceee140be8f69f1a3348df34b9befe4a49c195faf12531dfa6b6e4"
+  },
+  "tools": [
+    {
+      "name": "list_hms_rooms",
+      "title": "List 100ms hms rooms",
+      "description": "Retrieve a paginated list of hms rooms from 100ms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hms rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hms_room",
+      "title": "Get 100ms hms room",
+      "description": "Fetch full details for one 100ms hms room by room_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "100ms hms room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hms_room",
+      "title": "Create 100ms hms room",
+      "description": "Create a new hms room record in 100ms.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Video room title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Role template ID"
+          },
+          "region": {
+            "type": "string",
+            "description": "us, eu, or in"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hms_room",
+      "title": "Update 100ms hms room",
+      "description": "Update fields on an existing 100ms hms room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "100ms hms room identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Video room title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Role template ID"
+          },
+          "region": {
+            "type": "string",
+            "description": "us, eu, or in"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hms_sessions",
+      "title": "List 100ms hms sessions",
+      "description": "Retrieve a paginated list of hms sessions from 100ms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hms sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hms_session",
+      "title": "Get 100ms hms session",
+      "description": "Fetch full details for one 100ms hms session by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "100ms hms session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hms_sessions",
+      "title": "Search 100ms hms sessions",
+      "description": "Search and filter 100ms hms sessions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sessions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hms sessions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hms_session",
+      "title": "Update 100ms hms session",
+      "description": "Update fields on an existing 100ms hms session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "100ms hms session identifier"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Room ID"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Live session filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hms_recordings",
+      "title": "List 100ms hms recordings",
+      "description": "Retrieve a paginated list of hms recordings from 100ms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/recordings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hms recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hms_recording",
+      "title": "Get 100ms hms recording",
+      "description": "Fetch full details for one 100ms hms recording by recording_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "100ms hms recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hms_recordings",
+      "title": "Search 100ms hms recordings",
+      "description": "Search and filter 100ms hms recordings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/recordings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hms recordings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hms_recording",
+      "title": "Delete 100ms hms recording",
+      "description": "Permanently delete a hms recording from 100ms.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/recordings/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "100ms hms recording identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hms_polls",
+      "title": "List 100ms hms polls",
+      "description": "Retrieve a paginated list of hms polls from 100ms.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/polls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hms polls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hms_poll",
+      "title": "Get 100ms hms poll",
+      "description": "Fetch full details for one 100ms hms poll by poll_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/polls/{poll_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "100ms hms poll identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hms_poll",
+      "title": "Create 100ms hms poll",
+      "description": "Create a new hms poll record in 100ms.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/polls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Interactive live stream poll"
+          },
+          "type": {
+            "type": "string",
+            "description": "poll or quiz"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "title",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hms_poll",
+      "title": "Delete 100ms hms poll",
+      "description": "Permanently delete a hms poll from 100ms.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/polls/{poll_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "poll_id": {
+            "type": "string",
+            "description": "100ms hms poll identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "poll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "end_100ms_active_room",
+      "title": "End active 100ms video room",
+      "description": "Gracefully disconnect all peers and optionally lock a live 100ms room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/active-rooms/{room_id}/end-room"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "Room ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Closing reason"
+          },
+          "lock": {
+            "type": "boolean",
+            "description": "Lock room after ending"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_100ms_hls_stream",
+      "title": "Start 100ms interactive HLS stream",
+      "description": "Start low-latency HLS broadcast streaming and recording for a live room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/live-streams/room/{room_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "Room ID"
+          },
+          "recording": {
+            "type": "object",
+            "description": "Single-file archive spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.100ms.live",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

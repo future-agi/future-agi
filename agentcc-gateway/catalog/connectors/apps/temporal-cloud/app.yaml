@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "temporal-cloud"
+version: "1.0.0"
+name: "Temporal Cloud"
+description: "Durable execution cloud managing workflow namespaces, schedules, and signals."
+vendor:
+  name: "Temporal Technologies"
+  domains:
+    - "temporal.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "durable-execution"
+  - "workflow-orchestration"
+  - "distributed-systems"
+tags:
+  - "temporal"
+  - "durable-execution"
+  - "namespaces"
+  - "schedules"
+docsUrl: "https://docs.temporal.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.temporal.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -136,7 +136,10 @@ const TaskDetailPage = () => {
   // Populate form once task is loaded
   useEffect(() => {
     if (taskDetails) {
-      reset({ ...getDefaultTaskValues(taskDetails, null), samplingTaskId: taskId });
+      reset({
+        ...getDefaultTaskValues(taskDetails, null),
+        samplingTaskId: taskId,
+      });
     }
   }, [taskDetails, taskId, reset]);
 
@@ -531,9 +534,6 @@ const TaskDetailPage = () => {
         onClick={popover.onOpen}
         loading={isDuplicating}
         endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-        sx={{
-          textTransform: "none",
-        }}
       >
         Actions
       </LoadingButton>

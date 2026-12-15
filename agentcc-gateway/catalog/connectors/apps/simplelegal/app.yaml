@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "simplelegal"
+version: "1.0.0"
+name: "Onit SimpleLegal"
+description: "Corporate legal ops platform for matter budgets, outside counsel LEDES e-billing, and accruals."
+vendor:
+  name: "Onit"
+  domains:
+    - "simplelegal.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-ops"
+  - "ebilling"
+  - "legal-billing"
+tags:
+  - "simplelegal"
+  - "onit"
+  - "ledes"
+  - "vendor-spend"
+docsUrl: "https://developer.simplelegal.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.simplelegal.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

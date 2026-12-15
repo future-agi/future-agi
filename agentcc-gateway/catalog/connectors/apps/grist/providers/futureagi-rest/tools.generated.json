@@ -1,0 +1,794 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.getgrist.com/api",
+    "sha256": "eb1b3cf672d29e8f063e18b16b0369a3ff659c73004e5cd28b24661e947d63d3"
+  },
+  "tools": [
+    {
+      "name": "list_grist_docs",
+      "title": "List Grist grist docs",
+      "description": "Retrieve a paginated list of grist docs from Grist.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/workspaces/{workspace_id}/docs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grist docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grist_doc",
+      "title": "Get Grist grist doc",
+      "description": "Fetch full details for one Grist grist doc by grist_doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/workspaces/{workspace_id}/docs/{grist_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "grist_doc_id": {
+            "type": "string",
+            "description": "Grist grist doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "workspace_id",
+          "grist_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grist_doc",
+      "title": "Create Grist grist doc",
+      "description": "Create a new grist doc record in Grist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/workspaces/{workspace_id}/docs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document name"
+          },
+          "is_pinned": {
+            "type": "boolean",
+            "description": "Pin in workspace"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "workspace_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_grist_doc",
+      "title": "Update Grist grist doc",
+      "description": "Update fields on an existing Grist grist doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/workspaces/{workspace_id}/docs/{grist_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "grist_doc_id": {
+            "type": "string",
+            "description": "Grist grist doc identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document name"
+          },
+          "is_pinned": {
+            "type": "boolean",
+            "description": "Pin in workspace"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "workspace_id",
+          "grist_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_grist_doc",
+      "title": "Delete Grist grist doc",
+      "description": "Permanently delete a grist doc from Grist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/workspaces/{workspace_id}/docs/{grist_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "grist_doc_id": {
+            "type": "string",
+            "description": "Grist grist doc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "workspace_id",
+          "grist_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grist_tables",
+      "title": "List Grist grist tables",
+      "description": "Retrieve a paginated list of grist tables from Grist.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/docs/{doc_id}/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grist tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grist_table",
+      "title": "Get Grist grist table",
+      "description": "Fetch full details for one Grist grist table by grist_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/docs/{doc_id}/tables/{grist_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "grist_table_id": {
+            "type": "string",
+            "description": "Grist grist table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "grist_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grist_table",
+      "title": "Create Grist grist table",
+      "description": "Create a new grist table record in Grist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/docs/{doc_id}/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "tables": {
+            "type": "array",
+            "description": "Table definitions with columns",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "tables"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_grist_table",
+      "title": "Update Grist grist table",
+      "description": "Update fields on an existing Grist grist table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/docs/{doc_id}/tables/{grist_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "grist_table_id": {
+            "type": "string",
+            "description": "Grist grist table identifier"
+          },
+          "tables": {
+            "type": "array",
+            "description": "Table definitions with columns",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "grist_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grist_records",
+      "title": "List Grist grist records",
+      "description": "Retrieve a paginated list of grist records from Grist.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/docs/{doc_id}/tables/{table_id}/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "table_id": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grist records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grist_record",
+      "title": "Get Grist grist record",
+      "description": "Fetch full details for one Grist grist record by grist_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/docs/{doc_id}/tables/{table_id}/records/{grist_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "table_id": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "grist_record_id": {
+            "type": "string",
+            "description": "Grist grist record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "table_id",
+          "grist_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grist_record",
+      "title": "Create Grist grist record",
+      "description": "Create a new grist record record in Grist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/docs/{doc_id}/tables/{table_id}/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "table_id": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "records": {
+            "type": "array",
+            "description": "Array of field objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "table_id",
+          "records"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_grist_record",
+      "title": "Update Grist grist record",
+      "description": "Update fields on an existing Grist grist record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/docs/{doc_id}/tables/{table_id}/records/{grist_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "table_id": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "grist_record_id": {
+            "type": "string",
+            "description": "Grist grist record identifier"
+          },
+          "records": {
+            "type": "array",
+            "description": "Array of field objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "table_id",
+          "grist_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_grist_record",
+      "title": "Delete Grist grist record",
+      "description": "Permanently delete a grist record from Grist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/docs/{doc_id}/tables/{table_id}/records/{grist_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "table_id": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "grist_record_id": {
+            "type": "string",
+            "description": "Grist grist record identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "table_id",
+          "grist_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grist_attachments",
+      "title": "List Grist grist attachments",
+      "description": "Retrieve a paginated list of grist attachments from Grist.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/docs/{doc_id}/attachments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grist attachments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grist_attachment",
+      "title": "Get Grist grist attachment",
+      "description": "Fetch full details for one Grist grist attachment by grist_attachment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/docs/{doc_id}/attachments/{grist_attachment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "grist_attachment_id": {
+            "type": "string",
+            "description": "Grist grist attachment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "grist_attachment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grist_attachment",
+      "title": "Create Grist grist attachment",
+      "description": "Create a new grist attachment record in Grist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/docs/{doc_id}/attachments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Attachment filename"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "filename"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_grist_sql",
+      "title": "Run Grist document SQL",
+      "description": "Execute a read-only SQLite query over a Grist spreadsheet document.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/docs/{doc_id}/sql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "sql": {
+            "type": "string",
+            "description": "SELECT SQL query"
+          },
+          "args": {
+            "type": "array",
+            "description": "Bound SQL parameters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_grist_sqlite",
+      "title": "Download Grist SQLite backup",
+      "description": "Export the complete Grist document as a portable SQLite file.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/docs/{doc_id}/download"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://docs.getgrist.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

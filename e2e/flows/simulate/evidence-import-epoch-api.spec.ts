@@ -1,4 +1,4 @@
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from '../../lib/licensed-customer';
 import { ApiError } from '../../lib/api-client';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudflare-graphql-mcp"
+version: "1.0.0"
+name: "Cloudflare GraphQL Analytics MCP"
+description: "Remote MCP server for querying Cloudflare HTTP edge cache, bandwidth, and zone GraphQL stats."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "cloudflare.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cdn"
+  - "edge-networking"
+  - "mcp"
+tags:
+  - "cloudflare"
+  - "graphql"
+  - "traffic"
+  - "mcp"
+docsUrl: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -4,6 +4,7 @@ import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
 import React, {
   useEffect,
+  useRef,
   forwardRef,
   useCallback,
   useImperativeHandle,
@@ -98,6 +99,13 @@ const ObserveListView = forwardRef(
     }));
 
     const debouncedSearch = useDebounce(searchQuery.trim(), 500);
+    const prevSearchRef = useRef(debouncedSearch);
+    useEffect(() => {
+      if (prevSearchRef.current !== debouncedSearch) {
+        prevSearchRef.current = debouncedSearch;
+        setPage(0);
+      }
+    }, [debouncedSearch]);
 
     const sortBy = sorting[0]
       ? SORT_FIELD_MAP[sorting[0].id] || "updated_at"
@@ -136,14 +144,11 @@ const ObserveListView = forwardRef(
       (sel) => {
         setRowSelection(sel);
         if (setSelectedRowsData) {
-          const ids = Object.keys(sel)
-            .filter((k) => sel[k])
-            .map((k) => items[parseInt(k, 10)]?.id)
-            .filter(Boolean);
+          const ids = Object.keys(sel).filter((k) => sel[k]);
           setSelectedRowsData(ids);
         }
       },
-      [items, setSelectedRowsData],
+      [setSelectedRowsData],
     );
 
     const columns = useMemo(

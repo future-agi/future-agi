@@ -1,0 +1,584 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.experian.com/",
+    "sha256": "a11b268bffde08fa82cf60a595118c2ec08fa7503a72107842b5b6a0049e306a"
+  },
+  "tools": [
+    {
+      "name": "list_exp_biz_profiles",
+      "title": "List Experian Business Credit exp biz profiles",
+      "description": "Retrieve a paginated list of exp biz profiles from Experian Business Credit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "US state code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exp biz profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exp_biz_profile",
+      "title": "Get Experian Business Credit exp biz profile",
+      "description": "Fetch full details for one Experian Business Credit exp biz profile by exp_biz_profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/search/{exp_biz_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "US state code"
+          },
+          "exp_biz_profile_id": {
+            "type": "string",
+            "description": "Experian Business Credit exp biz profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "exp_biz_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_exp_biz_profiles",
+      "title": "Search Experian Business Credit exp biz profiles",
+      "description": "Search and filter Experian Business Credit exp biz profiles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "US state code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for exp biz profiles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exp_ucc_filings",
+      "title": "List Experian Business Credit exp ucc filings",
+      "description": "Retrieve a paginated list of exp ucc filings from Experian Business Credit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/reports/uccfilings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_only": {
+            "type": "boolean",
+            "description": "Filter active UCCs"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exp ucc filings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exp_ucc_filing",
+      "title": "Get Experian Business Credit exp ucc filing",
+      "description": "Fetch full details for one Experian Business Credit exp ucc filing by exp_ucc_filing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/reports/uccfilings/{exp_ucc_filing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_only": {
+            "type": "boolean",
+            "description": "Filter active UCCs"
+          },
+          "exp_ucc_filing_id": {
+            "type": "string",
+            "description": "Experian Business Credit exp ucc filing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "exp_ucc_filing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_exp_ucc_filings",
+      "title": "Search Experian Business Credit exp ucc filings",
+      "description": "Search and filter Experian Business Credit exp ucc filings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/reports/uccfilings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active_only": {
+            "type": "boolean",
+            "description": "Filter active UCCs"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for exp ucc filings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exp_credit_alerts",
+      "title": "List Experian Business Credit exp credit alerts",
+      "description": "Retrieve a paginated list of exp credit alerts from Experian Business Credit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/monitoring/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_type": {
+            "type": "string",
+            "description": "Bankruptcy/Lien/ScoreDrop"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exp credit alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exp_credit_alert",
+      "title": "Get Experian Business Credit exp credit alert",
+      "description": "Fetch full details for one Experian Business Credit exp credit alert by exp_credit_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/monitoring/alerts/{exp_credit_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_type": {
+            "type": "string",
+            "description": "Bankruptcy/Lien/ScoreDrop"
+          },
+          "exp_credit_alert_id": {
+            "type": "string",
+            "description": "Experian Business Credit exp credit alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "exp_credit_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_exp_credit_alerts",
+      "title": "Search Experian Business Credit exp credit alerts",
+      "description": "Search and filter Experian Business Credit exp credit alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/monitoring/alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_type": {
+            "type": "string",
+            "description": "Bankruptcy/Lien/ScoreDrop"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for exp credit alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exp_monitored_bins",
+      "title": "List Experian Business Credit exp monitored bins",
+      "description": "Retrieve a paginated list of exp monitored bins from Experian Business Credit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/monitoring/portfolios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exp monitored bins per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exp_monitored_bin",
+      "title": "Get Experian Business Credit exp monitored bin",
+      "description": "Fetch full details for one Experian Business Credit exp monitored bin by exp_monitored_bin_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/businessinformation/businesses/v1/monitoring/portfolios/{exp_monitored_bin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exp_monitored_bin_id": {
+            "type": "string",
+            "description": "Experian Business Credit exp monitored bin identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "exp_monitored_bin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exp_monitored_bin",
+      "title": "Create Experian Business Credit exp monitored bin",
+      "description": "Create a new exp monitored bin record in Experian Business Credit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/businessinformation/businesses/v1/monitoring/portfolios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bin": {
+            "type": "string",
+            "description": "Experian BIN"
+          },
+          "portfolio_id": {
+            "type": "string",
+            "description": "Credit portfolio ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "bin",
+          "portfolio_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exp_monitored_bin",
+      "title": "Delete Experian Business Credit exp monitored bin",
+      "description": "Permanently delete a exp monitored bin from Experian Business Credit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/businessinformation/businesses/v1/monitoring/portfolios/{exp_monitored_bin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exp_monitored_bin_id": {
+            "type": "string",
+            "description": "Experian Business Credit exp monitored bin identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "exp_monitored_bin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pull_exp_intelliscore",
+      "title": "Pull Experian Intelliscore Plus",
+      "description": "Generate real-time commercial credit score and delinquency risk class.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/businessinformation/businesses/v1/scores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bin": {
+            "type": "string",
+            "description": "Experian Business ID Number"
+          },
+          "subcode": {
+            "type": "string",
+            "description": "Bureau subscriber code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "bin",
+          "subcode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pull_exp_premier_profile",
+      "title": "Pull Experian Premier Profile",
+      "description": "Retrieve full commercial tradeline, payment DBT, and bankruptcy report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/businessinformation/businesses/v1/reports/premierprofiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bin": {
+            "type": "string",
+            "description": "Experian BIN"
+          },
+          "subcode": {
+            "type": "string",
+            "description": "Subscriber code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "bin",
+          "subcode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_exp_fraud_shield",
+      "title": "Run Experian Business Fraud Check",
+      "description": "Verify business existence, OFAC match, and synthetic shell risk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/businessinformation/businesses/v1/reports/fraudshields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bin": {
+            "type": "string",
+            "description": "Experian BIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.experian.com",
+        "required": [
+          "bin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
