@@ -24,7 +24,7 @@ class TestDuplicateBuiltinSkillPreservesWorkflow:
         assert len(orig["example_trajectories"]) >= 1
 
         payload = {
-            "name": f"{orig[name]} (copy)",
+            "name": f"{orig['name']} (copy)",
             "description": orig["description"],
             "icon": orig["icon"],
             "instructions": orig["instructions"],
@@ -36,7 +36,7 @@ class TestDuplicateBuiltinSkillPreservesWorkflow:
         assert create_resp.status_code == 201
         created = create_resp.data["result"]
 
-        copy_resp = auth_client.get(f"{SKILLS_URL}{created[id]}/")
+        copy_resp = auth_client.get(f"{SKILLS_URL}{created['id']}/")
         assert copy_resp.status_code == 200
         copy = copy_resp.data["result"]
 
