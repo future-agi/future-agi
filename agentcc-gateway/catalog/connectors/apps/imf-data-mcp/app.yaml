@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "imf-data-mcp"
+version: "1.0.0"
+name: "IMF Data Portal MCP"
+description: "Query IMF World Economic Outlook forecasts, balance of payments, and FX reserves via IMF MCP."
+vendor:
+  name: "International Monetary Fund"
+  domains:
+    - "imf.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "sovereign-finance"
+  - "mcp"
+tags:
+  - "imf"
+  - "weo"
+  - "fx-reserves"
+  - "mcp"
+docsUrl: "https://datahelp.imf.org/knowledgebase/articles/667681"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://datahelp.imf.org/knowledgebase/articles/667681"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

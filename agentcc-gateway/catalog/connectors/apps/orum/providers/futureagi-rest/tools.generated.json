@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.orum.com/",
+    "sha256": "36e1655de6d390773b994c89a2a6eb0b76f07883c40fab259822ef64dced9c08"
+  },
+  "tools": [
+    {
+      "name": "list_dial_lists",
+      "title": "List Orum dial lists",
+      "description": "Retrieve a paginated list of dial lists from Orum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/call-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dial lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dial_list",
+      "title": "Get Orum dial list",
+      "description": "Fetch full details for one Orum dial list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/call-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Orum dial list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dial_list",
+      "title": "Create Orum dial list",
+      "description": "Create a new dial list record in Orum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/call-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Parallel dial list name"
+          },
+          "crm_source": {
+            "type": "string",
+            "description": "Connected CRM name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dial_list",
+      "title": "Update Orum dial list",
+      "description": "Update fields on an existing Orum dial list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/call-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Orum dial list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Parallel dial list name"
+          },
+          "crm_source": {
+            "type": "string",
+            "description": "Connected CRM name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dial_list",
+      "title": "Delete Orum dial list",
+      "description": "Permanently delete a dial list from Orum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/call-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Orum dial list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_live_connects",
+      "title": "List Orum live connects",
+      "description": "Retrieve a paginated list of live connects from Orum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum live connects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_live_connect",
+      "title": "Get Orum live connect",
+      "description": "Fetch full details for one Orum live connect by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Orum live connect identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_live_connect",
+      "title": "Create Orum live connect",
+      "description": "Create a new live connect record in Orum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_phone": {
+            "type": "string",
+            "description": "Prospect phone"
+          },
+          "rep_id": {
+            "type": "string",
+            "description": "Rep ID"
+          },
+          "disposition": {
+            "type": "string",
+            "description": "Call disposition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "prospect_phone",
+          "rep_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_live_connect",
+      "title": "Update Orum live connect",
+      "description": "Update fields on an existing Orum live connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Orum live connect identifier"
+          },
+          "prospect_phone": {
+            "type": "string",
+            "description": "Prospect phone"
+          },
+          "rep_id": {
+            "type": "string",
+            "description": "Rep ID"
+          },
+          "disposition": {
+            "type": "string",
+            "description": "Call disposition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_salesfloor_rooms",
+      "title": "List Orum salesfloor rooms",
+      "description": "Retrieve a paginated list of salesfloor rooms from Orum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/salesfloors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum salesfloor rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salesfloor_room",
+      "title": "Get Orum salesfloor room",
+      "description": "Fetch full details for one Orum salesfloor room by room_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/salesfloors/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "Orum salesfloor room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_salesfloor_room",
+      "title": "Create Orum salesfloor room",
+      "description": "Create a new salesfloor room record in Orum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/salesfloors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Virtual salesfloor name"
+          },
+          "team_id": {
+            "type": "string",
+            "description": "Team ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_salesfloor_room",
+      "title": "Delete Orum salesfloor room",
+      "description": "Permanently delete a salesfloor room from Orum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/salesfloors/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "Orum salesfloor room identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_caller_ids",
+      "title": "List Orum caller ids",
+      "description": "Retrieve a paginated list of caller ids from Orum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/caller-ids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum caller ids per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_caller_id",
+      "title": "Get Orum caller id",
+      "description": "Fetch full details for one Orum caller id by caller_id_ref.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/caller-ids/{caller_id_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "caller_id_ref": {
+            "type": "string",
+            "description": "Orum caller id identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "caller_id_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_caller_id",
+      "title": "Create Orum caller id",
+      "description": "Create a new caller id record in Orum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/caller-ids"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "description": "Verified caller ID E.164"
+          },
+          "region": {
+            "type": "string",
+            "description": "Geographic area"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_caller_id",
+      "title": "Update Orum caller id",
+      "description": "Update fields on an existing Orum caller id.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/caller-ids/{caller_id_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "caller_id_ref": {
+            "type": "string",
+            "description": "Orum caller id identifier"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Verified caller ID E.164"
+          },
+          "region": {
+            "type": "string",
+            "description": "Geographic area"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "caller_id_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orum_connect_metrics",
+      "title": "Get Orum connect metrics",
+      "description": "Retrieve dial-to-connect ratios and talk time metrics by rep or list.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/connects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_orum_dnc_number",
+      "title": "Add Orum do-not-call number",
+      "description": "Register a phone number on the organization-wide Orum Do-Not-Call list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dnc"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "description": "Phone number to block"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Opt-out reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orum.com",
+        "required": [
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

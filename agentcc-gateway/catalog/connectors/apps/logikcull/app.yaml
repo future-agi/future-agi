@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "logikcull"
+version: "1.0.0"
+name: "Logikcull eDiscovery"
+description: "Instant cloud eDiscovery and legal hold automation for rapid document culling and FOIA productions."
+vendor:
+  name: "Reveal"
+  domains:
+    - "logikcull.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ediscovery"
+  - "legal-hold"
+  - "legal"
+tags:
+  - "logikcull"
+  - "reveal"
+  - "culling"
+  - "bates-download"
+docsUrl: "https://developers.logikcull.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.logikcull.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

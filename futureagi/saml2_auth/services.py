@@ -43,11 +43,30 @@ class AssertionFacts:
     not_on_or_after: datetime | None
 
 
+def _match_ascii_users(raw_email: str, *, active_only: bool = False) -> list[User]:
+    """Return stored accounts whose email is plain ASCII and equals raw_email ignoring ASCII case."""
+
+    email = raw_email.strip()
+    if not email or not email.isascii():
+        return []
+    wanted = email.lower()
+    qs = User.objects.filter(email__iexact=email)
+    if active_only:
+        qs = qs.filter(is_active=True)
+    pks = [
+        pk
+        for pk, stored in qs.values_list("pk", "email")
+        if stored.isascii() and stored.lower() == wanted
+    ]
+    if len(pks) != 1:
+        return []
+    return list(User.objects.filter(pk=pks[0]))
+
+
 def resolve_login_user(raw_email: str) -> User | None:
     """Resolve one active user without making user enumeration observable."""
 
-    email = raw_email.strip()
-    users = list(User.objects.filter(email__iexact=email, is_active=True)[:2])
+    users = _match_ascii_users(raw_email, active_only=True)
     return users[0] if len(users) == 1 else None
 
 
@@ -127,7 +146,7 @@ def resolve_assertion_user(identity: dict[str, list[str]], name_id: str | None) 
     email = email_values[0] if email_values else name_id
     if not email:
         raise SamlDenied("identity_missing")
-    users = list(User.objects.filter(email__iexact=email)[:2])
+    users = _match_ascii_users(email, active_only=False)
     if len(users) != 1:
         raise SamlDenied("identity_missing")
     return users[0]
