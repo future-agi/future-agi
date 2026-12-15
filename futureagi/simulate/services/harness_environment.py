@@ -214,6 +214,10 @@ def annotate_for_list(
         annotate_design_phase(queryset)
         .annotate(
             registered_scenarios=Coalesce(Subquery(scenarios), 0),
+            # Removed rows included: an edit that removed every scenario leaves them.
+            scenarios_ever_registered=Exists(
+                HostedHarnessScenario.all_objects.filter(job_id=OuterRef("pk"))
+            ),
             simulation_run_count=Coalesce(Subquery(runs), 0)
             + Coalesce(Subquery(sdk_runs), 0),
             approval_requested=Exists(
@@ -1216,6 +1220,7 @@ def environment_row(
     contract: dict[str, Any] | None = None,
     *,
     registered_scenarios: int | None = None,
+    scenarios_ever_registered: bool | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
     source_review: HarnessSourceReview | None | _Unset = _UNSET,
@@ -1273,7 +1278,9 @@ def environment_row(
             job, sources_reading=sources_reading, source_review=active_review
         ),
         "stage": row_stage_for(job, source_review=active_review),
-        "scenario_count": scenario_count(job, registered_scenarios),
+        "scenario_count": scenario_count(
+            job, registered_scenarios, ever_registered=scenarios_ever_registered
+        ),
         "sub_goals_count": listed.sub_goals_count,
         "tools_count": listed.tools_count,
         "runs_count": max(runs_count, 1)
@@ -1340,14 +1347,14 @@ def environment_rows(
     # Count each relation on its own, after pagination: joining both would
     # visit every pairing of a scenario and a run for each environment.
     ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
+    # Removed rows are grouped too, so a job they list has registered a suite even
+    # when none of its scenarios is left.
     scenario_counts = (
         dict(
-            HostedHarnessScenario.no_workspace_objects.filter(
-                job_id__in=ids, deleted=False
-            )
+            HostedHarnessScenario.all_objects.filter(job_id__in=ids)
             .order_by()
             .values("job_id")
-            .annotate(total=Count("pk"))
+            .annotate(total=Count("pk", filter=Q(deleted=False)))
             .values_list("job_id", "total")
         )
         if ids
@@ -1384,6 +1391,9 @@ def environment_rows(
                 job,
                 registered_scenarios=getattr(
                     job, "registered_scenarios", scenario_counts.get(job.id, 0)
+                ),
+                scenarios_ever_registered=getattr(
+                    job, "scenarios_ever_registered", job.id in scenario_counts
                 ),
                 runs_count=getattr(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
@@ -1948,14 +1958,23 @@ def agent_type(
     return AGENT_TYPE_CHAT
 
 
-def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
+def scenario_count(
+    job: HostedHarnessJob,
+    registered: int | None = None,
+    *,
+    ever_registered: bool | None = None,
+) -> int:
     """How many scenarios this environment has, not how many were asked for.
 
     While authoring is still in progress, incremental indexing writes partial
     registrations (e.g. 1 or 12 of 30); report the target build count until
     authoring finishes so the list, environment header, and builder chat agree.
     Afterwards the registrations are the truth, and they can differ when a
-    suite is extended or capped by build yield.
+    suite is extended or capped by build yield. Once a suite has been
+    registered, an edit that removes every scenario leaves 0; only an
+    environment that never registered one reports the target count.
+    ``ever_registered`` says whether any registration exists, removed ones
+    included, when the caller already knows.
     """
     if (
         job.state
@@ -1968,7 +1987,15 @@ def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
         registered = getattr(job, "registered_scenarios", None)
     if registered is None:
         registered = job.scenario_registrations.filter(deleted=False).count()
-    return int(registered or 0) or int(job.scenario_count or 0)
+    if registered or not job.scenario_count:
+        return int(registered or 0)
+    if ever_registered is None:
+        ever_registered = getattr(job, "scenarios_ever_registered", None)
+    if ever_registered is None:
+        # Removed rows included: an edit that removed every scenario leaves them.
+        rows = HostedHarnessScenario.all_objects.filter(job_id=job.id)
+        ever_registered = rows.exists()
+    return 0 if ever_registered else int(job.scenario_count)
 
 
 def _source_kind(job: HostedHarnessJob) -> str:
