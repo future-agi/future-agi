@@ -75,7 +75,7 @@ def _query_usage_buckets(usage_qs, *, hourly: bool) -> list[dict]:
             "timestamp": row["bucket"],
             "call_count": row["call_count"],
             "error_count": row["error_count"],
-            "rate_limited_count": row["rate_limited_count"],
+            "rate_limited_count": row.get("rate_limited_count") or 0,
             "avg_latency_ms": round(row["avg_latency_ms"] or 0, 1),
         }
         for row in rows
@@ -156,7 +156,7 @@ class MCPAnalyticsSummaryView(APIView):
 
         total = agg["total_calls"] or 0
         error_count = agg["error_count"] or 0
-        rate_limited_count = agg["rate_limited_count"] or 0
+        rate_limited_count = agg.get("rate_limited_count") or 0
         error_rate = (error_count / total * 100) if total > 0 else 0.0
         executed_qs = usage_qs.exclude(response_status="rate_limited")
         p50_latency_ms, p95_latency_ms = _bounded_latency_percentiles(executed_qs)
@@ -236,7 +236,7 @@ class MCPAnalyticsToolsView(APIView):
                     "error_rate": round(
                         row["error_count"] / total * 100 if total else 0, 2
                     ),
-                    "rate_limited_count": row["rate_limited_count"],
+                    "rate_limited_count": row.get("rate_limited_count") or 0,
                 }
             )
 
