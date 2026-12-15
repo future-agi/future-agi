@@ -78,9 +78,9 @@ If the SDK maintainer has supplied a staging wheel that contains `futureagi-py`,
 
 Use `https://<host>/<file>.whl#sha256=<64 lowercase hex>` with the maintainer's exact wheel URL and digest. A wheel is a Python package file ending in `.whl`. The UI checks the **format only**: absolute HTTPS URL, no username or password, no query string or spaces, exactly 64 lowercase hexadecimal characters (`0-9`, `a-f`) after `#sha256=`. The installer (`pip`) verifies the downloaded file against that digest. The frontend takes a nonblank `window.__FUTURE_AGI_CONFIG__.VITE_SDK_PRERELEASE_INSTALL` from `/config.js` before falling back to the Vite build value of the same name. While `SDK_RUN_COMMANDS_PUBLISHED` is `false`, leaving both values unset or blank keeps the runner panel and gives no warning.
 
-**Standalone, default published image.** The checked `futureagi/standalone:latest` image (`v1.59.1` on 2026-11-28) does not emit the key in `/config.js` even when `app` receives it. If your image omits the key, leave the CLI off or upgrade to a frontend image that emits it. To use a checkout with the supporting frontend generator, run `./bin/install --from-source` from the repository root ([from-source instructions](../../INSTALLATION.md#installing-a-branch-from-source)), then use the `app` override below. A new image is only needed if the current frontend does not support the setting.
+**Check the frontend first.** The frontend reads this setting from `/config.js` only when the frontend image's config generator writes the key there. The generator in this repository (`frontend/docker-entrypoint.sh`) does not write it yet, so the container settings below have no effect until it does. Until then, leave the CLI off, or set `VITE_SDK_PRERELEASE_INSTALL` when you build the frontend.
 
-**Standalone or Distributed with a supporting frontend.** Run from the installation checkout. In Bash, paste the trusted URL including its hash when prompted:
+**Standalone or Distributed, once the frontend writes the key.** Run from the installation checkout. In Bash, paste the trusted URL including its hash when prompted:
 
 ```bash
 read -rp 'Release-candidate wheel URL including #sha256=: ' VITE_SDK_PRERELEASE_INSTALL
@@ -98,7 +98,7 @@ services:
 
 Apply it with `docker compose -f docker-compose.yml -f your-code.compose.yaml up -d app`.
 
-On **Distributed**, use `frontend` instead of `app` in that file. Apply it with `docker compose -f docker-compose.distributed.yml -f your-code.compose.yaml up -d frontend`. To build a supporting Distributed image from the checkout first, use `./bin/install --distributed --from-source`. For either topology, keep any existing Compose overlays in their original order before `your-code.compose.yaml`, and keep passing the new override whenever you recreate the service. A container restart alone does not apply a changed container environment. Once the service starts, [check `/config.js`](#verify-the-setting-or-restore-the-runner). If Compose can't find the service, use the base file and service name for the topology you installed.
+On **Distributed**, use `frontend` instead of `app` in that file. Apply it with `docker compose -f docker-compose.distributed.yml -f your-code.compose.yaml up -d frontend`. For either topology, keep any existing Compose overlays in their original order before `your-code.compose.yaml`, and keep passing the new override whenever you recreate the service. A container restart alone does not apply a changed container environment. Once the service starts, [check `/config.js`](#verify-the-setting-or-restore-the-runner). If Compose can't find the service, use the base file and service name for the topology you installed.
 
 **Helm.** Set `frontend.extraEnv.VITE_SDK_PRERELEASE_INSTALL`, not `config.extraEnv` (which configures backend services). For a registry chart installed as `futureagi` in the `futureagi` namespace, run `helm list -n futureagi`. Set `CHART_VERSION` to the version after `futureagi-` in the `CHART` column. With the wheel URL set as above, run:
 

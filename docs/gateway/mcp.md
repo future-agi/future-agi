@@ -171,7 +171,7 @@ enable another feature.
 | `AGENTCC_MCP_CLIENT_OAUTH_ENABLED`   | `client_oauth_enabled`   | Gateway client OAuth authorize, DCR, token, consent, revoke, JWKS and authorization-server/protected-resource metadata                                                       |
 | `AGENTCC_MCP_K2_APPS_ENABLED`        | `k2_apps_enabled`        | Google/Microsoft K2 OAuth apps and Arcade, including their catalogue entries and runtime endpoints                                                                           |
 
-Use the same values for the platform, the gateway and `agentcc-connectors`. The
+Use the same values for the gateway and `agentcc-connectors`. The
 Helm chart passes `mcpFeatures.k2Apps` to `agentcc-connectors` as
 `AGENTCC_MCP_K2_APPS_ENABLED`; set the other gates in each service's environment.
 A present empty or malformed env value is OFF. A restart is required.
@@ -179,8 +179,9 @@ Configuration and stored credentials are retained; turning a feature OFF is not 
 credential deletion or a revocation at a vendor.
 Disabled feature APIs return `404` with `not_found`, before authentication wherever
 the route alone identifies the feature. Discovery and catalogue responses omit it.
-The Console reads runtime capabilities from `mcp-status.features`, fails closed when
-those capabilities are missing, and never offers a disabled feature.
+The Console reads runtime capabilities from `mcp-status.features` and fails closed:
+a capability the status does not report counts as off, and the Console never offers
+a disabled feature.
 
 Client OAuth still needs `mcp.oauth.enabled`, its issuer and public URL configured.
 When client OAuth is OFF the gateway advertises no OAuth resource metadata and
