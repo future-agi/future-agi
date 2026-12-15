@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "couchbase-mcp"
+version: "1.0.0"
+name: "Couchbase Capella MCP"
+description: "Remote MCP server for Couchbase Capella scopes, collections, SQL++ queries, and cluster health."
+vendor:
+  name: "Couchbase"
+  domains:
+    - "couchbase.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "document-db"
+  - "nosql"
+  - "mcp"
+tags:
+  - "couchbase"
+  - "capella"
+  - "sqlpp"
+  - "mcp"
+docsUrl: "https://docs.couchbase.com/cloud/index.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.couchbase.com/cloud/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

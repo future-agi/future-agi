@@ -117,6 +117,23 @@ Before submitting a PR:
 
 See [Contributing Guide](../CONTRIBUTING.md) for more details.
 
+### Cloud-only modules (`ee.cloud`)
+
+Cloud builds mount the private `ee-billing-v2` package at
+`futureagi/ee/cloud`, where it is imported as `ee.cloud`. Open and self-hosted
+builds do not include it, and these features need it:
+
+- Automatic data-retention deletion. Without `ee.cloud`, the Temporal schedules
+  `retention-soft-delete` and `retention-hard-delete` log a WARNING
+  (`soft_delete_activity_skipped` / `hard_delete_activity_skipped`) and do not
+  delete anything. Importing `ee.usage.tasks.retention` logs
+  `retention_tasks_unavailable`. Django admin refuses to save `retention_*`
+  plan entitlements (plan defaults or per-org overrides), because nothing
+  would enforce them.
+- The Stripe management commands `analyze_billing_liability`,
+  `backfill_payg_metered_subscriptions` and `switch_stripe_collection_method`.
+  Without `ee.cloud` they exit with a "cloud-only" `CommandError`.
+
 ### Documentation
 
 - 📚 [Backend Quick Start](#quick-start)

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "supabase-mcp"
+version: "1.0.0"
+name: "Supabase MCP Server"
+description: "Official Supabase remote MCP server for Postgres schema inspection, branches, and Edge Functions."
+vendor:
+  name: "Supabase"
+  domains:
+    - "supabase.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "postgresql"
+  - "baas"
+  - "mcp"
+tags:
+  - "supabase"
+  - "postgres"
+  - "edge-functions"
+  - "mcp"
+docsUrl: "https://supabase.com/docs/guides/getting-started/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://supabase.com/docs/guides/getting-started/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

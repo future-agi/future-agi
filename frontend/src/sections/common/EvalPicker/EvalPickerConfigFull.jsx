@@ -118,6 +118,9 @@ const SOURCE_LABELS = {
   composite: "Composite",
 };
 
+// Hosts whose edit of a saved eval goes through edit_and_run_user_eval.
+const RENAMEABLE_EDIT_SOURCES = new Set(["dataset"]);
+
 const SOURCE_NAME_SLUGS = {
   dataset: "dataset",
   experiment: "experiment",
@@ -229,6 +232,11 @@ const EvalPickerConfigFull = ({
   // envelopes and would drop a top-level field.
   const showInstanceDescription = source === "dataset";
   const [evalDescription, setEvalDescription] = useState("");
+  // A saved eval can be renamed only where its edit saves through
+  // edit_and_run_user_eval, which validates the name and renames the eval's
+  // columns with it. Other hosts drop the name on edit or rename the eval
+  // without its columns, so the name stays locked there.
+  const nameLocked = isEditMode && !RENAMEABLE_EDIT_SOURCES.has(source);
   const [dataReady, setDataReady] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   useEffect(() => {
@@ -1347,14 +1355,14 @@ const EvalPickerConfigFull = ({
     // instead of /add_user_eval, preventing duplicate bindings.
     const userEvalId = evalData?.userEvalId;
 
-    // In edit mode: evalData.name is the saved instance name — skip
-    // fullEval.name (template name) so it never overwrites the instance name.
-    const resolvedName =
-      source === "composite"
+    // In edit mode: the (possibly renamed) instance name wins for every
+    // source, composite included; evalData.name is the saved instance name
+    // fallback. Never fall back to fullEval.name (the template name) there.
+    const resolvedName = isEditMode
+      ? evalName || evalData?.name
+      : source === "composite"
         ? fullEval?.name || evalData?.name || evalName
-        : isEditMode
-          ? evalName || evalData?.name
-          : evalName || fullEval?.name || evalData?.name;
+        : evalName || fullEval?.name || evalData?.name;
 
     if (templateType === "composite") {
       // Composite metrics don't carry prompt/model/output-type/choice-score
@@ -1624,7 +1632,7 @@ const EvalPickerConfigFull = ({
           size="small"
           placeholder="e.g. toxicity-check, my-custom-eval"
           value={evalName}
-          disabled={isEditMode} // Name is not editable in edit mode — it's the name of the UserEvalMetric instance, not the template
+          disabled={nameLocked}
           onChange={(e) => {
             // Sanitise: lowercase, replace spaces with hyphens, only allow a-z 0-9 _ -
             const raw = e.target.value
@@ -1634,9 +1642,9 @@ const EvalPickerConfigFull = ({
             setEvalName(raw);
             setIsDirty(true);
           }}
-          error={!isEditMode && evalName.length >= 51}
+          error={!nameLocked && evalName.length >= 51}
           helperText={
-            isEditMode
+            nameLocked
               ? undefined
               : evalName.length >= 51
                 ? "Name can't be longer than 50 characters"
@@ -2354,6 +2362,7 @@ const EvalPickerConfigFull = ({
                     showVersions={!(isSystemEval && evalType === "code")}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
+                    onReadyChange={handleSourceReadyChange}
                     isComposite={false}
                     model={model}
                     functionParamsSchema={functionParamsSchema}

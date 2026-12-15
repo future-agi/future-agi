@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "opslevel-mcp"
+version: "1.0.0"
+name: "OpsLevel Catalog MCP"
+description: "Remote MCP server for OpsLevel service catalog queries, maturity rubrics, and team owners."
+vendor:
+  name: "OpsLevel"
+  domains:
+    - "opslevel.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-portal"
+  - "service-catalog"
+  - "mcp"
+tags:
+  - "opslevel"
+  - "services"
+  - "maturity"
+  - "mcp"
+docsUrl: "https://docs.opslevel.com/docs/api-overview"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.opslevel.com/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

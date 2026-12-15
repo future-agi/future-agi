@@ -40,7 +40,7 @@ export const generateValidationSchema = (
       case "string":
         configSchema[key] = z
           .string({
-            invalid_type_error: `${camelCaseToTitleCase(key)} is required.`,
+            error: `${camelCaseToTitleCase(key)} is required.`,
           })
           .min(1, `${camelCaseToTitleCase(key)} is required.`);
         break;
@@ -52,7 +52,7 @@ export const generateValidationSchema = (
           .pipe(
             z
               .number({
-                invalid_type_error: `${camelCaseToTitleCase(key)} is required.`,
+                error: `${camelCaseToTitleCase(key)} is required.`,
               })
               .int(),
           );
@@ -64,7 +64,7 @@ export const generateValidationSchema = (
           .transform((val) => Number.parseFloat(val))
           .pipe(
             z.number({
-              invalid_type_error: `${camelCaseToTitleCase(key)} is required.`,
+              error: `${camelCaseToTitleCase(key)} is required.`,
             }),
           );
         break;
@@ -74,7 +74,7 @@ export const generateValidationSchema = (
       case "option":
         configSchema[key] = z
           .string({
-            invalid_type_error: `${camelCaseToTitleCase(key)} is required.`,
+            error: `${camelCaseToTitleCase(key)} is required.`,
           })
           .min(1, `${camelCaseToTitleCase(key)} is required.`);
         break;
@@ -144,7 +144,7 @@ export const generateValidationSchema = (
         break;
       case "code":
         configSchema[key] = z
-          .string({ invalid_type_error: "Code is required" })
+          .string({ error: "Code is required" })
           .min(1, "Code is required")
           .transform((val) => {
             return allColumns?.reduce((acc, col) => {
@@ -307,41 +307,27 @@ export const generateValidationSchema = (
       });
   }
 
-  return z
-    .object({
-      name: z.string().min(1, "Name is required"),
-      // Optional note for this evaluation instance. Kept out of the template
-      // description, which stays read-only helper text on the name field.
-      description: z.string().optional().default(""),
-      saveAsTemplate: z.boolean(),
-      config: z.object({
-        mapping: z.object(mappingSchema).superRefine((mapping, ctx) => {
-          requiredColumnIds.forEach((columnId) => {
-            if (!Object.values(mapping).includes(columnId)) {
-              // Add issue for each mapping key individually
-              for (const key in mapping) {
-                ctx.addIssue({
-                  code: z.ZodIssueCode.custom,
-                  message: `The config column must be one of chosen values`,
-                  path: [key],
-                });
-              }
+  return z.object({
+    name: z.string().min(1, "Name is required"),
+    description: z.string().optional(),
+    saveAsTemplate: z.boolean(),
+    config: z.object({
+      mapping: z.object(mappingSchema).superRefine((mapping, ctx) => {
+        requiredColumnIds.forEach((columnId) => {
+          if (!Object.values(mapping).includes(columnId)) {
+            // Add issue for each mapping key individually
+            for (const key in mapping) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: `The config column must be one of chosen values`,
+                path: [key],
+              });
             }
-          });
-        }),
-        config,
-        reasonColumn: z.boolean(),
+          }
+        });
       }),
-    })
-    .transform(({ description, ...data }) => ({
-      ...data,
-      // Nest the instance note inside config. Add/edit serializers accept
-      // config as free-form JSON and persist it on UserEvalMetric.config.
-      // A top-level description is dropped, and the experiment add endpoint
-      // rejects unknown top-level fields.
-      config: {
-        ...data.config,
-        description: description ?? "",
-      },
-    }));
+      config,
+      reasonColumn: z.boolean(),
+    }),
+  });
 };

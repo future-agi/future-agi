@@ -119,6 +119,31 @@ def token_audiences() -> list[str]:
     return [c for c in candidates if not (c in seen or seen.add(c))]
 
 
+class MarketplaceTokenError(ValueError):
+    """Marketplace token verification failure with a fixed non-secret cause code."""
+
+    def __init__(self, message: str, *, cause: str):
+        super().__init__(message)
+        self.cause = cause
+
+
+def _classify_verify_token_cause(exc: Exception) -> str:
+    """Map google-auth/PyJWT verification errors to a fixed non-secret cause code."""
+    name = type(exc).__name__.lower()
+    text = str(exc).lower()
+    if any(k in name for k in ("transport", "request", "connection", "timeout")):
+        return "cert_fetch"
+    if "audience" in text or "aud" in text:
+        return "audience"
+    if "expired" in text or "too early" in text or "clock" in text:
+        return "clock"
+    if "signature" in text:
+        return "signature"
+    if any(k in text for k in ("segment", "malformed", "decode", "padding", "header")):
+        return "malformed"
+    return type(exc).__name__
+
+
 def verify_marketplace_token(token: str) -> tuple[str, str, str]:
     """Verify the x-gcp-marketplace-token JWT and return its identifiers.
 
@@ -142,9 +167,10 @@ def verify_marketplace_token(token: str) -> tuple[str, str, str]:
 
     accepted = token_audiences()
     if not accepted:
-        raise ValueError(
+        raise MarketplaceTokenError(
             "No accepted audience: set GCP_MARKETPLACE_TOKEN_AUDIENCES, or "
-            "BASE_URL and APP_URL so it can be derived."
+            "BASE_URL and APP_URL so it can be derived.",
+            cause="no_audience",
         )
 
     # The list goes to the library, not a check here: audience=None is skipped
@@ -157,20 +183,25 @@ def verify_marketplace_token(token: str) -> tuple[str, str, str]:
             audience=accepted,
             certs_url=GCP_ISSUER,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause
         # aud is the likeliest misconfiguration and the library only says the
         # token is bad. Name what arrived, so one failure gives the answer.
-        raise ValueError(
-            f"{exc} (token aud={_unverified_audience(token)!r}, accepted={accepted})"
+        raise MarketplaceTokenError(
+            f"{exc} (token aud={_unverified_audience(token)!r}, accepted={accepted})",
+            cause=_classify_verify_token_cause(exc),
         ) from exc
 
     # verify_token checks signature, exp and aud. Issuer is not among them.
     if payload.get("iss") != GCP_ISSUER:
-        raise ValueError("Unexpected issuer on marketplace token")
+        raise MarketplaceTokenError(
+            "Unexpected issuer on marketplace token", cause="issuer"
+        )
 
     account_id = payload.get("sub")
     if not account_id:
-        raise ValueError("Marketplace token carries no subject")
+        raise MarketplaceTokenError(
+            "Marketplace token carries no subject", cause="subject"
+        )
 
     user_identity = (payload.get("google") or {}).get("user_identity") or ""
 
@@ -366,11 +397,12 @@ def reconcile_unapproved_accounts() -> dict:
                 "gcp_marketplace_signup_approval_recovered",
                 account_id=gcp_account.procurement_account_id,
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause  # noqa: BLE001 - fixed fields only, never log error text
             counts["failed"] += 1
-            logger.exception(
+            logger.warning(
                 "gcp_marketplace_signup_approval_retry_failed",
                 account_id=gcp_account.procurement_account_id,
+                error_type=type(exc).__name__,
             )
     return counts
 
@@ -441,10 +473,11 @@ def _sync_pending_entitlements_from_google(gcp_account: GCPMarketplaceAccount) -
                 continue
             if sync_entitlement(gcp_procurement.bare_id(remote.get("name", ""))):
                 synced += 1
-    except Exception:
-        logger.exception(
+    except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause  # noqa: BLE001 - fixed fields only, never log error text
+        logger.warning(
             "gcp_marketplace_entitlement_listing_failed",
             account_id=gcp_account.procurement_account_id,
+            error_type=type(exc).__name__,
         )
         return synced
 
@@ -483,10 +516,11 @@ def approve_pending_entitlements(gcp_account: GCPMarketplaceAccount) -> int:
                 continue
             gcp_procurement.approve_entitlement(entitlement.entitlement_id)
             approved += 1
-        except Exception:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning(
                 "gcp_marketplace_pending_entitlement_approve_failed",
                 entitlement_id=entitlement.entitlement_id,
+                error_type=type(exc).__name__,
             )
 
     return approved

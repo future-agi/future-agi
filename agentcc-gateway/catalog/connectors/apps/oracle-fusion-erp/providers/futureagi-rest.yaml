@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "oracle-fusion-erp"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/oracle-fusion-erp/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Oracle Fusion Cloud ERP API key"
+      help: "API credential from your Oracle Fusion Cloud ERP developer settings."
+      helpUrl: "https://docs.oracle.com/en/cloud/saas/financials/24a/farfa/index.html"
+  verify:
+    tool: "list_fusion_ap_invoices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.oracle.com/en/cloud/saas/financials/24a/farfa/index.html"
+    format: "openapi-3"
+    sha256: "8ccd264cec3331c37fd448916e0be09a7d63263678cb4fc7d0e59ea20857871e"
+    licence: "Vendor API specification at oracle.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.oracle.com/en/cloud/saas/financials/24a/farfa/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

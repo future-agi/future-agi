@@ -56,7 +56,7 @@ func TestJobSnapshotAndJSONPreserveCallerMetadataKeys(t *testing.T) {
 func TestWorkerPassesCallerMetadataKeysInContext(t *testing.T) {
 	store := NewStore()
 	gotCh := make(chan []string, 2)
-	worker := NewWorker(store, func(ctx context.Context, req *models.ChatCompletionRequest, metadata map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
+	execFn := func(ctx context.Context) (*Execution, error) {
 		keys := CallerMetadataKeysFromContext(ctx)
 		gotCh <- slices.Clone(keys)
 		if len(keys) > 0 {
@@ -66,8 +66,9 @@ func TestWorkerPassesCallerMetadataKeysInContext(t *testing.T) {
 				t.Errorf("CallerMetadataKeysFromContext aliased backing slice: %v", reRead)
 			}
 		}
-		return &models.ChatCompletionResponse{ID: "resp-1", Model: req.Model}, nil, nil
-	}, 1)
+		return &Execution{Response: &models.ChatCompletionResponse{ID: "resp-1", Model: "synthetic-model"}}, nil
+	}
+	worker := NewWorker(store, WorkerConfig{MaxWorkers: 1})
 	worker.Start()
 	defer worker.Stop()
 
@@ -78,6 +79,7 @@ func TestWorkerPassesCallerMetadataKeysInContext(t *testing.T) {
 		Request:            &models.ChatCompletionRequest{Model: "synthetic-model"},
 		Metadata:           map[string]string{"tenant": "acme", "env": "prod"},
 		CallerMetadataKeys: []string{"tenant", "env"},
+		Exec:               execFn,
 		CreatedAt:          time.Now(),
 		ExpiresAt:          time.Now().Add(time.Hour),
 	})
@@ -97,6 +99,7 @@ func TestWorkerPassesCallerMetadataKeysInContext(t *testing.T) {
 		EndpointType: "chat",
 		Request:      &models.ChatCompletionRequest{Model: "synthetic-model"},
 		Metadata:     map[string]string{"org_id": "org-1"},
+		Exec:         execFn,
 		CreatedAt:    time.Now(),
 		ExpiresAt:    time.Now().Add(time.Hour),
 	})

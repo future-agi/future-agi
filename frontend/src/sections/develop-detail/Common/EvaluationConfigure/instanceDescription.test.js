@@ -1,37 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { generateValidationSchema } from "./validation";
 import {
   displayEvalDescription,
   readInstanceDescription,
 } from "./instanceDescription";
 
-const baseForm = {
-  name: "toxicity-check",
-  saveAsTemplate: false,
-  config: {
-    mapping: {},
-    config: {},
-    reasonColumn: true,
-  },
-};
-
+// Form validation and the config.description payload nesting are covered by
+// EvaluationConfigureForm.description.test.jsx.
 describe("evaluation instance description", () => {
-  const schema = generateValidationSchema({ config: {}, requiredKeys: [] });
-
-  it("accepts a filled description and an empty one", () => {
-    const filled = schema.parse({
-      ...baseForm,
-      description: "Checks replies on this dataset",
-    });
-    const empty = schema.parse({ ...baseForm, description: "" });
-    const omitted = schema.parse(baseForm);
-
-    expect(filled.config.description).toBe("Checks replies on this dataset");
-    expect(empty.config.description).toBe("");
-    expect(omitted.config.description).toBe("");
-    expect(filled.description).toBeUndefined();
-  });
-
   it("reads the saved instance note instead of the template description", () => {
     expect(
       readInstanceDescription({

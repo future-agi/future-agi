@@ -7,6 +7,7 @@
 // runner. Edit-reopen flows should read from that canonical location instead
 // of depending on duplicate top-level payload keys.
 import { isClearedMappingValue } from "src/sections/evals/utils/evalMappingPath";
+import { stripLaunchAllowNa } from "./allowNaModel";
 import { isDecisionModel } from "src/sections/evals/utils/decisionModels";
 
 const RUN_CONFIG_KEYS = [
@@ -75,13 +76,30 @@ export function serializeEvalConfig(evalConfig) {
   if (evalConfig.error_localizer_enabled !== undefined) {
     runConfig.error_localizer_enabled = !!evalConfig.error_localizer_enabled;
   }
+  const versionPin =
+    evalConfig.config?.version_pin ?? evalConfig.versionPin ?? null;
+  const pinnedVersionId =
+    evalConfig.pinned_version_id ??
+    (evalConfig.versionId && evalConfig.versionId !== "latest"
+      ? evalConfig.versionId
+      : null);
+  if (versionPin) {
+    runConfig.version_pin = versionPin;
+  }
+  if (pinnedVersionId) {
+    runConfig.pinned_version_id = pinnedVersionId;
+  }
+  const baseConfig = stripLaunchAllowNa(evalConfig.config);
+  if (versionPin) {
+    baseConfig.version_pin = versionPin;
+  }
   return {
     template_id: evalConfig.templateId,
     name: evalConfig.name,
     model: evalConfig.model,
     mapping: sanitizeEvalMapping(evalConfig.mapping),
     config: {
-      ...(evalConfig.config || {}),
+      ...baseConfig,
       // BE looks up function-param values at `config.params` (normalize_eval_runtime_config).
       ...(evalConfig.params !== undefined && { params: evalConfig.params }),
       run_config: {
