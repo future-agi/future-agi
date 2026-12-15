@@ -13,8 +13,9 @@ from django.utils.http import urlsafe_base64_encode
 from accounts.invite_tokens import invite_token_generator
 from accounts.models import OrganizationInvite, User
 from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.organization_invite import InviteStatus
 from accounts.services.token_service import CredentialStateChanged, issue_tokens
-from tfc.constants.roles import InviteStatus, Level
+from tfc.constants.roles import Level
 
 RESEND_INVITE_URL = "/accounts/user/resend-invite/"
 ACCEPT_INVITE_URL = "/accounts/accept-invitation/"
