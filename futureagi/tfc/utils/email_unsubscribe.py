@@ -34,6 +34,7 @@ ANNOTATION_DISCUSSION = "annotation_discussion"
 AUTOMATION_RULE_RUNS = "automation_rule_runs"
 EPOCH_COMPLETION = "epoch_completion"
 ERROR_FEED_ALERTS = "error_feed_alerts"
+EVAL_BLOCKED_BY_PLAN = "eval_blocked_by_plan"
 INTEGRATION_ERRORS = "integration_errors"
 MONITOR_ALERTS = "monitor_alerts"
 
@@ -46,6 +47,7 @@ CATEGORY_LABELS = {
     AUTOMATION_RULE_RUNS: "automation rule run emails",
     EPOCH_COMPLETION: "Epoch completion emails",
     ERROR_FEED_ALERTS: "alert emails for this Error Feed rule",
+    EVAL_BLOCKED_BY_PLAN: "Eval task blocked by plan emails",
     INTEGRATION_ERRORS: "integration error emails",
     MONITOR_ALERTS: "alert emails for this monitor",
 }

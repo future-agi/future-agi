@@ -56,6 +56,13 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         description="Recover eval tasks whose drain stopped",
     ),
     ScheduleConfig(
+        schedule_id="check-continuous-eval-block-alerts",
+        activity_name="check_continuous_eval_block_alerts",
+        interval_seconds=900,  # 15 minutes
+        queue="tasks_s",
+        description="Email workspaces when continuous evals are blocked by plan rate limits or credits",
+    ),
+    ScheduleConfig(
         schedule_id="sweep-eval-clustering",
         activity_name="sweep_eval_clustering",
         interval_seconds=env_int(
