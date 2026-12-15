@@ -696,19 +696,33 @@ def test_call_receipt_accepts_explicit_script_completion(script_completed):
     assert serializer.validated_data["script_completed"] is script_completed
 
 
-@pytest.mark.parametrize("summary", [b"", b'{"stray_calls":[{"name":"unmatched"}]}\n'])
+@pytest.mark.parametrize(
+    "summary",
+    [
+        b"",
+        b'{"stray_calls":[{"name":"unmatched"}]}\n',
+        b'{"stray_calls":[{"name":"unmatched"}],"call_execution_id":"call-1"}\n',
+    ],
+)
 def test_read_hosted_tool_trace_excludes_stray_calls_summary(summary):
     with patch(
         "simulate.services.hosted_harness_ingestion.get_storage_client"
     ) as get_storage:
         response = get_storage.return_value.get_object.return_value
-        response.read.return_value = b'{"name":"lookup"}\n{"tool":"book"}\n' + summary
+        response.read.return_value = (
+            b'{"name":"lookup"}\n{"tool":"book"}\n'
+            b'{"tool_name":"confirm","stray_calls":[]}\n' + summary
+        )
         calls = _read_hosted_tool_trace(
             MagicMock(object_key="trace"), None, call_execution_id="call-1"
         )
 
-    assert calls == [{"name": "lookup"}, {"tool": "book"}]
-    assert tool_call_count([], calls) == 2
+    assert calls == [
+        {"name": "lookup"},
+        {"tool": "book"},
+        {"tool_name": "confirm", "stray_calls": []},
+    ]
+    assert tool_call_count([], calls) == 3
 
 
 def test_read_hosted_tool_trace_ignores_blank_and_malformed_lines():

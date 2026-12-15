@@ -2821,6 +2821,7 @@ def parse_hosted_tool_trace_rows(
             UPLOAD_BUCKET_NAME, artifact.object_key
         )
         raw = _decode_artifact_text(response.read(), field="tool trace artifact")
+        tool_name_keys = {"name", "tool", "tool_name"}
         rows: list[dict[str, Any]] = []
         for line in _jsonl_lines(raw):
             if not line.strip():
@@ -2829,8 +2830,11 @@ def parse_hosted_tool_trace_rows(
                 value = _load_artifact_json(line, field="tool trace artifact")
             except json.JSONDecodeError:
                 continue
-            if isinstance(value, dict) and value.keys() != {"stray_calls"}:
-                rows.append(value)
+            if not isinstance(value, dict):
+                continue
+            if "stray_calls" in value and tool_name_keys.isdisjoint(value):
+                continue
+            rows.append(value)
         return rows
     finally:
         if response is not None:
