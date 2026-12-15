@@ -109,7 +109,9 @@ class IsOrganizationAdminOrAbove(BasePermission):
 # that use GatewaySettingsWritePermissionMixin. Reads stay open to every
 # signed-in member. IsOrganizationMemberOrAbove lets organization Members,
 # Admins and Owners make changes; to limit changes to organization Admins and
-# Owners, use IsOrganizationAdminOrAbove instead.
+# Owners, use IsOrganizationAdminOrAbove instead. The gateway's own
+# configuration (the gateway, org-config and provider credential writes) also
+# needs IsOrgGatewayAdmin, which those viewsets add in get_permissions.
 GATEWAY_SETTINGS_WRITE_PERMISSION = IsOrganizationMemberOrAbove
 
 

@@ -22,7 +22,10 @@ from agentcc.mcp_settings import (
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
-from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
     AgentccGuardrailPolicySerializer,
@@ -172,6 +175,18 @@ class AgentccOrgConfigViewSet(
     # already serves it to every member of the organization.
     allow_org_wide_without_workspace = True
     _gm = GeneralMethods()
+
+    # ``metadata`` answers OPTIONS.
+    _READ_ONLY_ACTIONS = frozenset({"list", "retrieve", "active", "diff", "metadata"})
+
+    def get_permissions(self):
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first, and an
+        # organization Owner or Admin.
+        permissions = list(super().get_permissions())
+        if self.action not in self._READ_ONLY_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
+        return permissions
 
     def get_queryset(self):
         return super().get_queryset().order_by("-version")
