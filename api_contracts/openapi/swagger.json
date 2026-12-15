@@ -213827,7 +213827,8 @@
                     "title": "Agent type",
                     "description": "``voice`` or ``chat``.",
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },

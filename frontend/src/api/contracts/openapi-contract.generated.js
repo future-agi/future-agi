@@ -142290,6 +142290,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description: "``voice`` or ``chat``.",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
         },
       },
     },
