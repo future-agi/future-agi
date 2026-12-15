@@ -3,6 +3,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { useCanManageDeployments } from "../code/manageRole";
 import DeploymentsFrame from "../deployments/components/DeploymentsFrame";
 import { LoadingRows } from "../deployments/components/SessionGate";
 import StatePanel from "../deployments/components/StatePanel";
@@ -62,7 +63,11 @@ export default function AgentsListPage() {
     return [...byDisplay].map(([value, label]) => ({ value, label }));
   }, [agents]);
 
-  const statuses = [hostedStatus(hosted), localStatus(local)].filter(Boolean);
+  const canManage = useCanManageDeployments();
+  const statuses = [
+    hostedStatus(hosted, { canManage }),
+    localStatus(local),
+  ].filter(Boolean);
   const retry = (source) => (source === "hosted" ? hosted : local).refetch();
   const failed = statuses.some((entry) => entry.retry);
   const loading = hosted.isLoading || local.isLoading;

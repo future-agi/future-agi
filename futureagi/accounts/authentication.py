@@ -531,7 +531,7 @@ class APIKeyAuthentication(BaseAuthentication):
         if _has_nul(api_key, secret_key):
             raise AuthenticationFailed("Invalid API key")
         try:
-            org_api_key = OrgApiKey.objects.select_related(
+            org_api_key = OrgApiKey.no_workspace_objects.select_related(
                 "organization", "workspace", "minted_by"
             ).get(
                 api_key=api_key,
@@ -1345,7 +1345,11 @@ class AuthMonitoringMiddleware:
 
     def _refuse_throttled(self, request):
         """The 403 for a throttled IP, or None to let the request through."""
-        client_ip, _ = get_client_ip(request)
+        from tfc.utils.client_ip import trusted_proxies_configured
+
+        client_ip, routable = get_client_ip(request)
+        if not trusted_proxies_configured() and not routable:
+            return None
 
         if request.path.endswith("password-reset-initiate/"):
             # Check if IP is blocked

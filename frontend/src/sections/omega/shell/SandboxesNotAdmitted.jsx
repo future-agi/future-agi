@@ -16,7 +16,8 @@ import { useOmegaProducts } from "./useOmegaProducts";
 // On a self-hosted install that is a setup step, not a hidden product, so
 // instead of the standard 404 the page says what is missing and who can fix
 // it: an admin reads the admission step under For admins, a member who to
-// ask. Hosted deployments keep the standard 404 for a withheld product.
+// ask. On hosted, ProductGate shows a request-access state instead, because
+// the public website lists Sandboxes (OME-1753).
 
 const STATUS = "Sandboxes aren't turned on for this organization";
 const CAUSE = "This organization isn't admitted to Sandboxes.";

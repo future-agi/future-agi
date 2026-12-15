@@ -154,6 +154,8 @@ class CallExecutionWorkflow:
         self._call_ended_status: str = ""
         self._call_ended_duration: int = 0
         self._call_ended_reason: str = ""
+        self._call_ended_room_sid: str = ""
+        self._active_room_sid: str = ""
 
         # Signal handlers
         self._slot_granted = False
@@ -521,6 +523,12 @@ class CallExecutionWorkflow:
             monitor_provider_config: dict = {}
 
             if self._provider == ProviderChoices.LIVEKIT.value:
+                active_room_sid = str(
+                    (self._initiate_provider_data.get("livekit") or {}).get("room_sid")
+                    or self._initiate_provider_data.get("room_sid")
+                    or ""
+                ).strip()
+                self._prepare_livekit_monitoring(active_room_sid)
                 # LiveKit: signal-based monitoring (webhook → Temporal signal)
                 # Cap at 35 min — if the agent worker crashes and never sends
                 # call_ended, we don't want to wait for the full VAPI timeout.
@@ -1168,22 +1176,39 @@ class CallExecutionWorkflow:
         self._system_phone_number_id = phone_data.phone_number_id
         self._phone_granted = True
 
+    def _prepare_livekit_monitoring(self, room_sid: str) -> None:
+        """Bind monitoring to the active room and clear any stale pre-monitoring signal."""
+        self._active_room_sid = room_sid
+        if self._call_ended and (
+            not self._call_ended_room_sid
+            or (room_sid and self._call_ended_room_sid != room_sid)
+        ):
+            self._call_ended = False
+            self._call_ended_status = ""
+            self._call_ended_duration = 0
+            self._call_ended_reason = ""
+            self._call_ended_room_sid = ""
+
     @workflow.signal
     async def call_ended(
         self,
         status: str,
         duration_seconds: int = 0,
         end_reason: str = "",
+        room_sid: str = "",
     ):
         """Signal from LiveKit webhook that the call has ended.
 
         Replaces polling-based monitoring for LiveKit provider.
         Webhook → API → Temporal signal → workflow continues.
         """
+        if self._active_room_sid and room_sid and room_sid != self._active_room_sid:
+            return
         self._call_ended = True
         self._call_ended_status = status
         self._call_ended_duration = duration_seconds
         self._call_ended_reason = end_reason
+        self._call_ended_room_sid = room_sid
 
     # ========================================
     # QUERIES
