@@ -1601,8 +1601,6 @@ async def _inject_client_tool_calls(call: CallExecution, client_raw_data: dict) 
 
     from simulate.models.test_execution import CallTranscript
 
-    if not isinstance(client_raw_data, dict):
-        return
     artifact = client_raw_data.get("artifact")
     if not isinstance(artifact, dict):
         return

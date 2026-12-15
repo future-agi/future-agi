@@ -431,7 +431,7 @@ async def monitor_call_until_complete(input: MonitorCallInput) -> MonitorCallOut
                     # FAGICallData with normalized status/duration/ended_reason.
                     # Bound Vapi poll requests to the remaining activity budget.
                     if vapi_poll:
-                        from ee.voice.services.voice_engine import (
+                        from ee.voice.services.vapi_service import (
                             CALL_RESULT_READ_BUDGET_SECONDS,
                         )
 
