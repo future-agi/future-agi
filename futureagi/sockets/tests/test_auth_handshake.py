@@ -49,6 +49,9 @@ async def test_new_and_legacy_handshakes_deliver_the_same_scope(
         await socket.wait()
         validate.assert_awaited_once_with("padded==")
         validate.reset_mock()
+        support.assert_awaited_once_with(user, "padded==")
+        support.reset_mock()
+        assert scopes[-1]["support_session"] is False
         assert scopes[-1]["user"] is user
         assert scopes[-1]["auth_scope"] is identity
         assert scopes[-1]["auth_token_id"] == "id"
@@ -142,6 +145,8 @@ async def connect_with_offer(protocols, user):
     middleware = JWTAuthMiddleware(consumer)
     validate = AsyncMock(return_value=(user, None, "token"))
     middleware.get_user_from_token = validate
+    # The user's own sign-in; the support-session lookup reads the database.
+    middleware.is_support_bearer = AsyncMock(return_value=False)
     socket = WebsocketCommunicator(middleware, "/ws/connect/", subprotocols=protocols)
     connected = await socket.connect()
     return socket, connected, scopes, validate

@@ -681,6 +681,16 @@ class QueueItemSerializer(serializers.ModelSerializer):
             deleted=False,
         ).count()
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # ``get_source_preview`` has already decided ``instance`` on the shared
+        # gate; apply the same URL rule to item review notes and metadata.
+        gate = self.context.get("preview_recording_gate")
+        if gate is not None:
+            data["review_notes"] = gate.served_text(instance, data.get("review_notes"))
+            data["metadata"] = gate.served_text(instance, data.get("metadata"))
+        return data
+
     def create(self, validated_data):
         source_id = validated_data.pop("source_id", None)
         source_type = validated_data.get("source_type")
@@ -707,6 +717,12 @@ class QueueItemSerializer(serializers.ModelSerializer):
                         source_obj, "id", None
                     )
                     validated_data[f"{fk_field}_id"] = source_pk
+                    if not validated_data.get("project") and not validated_data.get(
+                        "project_id"
+                    ):
+                        source_project_id = getattr(source_obj, "project_id", None)
+                        if source_project_id:
+                            validated_data["project_id"] = source_project_id
                 else:
                     raise serializers.ValidationError(
                         f"Source object not found: {source_type}={source_id}"
@@ -951,10 +967,36 @@ class QueueExportQuerySerializer(StrictInputSerializer):
     status = serializers.CharField(required=False, allow_blank=True)
 
 
+def _validate_queue_source_lookup_id(source_type, source_id):
+    """Validate source_id format before ORM lookup (UUID except observation_span)."""
+    text = str(source_id).strip() if source_id is not None else ""
+    if not text:
+        raise serializers.ValidationError({"source_id": "source_id is required."})
+    if source_type == "observation_span":
+        if len(text) > 255:
+            raise serializers.ValidationError(
+                {"source_id": "source_id must be at most 255 characters."}
+            )
+        return text
+    try:
+        uuid.UUID(text)
+    except (ValueError, AttributeError, TypeError):
+        raise serializers.ValidationError(
+            {"source_id": "source_id must be a valid UUID."}
+        ) from None
+    return text
+
+
 class QueueSourceLookupSerializer(StrictInputSerializer):
     source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
     source_id = serializers.CharField(allow_blank=False)
     span_notes_source_id = serializers.CharField(required=False, allow_blank=False)
+
+    def validate(self, attrs):
+        attrs["source_id"] = _validate_queue_source_lookup_id(
+            attrs["source_type"], attrs["source_id"]
+        )
+        return attrs
 
 
 class QueueSourceListQueryParamField(serializers.CharField):
@@ -1015,8 +1057,12 @@ class QueueForSourceQuerySerializer(StrictInputSerializer):
             raise serializers.ValidationError(
                 "source_type and source_id (or sources) are required."
             )
+        normalized_source_id = _validate_queue_source_lookup_id(
+            attrs["source_type"], attrs["source_id"]
+        )
+        attrs["source_id"] = normalized_source_id
         attrs["sources"] = [
-            {"source_type": attrs["source_type"], "source_id": attrs["source_id"]}
+            {"source_type": attrs["source_type"], "source_id": normalized_source_id}
         ]
         return attrs
 
@@ -1064,6 +1110,7 @@ class QueueItemListQuerySerializer(StrictInputSerializer):
         choices=["created_at", "-created_at"],
         required=False,
     )
+    page_size = serializers.IntegerField(required=False, min_value=1)
 
 
 class QueueItemNextQuerySerializer(StrictInputSerializer):
@@ -1378,10 +1425,17 @@ class QueueRemoveMemberResponseSerializer(serializers.Serializer):
     result = QueueRemoveMemberResultSerializer()
 
 
+class QueueAddItemsErrorSerializer(serializers.Serializer):
+    error = serializers.CharField()
+    source_type = serializers.CharField(required=False)
+    source_id = serializers.CharField(required=False)
+    code = serializers.CharField(required=False)
+
+
 class QueueAddItemsResultSerializer(serializers.Serializer):
     added = serializers.IntegerField()
     duplicates = serializers.IntegerField()
-    errors = serializers.ListField(child=serializers.CharField())
+    errors = QueueAddItemsErrorSerializer(many=True)  # type: ignore[assignment]
     queue_status = serializers.CharField()
     total_matching = serializers.IntegerField(required=False)
     total_matching_is_lower_bound = serializers.BooleanField(required=False)
@@ -2020,6 +2074,40 @@ class AnnotateDetailSerializer(serializers.Serializer):
             item, resolve_source_preview(item, ch_cache=ch_cache)
         )
 
+        served_scores = recording_gate.served_scores(item, annotations)
+        review_comments = QueueItemReviewCommentSerializer(
+            instance.get("review_comments", []),
+            many=True,
+            context=self.context,
+        ).data
+        for entry in review_comments:
+            if isinstance(entry, dict) and "comment" in entry:
+                entry["comment"] = recording_gate.served_text(item, entry["comment"])
+
+        review_threads = QueueItemReviewThreadSerializer(
+            instance.get("review_threads", []),
+            many=True,
+            context=self.context,
+        ).data
+        for thread in review_threads:
+            if not isinstance(thread, dict):
+                continue
+            for entry in thread.get("comments") or ():
+                if isinstance(entry, dict) and "comment" in entry:
+                    entry["comment"] = recording_gate.served_text(
+                        item, entry["comment"]
+                    )
+
+        span_notes = [
+            {
+                **entry,
+                "notes": recording_gate.served_text(item, entry.get("notes")),
+            }
+            if isinstance(entry, dict)
+            else recording_gate.served_text(item, entry)
+            for entry in instance.get("span_notes", [])
+        ]
+
         return {
             "item": {
                 "id": str(item.id),
@@ -2058,7 +2146,7 @@ class AnnotateDetailSerializer(serializers.Serializer):
                 ],
                 "source_content": source_content,
                 "source_preview": source_preview,
-                "review_notes": item.review_notes,
+                "review_notes": recording_gate.served_text(item, item.review_notes),
                 "reviewed_by_name": (
                     item.reviewed_by.name if item.reviewed_by else None
                 ),
@@ -2071,19 +2159,13 @@ class AnnotateDetailSerializer(serializers.Serializer):
                 "instructions": queue.instructions,
             },
             "labels": QueueLabelDetailSerializer(labels, many=True).data,
-            "annotations": ScoreSerializer(annotations, many=True).data,
-            "review_comments": QueueItemReviewCommentSerializer(
-                instance.get("review_comments", []),
-                many=True,
-                context=self.context,
-            ).data,
-            "review_threads": QueueItemReviewThreadSerializer(
-                instance.get("review_threads", []),
-                many=True,
-                context=self.context,
-            ).data,
-            "existing_notes": instance.get("existing_notes", ""),
-            "span_notes": instance.get("span_notes", []),
+            "annotations": ScoreSerializer(served_scores, many=True).data,
+            "review_comments": review_comments,
+            "review_threads": review_threads,
+            "existing_notes": recording_gate.served_text(
+                item, instance.get("existing_notes", "")
+            ),
+            "span_notes": span_notes,
             "span_notes_source_id": instance.get("span_notes_source_id"),
             "progress": progress,
             "next_item_id": instance.get("next_item_id"),
@@ -2141,6 +2223,83 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             }
         return conditions
 
+    def _resolve_destination_scope(self):
+        """Return ``(organization_id, workspace)`` for the rule's destination queue."""
+        queue = self.context.get("queue")
+        if queue is None and self.instance is not None:
+            queue = getattr(self.instance, "queue", None)
+
+        request = self.context.get("request")
+        request_org = (
+            getattr(request, "organization", None)
+            or getattr(getattr(request, "user", None), "organization", None)
+            if request is not None
+            else None
+        )
+        request_workspace = (
+            getattr(request, "workspace", None) if request is not None else None
+        )
+
+        if queue is None:
+            view = self.context.get("view")
+            queue_id = getattr(view, "kwargs", {}).get("queue_id") if view else None
+            if queue_id is not None:
+                if request_org is None:
+                    return None, None
+                try:
+                    queue_uuid = uuid.UUID(str(queue_id))
+                except (TypeError, ValueError):
+                    return None, None
+                queue = (
+                    AnnotationQueue.objects.select_related("workspace")
+                    .filter(pk=queue_uuid, organization=request_org, deleted=False)
+                    .first()
+                )
+                if queue is None:
+                    return None, None
+
+        if queue is not None:
+            org_id = getattr(queue, "organization_id", None)
+            workspace = (
+                queue.workspace if getattr(queue, "workspace_id", None) else None
+            )
+            if workspace is None and request_workspace is not None:
+                ws_org_id = getattr(request_workspace, "organization_id", None)
+                if (
+                    org_id is not None
+                    and ws_org_id is not None
+                    and str(ws_org_id) == str(org_id)
+                ):
+                    workspace = request_workspace
+            return org_id, workspace
+
+        if request_org is not None:
+            return getattr(request_org, "pk", None), request_workspace
+        return None, None
+
+    def _validate_scope_dataset(self, conditions):
+        scope = (conditions or {}).get("scope")
+        if not isinstance(scope, dict):
+            return
+        dataset_id = scope.get("dataset_id")
+        if not dataset_id:
+            return
+
+        from model_hub.utils.annotation_queue_helpers import (
+            AUTOMATION_RULE_DATASET_SCOPE_ERROR,
+            dataset_in_queue_scope,
+        )
+
+        organization_id, workspace = self._resolve_destination_scope()
+        if not dataset_in_queue_scope(
+            dataset_id,
+            organization_id=organization_id,
+            workspace=workspace,
+        ):
+            raise serializers.ValidationError(
+                {"conditions": AUTOMATION_RULE_DATASET_SCOPE_ERROR}
+            )
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
         source_type = attrs.get(
@@ -2169,4 +2328,16 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
                         )
                     }
                 )
+        scope_conditions = attrs["conditions"] if "conditions" in attrs else conditions
+        should_validate_scope = (
+            self.instance is None
+            or "conditions" in attrs
+            or (
+                "source_type" in attrs
+                and attrs["source_type"] != getattr(self.instance, "source_type", None)
+            )
+            or attrs.get("enabled") is True
+        )
+        if should_validate_scope:
+            self._validate_scope_dataset(scope_conditions)
         return attrs

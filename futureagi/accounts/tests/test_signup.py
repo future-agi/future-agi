@@ -24,6 +24,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import set_workspace_context
 
 
 def assert_unknown_field(response, field_name):
@@ -1231,6 +1232,8 @@ class TestUpdateUserFullName:
         client = APIClient()
         client.force_authenticate(user=user)
         user_id = user.id
+        # The fixture user is the deletion target, not the membership audit actor.
+        set_workspace_context(user=None)
         user.delete()
 
         response = client.post(
@@ -1418,12 +1421,13 @@ class TestAccountTakeoverVulnerabilityFixed:
         self, api_client, user
     ):
         """Signup must reject when target email exists, regardless of update_true."""
+        original_name = user.name
         with capture_logs() as records:
             response = api_client.post(
                 "/accounts/signup/",
                 {
                     "email": user.email,
-                    "full_name": "Test User",
+                    "full_name": "Attacker Overwrite",
                     "company_name": "",
                     "update_true": True,
                     "old_email": user.email,
@@ -1433,10 +1437,13 @@ class TestAccountTakeoverVulnerabilityFixed:
                 REMOTE_ADDR="192.0.2.5",
                 HTTP_X_FORWARDED_FOR="198.51.100.4",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_200_OK
         assert [
             r["ip"] for r in records if r["event"] == "signup_blocked_update_attempt"
         ] == ["192.0.2.5"]
+        user.refresh_from_db()
+        assert user.name == original_name
+        assert user.name != "Attacker Overwrite"
 
     def test_old_email_param_is_stripped(self, api_client, user):
         """The old_email parameter must be stripped and never reach first_signup."""
@@ -3472,7 +3479,6 @@ class TestWorkEmailGate:
     @pytest.mark.parametrize(
         ("domain", "expected_name"),
         [
-            ("\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM", ""),
             ("provider.example.invalid", ""),
             ("inbox.mailinator.com", ""),
             ("example.com", ""),
@@ -3490,6 +3496,22 @@ class TestWorkEmailGate:
         assert is_work_email(address) is bool(expected_name)
         user = first_signup(_first_signup_payload(address))
         assert user.organization.name == expected_name
+
+    @pytest.mark.usefixtures("listed_example_provider")
+    def test_a_domain_folding_to_a_free_provider_is_refused(
+        self, db, no_outbound_email, monkeypatch
+    ):
+        """A fullwidth spelling of a free provider is not a work address, and
+        sign-up refuses the domain outright instead of storing its fold."""
+        from accounts.models import User
+        from accounts.utils import first_signup, is_work_email
+
+        monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+        address = "member@\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM"
+        assert is_work_email(address) is False
+        with pytest.raises(ValueError, match="folding"):
+            first_signup(_first_signup_payload(address))
+        assert not User.objects.filter(email__iexact="member@icloud.com").exists()
 
     @pytest.mark.parametrize(
         "dot",

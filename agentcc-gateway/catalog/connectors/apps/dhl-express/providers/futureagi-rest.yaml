@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dhl-express"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dhl-express/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "DHL Express API key"
+      help: "API credential from your DHL Express developer settings."
+      helpUrl: "https://developer.dhl.com/api-reference/dhl-express-mydhl-api"
+  verify:
+    tool: "list_dhl_shipments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.dhl.com/api-reference/dhl-express-mydhl-api"
+    format: "openapi-3"
+    sha256: "832d5cdf7f6b9826dac4ff43edefa1d5c598a4aecaa48767fb05727a88c40984"
+    licence: "Vendor API specification at dhl.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.dhl.com/api-reference/dhl-express-mydhl-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -237,7 +237,9 @@ func (s *Server) countRejection(transport, code string, r *rejection) (logIt boo
 	return ls.allow(time.Now())
 }
 
-func (s *Server) logRejection(transport, code string, r *rejection, held int64) {
+// logRejection logs a sampled refusal. extra are further slog key-value pairs,
+// such as the sender hint of a refusal for missing credentials.
+func (s *Server) logRejection(transport, code string, r *rejection, held int64, extra ...any) {
 	level := s.log.Warn
 	if r.kind == rejectPermanent {
 		level = s.log.Error // the exporter drops the batch
@@ -251,10 +253,11 @@ func (s *Server) logRejection(transport, code string, r *rejection, held int64) 
 		level("OTLP request refused", "error_class", class, "byte_offset", offset)
 		return
 	}
-	level("OTLP request refused",
+	attrs := append([]any{
 		"transport", transport, "reason", r.reason, "code", code, "err", r.msg,
 		"wire_in_use", s.wire.inUse.Load(), "work_in_use", s.work.inUse.Load(),
-		"suppressed", held)
+		"suppressed", held}, extra...)
+	level("OTLP request refused", attrs...)
 }
 
 // rejectHTTP answers an OTLP/HTTP request the pipeline refuses. ct is the

@@ -35,6 +35,8 @@ class AddWorkspaceMemberTool(BaseTool):
     def execute(
         self, params: AddWorkspaceMemberInput, context: ToolContext
     ) -> ToolResult:
+        from django.db import transaction
+
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from accounts.services import member_role_service
@@ -123,16 +125,25 @@ class AddWorkspaceMemberTool(BaseTool):
 
         # The service the Members page uses: it re-reads the target's current
         # membership under its locks, moves role and level together and keeps
-        # the organization's last Owner.
+        # the organization's last Owner. Under the same locks it reads the
+        # actor's level and the target's again, so an Admin demoted, or a
+        # target promoted, after the checks above is refused.
         try:
-            member_role_service.update_member_role(
-                organization=org,
-                actor=actor,
-                target_user_id=target_user.id,
-                ws_level=level,
-                workspace_id=workspace.id,
-                require_active_membership=True,
-            )
+            with transaction.atomic():
+                member_role_service.update_member_role(
+                    organization=org,
+                    actor=actor,
+                    target_user_id=target_user.id,
+                    ws_level=level,
+                    workspace_id=workspace.id,
+                    require_active_membership=True,
+                    min_actor_level=Level.ADMIN,
+                )
+                # A seat added or brought back records who added it.
+                if seat is None or seat.deleted:
+                    WorkspaceMembership._base_manager.filter(
+                        workspace=workspace, user=target_user
+                    ).update(invited_by=actor)
         except member_role_service.MemberRoleUpdateError as error:
             return ToolResult.error(
                 get_error_message(error.code),

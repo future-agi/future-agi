@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "yugabytedb-aeon"
+version: "1.0.0"
+name: "YugabyteDB Aeon"
+description: "Provision YugabyteDB Aeon distributed PostgreSQL clusters, VPCs, read replicas, and IP allow lists."
+vendor:
+  name: "Yugabyte"
+  domains:
+    - "yugabyte.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "distributed-sql"
+  - "postgresql"
+  - "databases"
+tags:
+  - "yugabyte"
+  - "postgres"
+  - "distributed"
+  - "geo"
+docsUrl: "https://api-docs.yugabyte.com/docs/yugabyte-cloud/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.yugabyte.com/docs/yugabyte-cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

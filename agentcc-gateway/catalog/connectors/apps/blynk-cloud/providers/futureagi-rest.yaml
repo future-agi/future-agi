@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "blynk-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/blynk-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Blynk API key"
+      help: "API credential from your Blynk developer settings."
+      helpUrl: "https://docs.blynk.io/en/blynk.cloud/https-api-overview"
+  verify:
+    tool: "list_datastreams"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.blynk.io/en/blynk.cloud/https-api-overview"
+    format: "openapi-3"
+    sha256: "421289a0768c9b02c2d5328efaee8cfa8e2c3f218cdc234c933eecbc5fbf3ae5"
+    licence: "Vendor API specification at blynk.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.blynk.io/en/blynk.cloud/https-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
