@@ -1817,6 +1817,24 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    version = getattr(config, "version", None)
+    if isinstance(version, int) and not isinstance(version, bool) and version > 0:
+        from django.utils import timezone
+
+        updated_at = getattr(config, "updated_at", None)
+        pushed_at = (
+            updated_at.isoformat()
+            if updated_at is not None and hasattr(updated_at, "isoformat")
+            else timezone.now().isoformat()
+        )
+        meta: dict[str, Any] = {
+            "version": version,
+            "pushed_at": pushed_at,
+        }
+        config_id = getattr(config, "id", None)
+        if config_id:
+            meta["config_id"] = str(config_id)
+        payload["meta"] = meta
     if key_policies:
         return _transport_key_configs(org_id, payload, key_policies)
     return GatewayOrgConfig.model_validate(payload).model_dump(
