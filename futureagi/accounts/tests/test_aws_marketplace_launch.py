@@ -1147,7 +1147,12 @@ class TestVerifyTokenCreatesUnlinkedCustomer:
         customer = AWSMarketplaceCustomer.objects.get(
             customer_identifier=new_customer_id
         )
-        assert customer.organization_id is None
+        # Must NOT be linked to the signed-in caller's organization; onboarding
+        # creates a fresh empty AWS Account org and redirects to sign-up instead.
+        assert customer.organization_id != user.organization_id
+        assert customer.organization is not None
+        assert customer.organization.name == "AWS Account 111122223333"
+        assert "signup" in response["Location"]
 
     def test_get_or_create_aws_customer_ignores_active_organization_context(self, user):
         from tfc.middleware.workspace_context import (
