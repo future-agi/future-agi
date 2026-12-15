@@ -30,8 +30,7 @@ from django.db.models import (
     Sum,
     Window,
 )
-from django.db.models.functions import RowNumber
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, RowNumber
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -2210,7 +2209,7 @@ class TestExecutionAPIView(APIView):
                     call.__dict__["visible_transcripts"] = []
                     calls_by_exec.setdefault(call.test_execution_id, []).append(call)
             for te in result_page or ():
-                te._prefetched_objects_cache = {
+                te._prefetched_objects_cache = {  # type: ignore[attr-defined]
                     **getattr(te, "_prefetched_objects_cache", {}),
                     "calls": calls_by_exec.get(te.id, []),
                 }
