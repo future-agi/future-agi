@@ -1495,3 +1495,452 @@ class TestProviderConfigFailures:
         )
 
         assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+
+
+_AGENT_1_WORLD_DOOR_FAILURE = {
+    "domain": "environment",
+    "stage": "validating_environment",
+    "code": "authoring_runtime_validation_failed",
+    "cause": "agent_exited_before_ready",
+    "reason_code": "compose_dependency_exited",
+    "message": (
+        "failed real-runtime validation: ProcessRuntimeError: "
+        "depends_on/spawn_failed (world-door): [Errno 13] Permission denied: "
+        "'/work/runtime-validation-a1b2c3/world_door.py'"
+    ),
+    "details": {
+        "harness_failure": {
+            "domain": "agent",
+            "code": "compose_dependency_exited",
+            "process": "world-door",
+            "message": "depends_on/spawn_failed (world-door): exit 1",
+        },
+        "guest_log_tail": (
+            "PermissionError: [Errno 13] Permission denied: "
+            "'/work/runtime-validation-a1b2c3/world_door.py'"
+        ),
+        "process_logs": "",
+    },
+}
+
+_AGENT_4_VENV_EACCES_FAILURE = {
+    "domain": "environment",
+    "stage": "validating_environment",
+    "code": "authoring_runtime_validation_failed",
+    "cause": "agent_exited_before_ready",
+    "message": "failed real-runtime validation: agent exited before ready",
+    "details": {
+        "guest_log_tail": (
+            "runtime validation: runtime: agent exited before ready\n"
+            "error: Failed to spawn: '/work/runtime-validation-9f8e7d/.venv/bin/uvicorn' "
+            "(Permission denied (os error 13))"
+        ),
+        "process_logs": "",
+    },
+}
+
+_AGENT_8B_PIP_FAILURE_MSG = (
+    "failed real-runtime validation: ProcessRuntimeError: "
+    "build/build_failed (agent): build step exited 1: "
+    "ERROR: Could not find a version that satisfies the requirement "
+    "nonexistent-pkg==99.0.0 (from versions: none)"
+)
+
+
+class TestHarnessOwnedFailures:
+    def test_agent1_world_door_compose_dependency_exited_is_platform_internal(
+        self, settings
+    ):
+        from simulate.services.harness_failure_attribution import (
+            harness_owned_failure,
+            public_failure_for_dict,
+        )
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        assert harness_owned_failure(_AGENT_1_WORLD_DOOR_FAILURE) is True
+
+        attempt = SimpleNamespace(
+            terminal_failure=dict(_AGENT_1_WORLD_DOOR_FAILURE),
+            incident_ref=None,
+        )
+        guest = GuestFailureRecord(
+            cause="agent_exited_before_ready",
+            reason_code="compose_dependency_exited",
+        )
+        verdict, _ = _apply_failure_attribution(attempt, exit_code=78, guest=guest)
+
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+        assert verdict.evidence_source == "guest"
+        assert attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
+        assert attempt.incident_ref is not None
+        assert re.fullmatch(r"HX-[0-9A-HJKMNP-TV-Z]{8}", attempt.incident_ref)
+        assert attempt.terminal_failure["public_code"] == "internal_error"
+
+        pub = public_failure_for_dict(_AGENT_1_WORLD_DOOR_FAILURE)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    def test_agent4_venv_os_error_13_is_platform_internal(self, settings):
+        from simulate.services.harness_failure_attribution import (
+            harness_owned_failure,
+            public_failure_for_dict,
+        )
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        assert harness_owned_failure(_AGENT_4_VENV_EACCES_FAILURE) is True
+
+        attempt = SimpleNamespace(
+            terminal_failure=dict(_AGENT_4_VENV_EACCES_FAILURE),
+            incident_ref=None,
+        )
+        guest = GuestFailureRecord(cause="agent_exited_before_ready")
+        verdict, _ = _apply_failure_attribution(attempt, exit_code=78, guest=guest)
+
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+        assert verdict.evidence_source == "guest"
+        assert attempt.incident_ref is not None
+
+        pub = public_failure_for_dict(_AGENT_4_VENV_EACCES_FAILURE)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            {
+                "message": "depends_on/spawn_failed (tool-proxy): exit 1",
+                "details": {},
+            },
+            {
+                "message": "depends_on/spawn_failed (mcp-toolbox): exit 1",
+                "details": {},
+            },
+            {
+                "message": "failed",
+                "details": {
+                    "harness_failure": {"process": "world-db", "code": "spawn_failed"}
+                },
+            },
+            {
+                "message": "[Errno 13] Permission denied: '/work/authoring/world.py'",
+                "details": {},
+            },
+            {
+                "message": "failed",
+                "details": {
+                    "process_logs": "Error: EACCES: permission denied, open '/opt/alk-venv/bin/python'"
+                },
+            },
+            {
+                "message": "failed",
+                "details": {
+                    "guest_log_tail": "Error: spawn .alk-runtime/bin/node EACCES"
+                },
+            },
+        ],
+    )
+    def test_harness_owned_variants_detected(self, failure):
+        from simulate.services.harness_failure_attribution import harness_owned_failure
+
+        assert harness_owned_failure(failure) is True
+
+    def test_user_agent_traceback_stays_user_actionable(self, settings):
+        from simulate.services.harness_failure_attribution import (
+            harness_owned_failure,
+            public_failure_for_dict,
+        )
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "agent_exited_before_ready",
+            "message": "failed real-runtime validation: depends_on/spawn_failed (agent): exit 1",
+            "details": {
+                "harness_failure": {
+                    "process": "agent",
+                    "code": "agent_exited_before_ready",
+                },
+                "guest_log_tail": (
+                    "Traceback (most recent call last):\n"
+                    '  File "/work/source/app.py", line 12, in <module>\n'
+                    "ValueError: bad config"
+                ),
+            },
+        }
+        assert harness_owned_failure(failure) is False
+
+        attempt = SimpleNamespace(terminal_failure=dict(failure), incident_ref=None)
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            guest=GuestFailureRecord(cause="agent_exited_before_ready"),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "agent_crashed_on_start"
+        assert attempt.incident_ref is None
+
+        pub = public_failure_for_dict(failure)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+
+    def test_permission_denied_on_user_source_path_stays_user_actionable(
+        self, settings
+    ):
+        from simulate.services.harness_failure_attribution import (
+            harness_owned_failure,
+            public_failure_for_dict,
+        )
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "agent_exited_before_ready",
+            "message": "PermissionError: [Errno 13] Permission denied: '/work/source/app.py'",
+            "details": {
+                "guest_log_tail": (
+                    "Traceback (most recent call last):\n"
+                    '  File "/opt/alk-venv/lib/python3.12/subprocess.py", line 100\n'
+                    "PermissionError: [Errno 13] Permission denied: '/work/source/app.py'"
+                ),
+            },
+        }
+        assert harness_owned_failure(failure) is False
+
+        attempt = SimpleNamespace(terminal_failure=dict(failure), incident_ref=None)
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            guest=GuestFailureRecord(cause="agent_exited_before_ready"),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "agent_crashed_on_start"
+        assert attempt.incident_ref is None
+
+        pub = public_failure_for_dict(failure)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+
+    def test_world_db_seed_failed_is_not_treated_as_harness_owned(self):
+        from simulate.services.harness_failure_attribution import harness_owned_failure
+
+        failure = {
+            "message": "seed/seed_failed (world-db): syntax error in migration",
+            "details": {
+                "harness_failure": {"process": "world-db", "code": "seed_failed"}
+            },
+        }
+        assert harness_owned_failure(failure) is False
+
+    def test_harness_owned_failure_dict_with_copy_guest_code_uses_guest_evidence(self):
+        from simulate.services.harness_failure_attribution import (
+            _verdict_from_failure_dict,
+        )
+
+        verdict = _verdict_from_failure_dict(
+            {
+                "code": "chat_ingress_unsupported",
+                "message": "depends_on/spawn_failed (world-door): exit 1",
+                "details": {
+                    "harness_failure": {"process": "world-door", "code": "spawn_failed"}
+                },
+            }
+        )
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+        assert verdict.evidence_source == "guest"
+
+
+class TestAgentDependencyBuildFailures:
+    def test_pip_install_failure_is_user_actionable_dependency_install_failed(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+            preflight_reason=None,
+            message=_AGENT_8B_PIP_FAILURE_MSG,
+            log_tail="Collecting nonexistent-pkg==99.0.0\nERROR: No matching distribution found",
+        )
+
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "dependency_install_failed"
+        assert verdict.evidence_source == "guest"
+
+    @pytest.mark.parametrize(
+        "owned", ["mcp-toolbox", "tool-proxy", "world-db", "world-door"]
+    )
+    def test_owned_process_build_failure_stays_platform_internal(self, owned):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+            preflight_reason=None,
+            message=(
+                f"failed real-runtime validation: ProcessRuntimeError: "
+                f"build/build_failed ({owned}): build step exited 1"
+            ),
+        )
+
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
+    @pytest.mark.parametrize(
+        "network_err",
+        [
+            "NewConnectionError: Failed to establish a new connection",
+            "Max retries exceeded with url: /simple/pkg/",
+            "Temporary failure in name resolution",
+            "ConnectTimeout: timed out",
+            "ProxyError: Cannot connect to proxy",
+            "socket.gaierror: [Errno -3] EAI_AGAIN",
+            "ETIMEDOUT connecting to registry.npmjs.org",
+            "ECONNREFUSED 127.0.0.1:443",
+            "getaddrinfo ENOTFOUND pypi.org",
+        ],
+    )
+    def test_pip_failure_with_network_error_in_log_tail_stays_platform_internal(
+        self, network_err
+    ):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+            preflight_reason=None,
+            message=_AGENT_8B_PIP_FAILURE_MSG,
+            log_tail=f"WARNING: Retrying due to {network_err}",
+        )
+
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
+    def test_public_failure_for_dict_without_attempt_classifies_pip_failure(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        pub = public_failure_for_dict(
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": _AGENT_8B_PIP_FAILURE_MSG,
+                "details": {
+                    "guest_log_tail": "ERROR: No matching distribution found for nonexistent-pkg==99.0.0",
+                },
+            }
+        )
+
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub["code"] == "dependency_install_failed"
+        assert pub["incident_ref"] is None
+        assert pub["charge_waived"] is False
+        assert "dependencies failed" in pub["message"]
+
+    def test_raw_dependency_install_failed_code_maps_via_preflight_reason_map(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        pub = public_failure_for_dict({"code": "dependency_install_failed"})
+
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub["code"] == "dependency_install_failed"
+        assert pub["charge_waived"] is False
+
+
+class TestDesignContinuableFailures:
+    @pytest.mark.parametrize(
+        ("code", "expected_title"),
+        [
+            ("design_waiting", "Waiting for your answer"),
+            ("design_unfinished", "Paused before it finished"),
+        ],
+    )
+    def test_attribute_design_continuable_guest_cause_is_user_actionable(
+        self, code, expected_title
+    ):
+        verdict = attribute(
+            exit_code=None,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause=code),
+            preflight_reason=None,
+        )
+
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == code
+        assert verdict.evidence_source == "guest"
+
+    @pytest.mark.parametrize(
+        ("code", "expected_title"),
+        [
+            ("design_waiting", "Waiting for your answer"),
+            ("design_unfinished", "Paused before it finished"),
+        ],
+    )
+    def test_public_failure_for_continuable_design_has_continue_action_and_title(
+        self, code, expected_title
+    ):
+        from simulate.serializers.harness_job import HarnessPublicFailureSerializer
+        from simulate.services.harness_failure_attribution import (
+            public_failure,
+            public_failure_for_dict,
+        )
+
+        failure = {"code": code, "message": "raw design message"}
+        attempt = SimpleNamespace(
+            state="failed",
+            attempt_number=1,
+            failure_attribution=Attribution.USER_ACTIONABLE,
+            incident_ref=None,
+            terminal_failure={
+                **failure,
+                "evidence_source": "guest",
+                "public_code": code,
+            },
+        )
+        job = SimpleNamespace(
+            pk=None,
+            state="failed",
+            failure=failure,
+            payload={"metadata": {"design": {"requirements": "test"}}},
+        )
+
+        pub = public_failure(job, attempt=attempt, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub["code"] == code
+        assert pub["title"] == expected_title
+        assert pub["actions"] == ["continue"]
+        assert pub["incident_ref"] is None
+        assert pub["charge_waived"] is False
+        assert pub["retryable"] is False
+        serializer = HarnessPublicFailureSerializer(data=pub)
+        assert serializer.is_valid(), serializer.errors
+
+        # Failure-dict path (no attempt) gives the same customer projection.
+        pub_dict = public_failure_for_dict(failure, can_retry=True)
+        assert pub_dict is not None
+        assert pub_dict["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub_dict["code"] == code
+        assert pub_dict["title"] == expected_title
+        assert pub_dict["actions"] == ["continue"]
+        assert pub_dict["charge_waived"] is False
+        assert pub_dict["retryable"] is False
+        dict_serializer = HarnessPublicFailureSerializer(data=pub_dict)
+        assert dict_serializer.is_valid(), dict_serializer.errors

@@ -15572,3 +15572,167 @@ def test_launch_activate_slot_db_error_keeps_slot_unreleased_when_live_sandbox_d
     released_slot = SandboxSlot.no_workspace_objects.get(id=dec_confirmed.slot_id)
     assert released_slot.state == SandboxSlot.State.RELEASED
     assert released_slot.release_reason == "activate_slot_failed"
+
+
+@pytest.mark.django_db
+def test_reconcile_exit_78_pip_install_failure_attributes_user_actionable(
+    organization, workspace, settings, monkeypatch
+):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from simulate.services.harness_failure_attribution import Attribution
+
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    deadline = timezone.now() + timedelta(hours=1)
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        current_attempt_number=1,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=deadline,
+        scenario_count=1,
+        payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="p" * 64,
+        fence_hash="q" * 64,
+        expires_at=deadline,
+        provider_ref="sbx-pip-8b",
+    )
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = SimpleNamespace(name="e2b")
+    pip_log = (
+        "runtime validation: build: ProcessRuntimeError: "
+        "build/build_failed (agent): build step exited 1: "
+        "ERROR: Could not find a version that satisfies the requirement "
+        "bad-pin==99.0.0 (from versions: none)"
+    )
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: {
+            "exit_code": 78,
+            "logs": pip_log,
+            "process_logs": "",
+            "failure_cause": None,
+        },
+    )
+    monkeypatch.setattr(gateway, "_failure_record", lambda _: None)
+    monkeypatch.setattr(gateway, "_delete_and_record", lambda att, **kw: job)
+    monkeypatch.setattr(gateway, "_should_retry", lambda *a, **kw: False)
+
+    with (
+        patch("tfc.logging.sentry.capture_message") as mock_sentry,
+        patch("simulate.services.harness_usage.replay_harness_usage"),
+        patch(
+            "simulate.services.hosted_harness_gateway.transaction.on_commit",
+            side_effect=lambda fn, **kw: fn(),
+        ),
+    ):
+        gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    assert attempt.failure_attribution == Attribution.USER_ACTIONABLE
+    assert attempt.terminal_failure["public_code"] == "dependency_install_failed"
+    assert attempt.incident_ref is None
+    mock_sentry.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("design_code", ["design_waiting", "design_unfinished"])
+def test_finish_design_continuable_attributes_user_actionable_without_sentry(
+    organization, workspace, settings, monkeypatch, design_code
+):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from simulate.services.harness_failure_attribution import Attribution
+
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    deadline = timezone.now() + timedelta(hours=1)
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        current_attempt_number=1,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=deadline,
+        scenario_count=1,
+        payload={
+            "metadata": {"design": {"requirements": "test"}},
+            "runtime": {"max_duration_seconds": 600},
+        },
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="d" * 64,
+        fence_hash="e" * 64,
+        expires_at=deadline,
+        provider_ref="sbx-design-8c",
+    )
+
+    sandbox = SimpleNamespace(
+        process=SimpleNamespace(
+            exec=lambda *a, **kw: SimpleNamespace(exit_code=0, result="")
+        )
+    )
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = SimpleNamespace(name="e2b", get=lambda *a, **kw: sandbox)
+    monkeypatch.setattr(
+        f"{_GATEWAY}._read_packed_archive",
+        lambda *a, **kw: None,
+    )
+
+    def _complete_design(att, _path):
+        job.state = HostedHarnessJob.State.FAILED
+        job.current_stage = HostedHarnessJob.State.FAILED
+        job.failure = {
+            "code": design_code,
+            "message": "design paused",
+        }
+        job.save(update_fields=["state", "current_stage", "failure"])
+        return job
+
+    monkeypatch.setattr(
+        "simulate.services.harness_designs.complete_design",
+        _complete_design,
+    )
+    monkeypatch.setattr(gateway, "_delete_and_record", lambda att, **kw: job)
+
+    with (
+        patch("tfc.logging.sentry.capture_message") as mock_sentry,
+        patch("simulate.services.harness_usage.replay_harness_usage"),
+        patch(
+            "simulate.services.hosted_harness_gateway.transaction.on_commit",
+            side_effect=lambda fn, **kw: fn(),
+        ),
+    ):
+        gateway._finish_design(attempt)
+
+    attempt.refresh_from_db()
+    assert attempt.failure_attribution == Attribution.USER_ACTIONABLE
+    assert attempt.terminal_failure["public_code"] == design_code
+    assert attempt.incident_ref is None
+    mock_sentry.assert_not_called()

@@ -3439,6 +3439,7 @@ def _apply_failure_attribution(
         Attribution,
         attribute,
         attribution_enabled,
+        harness_owned_failure,
         new_incident_ref,
         strip_untrusted_public_keys,
     )
@@ -3447,16 +3448,23 @@ def _apply_failure_attribution(
         return None, []
 
     failure = attempt.terminal_failure
+    raw_details = failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    is_authoring_validation = failure.get("code") == AUTHORING_VALIDATION_FAILED
     verdict = attribute(
         exit_code=exit_code,
         platform_cause=platform_cause,
         guest=_coerce_guest_record(guest),
         preflight_reason=preflight_reason,
         message=(
-            str(failure.get("message") or "")
-            if failure.get("code") == AUTHORING_VALIDATION_FAILED
+            str(failure.get("message") or "") if is_authoring_validation else None
+        ),
+        log_tail=(
+            str(details.get("guest_log_tail") or "")
+            if is_authoring_validation
             else None
         ),
+        harness_owned=harness_owned_failure(failure),
     )
     attempt.failure_attribution = verdict.attribution
     attempt.failure_signature = verdict.signature

@@ -2226,7 +2226,7 @@ class HarnessPublicFailureSerializer(serializers.Serializer):
     fields = HarnessPublicFailureFieldsSerializer(required=False)  # type: ignore[assignment]
     actions = serializers.ListField(
         child=serializers.ChoiceField(
-            choices=("retry", "answer", "edit_source", "contact_support")
+            choices=("retry", "answer", "edit_source", "contact_support", "continue")
         )
     )
     incident_ref = serializers.CharField(allow_null=True)
