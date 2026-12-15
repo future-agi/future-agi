@@ -2599,10 +2599,23 @@ def epoch_org_limits(organization_id: Any) -> EpochOrgLimits:
     )
 
 
+def _resolve_epoch_max_running(organization_id: Any) -> int:
+    """Resolve only the per-org ``epoch_max_running`` quota (single entitlement lookup)."""
+    fallback = int(settings.AGENT_FIX_MAX_RUNNING_PER_ORG)
+    if not is_cloud_billing_active():
+        return fallback
+    from ee.usage.services.entitlements import Entitlements
+
+    val = Entitlements.get_entitlement(str(organization_id), "epoch_max_running")
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    return fallback
+
+
 def effective_org_max_running(organization_id: Any) -> int:
     """Effective per-org concurrent running cap, clamped to the global platform ceiling."""
     platform_cap = max(0, int(settings.AGENT_FIX_MAX_RUNNING))
-    limit = epoch_org_limits(organization_id).max_running
+    limit = _resolve_epoch_max_running(organization_id)
     if limit < 0:
         return platform_cap
     return min(limit, platform_cap)
