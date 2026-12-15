@@ -301,11 +301,17 @@ def _endpoint_settings() -> tuple[tuple[str, bool], ...]:
     )
 
 
+_AWS_SHARED_S3_HOST_RE = re.compile(
+    r"^s3(?:(?:-fips)?(?:\.dualstack)?\.[a-z0-9-]+)?\.amazonaws\.com$"
+)
+
+
 def _shared_provider_host(host: str) -> bool:
     """Shared cloud storage hosts serve every customer's buckets."""
-    if host in ("amazonaws.com", "storage.googleapis.com"):
+    lower = host.lower()
+    if lower == "storage.googleapis.com":
         return True
-    return host.endswith(".amazonaws.com")
+    return bool(_AWS_SHARED_S3_HOST_RE.fullmatch(lower))
 
 
 def _own_endpoints() -> list[tuple[str, frozenset[tuple[str, int]]]]:
@@ -332,14 +338,18 @@ def _own_endpoints() -> list[tuple[str, frozenset[tuple[str, int]]]]:
     return endpoints
 
 
-def _storage_endpoint_addresses() -> set[tuple[_Address, int]]:
-    addresses: set[tuple[_Address, int]] = set()
+def _storage_endpoint_addresses() -> set[tuple[_Address | None, int]]:
+    addresses: set[tuple[_Address | None, int]] = set()
     for host, listeners in _own_endpoints():
         if _shared_provider_host(host):
             continue
         try:
             answers = socket.getaddrinfo(host.strip("[]"), None)
         except (OSError, UnicodeError):
+            # Fail closed when a configured storage endpoint cannot be resolved:
+            # record a wildcard sentinel for its listener ports so outbound
+            # fetches to those ports are refused instead of failing open.
+            addresses.update((None, port) for _, port in listeners)
             continue
         for answer in answers:
             address = _address_value(answer[4][0])
@@ -354,7 +364,8 @@ def storage_endpoint_address(address: str, port: int) -> bool:
     value = _address_value(address)
     if value is None:
         return False
-    return (value, port) in _storage_endpoint_addresses()
+    endpoints = _storage_endpoint_addresses()
+    return (value, port) in endpoints or (None, port) in endpoints
 
 
 def _refusing(
