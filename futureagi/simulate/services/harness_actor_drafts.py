@@ -20,7 +20,7 @@ from simulate.services.harness_actor_rules import (
     unresolved_points,
     world_stores,
 )
-from simulate.services.harness_versioning import archives, drafts
+from simulate.services.harness_versioning import archives, drafts, hashing
 from simulate.services.harness_versioning.drafts import DraftRef
 from simulate.services.harness_versioning.review import held_decisions
 from simulate.services.hosted_harness import HostedHarnessError
@@ -45,7 +45,7 @@ def with_cast(
     others = {
         key: value
         for key, value in (stored if isinstance(stored, dict) else {}).items()
-        if key not in _OWNED_KEYS
+        if key not in hashing.ACTOR_OWNED_KEYS
     }
     files = dict(environment_files)
     # No actors, no limits, no point still to decide and nothing else kept means no file, so removing the only actor
@@ -64,10 +64,6 @@ def with_cast(
             "utf-8"
         )
     return files
-
-
-# The top-level keys of the actors file this writer builds; any other is a release's own and kept as stored.
-_OWNED_KEYS = ("schema", "actors", "limits", "unresolved")
 
 
 def draft_read(

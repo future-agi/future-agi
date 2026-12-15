@@ -322,6 +322,8 @@ ACTOR_LIMITS_KEY = "#limits"
 ACTOR_LIMITS_NAME = "Actor limits"
 # Whatever else `actors.json` holds (an entry without an id, a repeated id, another field), so a change to it still
 # reads as a change: the file itself is left out of the file diff when the cast is shown actor by actor.
+# The top-level keys of `actors.json` owned by the cast format; any other is kept as stored and hashed into `#other`.
+ACTOR_OWNED_KEYS = ("schema", "actors", "limits", "unresolved")
 ACTOR_OTHER_KEY = "#other"
 ACTOR_OTHER_NAME = "Other actor settings"
 
@@ -354,9 +356,7 @@ def _actor_entries(body: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[
 
 def _actor_other(body: Mapping[str, Any]) -> dict[str, Any]:
     rest = {
-        field: value
-        for field, value in body.items()
-        if field not in ("actors", "limits", "schema")
+        field: value for field, value in body.items() if field not in ACTOR_OWNED_KEYS
     }
     _records, other = _actor_entries(body)
     return {**rest, **({"actors": other} if other else {})}

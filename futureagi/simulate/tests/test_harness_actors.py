@@ -627,26 +627,38 @@ def test_a_change_to_actors_json_outside_one_record_per_actor_still_reads_as_a_c
     assert hashing.actor_digests({"actors.json": b"[]"}) is None
 
 
-def test_draft_changes_excludes_actor_other_and_keeps_limits_key():
+def test_adding_two_actors_with_unresolved_reports_two_without_other():
     from types import SimpleNamespace
 
-    from simulate.services.harness_versioning import drafts, hashing
+    from simulate.services.harness_versioning import diffs, drafts, hashing
 
-    draft = SimpleNamespace(
-        diff={
-            "actors": {
-                "added": [
-                    {"id": "raj_patel"},
-                    {"id": "anya_patel"},
-                    {"id": hashing.ACTOR_OTHER_KEY},
-                ],
-                "removed": [{"id": hashing.ACTOR_LIMITS_KEY}],
-                "changed": [],
-            }
+    def digests(body):
+        return hashing.actor_digests({"actors.json": json.dumps(body).encode()})
+
+    before = digests(
+        {
+            "schema": "actors.v1",
+            "actors": [MANAGER],
+            "unresolved": [{"question": "Who approves refunds?"}],
         }
     )
-
-    assert drafts._changes(draft, "environment")["actors"] == 3
+    after = digests(
+        {
+            "schema": "actors.v1",
+            "actors": [
+                MANAGER,
+                {"id": "raj_patel", "name": "Raj Patel"},
+                {"id": "anya_patel", "name": "Anya Patel"},
+            ],
+            "unresolved": [{"question": "Who escalates disputes?"}],
+        }
+    )
+    assert hashing.ACTOR_OTHER_KEY not in before
+    assert hashing.ACTOR_OTHER_KEY not in after
+    actor_diff = diffs.keyed_diff(before, after)
+    draft = SimpleNamespace(diff={"actors": actor_diff})
+    assert drafts._changes(draft, "environment")["actors"] == 2
+    assert diffs.summarize_environment(draft.diff) == "2 actors added"
 
 
 def test_an_actor_who_speaks_takes_the_whole_contract_in_the_one_actor_list(
