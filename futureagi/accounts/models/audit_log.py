@@ -75,7 +75,6 @@ class AuditAction:
         }
     )
 
-
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),
         (MEMBER_REMOVED, "Member Removed"),

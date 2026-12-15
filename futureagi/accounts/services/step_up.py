@@ -24,6 +24,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
+from rest_framework.exceptions import AuthenticationFailed
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.auth_token import AuthToken, AuthTokenType
@@ -82,7 +83,7 @@ def session_token_id(request):
         return None
     try:
         token_id = decrypt_message(request.auth).get("id")
-    except Exception:  # an undecodable bearer is not a session
+    except (AuthenticationFailed, TypeError, AttributeError, ValueError):
         return None
     if not token_id:
         return None

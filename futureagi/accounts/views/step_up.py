@@ -240,7 +240,7 @@ class StepUpPasskeyVerifyView(_StepUpView):
                     require_user_verification=True,
                 )
                 verified = True
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - webauthn verifier raises many types; fail closed
                 logger.info("step_up_passkey_rejected", error_class=type(exc).__name__)
         if not verified:
             # The reserved slot stays counted as a failure.
