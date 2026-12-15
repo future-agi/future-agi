@@ -183,7 +183,7 @@ def verify_marketplace_token(token: str) -> tuple[str, str, str]:
             audience=accepted,
             certs_url=GCP_ISSUER,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause
         # aud is the likeliest misconfiguration and the library only says the
         # token is bad. Name what arrived, so one failure gives the answer.
         raise MarketplaceTokenError(
@@ -397,7 +397,7 @@ def reconcile_unapproved_accounts() -> dict:
                 "gcp_marketplace_signup_approval_recovered",
                 account_id=gcp_account.procurement_account_id,
             )
-        except Exception as exc:  # noqa: BLE001 - fixed fields only, never log error text
+        except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause  # noqa: BLE001 - fixed fields only, never log error text
             counts["failed"] += 1
             logger.warning(
                 "gcp_marketplace_signup_approval_retry_failed",
@@ -473,7 +473,7 @@ def _sync_pending_entitlements_from_google(gcp_account: GCPMarketplaceAccount) -
                 continue
             if sync_entitlement(gcp_procurement.bare_id(remote.get("name", ""))):
                 synced += 1
-    except Exception as exc:  # noqa: BLE001 - fixed fields only, never log error text
+    except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause  # noqa: BLE001 - fixed fields only, never log error text
         logger.warning(
             "gcp_marketplace_entitlement_listing_failed",
             account_id=gcp_account.procurement_account_id,
@@ -516,7 +516,7 @@ def approve_pending_entitlements(gcp_account: GCPMarketplaceAccount) -> int:
                 continue
             gcp_procurement.approve_entitlement(entitlement.entitlement_id)
             approved += 1
-        except Exception as exc:  # noqa: BLE001 - fixed fields only, never log error text
+        except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause  # noqa: BLE001 - fixed fields only, never log error text
             logger.warning(
                 "gcp_marketplace_pending_entitlement_approve_failed",
                 entitlement_id=entitlement.entitlement_id,

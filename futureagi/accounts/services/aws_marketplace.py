@@ -92,7 +92,7 @@ class AWSMarketplaceService:
 
             entitlements = response.get("Entitlements", [])
             return entitlements
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
             logger.error(
                 "aws_marketplace_get_entitlements_failed",
                 customer_identifier=customer_identifier,
@@ -122,7 +122,7 @@ class AWSMarketplaceService:
 
             success = len(unprocessed) == 0
             return success
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
             logger.error(
                 "aws_marketplace_batch_meter_usage_failed",
                 product_code=product_code,
