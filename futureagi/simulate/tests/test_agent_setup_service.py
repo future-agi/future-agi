@@ -265,6 +265,7 @@ def test_the_page_sees_the_framework_and_folder_but_not_the_contract(version):
         "framework": {"name": "other", "version": None, "label": "Haystack"},
         "source": {"subfolder": "agents/harbor"},
         "model_source": None,
+        "tool_binding": None,
     }
     assert "contract" not in str(shown)
     assert "[redacted]" not in str(shown)
@@ -282,6 +283,7 @@ def test_a_document_read_before_frameworks_shows_neither(version):
         "framework": None,
         "source": None,
         "model_source": None,
+        "tool_binding": None,
     }
 
 
@@ -483,6 +485,130 @@ def test_an_imported_agent_never_shows_a_model_source_it_was_stored_with(
 
     assert shown["agent"]["extension"]["model_source"] is None
     assert "ANTHROPIC_MODEL" not in str(shown)
+
+
+@pytest.mark.django_db
+def test_tool_binding_is_projected_and_filtered_for_source_agents(version):
+    from simulate.serializers.response.agent_setup import StoredAgentResponseSerializer
+
+    agent = source_agent(
+        tools=[
+            {
+                "name": "verify_requester",
+                "description": "Verify requester.",
+                "kind": "builtin",
+                "parameters": None,
+                "endpoint": None,
+            },
+            {
+                "name": "get_leave_balance",
+                "description": "Get leave balance.",
+                "kind": "builtin",
+                "parameters": None,
+                "endpoint": None,
+            },
+        ],
+        behaviour=[
+            {
+                "id": "main",
+                "shape": "external",
+                "instructions": "Help employees.",
+                "tools": ["verify_requester", "get_leave_balance"],
+                "transitions": [],
+            }
+        ],
+        extension={
+            "contract": {"agent": "hr_desk"},
+            "tool_binding": {
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": "src/tools.ts",
+                        "line": 12,
+                        "secret_extra": "dropped",
+                    },
+                    {
+                        "name": "get_leave_balance",
+                        "binding": "bound",
+                        "path": "../etc/passwd",
+                        "line": 2_000_000,
+                    },
+                    {
+                        "name": "unknown_tool",
+                        "binding": "factory_created",
+                        "path": "src/tools.ts",
+                        "line": 99,
+                    },
+                    {
+                        "name": "verify_requester",
+                        "binding": "not_a_real_code",
+                        "path": "src/tools.ts",
+                        "line": 50,
+                    },
+                ]
+            },
+        },
+    )
+    assert (
+        store_agent(agent_version_id=version.id, agent=agent, sdk_version="0.4.0")
+        == "stored"
+    )
+
+    shown = StoredAgentResponseSerializer(stored_agent_answer(version)).data
+    assert shown["agent"]["extension"]["tool_binding"] == {
+        "tools": [
+            {
+                "name": "verify_requester",
+                "binding": "factory_created",
+                "path": "src/tools.ts",
+                "line": 12,
+            },
+            {
+                "name": "get_leave_balance",
+                "binding": "bound",
+                "path": None,
+                "line": None,
+            },
+        ]
+    }
+    assert "secret_extra" not in str(shown)
+
+
+@pytest.mark.django_db
+def test_tool_binding_is_null_when_absent_malformed_or_not_from_source(
+    version, hosted_version, provider_list
+):
+    from simulate.serializers.response.agent_setup import StoredAgentResponseSerializer
+
+    # Absent on source agent
+    store_agent(agent_version_id=version.id, agent=source_agent(), sdk_version="0.4.0")
+    shown = StoredAgentResponseSerializer(stored_agent_answer(version)).data
+    assert shown["agent"]["extension"]["tool_binding"] is None
+
+    # Present on hosted agent -> never shown
+    store_agent(
+        agent_version_id=hosted_version.id,
+        agent=hosted_agent(
+            extension={
+                "tool_binding": {
+                    "tools": [
+                        {
+                            "name": "lookup_order",
+                            "binding": "factory_created",
+                            "path": "src/tools.ts",
+                            "line": 12,
+                        }
+                    ]
+                }
+            }
+        ),
+        sdk_version="0.4.0",
+    )
+    shown_hosted = StoredAgentResponseSerializer(
+        stored_agent_answer(hosted_version)
+    ).data
+    assert shown_hosted["agent"]["extension"]["tool_binding"] is None
 
 
 @pytest.mark.django_db

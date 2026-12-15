@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.volusion.com/",
+    "sha256": "bc828e677bf806bb6339e854b2571ba5a39c28d462c8a4e83edc3c48e547fd97"
+  },
+  "tools": [
+    {
+      "name": "list_vol_products",
+      "title": "List Volusion vol products",
+      "description": "Retrieve a paginated list of vol products from Volusion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vol products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vol_product",
+      "title": "Get Volusion vol product",
+      "description": "Fetch full details for one Volusion vol product by product_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/products/{product_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Volusion vol product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "product_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vol_product",
+      "title": "Create Volusion vol product",
+      "description": "Create a new vol product record in Volusion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Product SKU code"
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "product_price": {
+            "type": "number",
+            "description": "Unit price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "product_code",
+          "product_name",
+          "product_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vol_product",
+      "title": "Update Volusion vol product",
+      "description": "Update fields on an existing Volusion vol product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/products/{product_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Product SKU code"
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "product_price": {
+            "type": "number",
+            "description": "Unit price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "product_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vol_product",
+      "title": "Delete Volusion vol product",
+      "description": "Permanently delete a vol product from Volusion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/products/{product_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Volusion vol product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "product_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vol_orders",
+      "title": "List Volusion vol orders",
+      "description": "Retrieve a paginated list of vol orders from Volusion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vol orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vol_order",
+      "title": "Get Volusion vol order",
+      "description": "Fetch full details for one Volusion vol order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Volusion vol order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vol_orders",
+      "title": "Search Volusion vol orders",
+      "description": "Search and filter Volusion vol orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for vol orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vol_order",
+      "title": "Update Volusion vol order",
+      "description": "Update fields on an existing Volusion vol order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Volusion vol order identifier"
+          },
+          "order_status": {
+            "type": "string",
+            "description": "New, Processing, or Shipped"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vol_categories",
+      "title": "List Volusion vol categories",
+      "description": "Retrieve a paginated list of vol categories from Volusion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vol categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vol_category",
+      "title": "Get Volusion vol category",
+      "description": "Fetch full details for one Volusion vol category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Volusion vol category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vol_category",
+      "title": "Create Volusion vol category",
+      "description": "Create a new vol category record in Volusion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_name": {
+            "type": "string",
+            "description": "Store category name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "category_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vol_category",
+      "title": "Update Volusion vol category",
+      "description": "Update fields on an existing Volusion vol category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Volusion vol category identifier"
+          },
+          "category_name": {
+            "type": "string",
+            "description": "Store category name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vol_category",
+      "title": "Delete Volusion vol category",
+      "description": "Permanently delete a vol category from Volusion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Volusion vol category identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vol_customers",
+      "title": "List Volusion vol customers",
+      "description": "Retrieve a paginated list of vol customers from Volusion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vol customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vol_customer",
+      "title": "Get Volusion vol customer",
+      "description": "Fetch full details for one Volusion vol customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Volusion vol customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vol_customer",
+      "title": "Create Volusion vol customer",
+      "description": "Create a new vol customer record in Volusion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "email_address",
+          "first_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vol_customer",
+      "title": "Update Volusion vol customer",
+      "description": "Update fields on an existing Volusion vol customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Volusion vol customer identifier"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_volusion_stock",
+      "title": "Update Volusion inventory count",
+      "description": "Set real-time warehouse stock status for a Volusion product code.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/products/{product_code}/stock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "Product code"
+          },
+          "stock_status": {
+            "type": "integer",
+            "description": "Units on hand"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com",
+        "required": [
+          "product_code",
+          "stock_status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_volusion_orders",
+      "title": "Export Volusion unshipped orders",
+      "description": "Retrieve pending paid orders queued for fulfillment export.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/pending"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Max orders",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.volusion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

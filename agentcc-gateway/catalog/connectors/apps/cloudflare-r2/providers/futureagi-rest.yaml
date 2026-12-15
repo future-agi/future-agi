@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "cloudflare-r2"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/cloudflare-r2/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Cloudflare R2 Storage API key"
+      help: "API credential from your Cloudflare R2 Storage developer settings."
+      helpUrl: "https://developers.cloudflare.com/api/resources/r2/"
+  verify:
+    tool: "list_r2_buckets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.cloudflare.com/api/resources/r2/"
+    format: "openapi-3"
+    sha256: "dff86acd8676a532ab4527415f95f0fc2547eeff95b28454b81cf4a986e0250b"
+    licence: "Vendor API specification at cloudflare.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.cloudflare.com/api/resources/r2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -627,6 +627,57 @@ CH_INSERT_COLUMNS: tuple[str, ...] = (
 )
 
 
+_ENVIRONMENT_ATTR_KEYS: tuple[str, ...] = (
+    "langfuse.environment",
+    "deployment.environment.name",
+    "deployment.environment",
+    "environment",
+)
+
+_RELEASE_ATTR_KEYS: tuple[str, ...] = (
+    "langfuse.release",
+    "release",
+    "service.version",
+)
+
+
+def _extract_attr_str(
+    span_attrs: dict[str, Any] | None,
+    resource_attrs: dict[str, Any] | None,
+    keys: tuple[str, ...],
+    default: str,
+) -> str:
+    for source in (span_attrs, resource_attrs):
+        if not isinstance(source, dict):
+            continue
+        for key in keys:
+            val = source.get(key)
+            if val is None:
+                continue
+            text = str(val).strip()
+            if text:
+                return text
+    return default
+
+
+def extract_environment(
+    span_attrs: dict[str, Any] | None,
+    resource_attrs: dict[str, Any] | None = None,
+) -> str:
+    """Resolve span environment using the same OTEL precedence as schema 039."""
+    return _extract_attr_str(
+        span_attrs, resource_attrs, _ENVIRONMENT_ATTR_KEYS, "default"
+    )
+
+
+def extract_release(
+    span_attrs: dict[str, Any] | None,
+    resource_attrs: dict[str, Any] | None = None,
+) -> str:
+    """Resolve span release using the same OTEL precedence as schema 039."""
+    return _extract_attr_str(span_attrs, resource_attrs, _RELEASE_ATTR_KEYS, "")
+
+
 def row_to_tuple(r: CHSpanRow) -> tuple:
     """Project CHSpanRow → tuple in CH_INSERT_COLUMNS order."""
     return (

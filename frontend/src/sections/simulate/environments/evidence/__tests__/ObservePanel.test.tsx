@@ -38,7 +38,7 @@ const { default: ObservePanel } = await import("../ObservePanel");
 // draft, and nothing leaves the drawer.
 
 const AGENT = "/simulate/agent-definitions/agent-1/";
-const EDIT = "/simulate/agent-definitions/agent-1/edit/";
+const EDIT = `/simulate/api/harness-environments/${ENV.id}/observability/`;
 const SESSIONS = "/tracer/trace-session/list_sessions/";
 const PEEK = `${ENVS}evidence-sources/peek/`;
 const ENV_PATH = `/dashboard/simulate/environments/${ENV.id}`;

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ifttt"
+version: "1.0.0"
+name: "IFTTT"
+description: "Applet automation connecting cloud services, webhooks, queries, and triggers."
+vendor:
+  name: "IFTTT"
+  domains:
+    - "ifttt.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "applets"
+  - "consumer-automation"
+  - "webhooks"
+tags:
+  - "ifttt"
+  - "applets"
+  - "webhooks"
+  - "triggers"
+docsUrl: "https://ifttt.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ifttt.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

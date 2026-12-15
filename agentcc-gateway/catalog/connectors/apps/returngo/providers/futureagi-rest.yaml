@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "returngo"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/returngo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-api-key"
+      secret: true
+      label: "ReturnGO API key"
+      help: "API credential from your ReturnGO developer settings."
+      helpUrl: "https://docs.returngo.ai/"
+  verify:
+    tool: "list_rg_rmas"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.returngo.ai/"
+    format: "openapi-3"
+    sha256: "16f6d19698813ec807dfcdc5d1782fe58eb2329775c90b9823e30290cec16d6a"
+    licence: "Vendor API specification at returngo.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.returngo.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

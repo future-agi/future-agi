@@ -29,6 +29,8 @@ from django.conf import settings
 from ee.agenthub.insights import billing as insights_billing
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.services.config import BillingConfig
+from ee.usage.services.sandbox_job_limit import FEATURE as SANDBOX_JOBS_FEATURE
+from ee.usage.tests.test_billing_config import OPTIONAL_GATEWAY_DIMENSIONS
 from tfc.capabilities.registry import (
     FEATURE_INSIGHTS,
     FEATURE_INSTANT_EVAL,
@@ -100,6 +102,12 @@ def _skip_if_overlay_predates_new_keys(billing, key_is_new):
 @pytest.mark.parametrize("event_type", list(BillingEventType), ids=lambda e: e.value)
 def test_every_event_type_is_an_api_call_type(billing, event_type):
     _skip_if_overlay_predates_new_keys(billing, event_type.value in NEW_CALL_TYPES)
+    # The optional gateway call types may be absent, as in test_billing_config.py.
+    if (
+        event_type.value in OPTIONAL_GATEWAY_DIMENSIONS
+        and event_type.value not in billing.get_all_call_types()
+    ):
+        pytest.skip("billing.yaml leaves this optional gateway call type out")
     assert event_type.value in billing.get_all_call_types()
 
 
@@ -129,6 +137,19 @@ def test_every_cloud_gated_capability_is_a_boolean_entitlement_on_every_plan(
     }
     assert values
     assert all(isinstance(value, bool) for value in values.values()), values
+
+
+def test_every_plan_has_a_hosted_sandbox_job_limit(billing):
+    # A plan without one silently gets the default cap instead of its own.
+    values = {
+        plan: billing.get_entitlement_default(SANDBOX_JOBS_FEATURE, plan)
+        for plan in billing.get_all_plans()
+    }
+    if all(value is None for value in values.values()) and not _testing_main():
+        pytest.skip(
+            "the cloud overlay checked out predates the hosted sandbox job limit"
+        )
+    assert all(type(value) is int and value != 0 for value in values.values()), values
 
 
 class _OverlayWithout:

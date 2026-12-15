@@ -1,0 +1,21 @@
+# Cited pages:
+#   https://docs.expo.dev/eas/ai/mcp/  sha256 672651d15d0e0d1d313fe3a400c61615f80c5a0ce01d145c08c61835ba6c3359  (2026-11-21)
+schema: "connector-manifest/v1#app"
+id: expo
+version: 1.0.0
+name: Expo (EAS)
+description: "Expo's hosted MCP server for working with your Expo and EAS projects from an AI assistant."
+vendor:
+  name: Expo
+  domains: [expo.dev]
+eeCategory: developer
+group: other
+categories: [developer]
+tags: [expo, eas, mobile]
+docsUrl: https://docs.expo.dev/eas/ai/mcp/
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.expo.dev/eas/ai/mcp/
+    fetchedAt: 2026-11-21

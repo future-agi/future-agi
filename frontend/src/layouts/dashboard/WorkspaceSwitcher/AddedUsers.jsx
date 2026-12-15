@@ -26,7 +26,7 @@ const AddedUsers = ({ addedUsers }) => {
         typography={"s2_1"}
         fontWeight={"fontWeightSemiBold"}
       >
-        Added Users:
+        Added users:
       </Typography>
 
       {addedUsers?.map((user) => (

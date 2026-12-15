@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "harbor-registry"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/harbor-registry/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Harbor API key"
+      help: "API credential from your Harbor developer settings."
+      helpUrl: "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/"
+    - in: "header"
+      name: "X-Harbor-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "goharbor.io"
+      hostMatch: "self_hosted"
+      placeholder: "https://harbor.your-company.com"
+      label: "Harbor registry URL"
+      help: "Your self-hosted Harbor registry base URL, e.g. https://harbor.your-company.com."
+      helpUrl: "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/"
+  verify:
+    tool: "list_harbor_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/"
+    format: "openapi-3"
+    sha256: "fcf5ab2efe6b48a10677fc24bca193953d0a159e924a2e776e2cbffb726a2c3a"
+    licence: "Vendor API specification at goharbor.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

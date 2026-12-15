@@ -1,0 +1,724 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://graphite.dev/docs/graphite-api",
+    "sha256": "d92d418dd4c235b902553d9414877fd746b38157dd0b4a86a6f249ad692287a1"
+  },
+  "tools": [
+    {
+      "name": "list_gt_stacks",
+      "title": "List Graphite gt stacks",
+      "description": "Retrieve a paginated list of gt stacks from Graphite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt stacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_stack",
+      "title": "Get Graphite gt stack",
+      "description": "Fetch full details for one Graphite gt stack by stack_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "stack_id": {
+            "type": "string",
+            "description": "Graphite gt stack identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gt_merge_queues",
+      "title": "List Graphite gt merge queues",
+      "description": "Retrieve a paginated list of gt merge queues from Graphite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/merge-queue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt merge queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_merge_queue",
+      "title": "Get Graphite gt merge queue",
+      "description": "Fetch full details for one Graphite gt merge queue by queue_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/merge-queue/{queue_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "queue_entry_id": {
+            "type": "string",
+            "description": "Graphite gt merge queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "queue_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gt_merge_queue",
+      "title": "Delete Graphite gt merge queue",
+      "description": "Permanently delete a gt merge queue from Graphite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/repos/{owner}/{repo}/merge-queue/{queue_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "queue_entry_id": {
+            "type": "string",
+            "description": "Graphite gt merge queue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "queue_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gt_automations",
+      "title": "List Graphite gt automations",
+      "description": "Retrieve a paginated list of gt automations from Graphite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/automations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt automations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_automation",
+      "title": "Get Graphite gt automation",
+      "description": "Fetch full details for one Graphite gt automation by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/automations/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Graphite gt automation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gt_automation",
+      "title": "Create Graphite gt automation",
+      "description": "Create a new gt automation record in Graphite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}/{repo}/automations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "name": {
+            "type": "string",
+            "description": "PR automation rule name"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "Path/author matchers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "actions": {
+            "type": "array",
+            "description": "Assign/label actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "name",
+          "conditions",
+          "actions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gt_automation",
+      "title": "Update Graphite gt automation",
+      "description": "Update fields on an existing Graphite gt automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/repos/{owner}/{repo}/automations/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Graphite gt automation identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "PR automation rule name"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "Path/author matchers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "actions": {
+            "type": "array",
+            "description": "Assign/label actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gt_automation",
+      "title": "Delete Graphite gt automation",
+      "description": "Permanently delete a gt automation from Graphite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/repos/{owner}/{repo}/automations/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Graphite gt automation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gt_insights",
+      "title": "List Graphite gt insights",
+      "description": "Retrieve a paginated list of gt insights from Graphite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Graphite org slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt insights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_insight",
+      "title": "Get Graphite gt insight",
+      "description": "Fetch full details for one Graphite gt insight by metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/insights/{metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Graphite org slug"
+          },
+          "metric_id": {
+            "type": "string",
+            "description": "Graphite gt insight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "org",
+          "metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enqueue_gt_stack",
+      "title": "Enqueue Graphite stack in merge queue",
+      "description": "Submit an approved Graphite PR stack into the parallel CI merge queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}/{repo}/merge-queue/enqueue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "pr_number": {
+            "type": "integer",
+            "description": "Top PR number in stack"
+          },
+          "priority": {
+            "type": "string",
+            "description": "normal or urgent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "pr_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_gt_diamond_review",
+      "title": "Trigger Graphite Diamond AI review",
+      "description": "Request an automated Graphite Diamond code review pass on a PR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}/{repo}/pulls/{pr_number}/diamond-review"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "pr_number": {
+            "type": "integer",
+            "description": "PR number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "pr_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_gt_merge_queue",
+      "title": "Pause Graphite merge queue",
+      "description": "Temporarily freeze merges on a repository's Graphite merge queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}/{repo}/merge-queue/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Freeze reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_gt_merge_queue",
+      "title": "Resume Graphite merge queue",
+      "description": "Unfreeze and restart automated stack merges on a Graphite repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}/{repo}/merge-queue/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.graphite.dev",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
