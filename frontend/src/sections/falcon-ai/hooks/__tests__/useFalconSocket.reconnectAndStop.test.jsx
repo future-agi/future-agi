@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  fixture,
   flush,
   sockets,
 } from "src/components/websocket/socket-recovery-fixture";
@@ -9,19 +10,27 @@ import { useFalconSocket } from "../useFalconSocket";
 
 describe("useFalconSocket reconnect deduplication and post-reconnect stop", () => {
   beforeEach(() => {
-    useFalconStore.setState({
-      currentConversationId: "conv-reconnect",
-      messages: [
-        {
-          id: "msg-1",
-          role: "assistant",
-          content: "",
-          tool_calls: [],
-        },
-      ],
-      isStreaming: true,
-      streamingMessageId: "msg-1",
+    const messages = [
+      {
+        id: "msg-1",
+        role: "assistant",
+        content: "",
+        tool_calls: [],
+      },
+    ];
+    fixture.store.currentConversationId = "conv-reconnect";
+    fixture.store.messages = messages;
+    fixture.store.isStreaming = true;
+    fixture.store.streamingMessageId = "msg-1";
+    fixture.store.appendTextDelta = vi.fn((messageId, delta) => {
+      const target = fixture.store.messages.find((m) => m.id === messageId);
+      if (target) target.content += delta;
     });
+    fixture.store.setStreaming = vi.fn((streaming) => {
+      fixture.store.isStreaming = streaming;
+    });
+    fixture.store.updateMessage = vi.fn();
+    fixture.store.setActiveSkill = vi.fn();
   });
 
   it("shows 'one two three' without duplication across reconnect and clears streaming on done", async () => {

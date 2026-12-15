@@ -81,7 +81,7 @@ async def _drain_channel(consumer: FalconAIConsumer, channel_layer, channel_name
             msg = await asyncio.wait_for(
                 channel_layer.receive(channel_name), timeout=0.05
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             break
         handler = getattr(consumer, msg["type"], None)
         if handler is not None:

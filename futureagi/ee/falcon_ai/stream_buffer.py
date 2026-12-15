@@ -44,14 +44,14 @@ class StreamBuffer:
         """Record an explicit cross-worker stop request for this conversation."""
         try:
             self._redis.set(self.stop_key, "1", ex=STREAM_TTL)
-        except Exception as e:
+        except redis.RedisError as e:
             logger.warning("stream_buffer_request_stop_failed", error=str(e))
 
     def is_stop_requested(self) -> bool:
         """Return whether an explicit stop request is pending for this conversation."""
         try:
             return bool(self._redis.get(self.stop_key))
-        except Exception as e:
+        except redis.RedisError as e:
             logger.warning("stream_buffer_is_stop_requested_failed", error=str(e))
             return False
 
@@ -59,7 +59,7 @@ class StreamBuffer:
         """Clear any prior stop flag before starting a new run."""
         try:
             self._redis.delete(self.stop_key)
-        except Exception as e:
+        except redis.RedisError as e:
             logger.warning("stream_buffer_clear_stop_failed", error=str(e))
 
     def set_status(self, status):

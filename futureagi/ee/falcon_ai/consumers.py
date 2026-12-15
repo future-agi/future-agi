@@ -721,13 +721,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if await self._close_if_workspace_unavailable():
             return
 
+        if self.user is None:
+            return
         conv_key = str(target_conv_id)
         owner_id = str(self.user.id)
         entry = _ACTIVE_CONVERSATION_RUNS.get(conv_key)
         if entry is not None:
             run_owner_id, run_task = entry
             if run_owner_id == owner_id and not run_task.done():
-                run_task._stop_requester_channel = getattr(self, "channel_name", None)
+                run_task._stop_requester_channel = getattr(  # type: ignore[attr-defined]
+                    self, "channel_name", None
+                )
                 await self._cancel_agent_task(run_task)
                 await self.send_json(
                     {"type": "stopped", "data": {"conversation_id": conv_key}}
