@@ -13,6 +13,7 @@ accumulate and hit PgBouncer's pool limit (~20 by default).
 
 from uuid import UUID
 
+from asgiref.sync import sync_to_async
 from django.db import close_old_connections
 from temporalio import activity
 
@@ -98,10 +99,19 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
         if input.test_execution_id and status_value in [
             CallExecution.CallStatus.ONGOING,
         ]:
-            await TestExecution.objects.filter(
+            updated = await TestExecution.objects.filter(
                 id=input.test_execution_id,
                 status=TestExecution.ExecutionStatus.PENDING,
             ).aupdate(status=TestExecution.ExecutionStatus.RUNNING)
+            if updated:
+                from simulate.utils.websocket_notifications import (
+                    schedule_test_execution_update,
+                )
+
+                await sync_to_async(schedule_test_execution_update)(
+                    input.test_execution_id,
+                    state=TestExecution.ExecutionStatus.RUNNING,
+                )
             activity.logger.info(
                 f"Marked test execution {input.test_execution_id} as RUNNING (if was PENDING)"
             )
@@ -131,10 +141,19 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
 
             if non_analyzing_count == 0:
                 # All calls are analyzing or in final state - transition to EVALUATING
-                await TestExecution.objects.filter(
+                updated = await TestExecution.objects.filter(
                     id=input.test_execution_id,
                     status=TestExecution.ExecutionStatus.RUNNING,
                 ).aupdate(status=TestExecution.ExecutionStatus.EVALUATING)
+                if updated:
+                    from simulate.utils.websocket_notifications import (
+                        schedule_test_execution_update,
+                    )
+
+                    await sync_to_async(schedule_test_execution_update)(
+                        input.test_execution_id,
+                        state=TestExecution.ExecutionStatus.EVALUATING,
+                    )
                 activity.logger.info(
                     f"Marked test execution {input.test_execution_id} as EVALUATING "
                     f"(all calls are analyzing or complete)"
@@ -239,8 +258,6 @@ async def check_call_balance(input: CheckBalanceInput) -> CheckBalanceOutput:
 
     try:
         activity.logger.info(f"Checking call usage for org_id={input.org_id}")
-
-        from asgiref.sync import sync_to_async
 
         try:
             from ee.usage.services.metering import check_usage

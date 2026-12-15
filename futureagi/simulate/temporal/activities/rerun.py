@@ -56,9 +56,7 @@ def _apply_finalize_rerun_updates(
 
     updated = TestExecution.objects.filter(id=test_execution_id).update(**updates)
     if updated and (
-        "status" in updates
-        or "completed_calls" in updates
-        or "failed_calls" in updates
+        "status" in updates or "completed_calls" in updates or "failed_calls" in updates
     ):
         schedule_test_execution_update(test_execution_id, state=updates.get("status"))
 

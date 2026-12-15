@@ -7,9 +7,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from temporalio.testing import ActivityEnvironment
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
@@ -21,12 +23,14 @@ from model_hub.models.error_localizer_model import (
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    CallExecution,
     HarnessAgentVersionRuntime,
     HarnessSourceReview,
     HarnessSourceScenarioGeneration,
     HostedHarnessConversation,
     HostedHarnessJob,
     RunTest,
+    Scenarios,
     TestExecution,
 )
 from simulate.services import (
@@ -38,6 +42,9 @@ from simulate.services.harness_fit import FitProgress
 from simulate.services.harness_source_generation import process as process_generation
 from simulate.services.hosted_harness import fail_unscheduled, fail_unscheduled_run
 from simulate.services.test_executor import TestExecutor
+from simulate.temporal.activities.small import update_call_status
+from simulate.temporal.types.activities import UpdateCallStatusInput
+from simulate.utils.websocket_notifications import EnvironmentUpdateResource
 from sockets.org_scope import environment_updates_group
 
 pytestmark = pytest.mark.django_db
@@ -548,4 +555,84 @@ def test_error_localizer_terminal_status_publishes_for_simulate_only(
         ErrorLocalizerStatus.COMPLETED,
         ErrorLocalizerStatus.FAILED,
         ErrorLocalizerStatus.SKIPPED,
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_update_call_status_publishes_running_and_evaluating_transitions(
+    organization, workspace
+):
+    run_test = RunTest.no_workspace_objects.create(
+        name=f"Call Status RunTest {uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+    )
+    scenario = Scenarios.no_workspace_objects.create(
+        name=f"Call Status Scenario {uuid4().hex[:8]}",
+        source="test",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.PENDING,
+    )
+    first_call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.PENDING,
+    )
+    second_call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.PENDING,
+    )
+    layer = MagicMock(group_send=AsyncMock())
+
+    async def _run_status_update(call: CallExecution, status: str) -> None:
+        await ActivityEnvironment().run(
+            update_call_status,
+            UpdateCallStatusInput(
+                call_id=str(call.id),
+                status=status,
+                test_execution_id=str(execution.id),
+            ),
+        )
+
+    with patch(
+        "simulate.utils.websocket_notifications.get_channel_layer",
+        return_value=layer,
+    ):
+        async_to_sync(_run_status_update)(first_call, CallExecution.CallStatus.ONGOING)
+        async_to_sync(_run_status_update)(second_call, CallExecution.CallStatus.ONGOING)
+        async_to_sync(_run_status_update)(
+            first_call, CallExecution.CallStatus.ANALYZING
+        )
+        async_to_sync(_run_status_update)(
+            second_call, CallExecution.CallStatus.ANALYZING
+        )
+        async_to_sync(_run_status_update)(
+            second_call, CallExecution.CallStatus.ANALYZING
+        )
+
+    execution.refresh_from_db()
+    assert execution.status == TestExecution.ExecutionStatus.EVALUATING
+    calls = _group_calls(layer)
+    expected_group = environment_updates_group(organization.id, workspace.id)
+    assert len(calls) == 2
+    assert all(group == expected_group for group, _ in calls)
+    assert all(
+        payload["data"]["resource"] == EnvironmentUpdateResource.SIMULATION_RUN
+        for _, payload in calls
+    )
+    assert all(
+        payload["data"]["run_test_id"] == str(run_test.id) for _, payload in calls
+    )
+    assert all(
+        payload["data"]["test_execution_id"] == str(execution.id)
+        for _, payload in calls
+    )
+    assert [payload["data"]["state"] for _, payload in calls] == [
+        TestExecution.ExecutionStatus.RUNNING,
+        TestExecution.ExecutionStatus.EVALUATING,
     ]
