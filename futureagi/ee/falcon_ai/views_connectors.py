@@ -112,6 +112,7 @@ def _cleared_sign_in():
         "oauth_client_id": "",
         "oauth_server_metadata": {},
         "oauth_token_expires_at": None,
+        "oauth_initiated_by": None,
         "is_verified": False,
         "discovered_tools": [],
         "enabled_tool_names": [],
@@ -206,8 +207,8 @@ def _is_workspace_admin(user, workspace_id):
     )
 
 
-def _can_manage_connector(request, connector):
-    """Whether the requester may change, delete, test or sign in ``connector``.
+def _can_manage_connector_user(user, connector):
+    """Whether ``user`` may change, delete, test or sign in ``connector``.
 
     True for an organization admin or owner, for its creator while they can
     still open its workspace, and for a workspace admin of that workspace.
@@ -216,8 +217,7 @@ def _can_manage_connector(request, connector):
     workspace has no workspace admins: only its creator and the
     organization's admins and owners may manage it.
     """
-    user = getattr(request, "user", None)
-    if user is None or not user.is_authenticated:
+    if user is None or not user.is_authenticated or not user.is_active:
         return False
     organization = connector.organization
     if _is_org_admin(user, organization):
@@ -230,6 +230,11 @@ def _can_manage_connector(request, connector):
     if is_creator and user.can_access_workspace(connector.workspace):
         return True
     return _is_workspace_admin(user, connector.workspace_id)
+
+
+def _can_manage_connector(request, connector):
+    """Whether the requester may change, delete, test or sign in ``connector``."""
+    return _can_manage_connector_user(getattr(request, "user", None), connector)
 
 
 def _get_connector_for_request(request, connector_id, *, for_update=False):
@@ -693,6 +698,7 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                 f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/"
             )
 
+            connector.oauth_initiated_by = request.user
             try:
                 auth_url = build_authorization_url(connector, redirect_uri)
                 return Response(
@@ -891,6 +897,39 @@ class MCPConnectorOAuthCallbackView(APIView):
 
         # Every save below is skipped if the connector is pointed at another
         # server while a call to this one runs.
+
+        loaded_target = (connector.server_url, connector.transport)
+
+        # Verify the user who initiated the OAuth flow still has permission to
+        # manage this connector; refuse and clear pending state otherwise.
+        # Flows started before oauth_initiated_by was recorded (no initiator
+        # and unprefixed state) fall back to the connector's creator.
+        if connector.oauth_initiated_by_id is not None or state.startswith("u."):
+            initiator = connector.oauth_initiated_by
+            must_check_initiator = True
+        else:
+            initiator = connector.created_by
+            must_check_initiator = initiator is not None
+        if must_check_initiator and not _can_manage_connector_user(
+            initiator, connector
+        ):
+            logger.warning(
+                "oauth_callback_initiator_ineligible",
+                connector=str(connector.id),
+            )
+            connector.oauth_code_verifier = ""
+            connector.oauth_state = ""
+            connector.oauth_initiated_by = None
+            connector.save_if_target_unchanged(
+                loaded_target,
+                ["oauth_code_verifier", "oauth_state", "oauth_initiated_by"],
+                expected={"oauth_state": state},
+            )
+            return self._close_window_response(
+                success=False,
+                message="Authentication session is no longer valid",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         # Exchange code for tokens
         from ee.falcon_ai.oauth_client import exchange_code_for_tokens

@@ -1911,6 +1911,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.filters": {
+        "ClickHouseFilterBuilderV2._build_system_metric_condition": _FILTER_LEAF,
+    },
     "tracer.services.clickhouse.v2.query_builders.observe_usage": {
         "ObserveUsageFilterBuilderV2._build_system_metric_condition": filed(
             BY_ID_ALONE,

@@ -112,8 +112,8 @@ _NATIVE_FILES = {
     "end_users": "017_end_users.sql",
     "trace_sessions": "018_trace_sessions.sql",
 }
-# Final native column overrides/additions from 002/005/013/014/015. Inspection
-# data only: deliberately not an ALTER interpreter or a native apply path.
+# Final native column overrides/additions from 002/005/013/014/015/028/039.
+# Inspection data only: deliberately not an ALTER interpreter or a native apply path.
 _SPAN_COLUMNS = {
     "attributes_extra": "String DEFAULT '{}'",
     "trace_name": "String MATERIALIZED ifNull(dictGetOrDefault('trace_dict', 'name', toUUID(trace_id), ''), '')",
@@ -126,6 +126,43 @@ _SPAN_COLUMNS = {
     "temperature": "Nullable(Float64) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.temperature'), attrs_number['gen_ai.request.temperature'], NULL)",
     "top_p": "Nullable(Float64) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.top_p'), attrs_number['gen_ai.request.top_p'], NULL)",
     "max_tokens": "Nullable(Int32) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.max_tokens'), toInt32(attrs_number['gen_ai.request.max_tokens']), NULL)",
+    "environment": (
+        "LowCardinality(String) DEFAULT multiIf("
+        "mapContains(attrs_string, 'langfuse.environment') AND (trimBoth(attrs_string['langfuse.environment']) != ''), trimBoth(attrs_string['langfuse.environment']), "
+        "mapContains(attrs_string, 'deployment.environment.name') AND (trimBoth(attrs_string['deployment.environment.name']) != ''), trimBoth(attrs_string['deployment.environment.name']), "
+        "mapContains(attrs_string, 'deployment.environment') AND (trimBoth(attrs_string['deployment.environment']) != ''), trimBoth(attrs_string['deployment.environment']), "
+        "mapContains(attrs_string, 'environment') AND (trimBoth(attrs_string['environment']) != ''), trimBoth(attrs_string['environment']), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'langfuse.environment.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'langfuse.environment.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'langfuse.environment.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'langfuse.environment.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'deployment.environment.name.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'deployment.environment.name.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'deployment.environment.name.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'deployment.environment.name.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'deployment.environment.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'deployment.environment.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'deployment.environment.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'deployment.environment.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'environment.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'environment.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'environment.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'environment.:`Date`')), ''), "
+        "'default')"
+    ),
+    "release": (
+        "LowCardinality(String) DEFAULT multiIf("
+        "mapContains(attrs_string, 'langfuse.release') AND (trimBoth(attrs_string['langfuse.release']) != ''), trimBoth(attrs_string['langfuse.release']), "
+        "mapContains(attrs_string, 'release') AND (trimBoth(attrs_string['release']) != ''), trimBoth(attrs_string['release']), "
+        "mapContains(attrs_string, 'service.version') AND (trimBoth(attrs_string['service.version']) != ''), trimBoth(attrs_string['service.version']), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'langfuse.release.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'langfuse.release.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'langfuse.release.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'langfuse.release.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'release.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'release.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'release.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'release.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'service.version.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'service.version.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'service.version.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'service.version.:`Date`')), ''), "
+        "'')"
+    ),
+}
+# The 028 constant-default spelling of environment and release. A spans table
+# bootstrapped before 039 keeps it: the native bootstrap never ALTERs a
+# retained table and 039 runs only through apply_schema. Readers fall back to
+# the OTEL attributes for 'default' / '', so inspection accepts either shape.
+_SPAN_COLUMNS_028 = {
+    "environment": "LowCardinality(String) DEFAULT 'default'",
+    "release": "LowCardinality(String) DEFAULT ''",
 }
 # The six pointer columns 040_trajectory_items.sql adds to spans. The OSS
 # bootstrap never creates them, but an operator may apply 040 by hand, so
@@ -444,6 +481,13 @@ def _check_table(
                 ][name, key]
                 if actual[key] == (_tokens(data_type), kind, _tokens(expression)):
                     continue  # exact server spelling, not arbitrary expression equivalence
+            if (
+                native
+                and name == "spans"
+                and key in _SPAN_COLUMNS_028
+                and actual[key] == _column(_tokens(_SPAN_COLUMNS_028[key]))
+            ):
+                continue  # retained pre-039 layout, exact 028 spelling only
             if native and name == "spans" and key == "trace_name":
                 # Only this complete native expression has a qualified equivalent.
                 # database comes from the explicit target/currentDatabase check,

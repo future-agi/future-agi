@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,6 +23,7 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.models import (
     CallExecution,
+    HarnessSourceScenarioGeneration,
     HostedHarnessAttempt,
     HostedHarnessBuilderTurnUsage,
     HostedHarnessCleanupReceipt,
@@ -1309,6 +1311,183 @@ def _emit_authoring_records(
                 },
             )
         )
+
+
+SOURCE_WRITER_STAGE = "reviewed-append"
+
+
+def _positive_finite_float(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(parsed) or parsed <= 0:
+        return None
+    return parsed
+
+
+def _source_generation_records(
+    generation_id: Any,
+    attempt_index: int,
+    spend: dict[str, Any] | None,
+    model: str,
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    seen_stages: set[str] = set()
+    if isinstance(spend, dict) and isinstance(spend.get("stages"), list):
+        for item in spend["stages"]:
+            if not isinstance(item, dict):
+                logger.error(
+                    "source_writer_stage_invalid generation_id=%s attempt_index=%s",
+                    generation_id,
+                    attempt_index,
+                )
+                continue
+            try:
+                record = _authoring_stage_record(item)
+            except HostedHarnessError as exc:
+                logger.error(
+                    "source_writer_stage_unpriced generation_id=%s attempt_index=%s code=%s",
+                    generation_id,
+                    attempt_index,
+                    exc.code,
+                )
+                continue
+            if record is None:
+                continue
+            stage = record["stage"]
+            if stage in seen_stages:
+                logger.error(
+                    "source_writer_duplicate_stage generation_id=%s attempt_index=%s stage=%s",
+                    generation_id,
+                    attempt_index,
+                    stage,
+                )
+                continue
+            seen_stages.add(stage)
+            records.append(record)
+    if records:
+        return records
+    from ee.usage.services.config import BillingConfig
+
+    fallback_usd = _positive_finite_float(
+        spend.get("total_usd") if isinstance(spend, dict) else None
+    )
+    if fallback_usd is not None:
+        raw_usd = fallback_usd
+        credits = float(BillingConfig.get().calculate_ai_credits(raw_usd))
+        pricing_source = "spend_total_usd"
+    else:
+        raw_usd = 0.0
+        credits = max(1.0, float(BillingConfig.get().calculate_ai_credits(0)))
+        pricing_source = "fallback"
+    logger.warning(
+        "source_writer_spend_fallback generation_id=%s attempt_index=%s "
+        "pricing_source=%s raw_cost_usd=%s credits=%s",
+        generation_id,
+        attempt_index,
+        pricing_source,
+        raw_usd,
+        credits,
+    )
+    return [
+        {
+            "stage": SOURCE_WRITER_STAGE,
+            "model": str(model or "").strip() or "unknown",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "tokens_cached": 0,
+            "cost_usd": raw_usd,
+            "credits": credits,
+            "pricing_source": pricing_source,
+        }
+    ]
+
+
+def record_source_generation_usage(
+    generation: HarnessSourceScenarioGeneration,
+    owner: HostedHarnessJob,
+    *,
+    attempt_index: int,
+    spend: dict[str, Any] | None,
+    model: str = "",
+    executed: bool = True,
+) -> dict[str, Any] | None:
+    """Price one reviewed-source writer attempt, persist its report, and emit billing events."""
+    if is_oss() or not executed:
+        return None
+    records = _source_generation_records(generation.id, attempt_index, spend, model)
+    recorded_at = timezone.now()
+    total_cost_usd = float(
+        sum((Decimal(str(item["cost_usd"])) for item in records), Decimal(0))
+    )
+    total_credits = float(
+        sum((Decimal(str(item["credits"])) for item in records), Decimal(0))
+    )
+    report: dict[str, Any] = json.loads(
+        json.dumps(
+            {
+                "schema_version": "futureagi.harness-authoring-usage.v1",
+                "attempt_index": attempt_index,
+                "recorded_at": recorded_at.isoformat(),
+                "records": records,
+                "total_cost_usd": total_cost_usd,
+                "total_credits": total_credits,
+            },
+            cls=DjangoJSONEncoder,
+        )
+    )
+    with transaction.atomic():
+        current = HarnessSourceScenarioGeneration.objects.select_for_update().get(
+            pk=generation.pk
+        )
+        existing = list(current.usage_reports or [])
+        prior = next(
+            (
+                entry
+                for entry in existing
+                if isinstance(entry, dict)
+                and entry.get("attempt_index") == attempt_index
+            ),
+            None,
+        )
+        if prior is not None:
+            report = prior
+            emit_timestamp = (
+                parse_datetime(str(prior.get("recorded_at") or "")) or recorded_at
+            )
+        else:
+            existing.append(report)
+            current.usage_reports = existing
+            current.save(update_fields=["usage_reports"])
+            emit_timestamp = recorded_at
+    generation.usage_reports = current.usage_reports
+    key = uuid5(
+        UUID(str(generation.id)),
+        f"source-generation-attempt:{attempt_index}",
+    )
+    identity = {
+        "source_generation_id": str(generation.id),
+        "source_review_id": str(generation.review_id),
+        "attempt_index": str(attempt_index),
+    }
+    try:
+        _emit_authoring_records(
+            owner,
+            report,
+            key=key,
+            timestamp=emit_timestamp,
+            identity=identity,
+        )
+    except Exception:  # noqa: BLE001 - billing outages must never drop a writer result
+        logger.exception(
+            "source_generation_usage_emit_failed generation_id=%s attempt_index=%s",
+            generation.id,
+            attempt_index,
+        )
+    return report
 
 
 _READING_PURPOSES = frozenset({"agent", "scan"})

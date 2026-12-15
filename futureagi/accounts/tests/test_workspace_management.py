@@ -3429,12 +3429,20 @@ class TestManageTeamViewDelete:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_delete_from_specific_workspace(self, auth_client, member_user, workspace):
-        """Can remove member from specific workspace only."""
-        response = auth_client.delete(
-            f"/accounts/team/users/{member_user.id}/",
-            {"workspace_id": str(workspace.id)},
+        """Can remove member from specific workspace only via query param."""
+        from accounts.models.workspace import WorkspaceMembership
+
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=member_user,
+            workspace=workspace,
+            defaults={"is_active": True},
         )
-        assert response.status_code in [
-            status.HTTP_200_OK,
-            status.HTTP_400_BAD_REQUEST,  # If not in workspace
-        ]
+        response = auth_client.delete(
+            f"/accounts/team/users/{member_user.id}/?workspace_id={workspace.id}"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["removed_from"] == "workspace_only"
+        ws_membership = WorkspaceMembership.no_workspace_objects.get(
+            user=member_user, workspace=workspace
+        )
+        assert ws_membership.is_active is False
