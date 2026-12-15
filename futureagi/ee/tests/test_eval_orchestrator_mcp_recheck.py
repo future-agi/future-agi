@@ -41,11 +41,13 @@ TOOLS = [
             "properties": {"value": {"type": "string"}},
             "required": ["value"],
         },
+        "annotations": {"idempotentHint": True},
     },
     {
         "name": "recall",
         "description": "Read the value kept in this session",
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True},
     },
 ]
 

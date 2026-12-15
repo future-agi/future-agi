@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "apigee"
+version: "1.0.0"
+name: "Google Apigee"
+description: "Manage Google Apigee API proxies, API products, developer apps, and environment KeyValueMaps."
+vendor:
+  name: "Google Cloud"
+  domains:
+    - "cloud.google.com"
+    - "googleapis.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-gateway"
+  - "api-management"
+  - "gcp"
+tags:
+  - "apigee"
+  - "google-cloud"
+  - "api-proxies"
+  - "kvms"
+docsUrl: "https://cloud.google.com/apigee/docs/reference/apis/apigee/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.google.com/apigee/docs/reference/apis/apigee/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

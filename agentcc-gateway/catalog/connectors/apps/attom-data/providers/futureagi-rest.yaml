@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "attom-data"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/attom-data/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "ATTOM Property Data API key"
+      help: "API credential from your ATTOM Property Data developer settings."
+      helpUrl: "https://api.developer.attomdata.com/docs"
+  verify:
+    tool: "list_attom_properties"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.developer.attomdata.com/docs"
+    format: "openapi-3"
+    sha256: "57d527e75e16efeefd180acc537ccf6aa5fab484321af47b1d6bce3c47a1d62f"
+    licence: "Vendor API specification at attomdata.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.developer.attomdata.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

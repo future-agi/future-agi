@@ -2071,14 +2071,24 @@ def _environment_job(run_test, artifact_level):
     )
 
 
-@pytest.mark.parametrize(
-    "level", ["traces-and-recordings", "full", "standard", "summary", "none", "", None]
-)
+@pytest.mark.parametrize("level", ["traces-and-recordings", "full", "", None])
 def test_recordings_are_kept_at_levels_that_allow_them_and_at_legacy_levels(level):
     assert recordings_kept(level) is True
 
 
-@pytest.mark.parametrize("level", ["metadata-only", "traces"])
+@pytest.mark.parametrize(
+    "level",
+    [
+        "metadata-only",
+        "traces",
+        "standard",
+        "summary",
+        "none",
+        "no-such-level",
+        "FULL",
+        "   ",
+    ],
+)
 def test_recordings_are_not_kept_at_levels_that_exclude_them(level):
     assert recordings_kept(level) is False
 
@@ -2406,7 +2416,7 @@ def _run_test_page(client, environment, workspace, path, body):
 
 @pytest.mark.django_db
 def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
-    env_client,
+    auth_client,
     environment,
     workspace,
     finished_run,
@@ -2418,7 +2428,7 @@ def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
     before = regrade._state(environment, finished_run, call)
     ids = [str(transcript.id), str(saved_recording_on_traces.id)]
     response = _run_test_page(
-        env_client,
+        auth_client,
         environment,
         workspace,
         "run-new-evals/",
@@ -2431,7 +2441,7 @@ def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
     dispatch_regrade.assert_not_called()
 
     response = _run_test_page(
-        env_client,
+        auth_client,
         environment,
         workspace,
         "run-new-evals/",

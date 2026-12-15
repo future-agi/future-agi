@@ -143,6 +143,7 @@ describe("PostHog replay masking", () => {
       maskInputOptions: policy.REPLAY_MASK_INPUT_TYPES,
       maskInputFn: policy.maskReplayInput,
       maskTextClass: policy.AUTH_REPLAY_MASK_CLASS,
+      blockClass: policy.REPLAY_BLOCK_CLASS,
       urlBlocklist: policy.SESSION_REPLAY_URL_BLOCKLIST,
     });
     expect(config.session_recording.maskInputOptions).not.toHaveProperty(

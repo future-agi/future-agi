@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "grafana-tempo"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/grafana-tempo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Grafana Tempo API key"
+      help: "API credential from your Grafana Tempo developer settings."
+      helpUrl: "https://grafana.com/docs/tempo/latest/api_docs/"
+  verify:
+    tool: "get_tempo_trace"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://grafana.com/docs/tempo/latest/api_docs/"
+    format: "openapi-3"
+    sha256: "601c4cb32e5a8aa21a61d87bb73735ce234967f988ce13a1ac291599fe8dff42"
+    licence: "Vendor API specification at grafana.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://grafana.com/docs/tempo/latest/api_docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

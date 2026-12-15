@@ -1,0 +1,166 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://devcenter.heroku.com/articles/platform-api-reference",
+    "sha256": "2235db89dcde0365c511538576007bc375d992fe3a7b88fbbf63cad5cbf47635"
+  },
+  "tools": [
+    {
+      "name": "list_apps",
+      "title": "List Heroku apps",
+      "description": "List applications in the authenticated Heroku account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.heroku.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_app",
+      "title": "Get Heroku app",
+      "description": "Retrieve stack, region, web URL, and maintenance status of a Heroku app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id_or_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id_or_name": {
+            "type": "string",
+            "description": "App ID or name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "app_id_or_name"
+        ],
+        "x-origin": "https://api.heroku.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dynos",
+      "title": "List Heroku dynos",
+      "description": "List running dynos for a Heroku application.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id_or_name}/dynos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id_or_name": {
+            "type": "string",
+            "description": "App ID or name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "app_id_or_name"
+        ],
+        "x-origin": "https://api.heroku.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restart_all_dynos",
+      "title": "Restart Heroku dynos",
+      "description": "Restart all dynos of a Heroku application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_id_or_name}/dynos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id_or_name": {
+            "type": "string",
+            "description": "App ID or name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "app_id_or_name"
+        ],
+        "x-origin": "https://api.heroku.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_releases",
+      "title": "List Heroku releases",
+      "description": "List deployment releases for a Heroku application.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id_or_name}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id_or_name": {
+            "type": "string",
+            "description": "App ID or name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "app_id_or_name"
+        ],
+        "x-origin": "https://api.heroku.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

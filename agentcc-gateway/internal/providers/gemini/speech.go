@@ -36,7 +36,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, "", models.ErrGatewayTimeout("gemini: concurrency limit reached")
+		return nil, "", err
 	}
 	defer p.releaseSemaphore()
 
@@ -73,7 +73,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
 	if err != nil {
-		return nil, "", models.ErrInternal(fmt.Sprintf("gemini: creating speech request: %v", err))
+		return nil, "", models.ErrInternal("gemini: creating speech request: " + withoutURL(err))
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -88,7 +88,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if ctx.Err() != nil {
 			return nil, "", models.ErrGatewayTimeout("gemini: speech request timed out")
 		}
-		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: speech request failed: %s", common.TransportCause(err)))
+		return nil, "", models.ErrUpstreamProvider(0, "gemini: speech request failed: "+transportFailure(err))
 	}
 	defer resp.Body.Close()
 

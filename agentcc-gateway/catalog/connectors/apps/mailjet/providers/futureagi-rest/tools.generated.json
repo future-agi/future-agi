@@ -1,0 +1,1008 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.mailjet.com/_spec/openapi/openapi-mailjet.yaml",
+    "sha256": "12e00c8063799aa170c7916f41b7accc326b45ec8bf7c71f7774668e4be459ec"
+  },
+  "tools": [
+    {
+      "name": "send_email",
+      "title": "Send an email",
+      "description": "Send one email with the Send API v3.1: Messages holds exactly one message. The message needs From (Email, optional Name), To (a list of Email, optional Name), a Subject and a TextPart or HTMLPart; Cc, Bcc and ReplyTo are optional. Templates, attachments, custom headers and tracking options are not available. Set SandboxMode=true to validate without sending. Example: Messages=[{From:{Email:'no-reply@example.com'},To:[{Email:'a@example.com'}],Subject:'Hi',TextPart:'Hello'}]. The sender address must be a validated sender or domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "SandboxMode": {
+                "type": "boolean",
+                "description": "When true, the API call will be run in Sandbox mode. This will disable the delivery of the message, but the API will still perform all necessary validations. You will still receive success or error messages related to the processing of the message. If the message is processed successfully, you will receive the standard response payload but without the Message ID and UUID.\n\nDefault value: `false`\n"
+              },
+              "Messages": {
+                "type": "array",
+                "description": "A JSON array containing message objects.",
+                "items": {
+                  "properties": {
+                    "From": {
+                      "type": "object",
+                      "description": "A JSON object containing 2 properties - `Email` and `Name`. Specifies the sender name and email address:\n\n1. When `Sender` is not specified, the email address will be used to send the message. In such cases, it must be a valid, activated sender for this account. See the `/sender` and `/metasender` resources for more info.\n\n2. When `Sender` is specified, the `Sender` email address will be used to send the message, while the `From` email address will be displayed in the recipient's inbox. In such cases, it is not necessary for the `From` address to be validated. When the `Sender` and `From` domains differ, the information will be displayed in the inbox as `From {from_email} via / sent on behalf of {sender_domain}`.\n\n> Note: If the `From` domain has a DMARC policy in effect (e.g. Yahoo, AOL), the message will not be delivered. Instead, it will either bounce or be considered as Spam.\n",
+                      "properties": {
+                        "Email": {
+                          "type": "string",
+                          "format": "email",
+                          "description": "The `From` email address."
+                        },
+                        "Name": {
+                          "type": "string",
+                          "description": "The name of the sender. Will be displayed next to the sender email in the recipient's mailbox."
+                        }
+                      },
+                      "required": ["Email"],
+                      "additionalProperties": false
+                    },
+                    "To": {
+                      "type": "array",
+                      "description": "A JSON array of recipients. Each recipient object within the array may contain the name, but must always contain the recipient email.",
+                      "items": {
+                        "properties": {
+                          "Email": {
+                            "type": "string",
+                            "format": "email",
+                            "description": "The email address of the recipient."
+                          },
+                          "Name": {
+                            "type": "string",
+                            "description": "The name of the recipient. Will be displayed next to the recipient's email in their mailbox."
+                          }
+                        },
+                        "required": ["Email"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "Cc": {
+                      "type": "array",
+                      "description": "A JSON array of recipients who are supposed to receive a carbon copy (cc) of this message. Used together with `To` and `Bcc` (optional). Each recipient object within the array may contain the name, but must always contain the recipient email.",
+                      "items": {
+                        "properties": {
+                          "Email": {
+                            "type": "string",
+                            "format": "email",
+                            "description": "The email address of the recipient."
+                          },
+                          "Name": {
+                            "type": "string",
+                            "description": "The name of the recipient. Will be displayed next to the recipient's email in their mailbox."
+                          }
+                        },
+                        "required": ["Email"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "Bcc": {
+                      "type": "array",
+                      "description": "A JSON array recipients who are supposed to receive a blind carbon copy (bcc) of this message. Use this when you do not want your other recipients to see that you are sending a copy of the message to this email address. Used together with `To` and `Cc` (optional). Each recipient object within the array may contain the name, but must always contain the recipient email.",
+                      "items": {
+                        "properties": {
+                          "Email": {
+                            "type": "string",
+                            "format": "email",
+                            "description": "The email address of the recipient."
+                          },
+                          "Name": {
+                            "type": "string",
+                            "description": "The name of the recipient. Will be displayed next to the recipient's email in their mailbox."
+                          }
+                        },
+                        "required": ["Email"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "ReplyTo": {
+                      "type": "object",
+                      "description": "An object containing the email address and name (optional), to which replies to this message will go.",
+                      "properties": {
+                        "Email": {
+                          "type": "string",
+                          "format": "email",
+                          "description": "The reply-to email address."
+                        },
+                        "Name": {
+                          "type": "string",
+                          "description": "The name of the reply-to contact. Will be displayed next to the reply-to email in the respective mailbox."
+                        }
+                      },
+                      "required": ["Email"],
+                      "additionalProperties": false
+                    },
+                    "Subject": {
+                      "type": "string",
+                      "description": "The email subject line.",
+                      "maxLength": 255
+                    },
+                    "TextPart": {
+                      "type": "string",
+                      "description": "Provides the Text part of the message. Mandatory, if the `HTMLPart` and `TemplateID` parameters are not specified."
+                    },
+                    "HTMLPart": {
+                      "type": "string",
+                      "description": "Provides the HTML part of the message. Mandatory, if the `TextPart` and `TemplateID` parameters are not specified."
+                    }
+                  },
+                  "required": ["From", "To"],
+                  "additionalProperties": false
+                },
+                "maxItems": 1
+              }
+            },
+            "required": ["Messages"],
+            "additionalProperties": false,
+            "description": "The Send API v3.1 request, with one message."
+          }
+        },
+        "required": ["body"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_contacts",
+      "title": "List contacts",
+      "description": "List contacts of the account. Filter with ContactsList (list id), Campaign (campaign id) or IsExcludedFromCampaigns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/contact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Campaign": {
+            "type": "integer",
+            "description": "Campaign id to filter by."
+          },
+          "ContactsList": {
+            "type": "integer",
+            "description": "Contact list id to filter by."
+          },
+          "IsExcludedFromCampaigns": {
+            "type": "boolean",
+            "description": "true to return only contacts excluded from campaigns, false for the others."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_contact",
+      "title": "Get a contact",
+      "description": "Get one contact by its numeric contact_ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/contact/{contact_ID}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_ID": {
+            "type": "integer",
+            "description": "Numeric contact id.",
+            "examples": [1000]
+          }
+        },
+        "required": ["contact_ID"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "create_contact",
+      "title": "Create a contact",
+      "description": "Create a contact from an email address. Optional Name and IsExcludedFromCampaigns. Fails when the address already exists; use manage_contact_in_list to add it to a list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/REST/contact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "Email": {
+                "type": "string",
+                "description": "Contact email address. Must be unique (not present already in the global contact list)."
+              },
+              "Name": {
+                "type": "string",
+                "description": "User-selected name for this contact."
+              },
+              "IsExcludedFromCampaigns": {
+                "type": "boolean",
+                "description": "Indicates whether the contact is added to the exclusion list for campaigns or not. An excluded contact will not be receiving any marketing emails."
+              }
+            },
+            "required": ["Email"],
+            "additionalProperties": false,
+            "description": "The contact to create."
+          }
+        },
+        "required": ["body"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "update_contact",
+      "title": "Update a contact",
+      "description": "Update a contact by contact_ID. Only the fields sent change; the fields are Name and IsExcludedFromCampaigns.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v3/REST/contact/{contact_ID}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_ID": {
+            "type": "integer",
+            "description": "Numeric contact id.",
+            "examples": [1000]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "Name": {
+                "type": "string",
+                "description": "User-selected name for this contact."
+              },
+              "IsExcludedFromCampaigns": {
+                "type": "boolean",
+                "description": "Indicates whether the contact is added to the exclusion list for campaigns or not. An excluded contact will not be receiving any marketing emails."
+              }
+            },
+            "additionalProperties": false,
+            "description": "The contact fields to change."
+          }
+        },
+        "required": ["contact_ID", "body"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_contact_lists_of_contact",
+      "title": "List the lists a contact is on",
+      "description": "List the contact lists a contact belongs to, with its subscription status on each.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/contact/{contact_ID}/getcontactslists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_ID": {
+            "type": "integer",
+            "description": "Numeric contact id.",
+            "examples": [1000]
+          }
+        },
+        "required": ["contact_ID"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_contact_lists",
+      "title": "List contact lists",
+      "description": "List the account's contact lists. Filter with Name or Address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/contactslist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Address": {
+            "type": "string",
+            "description": "Exact list address to filter by."
+          },
+          "Name": {
+            "type": "string",
+            "description": "Exact list name to filter by."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_contact_list",
+      "title": "Get a contact list",
+      "description": "Get one contact list by list_ID, including its subscriber count.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/contactslist/{list_ID}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_ID": {
+            "type": "integer",
+            "description": "Contact list id.",
+            "examples": [2000]
+          }
+        },
+        "required": ["list_ID"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "create_contact_list",
+      "title": "Create a contact list",
+      "description": "Create an empty contact list with a Name (a string unique in the account).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/REST/contactslist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "properties": {
+              "Name": {
+                "type": "string",
+                "description": "User-specified name for this contact list (must be unique)."
+              }
+            },
+            "additionalProperties": false,
+            "required": ["Name"],
+            "description": "The list to create."
+          }
+        },
+        "required": ["body"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "manage_contact_in_list",
+      "title": "Add or change a contact on a list",
+      "description": "Add a contact to a list, or change its status on it, by email. Action is one of addforce (subscribe), addnoforce (add unless unsubscribed), remove or unsub. Optional Name. The contact is created if unknown.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/REST/contactslist/{list_ID}/managecontact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_ID": {
+            "type": "integer",
+            "description": "Contact list id.",
+            "examples": [2000]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "Email": {
+                "type": "string",
+                "description": "The email address of this contact."
+              },
+              "Action": {
+                "type": "string",
+                "description": "Action to be performed on the contact for this list:\n\n- `addforce` - Add the contact to this list and subscribe all of them. If the contact is already present in the list as unsubscribed, it will be forcibly subscribed once again.\n- `addnoforce` - Add the contact to this list and subscribe them to it. If the contact is already present, it will retain its subscription status, i.e. if a contact is part of the list, but unsubscribed, it will not be forcibly subscribed again.\n- `remove` - Remove the contact from this list\n- `unsub` - Unsubscribe the contact from this list\n"
+              },
+              "Name": {
+                "type": "string",
+                "description": "User-defined name for the contact."
+              }
+            },
+            "required": ["Email", "Action"],
+            "additionalProperties": false,
+            "description": "The contact and the action."
+          }
+        },
+        "required": ["list_ID", "body"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_campaigns",
+      "title": "List campaigns",
+      "description": "List sent campaigns. Filter with FromTS and ToTS (ISO 8601 timestamps), FromType, IsDeleted or CustomCampaign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "CampaignID": {
+            "type": "integer",
+            "description": "Campaign id to filter by."
+          },
+          "ContactsListID": {
+            "type": "integer",
+            "description": "Contact list id to filter by."
+          },
+          "CustomCampaign": {
+            "type": "string",
+            "description": "Custom campaign name to filter by."
+          },
+          "FromTS": {
+            "type": "string",
+            "description": "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+          },
+          "ToTS": {
+            "type": "string",
+            "description": "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_campaign",
+      "title": "Get a campaign",
+      "description": "Get one sent campaign by campaign_ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/campaign/{campaign_ID}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_ID": {
+            "type": "integer",
+            "description": "Campaign id.",
+            "examples": [6000]
+          }
+        },
+        "required": ["campaign_ID"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_campaign_drafts",
+      "title": "List campaign drafts",
+      "description": "List campaign drafts. Filter with Status (-3 to 4), Subject, ContactsList or IsDeleted.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/campaigndraft"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ContactsList": {
+            "type": "integer",
+            "description": "Contact list id to filter by."
+          },
+          "Status": {
+            "type": "integer",
+            "description": "Status to filter by; for senders Active, Inactive, Deleted or Pending, for drafts an integer code."
+          },
+          "Subject": {
+            "type": "string",
+            "description": "Subject text to filter by."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_campaign_overview",
+      "title": "Campaign overview",
+      "description": "List campaigns with their statistics, drafts and scheduled ones included. Filter with Sent, Drafts, Programmed, Archived, Starred, or Subject.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/campaignoverview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Archived": {
+            "type": "boolean",
+            "description": "true to include archived campaigns."
+          },
+          "Drafts": {
+            "type": "boolean",
+            "description": "true to include drafts."
+          },
+          "Programmed": {
+            "type": "boolean",
+            "description": "true to include scheduled campaigns."
+          },
+          "Sent": {
+            "type": "boolean",
+            "description": "true to include sent campaigns."
+          },
+          "Starred": {
+            "type": "boolean",
+            "description": "true to include starred campaigns."
+          },
+          "Subject": {
+            "type": "string",
+            "description": "Subject text to filter by."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_senders",
+      "title": "List senders",
+      "description": "List sender addresses and domains with their validation status. Filter with Email, Domain or Status.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/sender"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Domain": {
+            "type": "string",
+            "description": "Sender domain to filter by."
+          },
+          "Email": {
+            "type": "string",
+            "description": "Exact sender email address to filter by."
+          },
+          "Status": {
+            "type": "string",
+            "description": "Status to filter by; for senders Active, Inactive, Deleted or Pending, for drafts an integer code."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_sender",
+      "title": "Get a sender",
+      "description": "Get one sender by sender_ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/sender/{sender_ID}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sender_ID": {
+            "type": "integer",
+            "description": "Numeric sender id.",
+            "examples": [8000]
+          }
+        },
+        "required": ["sender_ID"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_stat_counters",
+      "title": "Get statistics counters",
+      "description": "Get time-series counters of delivered, opened, clicked, bounced, spam and blocked messages. CounterSource is APIKey, Campaign or List; CounterResolution is Lifetime, Day, Hour or Week; CounterTiming is Message or Event. Use SourceID for one source, and FromTS and ToTS (ISO 8601) for a range.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/statcounters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "CounterSource": {
+            "type": "string",
+            "description": "What the counters are for: APIKey, Campaign or List.",
+            "examples": ["Campaign"]
+          },
+          "CounterResolution": {
+            "type": "string",
+            "description": "Granularity: Lifetime, Day, Hour or Week.",
+            "examples": ["Lifetime"]
+          },
+          "CounterTiming": {
+            "type": "string",
+            "description": "Count by Message (send time) or Event (event time).",
+            "examples": ["Message"]
+          },
+          "FromTS": {
+            "type": "string",
+            "description": "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+          },
+          "SourceID": {
+            "type": "integer",
+            "description": "Id of the API key, campaign or list named by CounterSource.",
+            "examples": [0]
+          },
+          "ToTS": {
+            "type": "string",
+            "description": "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+          }
+        },
+        "required": ["CounterSource", "CounterResolution", "CounterTiming"],
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_click_statistics",
+      "title": "List click statistics",
+      "description": "List click statistics per message. Filter with CampaignID, ContactsList, MessageID, FromTS and ToTS (ISO 8601).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/clickstatistics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "CampaignID": {
+            "type": "integer",
+            "description": "Campaign id to filter by."
+          },
+          "ContactsList": {
+            "type": "integer",
+            "description": "Contact list id to filter by."
+          },
+          "FromTS": {
+            "type": "string",
+            "description": "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+          },
+          "MessageID": {
+            "type": "integer",
+            "description": "Message id to filter by."
+          },
+          "ToTS": {
+            "type": "string",
+            "description": "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_bounce_statistics",
+      "title": "List bounce statistics",
+      "description": "List bounced messages with the bounce reason. Filter with CampaignID, ContactsList, FromTS and ToTS (ISO 8601).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/bouncestatistics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "CampaignID": {
+            "type": "integer",
+            "description": "Campaign id to filter by."
+          },
+          "ContactsList": {
+            "type": "integer",
+            "description": "Contact list id to filter by."
+          },
+          "FromTS": {
+            "type": "string",
+            "description": "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+          },
+          "ToTS": {
+            "type": "string",
+            "description": "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_message_information",
+      "title": "List message delivery information",
+      "description": "List sent messages with their status and counts of opens, clicks and bounces. Filter with CampaignID, ContactsList, FromTS and ToTS (ISO 8601), MessageStatus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/messageinformation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "CampaignID": {
+            "type": "integer",
+            "description": "Campaign id to filter by."
+          },
+          "ContactsList": {
+            "type": "integer",
+            "description": "Contact list id to filter by."
+          },
+          "FromTS": {
+            "type": "string",
+            "description": "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+          },
+          "MessageStatus": {
+            "type": "integer",
+            "description": "Message status to filter by, such as sent, opened, clicked, bounced or blocked."
+          },
+          "ToTS": {
+            "type": "string",
+            "description": "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "list_top_links_clicked",
+      "title": "List top clicked links",
+      "description": "List the most clicked links with click counts. Filter with CampaignID, ContactsList, FromTS and ToTS (ISO 8601).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/toplinkclicked"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "CampaignID": {
+            "type": "integer",
+            "description": "Campaign id to filter by."
+          },
+          "ContactsList": {
+            "type": "integer",
+            "description": "Contact list id to filter by."
+          },
+          "FromTS": {
+            "type": "string",
+            "description": "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+          },
+          "ToTS": {
+            "type": "string",
+            "description": "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    },
+    {
+      "name": "get_my_profile",
+      "title": "Get the account profile",
+      "description": "Get the profile of the account the API key belongs to: company, address and contact details. Use it to check the credentials work.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/REST/myprofile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.mailjet.com"
+      },
+      "response": {
+        "maxBytes": 25000
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "forma-benefits"
+version: "1.0.0"
+name: "Forma"
+description: "Administer global employee LSA stipends, benefit wallets, and claim approvals in Forma."
+vendor:
+  name: "Forma"
+  domains:
+    - "joinforma.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "benefits"
+  - "hr-perks"
+  - "lsa"
+tags:
+  - "forma"
+  - "stipends"
+  - "reimbursements"
+  - "global-benefits"
+docsUrl: "https://developers.joinforma.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.joinforma.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

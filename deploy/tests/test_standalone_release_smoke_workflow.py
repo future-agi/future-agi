@@ -100,9 +100,13 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
 
         run_step = job["steps"][1]["run"]
         self.assertIn("cp .env.example .env", run_step)
-        self.assertIn("env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d", run_step)
+        self.assertIn(
+            "env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d",
+            run_step,
+        )
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
         self.assertIn('"$code" = "200"', run_step)
+        self.assertIn("[bootstrap] FAILED", run_step)
         self.assertIn("deadline=", run_step)
 
         teardown = job["steps"][-1]
@@ -118,7 +122,9 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         self.assertIn("!cancelled() && !failure()", manifest_if)
 
     @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
-    def test_standalone_ci_has_nightly_and_release_branch_default_compose_smoke(self) -> None:
+    def test_standalone_ci_has_nightly_and_release_branch_default_compose_smoke(
+        self,
+    ) -> None:
         wf = _load_workflow("standalone-ci.yml")
         triggers = wf[True]
         self.assertIn("release/**", triggers["push"]["branches"])
@@ -131,7 +137,6 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         job = jobs["standalone-compose-default-smoke"]
         self.assertEqual(job["env"]["FUTURE_AGI_TELEMETRY_DISABLED"], "true")
         self.assertEqual(job["env"]["FUTURE_AGI_TELEMETRY_URL"], "http://127.0.0.1:9")
-
         # Nightly and manual runs boot the newest release tag's compose files,
         # whose pinned image is published; release/** refs boot themselves.
         steps = {step.get("name"): step for step in job["steps"]}
@@ -144,11 +149,52 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         self.assertIn("^v[0-9]+\\.[0-9]+\\.[0-9]+$", release["run"])
         self.assertIn('git checkout --quiet "refs/tags/$tag"', release["run"])
 
-        run_step = steps["Boot default Standalone Compose stack and verify /health/"]["run"]
+        run_step = steps["Boot default Standalone Compose stack and verify /health/"][
+            "run"
+        ]
         self.assertIn("cp .env.example .env", run_step)
-        self.assertIn("env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d", run_step)
+        self.assertIn(
+            "env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d",
+            run_step,
+        )
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
         self.assertIn('"$code" = "200"', run_step)
+        self.assertIn("[bootstrap] FAILED", run_step)
+
+    def test_bootstrap_failed_log_guard_exits_nonzero(self) -> None:
+        script = """
+set -euo pipefail
+app_logs="$1"
+if printf '%s\\n' "$app_logs" | grep -Fq '[bootstrap] FAILED'; then
+  echo "detected bootstrap failure" >&2
+  exit 1
+fi
+exit 0
+"""
+        failed = subprocess.run(
+            [
+                "bash",
+                "-c",
+                script,
+                "_",
+                "[bootstrap] step 1 ok\n[bootstrap] FAILED: migrate exited 1",
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=10,
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("detected bootstrap failure", failed.stderr)
+
+        healthy = subprocess.run(
+            ["bash", "-c", script, "_", "[bootstrap] step 1 ok\n[bootstrap] ready"],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(healthy.returncode, 0, healthy.stderr)
 
     def test_health_poll_passes_on_200_and_fails_on_hard_deadline(self) -> None:
         statuses = iter([503, 200])
@@ -196,6 +242,7 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
                 ["bash", "-c", _poll_script(url, timeout_seconds=5)],
                 env=env,
                 capture_output=True,
+                check=False,
                 text=True,
                 timeout=15,
             )
@@ -206,6 +253,7 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
                 ["bash", "-c", _poll_script(url, timeout_seconds=1)],
                 env=env,
                 capture_output=True,
+                check=False,
                 text=True,
                 timeout=15,
             )
