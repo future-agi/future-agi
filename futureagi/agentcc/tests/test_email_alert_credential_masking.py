@@ -38,7 +38,7 @@ def _create_alert(organization, name: str, provider: str, config: dict):
 
 
 def _assert_no_secret_fragments(payload, secret: str) -> None:
-    serialized = json.dumps(payload)
+    serialized = json.dumps(payload, default=str)
     assert secret not in serialized
     assert secret[:4] not in serialized
     assert secret[-4:] not in serialized

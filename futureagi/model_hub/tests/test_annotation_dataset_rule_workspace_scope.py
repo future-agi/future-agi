@@ -255,7 +255,6 @@ class TestDatasetRuleWorkspaceIsolation:
         AutomationRule.objects.create(
             queue=queue_a,
             organization=organization,
-            workspace=ws_a,
             created_by=manager_a,
             name="Hourly legacy B",
             source_type=QueueItemSourceType.DATASET_ROW.value,
@@ -268,7 +267,6 @@ class TestDatasetRuleWorkspaceIsolation:
         AutomationRule.objects.create(
             queue=queue_a,
             organization=organization,
-            workspace=ws_a,
             created_by=manager_a,
             name="Hourly filter-mode B",
             source_type=QueueItemSourceType.DATASET_ROW.value,
@@ -279,7 +277,6 @@ class TestDatasetRuleWorkspaceIsolation:
         AutomationRule.objects.create(
             queue=queue_a,
             organization=organization,
-            workspace=ws_a,
             created_by=manager_a,
             name="Hourly legacy A",
             source_type=QueueItemSourceType.DATASET_ROW.value,
@@ -331,7 +328,6 @@ class TestDatasetRuleWorkspaceIsolation:
         default_rule = AutomationRule.objects.create(
             queue=default_queue,
             organization=organization,
-            workspace=workspace,
             created_by=user,
             name="All visible rows",
             source_type=QueueItemSourceType.DATASET_ROW.value,
@@ -357,7 +353,6 @@ class TestDatasetRuleWorkspaceIsolation:
         non_default_rule = AutomationRule.objects.create(
             queue=non_default_queue,
             organization=organization,
-            workspace=ws_non_default,
             created_by=user,
             name="Non-default check",
             source_type=QueueItemSourceType.DATASET_ROW.value,
@@ -382,7 +377,6 @@ class TestDatasetRuleWorkspaceIsolation:
         bound_rule = AutomationRule.objects.create(
             queue=bound_queue,
             organization=organization,
-            workspace=workspace,
             created_by=user,
             name="Bound check",
             source_type=QueueItemSourceType.DATASET_ROW.value,

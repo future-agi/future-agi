@@ -5066,7 +5066,7 @@ class TestCallResultTrustWorkflow:
                 },
                 True,
                 95,
-                2,
+                round(95 / 60, 6),
                 {"api_key": "customer-key"},
                 id="sip-outbound-livekit-cancelled",
             ),
@@ -5088,7 +5088,7 @@ class TestCallResultTrustWorkflow:
         prepare: dict[str, Any],
         livekit: bool,
         monitor_duration: int,
-        billed_minutes: int | None,
+        billed_minutes: int | float | None,
         expected_config: dict[str, str],
     ) -> None:
         from temporalio.exceptions import CancelledError as ActivityCancelledError
