@@ -3334,7 +3334,7 @@ def test_the_eval_tasks_take_only_ids_and_flags():
 
     assert list(
         inspect.signature(_run_simulate_evaluations_task._original_func).parameters
-    ) == ["call_execution_id", "eval_config_ids", "skip_existing"]
+    ) == ["call_execution_id", "eval_config_ids", "skip_existing", "expected_reset"]
     assert list(
         inspect.signature(
             run_new_evals_on_call_executions_task._original_func

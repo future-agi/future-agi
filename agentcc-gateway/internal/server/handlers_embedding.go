@@ -192,7 +192,11 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 // caller then sees the estimate as the usage.
 func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep providers.EmbeddingProvider) error {
 	req := rc.EmbeddingRequest
-	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc))
+	var selected []providers.Provider
+	if prov, ok := ep.(providers.Provider); ok {
+		selected = append(selected, prov)
+	}
+	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc), selected...)
 	resp, err := ep.CreateEmbedding(attemptCtx, req)
 	if err == nil && resp == nil {
 		err = models.ErrInternal("no response from provider")

@@ -365,7 +365,12 @@ const WorkbenchProvider = ({ children }) => {
 
   const resultCache = useRef({});
 
-  const { data, isPending, isLoading } = useQuery({
+  const {
+    data,
+    error: promptLoadError,
+    isPending,
+    isLoading,
+  } = useQuery({
     queryKey: ["prompt-latest-version", id],
     queryFn: async () => {
       const res = await axios.get(endpoints.develop.runPrompt.getPrompt(id));
@@ -373,8 +378,28 @@ const WorkbenchProvider = ({ children }) => {
     },
     gcTime: 0,
     staleTime: Infinity,
+    retry: (failureCount, err) => {
+      const status = err?.statusCode ?? err?.response?.status ?? err?.status;
+      if (status === 403 || status === 404) return false;
+      return failureCount < 2;
+    },
     enabled: !isNewPromptDraft && selectedVersions.length <= 1,
   });
+
+  const promptAccessState = useMemo(() => {
+    if (!promptLoadError) return null;
+    const status =
+      promptLoadError?.statusCode ??
+      promptLoadError?.response?.status ??
+      promptLoadError?.status;
+    if (status !== 403) return null;
+    const code =
+      promptLoadError?.code ??
+      promptLoadError?.error_code ??
+      promptLoadError?.response?.data?.code ??
+      promptLoadError?.response?.data?.error_code;
+    return code === "no_saved_version" ? "no_saved_version" : "forbidden";
+  }, [promptLoadError]);
 
   const {
     data: compareVersionData,
@@ -2338,6 +2363,7 @@ const WorkbenchProvider = ({ children }) => {
         setModelConfig,
         ensurePromptDraft,
         isNewPromptDraft,
+        promptAccessState,
         templateFormat,
         setTemplateFormat: (v) => {
           templateFormatUserChanged.current = true;

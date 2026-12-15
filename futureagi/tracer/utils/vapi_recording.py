@@ -6,6 +6,7 @@ import gzip
 import io
 import json
 import logging
+import math
 import os
 import uuid
 from contextlib import nullcontext
@@ -51,6 +52,26 @@ _URL_TYPE_TO_ARTIFACT: dict[str, str] = {
 
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
+VAPI_RETRY_AFTER_CAP_SECONDS = 300.0
+
+
+def _parse_retry_after_seconds(
+    response, *, cap_seconds: float = VAPI_RETRY_AFTER_CAP_SECONDS
+) -> float | None:
+    """Parse numeric ``Retry-After`` seconds from a 429 response, capped."""
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, cap_seconds)
 
 
 class VapiAuthError(Exception):
@@ -63,6 +84,10 @@ class VapiArtifactNotReadyError(Exception):
 
 class VapiRateLimitError(Exception):
     """429 from Vapi."""
+
+    def __init__(self, message: str, *, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class VapiRecordingService:
@@ -320,8 +345,10 @@ class VapiRecordingService:
                 f"Vapi returned 404 for {artifact_type} on {call_id}"
             )
         if status == 429:
+            retry_after = _parse_retry_after_seconds(response)
             raise VapiRateLimitError(
-                f"Vapi returned 429 for {artifact_type} on {call_id}"
+                f"Vapi returned 429 for {artifact_type} on {call_id}",
+                retry_after=retry_after,
             )
         response.raise_for_status()
 
