@@ -480,12 +480,19 @@ export interface UserIdsRequestApi {
   user_ids: string[];
 }
 
+export interface CreatedGatewayKeyRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface AccountsBulkUserMutationItemApi {
   user_id: string;
   /** @minLength 1 */
   message?: string;
   /** @minLength 1 */
   error?: string;
+  created_gateway_keys?: CreatedGatewayKeyRefApi[];
 }
 
 export interface UserChecksResultApi {
@@ -930,6 +937,7 @@ export interface MemberUserMutationResultApi {
   /** @minLength 1 */
   message: string;
   user_id: string;
+  created_gateway_keys?: CreatedGatewayKeyRefApi[];
 }
 
 export interface MemberUserMutationResponseApi {

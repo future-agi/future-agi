@@ -492,6 +492,14 @@ export const AccountsDeleteUsersDeleteResponseItem = zod.object({
   user_id: zod.guid(),
   message: zod.string().min(1).optional(),
   error: zod.string().min(1).optional(),
+  created_gateway_keys: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
 });
 export const AccountsDeleteUsersDeleteResponse = zod.array(
   AccountsDeleteUsersDeleteResponseItem,
@@ -1027,6 +1035,14 @@ export const AccountsOrganizationMembersReactivateCreateResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.guid(),
+    created_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -1044,6 +1060,14 @@ export const AccountsOrganizationMembersRemoveDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.guid(),
+    created_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -1489,6 +1513,14 @@ export const AccountsResendInvitationEmailsCreateResponseItem = zod.object({
   user_id: zod.guid(),
   message: zod.string().min(1).optional(),
   error: zod.string().min(1).optional(),
+  created_gateway_keys: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
 });
 export const AccountsResendInvitationEmailsCreateResponse = zod.array(
   AccountsResendInvitationEmailsCreateResponseItem,
@@ -2181,6 +2213,14 @@ export const AccountsWorkspaceMembersRemoveDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.guid(),
+    created_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -152558,14 +152598,14 @@ export const TracerOmegaDeploymentsObserveCreateResponse = zod.object({
     .boolean()
     .default(tracerOmegaDeploymentsObserveCreateResponseStatusDefault),
   result: zod.object({
-    projectId: zod.string().uuid(),
+    projectId: zod.guid(),
     projectName: zod
       .string()
       .min(1)
       .max(tracerOmegaDeploymentsObserveCreateResponseResultProjectNameMax),
     alerts: zod.array(
       zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         kind: zod.enum(["errors_spike", "daily_tokens"]),
         name: zod.string().min(1),
         metricType: zod.string().min(1),
