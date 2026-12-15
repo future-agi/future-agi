@@ -329,24 +329,31 @@ class OrganizationInvite(BaseModel):
             from accounts.models.audit_log import AuditAction, AuditScope
             from tfc.utils.audit import log_audit
 
-            other_account_emails = set(
-                User.objects.filter(email__iexact=self.target_email)
-                .exclude(pk=user.pk)
-                .values_list("email", flat=True)
+            pending_twins = list(
+                type(self)
+                .objects.select_for_update()
+                .filter(
+                    organization=self.organization,
+                    target_email__iexact=self.target_email,
+                    status=InviteStatus.PENDING,
+                )
+                .exclude(pk=self.pk)
+                .order_by("pk")
+            )
+            # A twin addressed to another account's exact email belongs to
+            # that account, not to this acceptance.
+            other_account_emails = (
+                set(
+                    User.objects.filter(email__iexact=self.target_email)
+                    .exclude(pk=user.pk)
+                    .values_list("email", flat=True)
+                )
+                if pending_twins
+                else set()
             )
             case_twins = [
                 twin
-                for twin in (
-                    type(self)
-                    .objects.select_for_update()
-                    .filter(
-                        organization=self.organization,
-                        target_email__iexact=self.target_email,
-                        status=InviteStatus.PENDING,
-                    )
-                    .exclude(pk=self.pk)
-                    .order_by("pk")
-                )
+                for twin in pending_twins
                 if twin.target_email not in other_account_emails
                 and twin.accepted_by_id in (None, user.pk)
             ]
