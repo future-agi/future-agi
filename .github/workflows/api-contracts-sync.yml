@@ -159,7 +159,10 @@ jobs:
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -m "chore(contracts): sync generated API contracts with dev" \
               -m "$commit_body"
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" \
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git -c http.https://github.com/.extraheader="$auth_header" \
+              fetch origin "refs/heads/${SYNC_BRANCH}:refs/remotes/origin/${SYNC_BRANCH}" || true
+          git -c http.https://github.com/.extraheader="$auth_header" \
               push --force-with-lease origin "HEAD:refs/heads/${SYNC_BRANCH}"
           existing_pr="$(gh pr list --base dev --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // empty')"
           pr_body="$(printf 'Automated post-submit regeneration of API contract artifacts from `dev` (`%s`).\n\nDocs: none (generated API contract sync)\nE2E: exempt (backend-internal)\nChangelog: none\nAI use: none\nTicket: A' "$DEV_SHA")"
