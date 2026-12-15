@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any, cast
 
 import structlog
 from django.core import signing
@@ -119,7 +120,9 @@ def _weekly_spend(task_ids, start):
     Same rows as the gate: the primary, ``[start, start + 7 days)``. A task
     with no charge has spent 0; one with any unknown charge has None.
     """
-    spend = {str(task_id): Decimal("0") for task_id in task_ids}
+    spend: dict[str, Decimal | None] = {
+        str(task_id): Decimal("0") for task_id in task_ids
+    }
     if not spend:
         return spend
     rows = (
@@ -228,13 +231,22 @@ class _PublicEvalTaskView(_PublicQueryView):
     resource = "eval_tasks"
 
     def _tasks(self, request, project):
+        from tfc.utils.base_viewset import reads_every_workspace_of
+
         queryset = EvalTask.objects.filter(project=project).exclude(
             status=EvalTaskStatus.DELETED
+        )
+        workspace = getattr(request, "workspace", None)
+        reads_all = (
+            reads_every_workspace_of(request, project.organization)
+            if workspace is None
+            else False
         )
         return eval_tasks_in_scope(
             queryset,
             organization=project.organization,
-            workspace=getattr(request, "workspace", None),
+            workspace=workspace,
+            reads_every_workspace=reads_all,
         )
 
     def _task(self, request, project, task_id):
@@ -317,11 +329,18 @@ class PublicEvalTaskListView(_PublicEvalTaskView):
         ),
     )
     def post(self, request, project_id):
-        from tracer.views.eval_task import (
-            EvalTaskCreateRefused,
-            EvalTaskView,
-            create_eval_task,
+        import tracer.views.eval_task as _eval_task_views
+
+        EvalTaskView = _eval_task_views.EvalTaskView
+
+        class _FallbackCreateRefused(Exception):
+            task = None
+            detail: Any = None
+
+        EvalTaskCreateRefused: Any = getattr(
+            _eval_task_views, "EvalTaskCreateRefused", _FallbackCreateRefused
         )
+        create_eval_task: Any = cast(Any, _eval_task_views).create_eval_task
 
         project = request.public_project
         body = request.validated_data

@@ -381,6 +381,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if contRefusal != nil {
 			return contRefusal
 		}
+		continuation.providerSecrets = callRC.ProviderSecrets()
 		if background {
 			retriever, ok := targetRP.(providers.ResponsesRetriever)
 			if !ok || h.responsesStore == nil {
@@ -470,10 +471,40 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return dispatchSingle(callCtx, callRC, rp, callRC.Provider, "")
 	}
 
+	// The response is stored for retrieval only once the response-side checks
+	// have accepted it, and before it is exported to the observers, so what a
+	// later GET returns is what this caller was given.
+	committed, stored := false, false
+	commit := func(context.Context, *models.RequestContext) *models.APIError {
+		committed = true
+		// Refuse an upstream that silently ignored background=true and ran
+		// synchronously (it echoes background=false): nothing publishes it.
+		if background {
+			var bgCheck struct {
+				Background *bool `json:"background"`
+			}
+			if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
+				return models.ErrBadRequest(
+					"background_not_supported",
+					fmt.Sprintf("Provider %q ignored background=true and returned a synchronous response", rc.Provider),
+				)
+			}
+		}
+		// A failed response's error is the upstream's text, and a 200 body
+		// that is not a response is the upstream's error: it is stored and
+		// served with its URL credentials removed.
+		respBody = redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...)
+		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false) == nil
+		if !stored {
+			respBody = markResponseNotStored(respBody)
+		}
+		return nil
+	}
+
 	// An output check that withheld the answer is refused like a pre-stage
 	// block, and respBody is never served.
 	prepareTextInspection(ctx, rc, "responses.create")
-	processErr := h.engine.Process(ctx, rc, providerCall)
+	processErr := h.engine.ProcessWithResponseCommit(ctx, rc, providerCall, commit)
 	h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	if err := pipelineErr(rc, processErr); err != nil {
 		models.WriteErrorFromError(w, providerFailure(rc, err))
@@ -494,26 +525,14 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return
 	}
 
-	// Guard against upstreams that silently ignore background=true and execute
-	// synchronously by echoing background=false.
-	if background {
-		var bgCheck struct {
-			Background *bool `json:"background"`
-		}
-		if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
-			models.WriteError(w, models.ErrBadRequest(
-				"background_not_supported",
-				fmt.Sprintf("Provider %q ignored background=true and returned a synchronous response", rc.Provider),
-			))
-			return
-		}
+	if !committed {
+		// The commit runs only for a response no plugin recorded an error
+		// on; one served without it is still redacted, and not stored.
+		respBody = markResponseNotStored(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...))
 	}
-
-	// A failed response's error is the upstream's text, and a 200 body that
-	// is not a response is the upstream's error: it is stored and served
-	// with its URL credentials removed.
-	respBody = redactResponsesBody(respBody)
-	h.rememberResponse(respBody, ownerOrgID, continuation, true, false)
+	if !stored {
+		w.Header().Set("X-AgentCC-Response-Stored", "false")
+	}
 
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
@@ -580,6 +599,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if refusal != nil {
 			return refusal
 		}
+		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		if err != nil {
@@ -680,7 +700,10 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		answer.holdAll()
 	}
 	usage := responsesStreamUsage{onResponse: func(body []byte) {
-		h.rememberResponse(body, ownerOrgID, continuation, false, true)
+		// Kept or not as the client asked (continuation.store), never on the
+		// upstream's store echo: some upstreams echo store false on every
+		// response.
+		h.rememberResponse(body, ownerOrgID, continuation, false, false)
 	}}
 	// A budgeted key's stream is priced however it ends (CN22c), and any
 	// stream that relayed output is priced when it ends without usage: the
@@ -821,6 +844,9 @@ relay:
 	// Keep post-plugin settlement alive after a client leaves, including when
 	// this answer is not held. Held answers also finish their blocking checks.
 	if ctx.Err() != nil {
+		if !ended {
+			markClientCancelled(ctx, rc)
+		}
 		ctx = context.WithoutCancel(ctx)
 	}
 	closeStream()
@@ -833,10 +859,11 @@ relay:
 	h.engine.RunPostPlugins(checksContext(ctx, held, false), rc)
 	h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	// Only publish a successful terminal response after output checks pass.
-	// rememberResponse also enforces the request and response storage opt-outs
-	// and keeps the same tenant and upstream binding as non-streamed responses.
+	// rememberResponse also enforces the client's storage opt-out (not the
+	// upstream's store echo, as for non-streamed responses) and keeps the same
+	// tenant and upstream binding as non-streamed responses.
 	if ended && usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
-		h.rememberResponse(usage.response, ownerOrgID, continuation, true, true)
+		h.rememberResponse(usage.response, ownerOrgID, continuation, true, false)
 	}
 	if terminal != nil {
 		// The terminal event the metadata waited on, now that the

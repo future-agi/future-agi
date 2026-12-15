@@ -64,6 +64,7 @@ from simulate.services.agent_fix_agents import (
 from simulate.services.harness_environment import agent_type, environment_name
 from simulate.services.harness_versioning import drafts
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.utils.recording_visibility import EVERY_URL_KEYS, without_recordings
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState
@@ -768,13 +769,23 @@ _OVERRIDE_MAX = 4000
 def issue_rca(issue: TraceErrorGroup | None) -> dict[str, str | None]:
     """The issue's last root-cause analysis: its synthesis, which the epoch's request
     carries, and its proposed fix, which starts Run Epoch's suggested change (cut to
-    what an override takes). Each None when blank; both None for an issue of
-    sessions."""
+    what an override takes). Both follow the Error Feed RCA rule (always served
+    without URLs). Each None when blank; both None for an issue of sessions."""
     if issue is None or _groups_sessions(issue):
         return {"synthesis": None, "fix": None}
+    synthesis_raw = (issue.rca_synthesis or "").strip()
+    fix_raw = (issue.rca_fix or "").strip()
+    synthesis = (
+        str(without_recordings(synthesis_raw, EVERY_URL_KEYS)).strip()
+        if synthesis_raw
+        else ""
+    )
+    fix_clean = (
+        str(without_recordings(fix_raw, EVERY_URL_KEYS)).strip() if fix_raw else ""
+    )
     return {
-        "synthesis": (issue.rca_synthesis or "").strip() or None,
-        "fix": (issue.rca_fix or "").strip()[:_OVERRIDE_MAX].strip() or None,
+        "synthesis": synthesis or None,
+        "fix": fix_clean[:_OVERRIDE_MAX].strip() or None,
     }
 
 

@@ -513,12 +513,14 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     # Transform and upsert
                     from tracer.models.observation_span import ObservationSpan
 
-                    _had_spans_before = ObservationSpan.no_workspace_objects.using(
-                        "default"
-                    ).filter(
-                        project=connection.project,
-                        trace__external_id=trace_summary["id"],
-                    ).exists()
+                    _had_spans_before = (
+                        ObservationSpan.no_workspace_objects.using("default")
+                        .filter(
+                            project=connection.project,
+                            trace__external_id=trace_summary["id"],
+                        )
+                        .exists()
+                    )
                     upserted = upsert_langfuse_trace(
                         assembled_trace=full_trace,
                         transformer=transformer,
@@ -1561,30 +1563,42 @@ def check_integration_error_alerts():
 
 
 def _admin_emails(connection) -> list[str]:
-    """Active owners and admins of the connection's org."""
-    from accounts.models.organization_membership import OrganizationMembership
+    """The org's active owners and admins, who get integration error alerts.
+
+    Read from active memberships, so a removed member is not emailed. An
+    account with no membership row here is read from its legacy role.
+    """
+    from django.db.models import Exists, OuterRef
+
+    from accounts.models.organization_membership import (
+        OrganizationMembership,
+        org_admin_q,
+    )
     from accounts.models.user import User
-    from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
-    memberships = OrganizationMembership.no_workspace_objects.filter(
+    member_emails = OrganizationMembership.no_workspace_objects.filter(
+        org_admin_q(),
         organization=connection.organization,
         is_active=True,
-        deleted=False,
         user__is_active=True,
-    ).select_related("user")
-    emails = sorted(
-        {m.user.email for m in memberships if m.level_or_legacy >= Level.ADMIN}
-    )
-    if emails:
-        return emails
-    return list(
+    ).values_list("user__email", flat=True)
+    legacy_emails = (
         User.objects.filter(
             organization=connection.organization,
             organization_role__in=[OrganizationRoles.OWNER, OrganizationRoles.ADMIN],
             is_active=True,
-        ).values_list("email", flat=True)
+        )
+        .exclude(
+            Exists(
+                OrganizationMembership._base_manager.filter(
+                    user_id=OuterRef("pk"), organization=connection.organization
+                )
+            )
+        )
+        .values_list("email", flat=True)
     )
+    return list(dict.fromkeys([*member_emails, *legacy_emails]))
 
 
 def _reachable_admin_emails(connection) -> list[str]:

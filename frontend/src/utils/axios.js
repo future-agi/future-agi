@@ -4,13 +4,17 @@ import {
   addToQueue,
   clearTokens,
   getIsRefreshing,
-  getRefreshToken,
   getRememberMe,
+  hasRefreshCredential,
   processQueue,
   refreshTokenRequest,
   setIsRefreshing,
   setSession,
 } from "src/auth/context/jwt/utils";
+import {
+  TOKEN_TRANSPORT_COOKIE,
+  TOKEN_TRANSPORT_HEADER,
+} from "src/auth/context/jwt/refresh-credential";
 import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
 import { HOST_API } from "src/config-global";
 import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
@@ -107,12 +111,55 @@ const avoidRedirect = [
 // that this user cannot use (futureagi/accounts/services/scope_selection.py).
 const SELECTION_UNAVAILABLE_CODE = "tenant_selection_unavailable";
 
+// The backend's code for a member below organization Admin who has no seat in
+// any workspace of the active organization (futureagi/accounts/no_workspace_access.py).
+const NO_WORKSPACE_ACCESS_CODE = "no_workspace_access";
+export const NO_WORKSPACE_ACCESS_EVENT = "no-workspace-access";
+
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
   );
 
+// The calls that start, renew or end a browser session. They ask the API to
+// keep the refresh token in its HttpOnly cookie instead of the JSON body, and
+// send cookies so the API can set, read and clear it.
+const COOKIE_TOKEN_TRANSPORT_PATHS = [
+  "/accounts/token/",
+  "/accounts/token/refresh/",
+  "/accounts/logout/",
+  "/accounts/signup/",
+  "/accounts/change-password/",
+  "/accounts/passkey/authenticate/verify/",
+  "/accounts/2fa/verify/totp/",
+  "/accounts/2fa/verify/recovery/",
+  "/accounts/2fa/verify/passkey/",
+];
+const COOKIE_TOKEN_TRANSPORT_PREFIXES = ["/accounts/accept-invitation/"];
+
+export const usesCookieTokenTransport = (config) => {
+  if (String(config?.method ?? "get").toLowerCase() !== "post") return false;
+  let path;
+  try {
+    path = new URL(String(config?.url ?? ""), "http://relative.invalid")
+      .pathname;
+  } catch {
+    return false;
+  }
+  return (
+    COOKIE_TOKEN_TRANSPORT_PATHS.some((suffix) => path.endsWith(suffix)) ||
+    COOKIE_TOKEN_TRANSPORT_PREFIXES.some((prefix) => path.includes(prefix))
+  );
+};
+
 axiosInstance.interceptors.request.use((config) => {
+  if (usesCookieTokenTransport(config)) {
+    config.headers = AxiosHeaders.from(config.headers).set(
+      TOKEN_TRANSPORT_HEADER,
+      TOKEN_TRANSPORT_COOKIE,
+    );
+    config.withCredentials = true;
+  }
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);
     if (headers.has("X-Api-Key") || headers.has("X-Secret-Key")) {
@@ -164,6 +211,18 @@ axiosInstance.interceptors.response.use(
       );
     }
 
+    // Handle 403 with no_workspace_access code — user has no workspace seat
+    if (
+      status === RESPONSE_CODES.FORBIDDEN &&
+      error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE
+    ) {
+      window.dispatchEvent(
+        new CustomEvent(NO_WORKSPACE_ACCESS_EVENT, {
+          detail: error.response.data,
+        }),
+      );
+    }
+
     // Handle 402 Payment Required — EE feature unavailable on OSS. Surface
     // the backend-provided message via the shared snackbar so every EE
     // endpoint gets consistent UX without each caller having to handle it.
@@ -185,7 +244,7 @@ axiosInstance.interceptors.response.use(
     // let the page show its own "Sign in required" screen.
     const signedOutOnSharedLink =
       window.location.pathname.startsWith("/shared/") &&
-      (!getRememberMe() || !getRefreshToken());
+      (!getRememberMe() || !hasRefreshCredential());
 
     // A dead session token on a shared link (nothing to refresh it with)
     // turns even a public link into a 401. Drop the session and ask once
@@ -210,11 +269,11 @@ axiosInstance.interceptors.response.use(
       !originalRequest?._retry &&
       !signedOutOnSharedLink
     ) {
-      const refreshToken = getRefreshToken();
+      const canRefresh = hasRefreshCredential();
       const rememberMe = getRememberMe();
 
       // 🚫 No refresh token or remember me: force logout
-      if (!rememberMe || !refreshToken) {
+      if (!rememberMe || !canRefresh) {
         setSession(null);
         resetPostHogUser();
         clearTokens();
@@ -316,10 +375,16 @@ axiosInstance.interceptors.response.use(
       url?.includes("/accounts/user-info/") &&
       error?.response?.data?.code === SELECTION_UNAVAILABLE_CODE;
 
+    // A member with no workspace seat stays signed in so the dashboard can
+    // render the workspace-access state instead of looping back to login.
+    const refusesNoWorkspaceAccess =
+      error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE;
+
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&
       authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
-      !refusesOnlyTabSelection;
+      !refusesOnlyTabSelection &&
+      !refusesNoWorkspaceAccess;
 
     // Log the error for debugging (but don't log out for non-auth errors)
     if (
@@ -445,10 +510,11 @@ export const endpoints = {
         uidb64,
         token,
       }),
-    service: (provider, onboardingToken) =>
+    service: (provider, onboardingToken, { selectAccount = false } = {}) =>
       withQuery(apiPath("/saml2_auth/login/"), {
         provider,
         onboarding_token: onboardingToken || undefined,
+        select_account: selectAccount ? "true" : undefined,
       }),
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
@@ -456,6 +522,7 @@ export const endpoints = {
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
     awsSignUp: apiPath("/accounts/aws-marketplace/signup/"),
+    awsLaunchClaim: apiPath("/accounts/aws-marketplace/launch-claim/"),
     gcpSignUp: apiPath("/accounts/gcp-marketplace/signup/"),
     config: apiPath("/accounts/config/"),
     createOrganization: apiPath("/accounts/organizations/create/"),
@@ -601,7 +668,10 @@ export const endpoints = {
     list: apiPath("/model-hub/knowledge-base/get/"),
     // Pickers: every knowledge base of the organization as {id, name}.
     pickerList: apiPath("/model-hub/knowledge-base/list/"),
+    dropdownList: apiPath("/model-hub/knowledge-base/list/"),
     files: apiPath("/model-hub/knowledge-base/files/"),
+    readiness: apiPath("/model-hub/knowledge-base/readiness/"),
+    retryFiles: apiPath("/model-hub/knowledge-base/files/retry/"),
     downloadFile: (kbId) =>
       apiPath("/model-hub/kb/{id}/download-file/", { id: kbId }),
   },
@@ -1428,6 +1498,41 @@ export const endpoints = {
     downloadInvoice: apiPath("/usage/download-invoice/"),
   },
   project: {
+    // Per-project run summary (Deployments list and Runs tab).
+    runSummary: (projectId) =>
+      apiPath("/tracer/project/{project_id}/run-summary/", {
+        project_id: projectId,
+      }),
+    runSummaries: () => apiPath("/tracer/project/run-summary/"),
+    // Per-project OTLP trace forwarding (Owner or Admin).
+    otlpForwarding: (projectId) =>
+      apiPath("/tracer/project/{project_id}/otlp-forwarding/", {
+        project_id: projectId,
+      }),
+    otlpForwardingTest: (projectId) =>
+      apiPath("/tracer/project/{project_id}/otlp-forwarding/test/", {
+        project_id: projectId,
+      }),
+    // Comments and @mentions on traces, spans and sessions.
+    observeComments: {
+      list: () => apiPath("/tracer/observe-comments/"),
+      counts: () => apiPath("/tracer/observe-comments/counts/"),
+      detail: (commentId) =>
+        apiPath("/tracer/observe-comments/{comment_id}/", {
+          comment_id: commentId,
+        }),
+    },
+    embeddingProjection: () => apiPath("/tracer/embedding-projection/"),
+    // Bulk export jobs and scheduled exports to a storage destination.
+    createBulkExport: apiPath("/tracer/bulk-exports/"),
+    bulkExportStatus: (jobId) =>
+      apiPath("/tracer/bulk-exports/{job_id}/", {
+        job_id: jobId,
+      }),
+    createExportSchedule: apiPath("/tracer/export-schedules/"),
+    testExportScheduleConnection: apiPath(
+      "/tracer/export-schedules/test-connection/",
+    ),
     projectExperimentList: apiPath("/tracer/project/"),
     projectObserveList: apiPath("/tracer/project/list_projects/"),
     updateProject: apiPath("/tracer/project/update_project_name/"),
@@ -2044,6 +2149,13 @@ export const endpoints = {
       apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/check/", {
         test_execution_id: id,
       }),
+    // The evaluations an ask about this run can use, each input with the kind
+    // the server proposes.
+    askEvaluations: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/",
+        { test_execution_id: id },
+      ),
     askDetail: (id, askId) =>
       apiPath(
         "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/",
@@ -2381,12 +2493,12 @@ export const endpoints = {
         credential_id: credentialId,
       }),
     mcpProbe: uncontractedApiPath("/agentcc/mcp/probe/"),
-    mcpRegistry: uncontractedApiPath("/agentcc/mcp-registry/"),
+    mcpRegistry: apiPath("/agentcc/mcp-registry/"),
     mcpRegistryEntry: (entryId) =>
-      uncontractedApiPath("/agentcc/mcp-registry/{entry_id}/", {
+      apiPath("/agentcc/mcp-registry/{entry_id}/", {
         entry_id: entryId,
       }),
-    connectorCatalog: uncontractedApiPath("/agentcc/connectors/catalog/"),
+    connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
     connectorOAuthClients: uncontractedApiPath(
       "/agentcc/connectors/oauth-clients/",
     ),
@@ -2415,7 +2527,7 @@ export const endpoints = {
         gateway_id: gatewayId,
       }),
     mcpAnalyticsOrg: uncontractedApiPath("/agentcc/mcp/analytics/"),
-    accountPoolsAnalytics: uncontractedApiPath("/agentcc/account-pools/analytics"),
+    accountPoolsAnalytics: apiPath("/agentcc/account-pools/analytics/"),
     apiKeys: apiPath("/agentcc/api-keys/"),
     createApiKey: apiPath("/agentcc/api-keys/"),
     apiKeyDetail: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),

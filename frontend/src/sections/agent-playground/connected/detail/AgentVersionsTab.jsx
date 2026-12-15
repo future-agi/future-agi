@@ -28,6 +28,7 @@ import {
   canPromote,
   canRetry,
   checkLabel,
+  noCodeChangesLabel,
   environmentsLabel,
   failureText,
   isReadingFailure,
@@ -390,6 +391,9 @@ export default function AgentVersionsTab() {
                       <Pill>Draft</Pill>
                     )}
                     {checkLabel(v) && <Pill>{checkLabel(v)}</Pill>}
+                    {noCodeChangesLabel(v.noCodeChangesFrom) && (
+                      <Pill>{noCodeChangesLabel(v.noCodeChangesFrom)}</Pill>
+                    )}
                     {environmentsLabel(v.environmentsCount, v.check) && (
                       <Pill>
                         {environmentsLabel(v.environmentsCount, v.check)}

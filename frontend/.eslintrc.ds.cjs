@@ -21,14 +21,22 @@ const styleRestrictions = [
     "Literal[value=/^(red|green|blue|orange|purple|pink|yellow|black|whiteScale)\\.(o?\\d+)$/]",
     "Legacy palette hue. Use status.<role>.* or text/border/background tokens.",
   ),
-  // `raw` (not `value`) so bare numbers match too: fontSize: 14 and "14px".
+  // `raw` (not `value`) so bare numbers match too: fontSize: 14, 12.5, "12.5px", and off-scale rem like "0.7rem" / "0.8rem".
   DS(
-    "Property[key.name='fontSize'] > Literal[raw=/^[\"']?(8|9|10|17|18|19|21|22|28)(px)?[\"']?$/]",
-    "Font size off the type scale (11 / 12 / 13 / 14 / 15 / 16 / 20 / 24 / 32). Use a typography variant.",
+    "Property[key.name='fontSize'] > Literal[raw=/^[\"']?((8|9|10|17|18|19|21|22|28)(px)?|\\d+\\.\\d+(px)?|(0\\.(6|65|7|8|85|9|95)|1\\.(05|1|15|3|4))rem)[\"']?$/]",
+    "Font size off the type scale (11 / 12 / 13 / 14 / 15 / 16 / 20 / 24 / 32; no fractional px or off-scale rem). Use a typography variant.",
   ),
   DS(
-    "JSXAttribute[name.name='fontSize'] Literal[raw=/^[\"']?(8|9|10|17|18|19|21|22|28)(px)?[\"']?$/]",
-    "Font size off the type scale (11 / 12 / 13 / 14 / 15 / 16 / 20 / 24 / 32). Use a typography variant.",
+    "JSXAttribute[name.name='fontSize'] Literal[raw=/^[\"']?((8|9|10|17|18|19|21|22|28)(px)?|\\d+\\.\\d+(px)?|(0\\.(6|65|7|8|85|9|95)|1\\.(05|1|15|3|4))rem)[\"']?$/]",
+    "Font size off the type scale (11 / 12 / 13 / 14 / 15 / 16 / 20 / 24 / 32; no fractional px or off-scale rem). Use a typography variant.",
+  ),
+  DS(
+    "JSXOpeningElement[name.name=/^(Button|LoadingButton)$/] > JSXAttribute[name.name='variant'] > JSXExpressionContainer > ConditionalExpression[consequent.value='contained'][alternate.value=/^(outlined|text)$/]",
+    "Filled selection toggle button. Use ToggleButtonGroup / SegmentedTabs or a neutral outlined state instead of toggling Button variant='contained'.",
+  ),
+  DS(
+    "JSXOpeningElement[name.name=/^(Button|LoadingButton)$/] > JSXAttribute[name.name='variant'] > JSXExpressionContainer > ConditionalExpression[alternate.value='contained'][consequent.value=/^(outlined|text)$/]",
+    "Filled selection toggle button. Use ToggleButtonGroup / SegmentedTabs or a neutral outlined state instead of toggling Button variant='contained'.",
   ),
   DS(
     "Property[key.name='fontWeight'] > Literal[raw=/^[\"']?(700|800|900|bold)[\"']?$/]",
@@ -119,6 +127,24 @@ module.exports = {
         "ds-no-bare-dialog": "off",
       },
     },
+    {
+      // Screens carried to dev from the release line before these checks
+      // applied to them. Each is removed from the list once migrated; the
+      // import warnings still apply.
+      files: require("./scripts/eslint-rules/ds-release-carryover.cjs"),
+      rules: {
+        "ds-no-bare-dialog": "off",
+        "ds-no-bare-right-drawer": "off",
+        "no-restricted-syntax": "off",
+      },
+    },
+    {
+      // The shared side drawers are built on MUI Drawer. Style checks still apply.
+      files: require("./scripts/eslint-rules/drawer-wrappers.cjs"),
+      rules: {
+        "ds-no-bare-right-drawer": "off",
+      },
+    },
   ],
   rules: {
     "react/prop-types": "off",
@@ -153,7 +179,7 @@ module.exports = {
       },
     ],
     "ds-no-bare-dialog": "error",
-    "ds-no-non-solar-icon": "error",
+    "ds-no-bare-right-drawer": "error",
     "no-restricted-syntax": ["error", ...styleRestrictions],
   },
 };

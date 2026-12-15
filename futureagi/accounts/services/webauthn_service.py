@@ -66,7 +66,9 @@ def _get_allowed_origins():
     extra = getattr(settings, "WEBAUTHN_ALLOWED_ORIGINS", None) or []
     origins = []
     for candidate in [primary, *extra]:
-        normalized = _normalize_origin(candidate) or (candidate or "").strip().rstrip("/")
+        normalized = _normalize_origin(candidate) or (candidate or "").strip().rstrip(
+            "/"
+        )
         if normalized and normalized not in origins:
             origins.append(normalized)
     return origins or [_DEFAULT_WEBAUTHN_ORIGIN]
@@ -74,6 +76,8 @@ def _get_allowed_origins():
 
 def get_configured_origin():
     return _get_origin()
+
+
 def get_registration_options(user):
     """Generate WebAuthn registration options.
     Returns: (options_json_dict, challenge_bytes)

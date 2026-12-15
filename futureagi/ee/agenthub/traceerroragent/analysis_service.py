@@ -1,10 +1,9 @@
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
+import structlog
 from django.db import transaction
 from django.db.models import Avg, Count, Max, Q
-
-import structlog
 
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import (

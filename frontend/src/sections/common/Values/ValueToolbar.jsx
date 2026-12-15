@@ -88,13 +88,11 @@ const ValueToolbar = ({
           aria-label={`View as ${MODE_LABEL[view]}`}
           aria-haspopup="menu"
           onClick={(e) => setViewEl(e.currentTarget)}
-          endIcon={<Iconify icon="eva:chevron-down-fill" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           sx={{
             minWidth: 0,
             px: 0.75,
-            height: 26,
             typography: "s3",
-            fontWeight: 500,
             color: "text.secondary",
             "& .MuiButton-endIcon": { ml: 0.25 },
           }}
@@ -128,7 +126,7 @@ const ValueToolbar = ({
           onClick={(e) => setCopyEl(e.currentTarget)}
           sx={{ p: 0.25, ml: -0.5, color: "text.secondary" }}
         >
-          <Iconify icon="eva:chevron-down-fill" width={14} />
+          <Iconify icon="solar:alt-arrow-down-linear" width={14} />
         </IconButton>
       </CustomTooltip>
       <Menu
@@ -157,7 +155,7 @@ const ValueToolbar = ({
               sx={{ ...itemSx, "&.Mui-disabled": { opacity: 1 } }}
             >
               <ListItemIcon sx={{ minWidth: "24px !important" }}>
-                {m === view && <Iconify icon="mdi:check" width={16} />}
+                {m === view && <Iconify icon="solar:check-linear" width={16} />}
               </ListItemIcon>
               <ListItemText
                 primary={MODE_LABEL[m]}
@@ -182,7 +180,7 @@ const ValueToolbar = ({
           sx={itemSx}
         >
           <ListItemIcon sx={{ minWidth: "24px !important" }}>
-            {wrap && <Iconify icon="mdi:check" width={16} />}
+            {wrap && <Iconify icon="solar:check-linear" width={16} />}
           </ListItemIcon>
           <ListItemText
             primary="Wrap lines"
@@ -198,7 +196,7 @@ const ValueToolbar = ({
             sx={itemSx}
           >
             <ListItemIcon sx={{ minWidth: "24px !important" }}>
-              <Iconify icon="mdi:fullscreen" width={16} />
+              <Iconify icon="solar:full-screen-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary="Full screen"

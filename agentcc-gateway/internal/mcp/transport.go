@@ -18,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -271,7 +272,16 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 		}
 		var ue *url.Error
 		if errors.As(err, &ue) {
-			return nil, fmt.Errorf("http request: %w", models.RedactURLError(err))
+			redacted := models.RedactURLError(err)
+			var refused *egress.RefusedError
+			if errors.As(err, &refused) {
+				return nil, &refusedURLError{
+					text:     "http request: " + redacted.Error(),
+					redacted: redacted,
+					refused:  refused,
+				}
+			}
+			return nil, fmt.Errorf("http request: %w", redacted)
 		}
 		return nil, fmt.Errorf("http request: %w", err)
 	}
@@ -542,3 +552,14 @@ func contentTransportError(err error) error {
 	}
 	return err
 }
+
+// refusedURLError keeps URL credentials redacted while preserving *egress.RefusedError
+// (which carries no URL, host, or IP) for callers inspecting egress refusals via errors.As.
+type refusedURLError struct {
+	text     string
+	redacted error
+	refused  *egress.RefusedError
+}
+
+func (e *refusedURLError) Error() string   { return e.text }
+func (e *refusedURLError) Unwrap() []error { return []error{e.redacted, e.refused} }

@@ -1201,9 +1201,7 @@ def clamp_org_retention_policies_to_plan(
     return changed
 
 
-def _resolve_active_contract_retention_days(
-    org_id: str, data_type: str
-) -> int | None:
+def _resolve_active_contract_retention_days(org_id: str, data_type: str) -> int | None:
     """Return retention days granted by an active, non-expired billing contract
     when no explicit ``OrganizationRetentionPolicy`` row exists yet."""
     try:

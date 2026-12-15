@@ -1483,6 +1483,13 @@ def record_authoring(
         locked.suite_version = suite_version
         locked.content_updated_at = timezone.now()
         locked.save(update_fields=update_fields)
+        from simulate.services.harness_readiness.release import (
+            record_proof_release_checks,
+        )
+
+        record_proof_release_checks(
+            environment_version, default_suite_id=locked.suite_version_id
+        )
         if (
             base_environment is not None
             and environment_version.id != base_environment.id
@@ -1631,6 +1638,25 @@ def _remember_pair(
     pairs[name] = entry
     newest = sorted(pairs.items(), key=lambda item: str(item[1].get("at") or ""))
     metadata["default_pairs"] = dict(newest[-DEFAULT_PAIRS_KEPT:])
+
+
+def pair_default_since(job: HostedHarnessJob, pair: DefaultPair) -> datetime | None:
+    """When the job's pair log (``_remember_pair``) last stamped ``pair``; None when the log
+    has no entry for it or its time is unreadable."""
+    metadata = (job.payload or {}).get("metadata") or {}
+    pairs = metadata.get("default_pairs") if isinstance(metadata, dict) else None
+    entry = (
+        pairs.get(_pair_name(pair.environment, pair.suite))
+        if isinstance(pairs, dict)
+        else None
+    )
+    if not isinstance(entry, dict) or not entry.get("at"):
+        return None
+    try:
+        at = datetime.fromisoformat(str(entry["at"]))
+    except ValueError:
+        return None
+    return at if at.tzinfo is not None else None
 
 
 def _rollback_unavailable(piece: str) -> HostedHarnessError:
@@ -1963,10 +1989,12 @@ def _move_agent_default(
     from simulate.models import AgentVersion
     from simulate.services.harness_agent_versions import (
         _record_activation,
+        _side_row,
         hand_move,
         require_agent_pick,
     )
     from simulate.services.harness_versioning.nudges import schedule_environment_nudge
+    from simulate.services.harness_versioning.read import _activation_outcome
     from simulate.services.harness_versioning.validation import (
         drop_waiting_moves,
         gate_agent_move,
@@ -1999,6 +2027,11 @@ def _move_agent_default(
         _record_activation(version.id, {str(locked.id): "validating"})
         return locked, validation
     move_agent(locked, version, moved=hand_move(user, version.id))
+    report = getattr(_side_row(version.id), "preflight_report", None)
+    if _activation_outcome(report, locked.id) == "validating":
+        # An earlier pick of this version that waited here was replaced by this one:
+        # recorded as moved, as the validation would have recorded it.
+        _record_activation(version.id, {str(locked.id): "activated"})
     schedule_environment_nudge(
         locked.id,
         version.id,
@@ -2118,6 +2151,14 @@ def set_defaults(
     locked.payload = payload
     locked.content_updated_at = timezone.now()
     locked.save(update_fields=update_fields)
+    if "environment" in pieces or "suite" in pieces:
+        from simulate.services.harness_readiness.release import (
+            record_proof_release_checks,
+        )
+
+        record_proof_release_checks(
+            environment_version, default_suite_id=locked.suite_version_id
+        )
     if agent_moved and locked.agent_version is not None:
         from simulate.services.harness_agent_versions import mirror_default_status
 

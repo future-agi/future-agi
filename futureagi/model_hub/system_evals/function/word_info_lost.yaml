@@ -1,5 +1,6 @@
 eval_id: 190
 name: word_info_lost
+display_name: "Word Info Lost"
 description: "Computes Word Information Lost (WIL) for speech. WIL = 1 - (hits/ref * hits/hyp). Returns 1-WIL as score."
 eval_tags:
 - NLP Metrics

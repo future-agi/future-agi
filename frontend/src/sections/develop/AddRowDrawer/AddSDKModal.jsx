@@ -164,7 +164,7 @@ const AddSDKModal = ({ open, onClose, datasetId, closeDrawer }) => {
             </IconButton>
           </Box>
           <Box sx={{}}>
-            <HelperText text="Datasets can be used for prompt experimentation, evaluation, and fine-tuning." />
+            <HelperText text="Datasets can be used for evals, prompt experimentation, or fine-tuning." />
           </Box>
         </Box>
         {isFetching ? (
@@ -427,7 +427,7 @@ AddSDKModal.propTypes = {
   onClose: PropTypes.func,
   refreshGrid: PropTypes.func,
   datasetId: PropTypes.string,
-  closeDrawer: PropTypes.string,
+  closeDrawer: PropTypes.func,
 };
 
 export default AddSDKModal;

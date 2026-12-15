@@ -473,9 +473,14 @@ class TestWorkspaceCreateAPI:
         assert list(ws_seats.all()) == ws_before
         send_invite.assert_not_called()
 
-    def test_owner_can_invite_new_owner_at_creation(self, auth_client):
+    def test_owner_can_invite_new_owner_at_creation(
+        self, auth_client, django_capture_on_commit_callbacks
+    ):
         email = "new-owner@example.invalid"
-        with patch("accounts.views.workspace.email_helper") as send_invite:
+        with (
+            patch("accounts.views.workspace.email_helper") as send_invite,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
             response = auth_client.post(
                 "/accounts/workspaces/",
                 {
@@ -1720,10 +1725,50 @@ class TestWorkspaceMembersAddAPI:
         added = response.json()["result"]["added_users"]
         assert added[0]["action"] == "already_member"
 
+    # =============================================================================
+    # WorkspaceMembershipView Tests - DELETE /accounts/workspaces/<id>/members/<member_id>/
+    # =============================================================================
 
-# =============================================================================
-# WorkspaceMembershipView Tests - DELETE /accounts/workspaces/<id>/members/<member_id>/
-# =============================================================================
+    def test_add_members_refuses_deactivated_account_with_mixed_case_email(
+        self,
+        admin_client,
+        organization,
+        second_workspace,
+    ):
+        deactivated = User.objects.create(
+            email="deactivated.member@example.com",
+            name="Deactivated Member",
+            organization=organization,
+            is_active=True,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=deactivated,
+            organization=organization,
+            defaults={"role": OrganizationRoles.MEMBER, "is_active": True},
+        )
+        deactivated.deactivate_account(organization.id)
+        users_before = User.objects.filter(email__iexact=deactivated.email).count()
+
+        response = admin_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {
+                "users": [
+                    {
+                        "email": "Deactivated.Member@Example.COM",
+                        "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            workspace=second_workspace, user=deactivated
+        ).exists()
+        assert (
+            User.objects.filter(email__iexact=deactivated.email).count() == users_before
+        )
 
 
 @pytest.mark.integration
@@ -1731,11 +1776,17 @@ class TestWorkspaceMembersAddAPI:
 class TestWorkspaceMembersRemoveAPI:
     """Tests for DELETE /accounts/workspaces/<workspace_id>/members/<member_id>/ endpoint."""
 
-    def test_remove_member_as_owner(self, auth_client, workspace, member_user):
-        """Owner can remove members from workspace."""
-        # Ensure member is in workspace
+    def test_remove_member_as_owner(
+        self, auth_client, workspace, second_workspace, member_user
+    ):
+        """Owner can remove members from a workspace when another workspace remains."""
         WorkspaceMembership.no_workspace_objects.get_or_create(
             workspace=workspace,
+            user=member_user,
+            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            workspace=second_workspace,
             user=member_user,
             defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
         )
@@ -1746,11 +1797,17 @@ class TestWorkspaceMembersRemoveAPI:
         assert response.status_code == status.HTTP_200_OK
         assert "removed" in response.json()["result"]["message"].lower()
 
-    def test_remove_member_as_admin(self, admin_client, workspace, member_user):
-        """Admin can remove members from workspace."""
-        # Ensure member is in workspace
+    def test_remove_member_as_admin(
+        self, admin_client, workspace, second_workspace, member_user
+    ):
+        """Admin can remove members from a workspace when another workspace remains."""
         WorkspaceMembership.no_workspace_objects.get_or_create(
             workspace=workspace,
+            user=member_user,
+            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            workspace=second_workspace,
             user=member_user,
             defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
         )

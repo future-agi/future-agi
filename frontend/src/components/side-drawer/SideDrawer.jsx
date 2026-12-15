@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { Drawer } from "@mui/material";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
@@ -11,9 +11,11 @@ import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
  *   - md: 640px
  *   - lg: 960px
  *
- * All variants clamp to `maxWidth: "100vw"` so narrow viewports never overflow,
- * apply the standard open-edge divider border, rely on the theme's MuiDrawer
- * shadow (`customShadows.drawer`), and participate in the drawer stack.
+ * All variants clamp to `maxWidth: "100vw"` so narrow viewports (e.g. 390px)
+ * never overflow, apply the standard open-edge divider border, rely on the
+ * theme's MuiDrawer shadow (`customShadows.drawer`), participate in the
+ * drawer stack, and restore focus to the opener element when closing
+ * (including across nested drawers).
  */
 export const SIDE_DRAWER_WIDTHS = {
   sm: 480,
@@ -33,6 +35,30 @@ export default function SideDrawer({
   ...other
 }) {
   const covered = useDrawerCovered(open, { overlay });
+  const openerRef = useRef(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      const active =
+        typeof document !== "undefined" ? document.activeElement : null;
+      openerRef.current =
+        active && active !== document.body ? active : null;
+    } else if (!open && wasOpenRef.current) {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (
+        opener &&
+        typeof opener.focus === "function" &&
+        typeof document !== "undefined" &&
+        document.contains(opener)
+      ) {
+        opener.focus();
+      }
+    }
+    wasOpenRef.current = Boolean(open);
+  }, [open]);
+
   const width = SIDE_DRAWER_WIDTHS[size] ?? SIDE_DRAWER_WIDTHS.sm;
   const edgeBorder =
     anchor === "left"
@@ -66,6 +92,13 @@ export default function SideDrawer({
       onClose={onClose}
       sx={rootSx}
       PaperProps={{
+        role:
+          other.variant === "persistent"
+            ? PaperProps?.role
+            : (PaperProps?.role ?? "dialog"),
+        ...(other.variant === "persistent"
+          ? {}
+          : { "aria-modal": PaperProps?.["aria-modal"] ?? true }),
         ...PaperProps,
         sx: paperSx,
       }}

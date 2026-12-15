@@ -17,6 +17,7 @@ export const MOCK_KEY = E2E.gatewayInternalKey;
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const gatewayFile = `${root}e2e/stack/gateway.e2e.yaml`;
 export const mockFile = `${root}e2e/stack/mock-llm/server.mjs`;
+export const mockWireFile = `${root}e2e/stack/mock-llm/wire.mjs`;
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 export const requireSafe = (ok: unknown, reason: string): void => {
   if (!ok) throw new Error(`STOP: managed mock ${reason}`);
@@ -120,6 +121,8 @@ function gatewayValues({ gateway, controlPlane }: MockTopology) {
 export function validateEnvironmentEntries(service: string, env: Record<string, string>, topology: MockTopology,
   strict: boolean, mounts: Container['Mounts'] = []): void {
   const { allowed, wiring } = gatewayValues(topology);
+  const adminListenAddr = topology.gateway === 'http://127.0.0.1:8080' ? '127.0.0.1:8081' : ':8081';
+  const adminPortUrl = topology.gateway.replace(':8080', ':8081');
   for (const [key, value] of Object.entries(env)) {
     if (!value) continue;
     requireSafe(!PROXY_OR_PRELOAD.test(key), `${service} has a proxy/preload override`);
@@ -128,6 +131,12 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
     // None of these grants a provider route or credential override.
     if (key.startsWith('AGENTCC_')) requireSafe(allowed[key] === value || wiring[key] === value ||
       (key === 'AGENTCC_WEBHOOK_SECRET' && value === 'e2e-agentcc-webhook-secret') ||
+      (key === 'AGENTCC_GATEWAY_PORT' && (value === '28090' || value === '28091')) ||
+      (key === 'AGENTCC_GOMEMLIMIT' && value === '768MiB') ||
+      (key === 'AGENTCC_BASE_URL' && value === topology.gateway) ||
+      (key === 'AGENTCC_ADMIN_URL' && (value === topology.gateway || value === adminPortUrl)) ||
+      (key === 'AGENTCC_ADMIN_LISTEN_ADDR' && value === adminListenAddr) ||
+      (key === 'AGENTCC_HARNESS_API_KEY' && value === MOCK_KEY) ||
       ((key === 'AGENTCC_LOG_FLUSH_INTERVAL' || key === 'AGENTCC_OTLP_FLUSH_INTERVAL') && value === '250ms'),
     `${service} has an unsupported gateway override (${key})`);
     if (/_API_KEY$/.test(key) || ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].includes(key)) {
@@ -142,6 +151,8 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
     if (key.startsWith('SLACK_') && ['backend', 'worker'].includes(service) &&
         env.SLACK_API_URL === MOCK_SLACK_ENV.SLACK_API_URL &&
         MOCK_SLACK_ENV[key] === value) continue;
+    if (service === 'backend' && key === 'DAYTONA_API_KEY' &&
+        env.DAYTONA_API_URL === 'http://mock-daytona:8080/api' && value === 'e2e-mock') continue;
     requireSafe(!CREDENTIAL_OVERRIDE.test(key), `${service} has a license, notification or credential override (${key})`);
     if (key === 'EMAIL_BACKEND') requireSafe(value === 'django.core.mail.backends.console.EmailBackend', 'nonlocal email backend');
     if (key === 'SENTRY_ENABLED') requireSafe(value === 'false', 'Sentry must be disabled');
@@ -207,13 +218,17 @@ export function validateBackgroundMockMounts(service: string, mounts: Container[
   // inspectManagedMock separately pins this primary source's real path/hash.
   requireSafe(primary.length === 1 && primary[0].Type === 'bind' && primary[0].RW === false,
     `unexpected ${service} source mount`);
-  requireSafe(mounts.length === (gateway ? 2 : 1), `unexpected additional ${service} mount`);
+  requireSafe(mounts.length === 2, `unexpected additional ${service} mount`);
   if (gateway) {
     // Root Compose intentionally masks any packaged Google credential file.
     const suppressed = mounts.filter(m => m.Destination === '/app/Vertex_AI_Creds.json');
     requireSafe(suppressed.length === 1 && suppressed[0].Type === 'bind' &&
       suppressed[0].Source === '/dev/null' && suppressed[0].RW === false,
     'gateway credential suppression must be an exact read-only /dev/null bind');
+  } else {
+    const wire = mounts.filter(m => m.Destination === '/srv/wire.mjs');
+    requireSafe(wire.length === 1 && wire[0].Type === 'bind' && wire[0].RW === false,
+      'unexpected mock-llm wire mount');
   }
 }
 /** The public report is the only application bind allowed in Distributed E2E.
@@ -283,7 +298,7 @@ export interface StackInspection {
 }
 
 export const containerEnvironment = (c: Container): Record<string, string> =>
-  Object.fromEntries(c.Config.Env.map(s => { const i = s.indexOf('='); return [s.slice(0, i), s.slice(i + 1)]; }));
+  Object.fromEntries(c.Config.Env.filter(s => s.includes('=')).map(s => { const i = s.indexOf('='); return [s.slice(0, i), s.slice(i + 1)]; }));
 
 /** Read-only Docker calls only. Never print compose config / inspect output: it
  * contains secrets. CI may use a verified local default daemon; local users must
@@ -394,6 +409,7 @@ function distributedMockStack(evalBackground: boolean): MockStack {
       ['mock-google', '/srv/server.py', `${root}e2e/stack/mock-google/server.py`, ['/srv/server.py']],
       ['agentcc-gateway', '/app/config.yaml', gatewayFile, ['--config', '/app/config.yaml']],
       ['mock-llm', '/srv/server.mjs', mockFile, ['node', '/srv/server.mjs']],
+      ['mock-llm', '/srv/wire.mjs', mockWireFile],
       ['mock-slack', '/srv/server.mjs', `${root}e2e/stack/mock-slack/server.mjs`, ['node', '/srv/server.mjs']],
     ],
     check: ({ context, network, selected, config, run, docker }) => {

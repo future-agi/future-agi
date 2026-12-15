@@ -847,8 +847,11 @@ def _resolve_eval_model(
     kb_id: Any,
     organization: Any,
     workspace: Any,
+    resolved_version: Any = None,
 ) -> str | None:
-    """Build the evaluator the way grading does, read ``_model`` back, and drop it."""
+    """Build the evaluator the way grading does, read ``_model`` back, and drop it.
+    ``resolved_version`` is the version the caller read, so the build does not read
+    the current version again."""
     from tfc.middleware.workspace_context import (
         get_current_workspace,
         set_workspace_context,
@@ -868,6 +871,11 @@ def _resolve_eval_model(
             kb_id=kb_id,
             source=EVAL_SOURCE,
             with_examples=False,
+            **(
+                {"resolved_version": resolved_version}
+                if resolved_version is not None
+                else {}
+            ),
         )
         resolved = getattr(eval_instance, "_model", None)
     except Exception as exc:  # noqa: BLE001 - refuse cleanly without leaking secrets
@@ -918,12 +926,25 @@ def configured_eval(
 
     ``current_version`` is the template's current version when the caller has read
     it already (a caller of many templates reads them all at once); left out, it is
-    read here."""
+    read here.
+
+    When evaluators build from their saved version, every field is read from the
+    template as of its current version: an unsaved edit on the row is not what the
+    evaluator would build, so it neither changes nor refuses the question."""
     from model_hub.models.evals_metric import EvalTemplateVersion
 
     # The code first: without it every check below that asks the evaluator answers
     # "not offered", which would hide why.
     refuse_without_agent_evaluator()
+    from evaluations.engine.version_switch import build_from_version_enabled
+
+    build_from_version = build_from_version_enabled()
+    if build_from_version:
+        if current_version is _READ_VERSION:
+            current_version = EvalTemplateVersion.objects.get_default(template)
+        template = _effective_template(
+            template, current_version, build_from_version=True
+        )
     config = template.config or {}
     labels = _labels_of(template)
     if (
@@ -940,7 +961,14 @@ def configured_eval(
     keys = _required_keys(template)
     if not keys:
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-    own, held_by_version = _own_criteria(template, current_version)
+    # Read once, after the checks that need no version: the criteria, the version
+    # number and the version's model below are the same one.
+    current = (
+        EvalTemplateVersion.objects.get_default(template)
+        if current_version is _READ_VERSION
+        else current_version
+    )
+    own, held_by_version = _own_criteria(template, current)
     if not own or not own.strip():
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
     if agent_criteria_read_context(own, config.get("data_injection")):
@@ -965,12 +993,7 @@ def configured_eval(
         )
         criteria = f"{own}\n\n{CONFIGURED_BLOCK_HEAD}\n\n{named}"
 
-    current = (
-        EvalTemplateVersion.objects.get_default(template)
-        if current_version is _READ_VERSION
-        else current_version
-    )
-    current_version = None if current is None else current.version_number
+    version_number = None if current is None else current.version_number
     current_version_model = (
         None if (eval_config is None or current is None) else current.model
     )
@@ -998,6 +1021,7 @@ def configured_eval(
                 kb_id=eval_config.kb_id,
                 organization=organization,
                 workspace=resolved_workspace,
+                resolved_version=current if build_from_version else None,
             )
         else:
             resolved_model = None
@@ -1039,7 +1063,7 @@ def configured_eval(
         applied_settings=applied_settings,
         template_model=template.model,
         template_digest=digest,
-        template_version=current_version,
+        template_version=version_number,
         version_model=current_version_model,
     )
 
@@ -1063,6 +1087,26 @@ def _names(criteria: str, key: str) -> bool:
 
 def _labels_of(template) -> tuple[str, ...]:
     return tuple(template.choices or list((template.choice_scores or {}).keys()))
+
+
+def _effective_template(
+    template, current_version: Any, *, build_from_version: bool | None = None
+):
+    """The template as the shared evaluator entry builds it: as of its current
+    version (an unsaveable copy) when evaluators build from it, else the row itself.
+    ``build_from_version`` is the switch when the caller has read it already."""
+    from model_hub.services.eval_template_as_of import (
+        is_template_version_copy,
+        template_as_of_version,
+    )
+
+    if build_from_version is None:
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        build_from_version = build_from_version_enabled()
+    if not build_from_version or is_template_version_copy(template):
+        return template
+    return template_as_of_version(template, current_version)
 
 
 def _own_criteria(template, current: Any = _READ_VERSION) -> tuple[str | None, bool]:
@@ -1605,7 +1649,37 @@ def launch_ask(
                 )
                 # Read back as stored, so a grading compares like with like.
                 template.refresh_from_db()
-                stored_digest = template_digest(template)
+                stored_template = template
+                from evaluations.engine.version_switch import (
+                    build_from_version_enabled,
+                )
+
+                from_version = build_from_version_enabled()
+                if from_version:
+                    from model_hub.models.evals_metric import EvalTemplateVersion
+
+                    # The version number and the digest from one read, so the
+                    # grading checks one version, the one the evaluator builds.
+                    stored_version = EvalTemplateVersion.objects.get_default(template)
+                    version = (
+                        None
+                        if stored_version is None
+                        else stored_version.version_number
+                    )
+                    stored_template = _effective_template(
+                        template, stored_version, build_from_version=True
+                    )
+                stored_digest = template_digest(stored_template)
+                if from_version and (
+                    version != definition.template_version
+                    or stored_digest != definition.template_digest
+                ):
+                    # The check above ran on another version than the one read
+                    # back here: a version saved between the two. Nothing stored
+                    # has been checked, so refuse rather than bill it.
+                    raise LaunchRefused(
+                        "question_changed", "This eval was changed. Choose it again."
+                    )
             else:
                 built, expected_digest, _ = typed_built[index]
                 template, version, stored_digest = _find_or_persist_question_template(
@@ -1625,7 +1699,7 @@ def launch_ask(
                 "version": question_version(definition, str(template.id), version),
             }
             if definition.configured:
-                stored_question["template_model"] = template.model
+                stored_question["template_model"] = stored_template.model
             questions.append(stored_question)
         ask = SimulateAsk.objects.create(
             organization=organization,
@@ -1663,6 +1737,8 @@ def _configured_template(
     """A configured eval's own template and its current version number, as the
     definition read them. One the run offer doesn't show is refused as gone; one
     that would not be offered as it was chosen is refused as changed."""
+    from model_hub.models.evals_metric import EvalTemplateVersion
+
     template = (
         _offered_templates(organization.id, workspace_id)
         .select_related("organization", "workspace")
@@ -1676,6 +1752,8 @@ def _configured_template(
     changed = LaunchRefused(
         "question_changed", "This eval was changed. Choose it again."
     )
+    # Read once: the check below and the version number given back are the same one.
+    current = EvalTemplateVersion.objects.get_default(template)
     eval_config = None
     if definition.eval_config_id is not None:
         eval_config = scoped_eval_config(
@@ -1694,6 +1772,7 @@ def _configured_template(
             template,
             modality=definition.modality or "",
             mapping=dict(definition.inputs),
+            current_version=current,
             eval_config=eval_config,
             organization=organization,
             workspace=(
@@ -2182,13 +2261,36 @@ def _grade(row) -> dict[str, Any]:
                 "evidence": evidence,
             }
     values = {key: _as_text(read[kind].content) for key, kind in inputs}
-    from model_hub.models.evals_metric import EvalTemplate
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
     template = EvalTemplate.no_workspace_objects.filter(
         id=question["eval_template_id"], deleted=False
     ).first()
-    if template is None or not _as_launched(
-        template, question, row.organization_id, row.workspace_id
+    # The current version is read once: the check below, the size check and the
+    # evaluator all read the same one, so a new version in between cannot slip in.
+    build_from_version = build_from_version_enabled()
+    current = (
+        None if template is None else EvalTemplateVersion.objects.get_default(template)
+    )
+    effective = (
+        None
+        if template is None
+        else _effective_template(
+            template, current, build_from_version=build_from_version
+        )
+    )
+    if (
+        template is None
+        or effective is None
+        or not _as_launched(
+            template,
+            question,
+            row.organization_id,
+            row.workspace_id,
+            current_version=current,
+            effective_template=effective,
+        )
     ):
         # The template is in the org's library, so it can be edited or deleted
         # while the ask runs. The question is graded only as it was launched.
@@ -2199,7 +2301,7 @@ def _grade(row) -> dict[str, Any]:
             "ask started, so it wasn't graded.",
             "evidence": evidence,
         }
-    if _too_large(question["model"] or "", template, values, question["criteria"]):
+    if _too_large(question["model"] or "", effective, values, question["criteria"]):
         return {"state": RESULT.UNMEASURED, "cause": "too_large", "evidence": evidence}
     organization = row.ask.organization
     # The row's id travels into the evaluator's log row, so a row closed as a dead
@@ -2223,11 +2325,14 @@ def _grade(row) -> dict[str, Any]:
         # template. The evaluator reads a rule prompt it is given over the
         # template's own, and its version holds none (checked when defined).
         run_config["config"] = {"rule_prompt": question["criteria"]}
+    # The version checked above, handed on so the evaluator builds from it and does
+    # not read the current version again.
+    pinned = {"resolved_version": current} if build_from_version else {}
     try:
         result = run_eval_func(
             run_config,
             dict(values),
-            template,
+            effective,
             organization,
             model=passed_model,
             kb_id=passed_kb_id,
@@ -2241,6 +2346,7 @@ def _grade(row) -> dict[str, Any]:
             with_examples=False,
             # An ask's inputs are read as text, for either kind of question.
             read_inputs_as_text=True,
+            **pinned,
         )
     except EvaluationDenied:
         raise
@@ -2261,7 +2367,7 @@ def _grade(row) -> dict[str, Any]:
     output = output if isinstance(output, dict) else {}
     label = output.get("choice")
     score = output.get("score")
-    if not isinstance(label, str) or label not in (template.choice_scores or {}):
+    if not isinstance(label, str) or label not in (effective.choice_scores or {}):
         return {
             "state": RESULT.GRADING_ERROR,
             "cause": "answer_unreadable",
@@ -2281,13 +2387,32 @@ def _grade(row) -> dict[str, Any]:
 
 
 def _as_launched(
-    template, question: Mapping[str, Any], organization_id, workspace_id
+    template,
+    question: Mapping[str, Any],
+    organization_id,
+    workspace_id,
+    *,
+    current_version: Any = _READ_VERSION,
+    effective_template: Any = None,
 ) -> bool:
     """Whether the template still grades what the launch saved: every field the
-    library can change in place, and its current version and version model."""
+    library can change in place, and its current version and version model. When
+    evaluators build from their saved version, the fields are read as of that
+    version, so an unsaved edit on the row is not a change, and a new version or an
+    edit to it is. ``current_version`` and ``effective_template`` are what the caller
+    read already."""
     from model_hub.models.evals_metric import EvalTemplateVersion
 
-    current = EvalTemplateVersion.objects.get_default(template)
+    current = (
+        EvalTemplateVersion.objects.get_default(template)
+        if current_version is _READ_VERSION
+        else current_version
+    )
+    effective = (
+        effective_template
+        if effective_template is not None
+        else _effective_template(template, current)
+    )
     expected_template_model = question.get("template_model", question["model"])
     version_model_matches = (
         question.get("eval_config_id") is None
@@ -2301,11 +2426,11 @@ def _as_launched(
         .filter(id=template.id)
         .exists()
         # The criteria may be held by the current version, outside the digest.
-        and _own_criteria(template)[0]
+        and _own_criteria(effective, current)[0]
         == question.get("own_criteria", question["criteria"])
-        and template.model == expected_template_model
-        and list(_labels_of(template)) == list(question["labels"])
-        and template_digest(template) == question.get("template_digest")
+        and effective.model == expected_template_model
+        and list(_labels_of(effective)) == list(question["labels"])
+        and template_digest(effective) == question.get("template_digest")
         and (None if current is None else current.version_number)
         == question["template_version"]
         and version_model_matches

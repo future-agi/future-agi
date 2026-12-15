@@ -357,6 +357,11 @@ function CheckList({ items, selected, disabled, onToggle, testId }) {
                 checked={checked}
                 // Never turned on, even by a click that reaches a disabled box.
                 onChange={() => !unavailable && onToggle(item.id)}
+                sx={(theme) => ({
+                  "&.Mui-disabled": {
+                    color: theme.palette.text.disabled,
+                  },
+                })}
                 inputProps={{
                   "data-testid": `${testId}-${item.id}`,
                   "aria-describedby": item.reasonId,
@@ -419,7 +424,9 @@ function CheckList({ items, selected, disabled, onToggle, testId }) {
               m: 0,
               "& .MuiCheckbox-root": {
                 mt: 0.25,
-                "&.Mui-disabled": { color: "text.disabled" },
+              },
+              "& .MuiCheckbox-root.Mui-disabled": {
+                color: theme.palette.text.disabled,
               },
               // A checked box that can be changed is in the accent colour in
               // both schemes, its mark in the accent's contrast text.
@@ -890,14 +897,15 @@ function SettingsBody({ onRead }) {
     return (
       <SandboxesUnavailable
         reason={unavailable.reason}
-        // Only those who can edit sandbox settings reach this page (the route's
-        // RoleProtection), so with no data to say, the reader is one of them.
-        // On a 200 deployment-off response, EE's unavailableSandboxCaps sets
+        cause={unavailable.cause}
+        // With no data to say (a 503), the reader's Future AGI role decides,
+        // the same roles the route's RoleProtection admits. On a 200
+        // deployment-off response, EE's unavailableSandboxCaps sets
         // canEdit=false unconditionally; respect Owner/Admin role so Owners are
         // never told to ask their workspace admin.
         canEdit={
           unavailable.fromError
-            ? (unavailable.canEdit ?? true)
+            ? (unavailable.canEdit ?? byRole)
             : Boolean(unavailable.canEdit || byRole)
         }
         fromError={unavailable.fromError}

@@ -294,26 +294,29 @@ func TestPrivateAllowWideRangeKeepsMetadataRefused(t *testing.T) {
 }
 
 // TestEmbeddedIPv4IsGuardedAsItsAddress (D-A port):
-// an org callback whose name resolves to a NAT64, 6to4, IPv4-compatible or
-// Teredo address of a private, loopback or metadata IPv4 address is refused
-// as that address; an IPv4 CIDR in the list does not open the IPv6 form, and
-// metadata stays refused whatever the list holds. A public embedded address
-// still passes.
+// an org callback whose name resolves to a NAT64 or 6to4 address of a
+// private, loopback or metadata IPv4 address is refused as that address, and
+// an IPv4-compatible or Teredo address is refused as forbidden; an IPv4 CIDR
+// in the list does not open the IPv6 form, and metadata stays refused
+// whatever the list holds. A public embedded address still passes.
 func TestEmbeddedIPv4IsGuardedAsItsAddress(t *testing.T) {
 	strict := mustNew(t)
 	for _, c := range []struct {
-		addr  string
-		class netguard.Class
+		addr   string
+		class  netguard.Class
+		reason Reason
 	}{
-		{"[64:ff9b::a00:5]:443", netguard.Private},
-		{"[64:ff9b::7f00:1]:443", netguard.Loopback},
-		{"[2002:a00:5::1]:443", netguard.Private},
-		{"[::a00:5]:443", netguard.Private},
-		{"[2001:0:808:808:0:ffff:f5ff:fffa]:443", netguard.Private}, // teredo, client 10.0.0.5
+		{"[64:ff9b::a00:5]:443", netguard.Private, ReasonNotAllowed},
+		{"[64:ff9b::7f00:1]:443", netguard.Loopback, ReasonNotAllowed},
+		{"[2002:a00:5::1]:443", netguard.Private, ReasonNotAllowed},
+		// netguard forbids every IPv4-compatible and Teredo address, which is
+		// stricter than refusing it as the address it carries.
+		{"[::a00:5]:443", netguard.Forbidden, ReasonForbidden},
+		{"[2001:0:808:808:0:ffff:f5ff:fffa]:443", netguard.Forbidden, ReasonForbidden}, // teredo, client 10.0.0.5
 	} {
 		r := refusal(t, strict, c.addr)
-		if r.Class != c.class || r.Reason != ReasonNotAllowed {
-			t.Errorf("%s: refused as %v/%s, want %v/%s", c.addr, r.Class, r.Reason, c.class, ReasonNotAllowed)
+		if r.Class != c.class || r.Reason != c.reason {
+			t.Errorf("%s: refused as %v/%s, want %v/%s", c.addr, r.Class, r.Reason, c.class, c.reason)
 		}
 	}
 	wide := mustNew(t, "10.0.0.0/8", "64:ff9b::/96")

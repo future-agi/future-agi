@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 const read = (path) => readFileSync(path, "utf8");
 
 const HELPER_COPY =
-  "Datasets can be used for prompt experimentation, evaluation, and fine-tuning.";
+  "Datasets can be used for evals, prompt experimentation, or fine-tuning.";
 
 // Each SDK/API dialog shows the dataset helper line; [file, expected count].
 const FILES = [

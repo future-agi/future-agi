@@ -29,6 +29,11 @@ def get_current_workspace():
     return _current_workspace.get()
 
 
+def workspace_scope_is_empty() -> bool:
+    """Whether the current context intentionally excludes workspace-scoped rows."""
+    return no_workspace_access_bound() and get_current_workspace() is None
+
+
 def no_workspace_access_bound():
     """Whether the current context carries the ``no_workspace_access`` mark.
 
@@ -57,6 +62,7 @@ def set_workspace_context(
     organization=_UNSET,
     user=_UNSET,
     no_workspace_access=_UNSET,
+    require_workspace=_UNSET,
 ):
     """Set the per-request context.
 
@@ -75,6 +81,8 @@ def set_workspace_context(
         _current_organization.set(organization)
     if user is not _UNSET:
         _current_user.set(user)
+    if no_workspace_access is _UNSET and require_workspace is not _UNSET:
+        no_workspace_access = require_workspace
     if no_workspace_access is not _UNSET:
         _no_workspace_access.set(no_workspace_access is True)
 

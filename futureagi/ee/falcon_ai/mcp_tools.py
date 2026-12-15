@@ -21,26 +21,35 @@ logger = logging.getLogger(__name__)
 
 # Model providers only accept function names matching ^[A-Za-z0-9_-]{1,64}$.
 _MAX_TOOL_NAME_LENGTH = 64
+_MAX_TOOL_DESCRIPTION_LENGTH = 500
 _VALID_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _INVALID_TOOL_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]")
 
 
-def _model_tool_name(connector_name: str, tool_name: str) -> str:
-    """Return the name the model sees for a connector tool.
+def _model_tool_name(
+    connector_name: str,
+    tool_name: str,
+    *,
+    connector_id: Any = None,
+) -> str:
+    """Return a collision-resistant name the model sees for a connector tool.
 
-    Names that providers already accept keep their existing form. Any other
-    name has each disallowed character replaced with ``_``, is shortened, and
-    ends with a hash of the original connector and tool names, so the alias is
-    stable and differs for different original names.
+    When ``connector_id`` is provided, appends a short stable hash of
+    ``(connector_id, tool_name)`` so distinct connectors with case/separator
+    variants or boundary-ambiguous names never collide.
     """
-    name = (
+    raw_name = (
         f"mcp_{connector_name}_{tool_name}".replace("-", "_").replace(" ", "_").lower()
     )
-    if _VALID_TOOL_NAME.fullmatch(name):
-        return name
+    stem = _INVALID_TOOL_NAME_CHARS.sub("_", raw_name)
+    if connector_id is not None:
+        identity = f"{connector_id}\x00{tool_name}".encode()
+        digest = hashlib.sha256(identity).hexdigest()[:8]
+        return f"{stem[: _MAX_TOOL_NAME_LENGTH - len(digest) - 1]}_{digest}"
+    if _VALID_TOOL_NAME.fullmatch(raw_name):
+        return raw_name
     original = f"{connector_name}\x00{tool_name}".encode()
     digest = hashlib.sha256(original).hexdigest()[:10]
-    stem = _INVALID_TOOL_NAME_CHARS.sub("_", name)
     return f"{stem[: _MAX_TOOL_NAME_LENGTH - len(digest) - 1]}_{digest}"
 
 
@@ -84,6 +93,95 @@ def _json_type_to_python(spec: dict) -> type:
     return str  # default to string
 
 
+def _enabled_tool_schemas(connector):
+    # An empty selection means all currently discovered tools are enabled.
+    enabled = set(connector.enabled_tool_names or [])
+    for schema in connector.discovered_tools or []:
+        if isinstance(schema, dict) and (
+            not enabled or schema.get("name", "") in enabled
+        ):
+            yield schema
+
+
+def _caller_has_connector_access(
+    connector: Any, caller: Any, workspace: Any = None
+) -> bool:
+    """Whether ``caller`` can still use ``connector``'s organization and
+    workspace, and ``workspace`` when given."""
+    from accounts.models import Workspace
+    from accounts.models.user import User
+
+    caller_pk = getattr(caller, "pk", None)
+    if caller_pk is None:
+        return False
+    user = User.objects.filter(pk=caller_pk, is_active=True).first()
+    if user is None or not user.can_access_organization(connector.organization):
+        return False
+    workspace_ids = {connector.workspace_id, getattr(workspace, "id", None)}
+    for workspace_id in workspace_ids - {None}:
+        live = Workspace.no_workspace_objects.filter(
+            id=workspace_id,
+            organization_id=connector.organization_id,
+            is_active=True,
+            deleted=False,
+        ).first()
+        if live is None or not user.can_access_workspace(live):
+            return False
+    return True
+
+
+def check_connector_tool_attempt(
+    connector_id: Any,
+    tool_name: str,
+    caller: Any,
+    workspace: Any = None,
+    organization_id: Any = None,
+    expected_target: tuple[str, str] | tuple[str, str, Any] | None = None,
+) -> str | None:
+    """Return an unavailable message if ``connector_id``, ``tool_name``, or
+    ``caller`` access is no longer valid right now, else ``None``."""
+    from ee.falcon_ai.models import MCPConnector
+
+    qs = MCPConnector.objects.select_related("organization")
+    if organization_id is not None:
+        qs = qs.filter(organization_id=organization_id)
+    if workspace is not None:
+        from model_hub.utils.workspace_scope import workspace_filter
+
+        qs = qs.filter(workspace_filter(workspace, field_name="workspace"))
+    try:
+        connector = qs.get(id=connector_id)
+    except MCPConnector.DoesNotExist:
+        return f"Tool '{tool_name}' is no longer available"
+
+    if expected_target is not None:
+        if (connector.server_url, connector.transport) != expected_target[:2]:
+            return f"Tool '{tool_name}' is no longer available"
+        if len(expected_target) == 3:
+            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+
+            if (
+                MCPConnectorProxy._credential_fingerprint(connector)
+                != expected_target[2]
+            ):
+                return f"Tool '{tool_name}' is no longer available"
+
+    if not (
+        connector.is_active
+        and connector.is_verified
+        and any(
+            schema.get("name") == tool_name
+            for schema in _enabled_tool_schemas(connector)
+        )
+    ):
+        return f"Tool '{tool_name}' is no longer available"
+
+    if not _caller_has_connector_access(connector, caller, workspace):
+        return f"Tool '{tool_name}' is no longer available"
+
+    return None
+
+
 class MCPToolWrapper(BaseTool):
     """Wraps an external MCP tool so it looks like a native BaseTool.
 
@@ -108,9 +206,10 @@ class MCPToolWrapper(BaseTool):
         self.name = _model_tool_name(connector.name, tool_name)
         self._remote_tool_name = tool_name  # original name for the MCP call
 
-        self.description = (
-            f"[{connector.name}] {tool_schema.get('description', tool_name)}"
-        )
+        raw_description = str(tool_schema.get("description") or tool_name).strip()
+        if len(raw_description) > _MAX_TOOL_DESCRIPTION_LENGTH:
+            raw_description = raw_description[:_MAX_TOOL_DESCRIPTION_LENGTH] + "..."
+        self.description = f"[{connector.name}] {raw_description}"
 
         # Build input model from MCP tool's inputSchema
         input_schema = tool_schema.get("inputSchema", {})
@@ -264,9 +363,15 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
     Returns a list of MCPToolWrapper instances ready to be used by the agent.
     """
     try:
-        if user is not None:
+        from tfc.middleware.workspace_context import (
+            get_current_organization,
+            get_current_user,
+        )
+
+        effective_user = user if user is not None else get_current_user()
+        if effective_user is not None or get_current_organization() is not None:
             connectors = accessible_connectors(
-                ToolContext(user, organization, workspace)
+                ToolContext(effective_user, organization, workspace)
             )
         else:
             from django.db.models import Q
@@ -286,14 +391,8 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
 
         tools = []
         for connector in connectors:
-            discovered = connector.discovered_tools or []
-            enabled = connector.enabled_tool_names or []
-
-            for tool_schema in discovered:
+            for tool_schema in _enabled_tool_schemas(connector):
                 tool_name = tool_schema.get("name", "")
-                # If enabled list is empty, all tools are enabled
-                if enabled and tool_name not in enabled:
-                    continue
 
                 try:
                     wrapper = MCPToolWrapper(connector, tool_schema)
@@ -304,6 +403,18 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
                         tool_name,
                         connector.name,
                         e,
+                    )
+
+        name_counts: dict[str, int] = {}
+        for wrapper in tools:
+            name_counts[wrapper.name] = name_counts.get(wrapper.name, 0) + 1
+        if any(count > 1 for count in name_counts.values()):
+            for wrapper in tools:
+                if name_counts[wrapper.name] > 1:
+                    wrapper.name = _model_tool_name(
+                        wrapper._connector.name,
+                        wrapper._remote_tool_name,
+                        connector_id=getattr(wrapper._connector, "id", None),
                     )
 
         logger.info(

@@ -476,7 +476,7 @@ func TestDiscardEndsOnlyANeverAcceptedBatch(t *testing.T) {
 		ctx := context.Background()
 		create := func(id string, accept bool) {
 			t.Helper()
-			m := Meta{ID: id, Owner: testOwner, Status: "processing", Total: 2, MaxConc: 1, CreatedAt: time.Now()}
+			m := Meta{ID: id, Owner: testOwner, Status: "processing", Total: 2, MaxConc: 1, CreatedAt: time.Now(), CallerKind: callerKindInternal}
 			if err := store.Create(ctx, m, namedRequests(2), time.Hour); err != nil {
 				t.Fatal(err)
 			}
@@ -563,7 +563,7 @@ func TestUnacceptedBatchReadsNotAcceptedAfterTheAcceptWindow(t *testing.T) {
 		p := replicaReapingEvery(t, successHandler, store, time.Hour)
 		create := func(id string, created time.Time) {
 			t.Helper()
-			m := Meta{ID: id, Owner: testOwner, Status: "processing", Total: 2, MaxConc: 1, CreatedAt: created}
+			m := Meta{ID: id, Owner: testOwner, Status: "processing", Total: 2, MaxConc: 1, CreatedAt: created, CallerKind: callerKindInternal}
 			if err := store.Create(ctx, m, namedRequests(2), time.Hour); err != nil {
 				t.Fatal(err)
 			}
@@ -638,7 +638,7 @@ func TestItemRunningPastTheDeadlineGetsATimeoutResultNotADeletedBatch(t *testing
 				// reserve), and the result is written before the keys go.
 				created := time.Now().Add(-p.maxAge + 2*time.Second)
 				const id = "batch-deadline"
-				if err := store.Create(ctx, Meta{ID: id, Owner: testOwner, Status: "processing", Total: 1, MaxConc: 1, CreatedAt: created}, namedRequests(1), p.maxAge); err != nil {
+				if err := store.Create(ctx, Meta{ID: id, Owner: testOwner, Status: "processing", Total: 1, MaxConc: 1, CreatedAt: created, CallerKind: callerKindInternal}, namedRequests(1), p.maxAge); err != nil {
 					t.Fatal(err)
 				}
 				if err := store.Register(ctx, id, p.maxAge); err != nil {
@@ -671,7 +671,7 @@ func TestItemsNotStartedBeforeTheMaximumAgeGetAnExpiredResult(t *testing.T) {
 		// Created almost a full maxAge ago: only the margin is left.
 		created := time.Now().Add(-p.maxAge + 30*time.Second)
 		const id = "batch-aged"
-		if err := store.Create(ctx, Meta{ID: id, Owner: testOwner, Status: "processing", Total: 3, MaxConc: 2, CreatedAt: created}, namedRequests(3), p.maxAge); err != nil {
+		if err := store.Create(ctx, Meta{ID: id, Owner: testOwner, Status: "processing", Total: 3, MaxConc: 2, CreatedAt: created, CallerKind: callerKindInternal}, namedRequests(3), p.maxAge); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.Register(ctx, id, p.maxAge); err != nil {
@@ -882,7 +882,7 @@ func TestUnfinishedBatchWithoutItsRequestsEndsOnceAndIsNotReclaimed(t *testing.T
 	store := &claimCountingStore{ReplicatedStore: inner}
 	ctx := context.Background()
 	const id = "batch-no-requests"
-	if err := inner.Create(ctx, Meta{ID: id, Owner: testOwner, Status: "processing", Total: 3, MaxConc: 2, CreatedAt: time.Now()}, namedRequests(3), time.Hour); err != nil {
+	if err := inner.Create(ctx, Meta{ID: id, Owner: testOwner, Status: "processing", Total: 3, MaxConc: 2, CreatedAt: time.Now(), CallerKind: callerKindInternal}, namedRequests(3), time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := inner.Register(ctx, id, time.Hour); err != nil {
@@ -924,7 +924,7 @@ func TestRedisFinishDoesNotRecreateAnExpiredBatch(t *testing.T) {
 	}
 	store, client := newRedisTestStore(t, addr)
 	ctx := context.Background()
-	if err := store.Create(ctx, Meta{ID: "batch-expired", Owner: "org-a", Status: "processing", Total: 1, MaxConc: 1, CreatedAt: time.Now()}, namedRequests(1), time.Hour); err != nil {
+	if err := store.Create(ctx, Meta{ID: "batch-expired", Owner: "org-a", Status: "processing", Total: 1, MaxConc: 1, CreatedAt: time.Now(), CallerKind: callerKindInternal}, namedRequests(1), time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Confirm(ctx, "batch-expired"); err != nil {

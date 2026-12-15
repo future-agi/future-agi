@@ -2,6 +2,7 @@ package files
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -226,9 +227,11 @@ func TestRedisStore_SharedLimitsCapFileSizeAndOrgBytes(t *testing.T) {
 // filename with purpose "batch": its content and its metadata as stored.
 func storedSize(t *testing.T, n int, filename string) int64 {
 	t.Helper()
+	now := time.Now()
+	exp := now.Add(time.Hour).Unix()
 	meta, err := json.Marshal(models.FileObject{
 		ID: "file-" + strings.Repeat("0", 24), Object: "file", Bytes: n,
-		CreatedAt: time.Now().Unix(), Filename: filename, Purpose: "batch", Status: "uploaded",
+		CreatedAt: now.Unix(), ExpiresAt: &exp, Filename: filename, Purpose: "batch", Status: "uploaded",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -320,5 +323,91 @@ func TestRedisStore_FailedWriteReleasesItsReservation(t *testing.T) {
 	lost.redis.exec = client.Do
 	if _, err := lost.UploadErr("org-a", "b.bin", "batch", make([]byte, 10)); err != nil {
 		t.Fatalf("upload after a lost reservation reply = %v, want its bytes given back", err)
+	}
+}
+
+func TestRedisStore_ContentEvictionHiddenFromListAndCount(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStoreWithTTL(client, prefix+"files-evict:v1:", 2*time.Hour)
+
+	meta, err := store.UploadErr("org-alpha", "evict.txt", "batch", []byte("payload"))
+	if err != nil || meta == nil {
+		t.Fatalf("UploadErr = (%v, %v)", meta, err)
+	}
+	if meta.ExpiresAt == nil {
+		t.Fatal("expected ExpiresAt to be populated for Redis-backed file")
+	}
+	delta := *meta.ExpiresAt - meta.CreatedAt
+	if delta < int64((2*time.Hour-5*time.Second)/time.Second) || delta > int64((2*time.Hour+5*time.Second)/time.Second) {
+		t.Fatalf("ExpiresAt delta = %ds, want ~7200s", delta)
+	}
+	rawJSON, err := json.Marshal(meta)
+	if err != nil || !strings.Contains(string(rawJSON), `"expires_at":`) {
+		t.Fatalf("serialized FileObject missing expires_at: %s (err=%v)", rawJSON, err)
+	}
+
+	// Evict only the content key while leaving metadata intact.
+	ctx := context.Background()
+	if err := client.Redis().Del(ctx, store.redis.dataKey(meta.ID)).Err(); err != nil {
+		t.Fatalf("Del dataKey: %v", err)
+	}
+
+	if got, err := store.GetErr(meta.ID, "org-alpha"); err != nil || got != nil {
+		t.Fatalf("GetErr after content eviction = (%v, %v), want (nil, nil)", got, err)
+	}
+	if list, err := store.ListErr("org-alpha", ""); err != nil || len(list) != 0 {
+		t.Fatalf("ListErr after content eviction = (%+v, %v), want empty", list, err)
+	}
+	if c := store.Count(); c != 0 {
+		t.Fatalf("Count after content eviction = %d, want 0", c)
+	}
+	if exists, err := client.Redis().Exists(ctx, store.redis.metaKey(meta.ID)).Result(); err != nil || exists != 0 {
+		t.Fatalf("orphaned metaKey still exists (%d, %v), want 0", exists, err)
+	}
+}
+
+func TestRedisStore_IndexBoundedAcrossTTLCyclesWithoutListOrCount(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStoreWithTTL(client, prefix+"files-prune:v1:", 35*time.Millisecond)
+
+	const cycles = 4
+	const perCycle = 10
+	for cycle := 0; cycle < cycles; cycle++ {
+		for i := 0; i < perCycle; i++ {
+			if _, err := store.UploadErr("org-alpha", "chunk.bin", "batch", []byte("x")); err != nil {
+				t.Fatalf("UploadErr cycle %d/%d: %v", cycle, i, err)
+			}
+		}
+		if cycle < cycles-1 {
+			time.Sleep(60 * time.Millisecond)
+		}
+	}
+
+	ctx := context.Background()
+	allCard, err := client.Redis().ZCard(ctx, store.redis.allIndexKey()).Result()
+	if err != nil {
+		t.Fatalf("ZCard allIndexKey: %v", err)
+	}
+	orgCard, err := client.Redis().ZCard(ctx, store.redis.orgIndexKey("org-alpha")).Result()
+	if err != nil {
+		t.Fatalf("ZCard orgIndexKey: %v", err)
+	}
+	expCard, err := client.Redis().ZCard(ctx, store.redis.expIndexKey()).Result()
+	if err != nil {
+		t.Fatalf("ZCard expIndexKey: %v", err)
+	}
+	// Only the latest cycle (10 files) should remain in the indexes despite 40 uploads and zero List/Count calls.
+	if allCard > perCycle || orgCard > perCycle || expCard > perCycle {
+		t.Fatalf("index cards grew unbounded: all=%d org=%d exp=%d, want <= %d", allCard, orgCard, expCard, perCycle)
 	}
 }

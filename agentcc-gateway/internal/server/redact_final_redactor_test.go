@@ -92,7 +92,7 @@ func TestRedactFinalUnparsableBaseURL(t *testing.T) {
 		{"user_only_bare_percent", "https://SYNTHUSERTOKEN0402%@provider.invalid", true},
 		{"password_port_not_a_number", "https://svc:SYNTHPWport0403@provider.invalid:abc", true},
 		// A port that is not a number may be a password's front (a "#" in
-		// it), so it is redacted too; the host stays.
+		// it), so it is left out too; the host stays.
 		{"port_not_a_number_only", "https://provider.invalid:abc", false},
 	} {
 		for _, call := range []struct{ name, method, path, body string }{
@@ -114,8 +114,8 @@ func TestRedactFinalUnparsableBaseURL(t *testing.T) {
 				if !strings.Contains(e.Message, "provider.invalid") {
 					t.Errorf("the host, which is diagnostic, was lost: %q", e.Message)
 				}
-				if !tc.secret && !strings.Contains(e.Message, "provider.invalid:REDACTED") {
-					t.Errorf("a port that is not a number was not redacted: %q", e.Message)
+				if strings.Contains(e.Message, ":abc") {
+					t.Errorf("a port that is not a number was not left out: %q", e.Message)
 				}
 			})
 		}
