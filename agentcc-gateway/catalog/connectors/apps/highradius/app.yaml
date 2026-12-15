@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "highradius"
-version: "1.0.0"
+version: "1.0.1"
 name: "HighRadius"
 description: "Autonomous Finance platform automating enterprise cash application, credit risk, and AR deductions."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.highradius.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.highradius.com/"

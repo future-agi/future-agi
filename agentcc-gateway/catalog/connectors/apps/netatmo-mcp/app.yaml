@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "netatmo-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Netatmo Smart Sensors MCP"
 description: "Read indoor CO2, noise, weather station readings, and smart valve states via Netatmo MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://dev.netatmo.com/apidocumentation"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dev.netatmo.com/apidocumentation"

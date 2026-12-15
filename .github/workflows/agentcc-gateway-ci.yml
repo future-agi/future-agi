@@ -84,7 +84,10 @@ jobs:
       # ceilings fail any new one. Lower them as the data is cleaned up.
       - name: Audit the connector catalog
         working-directory: agentcc-gateway
-        run: go run ./cmd/agentcc-catalog audit --strict --max-duplicates 118 --max-rest-spec-issues 8044
+        run: |
+          go run ./cmd/agentcc-catalog check --sources-only
+          go run ./cmd/agentcc-catalog check
+          go run ./cmd/agentcc-catalog audit --strict --max-duplicates 50 --max-rest-spec-issues 0
 
       - name: Check generated Go formatting
         working-directory: agentcc-gateway

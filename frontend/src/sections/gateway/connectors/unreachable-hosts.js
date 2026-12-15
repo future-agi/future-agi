@@ -5,6 +5,7 @@
 
 export const UNREACHABLE_HOST_REASON = "endpoint_unreachable";
 
+// BEGIN GENERATED UNREACHABLE_CONNECTOR_HOSTS
 export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "admin.cloud-ara.tyk.io",
   "api.acryldata.io",
@@ -479,6 +480,7 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "your-cluster.es.io",
   "your-store.woocommerce.com",
 ]);
+// END GENERATED UNREACHABLE_CONNECTOR_HOSTS
 
 export function extractProviderHost(urlTemplate) {
   if (typeof urlTemplate !== "string") return null;

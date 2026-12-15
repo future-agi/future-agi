@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "veryfi"
-version: "1.0.0"
+version: "1.0.1"
 name: "Veryfi"
 description: "Real-time multimodal OCR extracting receipts, invoices, checks, and W-2 forms."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.veryfi.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.veryfi.com"

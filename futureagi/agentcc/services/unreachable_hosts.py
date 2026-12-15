@@ -15,6 +15,7 @@ ENDPOINT_UNREACHABLE_REASON = "endpoint_unreachable"
 
 _URL_HOST_RE = re.compile(r"^https?://([^/?#]+)", re.IGNORECASE)
 
+# BEGIN GENERATED UNREACHABLE_CONNECTOR_HOSTS
 UNREACHABLE_CONNECTOR_HOSTS: frozenset[str] = frozenset(
     {
         "admin.cloud-ara.tyk.io",
@@ -491,6 +492,7 @@ UNREACHABLE_CONNECTOR_HOSTS: frozenset[str] = frozenset(
         "your-store.woocommerce.com",
     }
 )
+# END GENERATED UNREACHABLE_CONNECTOR_HOSTS
 
 
 def extract_static_host(url_template: str | None) -> str | None:

@@ -55,6 +55,8 @@ BLOCKED_FIXED_REST_HOSTS: dict[str, str] = {
     "try.access.worldpay.com": "vendor test/try environment",
     "demo.goharbor.io": "public Harbor demo instance",
     "registry.goharbor.io": "public Harbor registry instance",
+    "ci.woodpecker-ci.org": "public Woodpecker CI project instance",
+    "gerrit-review.googlesource.com": "public Gerrit project instance",
 }
 
 SELF_HOSTED_APP_IDS: frozenset[str] = frozenset(
@@ -517,6 +519,157 @@ def sync_bundle(gateway_path: Path, django_path: Path) -> tuple[bool, list[str]]
     ]
 
 
+
+DEFAULT_UNREACHABLE_PY = (
+    REPO_ROOT / "futureagi" / "agentcc" / "services" / "unreachable_hosts.py"
+)
+DEFAULT_UNREACHABLE_JS = (
+    REPO_ROOT
+    / "frontend"
+    / "src"
+    / "sections"
+    / "gateway"
+    / "connectors"
+    / "unreachable-hosts.js"
+)
+_UNREACHABLE_PY_START = "# BEGIN GENERATED UNREACHABLE_CONNECTOR_HOSTS"
+_UNREACHABLE_PY_END = "# END GENERATED UNREACHABLE_CONNECTOR_HOSTS"
+_UNREACHABLE_JS_START = "// BEGIN GENERATED UNREACHABLE_CONNECTOR_HOSTS"
+_UNREACHABLE_JS_END = "// END GENERATED UNREACHABLE_CONNECTOR_HOSTS"
+
+
+def extract_sunset_unreachable_hosts(doc: dict[str, Any]) -> list[str]:
+    """Derive sorted static hosts belonging exclusively to sunset providers.
+
+    Any host that is still referenced by at least one active provider is excluded.
+    This eliminates hand-maintained dead-host allow/deny lists in Django and the UI.
+    """
+    active_hosts: set[str] = set()
+    sunset_hosts: set[str] = set()
+    for p in doc.get("providers") or []:
+        if not isinstance(p, dict):
+            continue
+        lifecycle = p.get("lifecycle") or {}
+        status = str(lifecycle.get("status") or "active").strip().lower()
+        target = sunset_hosts if status == "sunset" else active_hosts
+
+        transport = p.get("transport") or {}
+        t_url = transport.get("url")
+        if isinstance(t_url, str) and "{" not in t_url:
+            host = (urlparse(t_url).hostname or "").strip().lower().rstrip(".")
+            if host and host != "localhost":
+                target.add(host)
+
+        tools = p.get("tools") or {}
+        items = tools.get("items") if isinstance(tools, dict) else None
+        if isinstance(items, list):
+            for tool in items:
+                if not isinstance(tool, dict):
+                    continue
+                schema = tool.get("inputSchema")
+                origin = schema.get("x-origin") if isinstance(schema, dict) else None
+                if isinstance(origin, str) and "{" not in origin:
+                    host = (urlparse(origin).hostname or "").strip().lower().rstrip(".")
+                    if host and host != "localhost":
+                        target.add(host)
+    return sorted(sunset_hosts - active_hosts)
+
+
+def _replace_generated_block(
+    content: str, start_marker: str, end_marker: str, body: str
+) -> str:
+    pattern = re.compile(
+        re.escape(start_marker) + r".*?" + re.escape(end_marker),
+        re.DOTALL,
+    )
+    replacement = f"{start_marker}\n{body}\n{end_marker}"
+    if pattern.search(content):
+        return pattern.sub(replacement, content, count=1)
+    raise ValueError(f"missing markers {start_marker!r} / {end_marker!r}")
+
+
+def render_unreachable_hosts_py_block(hosts: list[str]) -> str:
+    lines = ["UNREACHABLE_CONNECTOR_HOSTS: frozenset[str] = frozenset(", "    {"]
+    for h in hosts:
+        lines.append(f"        "{h}",")
+    lines.append("    }")
+    lines.append(")")
+    return "\n".join(lines)
+
+
+def render_unreachable_hosts_js_block(hosts: list[str]) -> str:
+    lines = ["export const UNREACHABLE_CONNECTOR_HOSTS = new Set(["]
+    for h in hosts:
+        suffix = " // gitleaks:allow" if "api" in h else ""
+        lines.append(f"  "{h}",{suffix}")
+    lines.append("]);")
+    return "\n".join(lines)
+
+
+def sync_unreachable_host_lists(
+    doc: dict[str, Any],
+    py_path: Path = DEFAULT_UNREACHABLE_PY,
+    js_path: Path = DEFAULT_UNREACHABLE_JS,
+) -> list[str]:
+    hosts = extract_sunset_unreachable_hosts(doc)
+    msgs: list[str] = []
+    if py_path.is_file():
+        updated = _replace_generated_block(
+            py_path.read_text(encoding="utf-8"),
+            _UNREACHABLE_PY_START,
+            _UNREACHABLE_PY_END,
+            render_unreachable_hosts_py_block(hosts),
+        )
+        py_path.write_text(updated, encoding="utf-8")
+        msgs.append(f"generated {len(hosts)} sunset hosts into {py_path}")
+    if js_path.is_file():
+        updated = _replace_generated_block(
+            js_path.read_text(encoding="utf-8"),
+            _UNREACHABLE_JS_START,
+            _UNREACHABLE_JS_END,
+            render_unreachable_hosts_js_block(hosts),
+        )
+        js_path.write_text(updated, encoding="utf-8")
+        msgs.append(f"generated {len(hosts)} sunset hosts into {js_path}")
+    return msgs
+
+
+def check_unreachable_host_lists(
+    doc: dict[str, Any],
+    py_path: Path = DEFAULT_UNREACHABLE_PY,
+    js_path: Path = DEFAULT_UNREACHABLE_JS,
+) -> list[str]:
+    hosts = extract_sunset_unreachable_hosts(doc)
+    errs: list[str] = []
+    if py_path.is_file():
+        cur = py_path.read_text(encoding="utf-8")
+        expected = _replace_generated_block(
+            cur,
+            _UNREACHABLE_PY_START,
+            _UNREACHABLE_PY_END,
+            render_unreachable_hosts_py_block(hosts),
+        )
+        if cur != expected:
+            errs.append(
+                f"{py_path} is out of date with catalog bundle sunset hosts "
+                "(run: python3 scripts/sync-connector-catalog.py --sync)"
+            )
+    if js_path.is_file():
+        cur = js_path.read_text(encoding="utf-8")
+        expected = _replace_generated_block(
+            cur,
+            _UNREACHABLE_JS_START,
+            _UNREACHABLE_JS_END,
+            render_unreachable_hosts_js_block(hosts),
+        )
+        if cur != expected:
+            errs.append(
+                f"{js_path} is out of date with catalog bundle sunset hosts "
+                "(run: python3 scripts/sync-connector-catalog.py --sync)"
+            )
+    return errs
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -549,12 +702,45 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    default_gw = resolve_bundle(DEFAULT_GATEWAY_BUNDLE) or DEFAULT_GATEWAY_BUNDLE
+    default_dj = resolve_bundle(DEFAULT_DJANGO_BUNDLE) or DEFAULT_DJANGO_BUNDLE
+    gw_file = resolve_bundle(args.gateway)
+    dj_file = resolve_bundle(args.django)
+    is_default_repo = (
+        gw_file is not None
+        and dj_file is not None
+        and gw_file.resolve() == default_gw.resolve()
+        and dj_file.resolve() == default_dj.resolve()
+    )
     if args.check:
         ok, messages = check_parity(
             args.gateway, args.django, require_present=args.require_present
         )
+        if ok and is_default_repo and gw_file is not None:
+            doc, _ = parse_and_validate_bundle(
+                read_bundle_bytes(gw_file), str(gw_file)
+            )
+            if doc is not None:
+                list_errs = check_unreachable_host_lists(doc)
+                if list_errs:
+                    ok = False
+                    messages.extend(list_errs)
     else:
         ok, messages = sync_bundle(args.gateway, args.django)
+        gw_file = resolve_bundle(args.gateway)
+        dj_file = resolve_bundle(args.django)
+        is_default_repo = (
+            gw_file is not None
+            and dj_file is not None
+            and gw_file.resolve() == default_gw.resolve()
+            and dj_file.resolve() == default_dj.resolve()
+        )
+        if ok and is_default_repo and gw_file is not None:
+            doc, _ = parse_and_validate_bundle(
+                read_bundle_bytes(gw_file), str(gw_file)
+            )
+            if doc is not None:
+                messages.extend(sync_unreachable_host_lists(doc))
 
     stream = sys.stdout if ok else sys.stderr
     for line in messages:
