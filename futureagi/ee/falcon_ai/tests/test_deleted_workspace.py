@@ -451,6 +451,8 @@ def _with_refused_reply(start):
             return_value=Mock(allowed=True, reason=""),
         ),
     ):
+        # A bare mock would report a stop request to the run's stop watcher.
+        buffers.return_value.is_stop_requested.return_value = False
         outcome = async_to_sync(start)()
     return outcome, buffers.return_value, usage
 
