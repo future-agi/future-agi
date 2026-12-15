@@ -135,7 +135,7 @@ def _write_docker_shim(bin_dir: Path, runtime_dir: Path) -> None:
                 code = cmd[1]
                 # Execute slim git-refusal and Django/NLTK assertions in real Python;
                 # skip container-only filesystem/URL-resolver checks.
-                if "NamedTemporaryFile" in code or "get_resolver" in code:
+                if "NamedTemporaryFile" in code or "resolve(" in code or "get_resolver" in code:
                     sys.exit(0)
                 env = dict(os.environ)
                 env["PYTHONPATH"] = {str(runtime_dir)!r}
@@ -176,7 +176,9 @@ def _run_verifier(tmp_path: Path, *, mode: str) -> subprocess.CompletedProcess[s
     )
 
 
-def test_slim_verifier_passes_when_runtime_returns_typed_git_unavailable(tmp_path: Path):
+def test_slim_verifier_passes_when_runtime_returns_typed_git_unavailable(
+    tmp_path: Path,
+):
     res = _run_verifier(tmp_path, mode="refuse")
     assert res.returncode == 0, res.stdout + res.stderr
     assert (
