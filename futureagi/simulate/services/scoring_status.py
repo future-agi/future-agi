@@ -207,6 +207,42 @@ def locked_call_metadata_update(
     return metadata
 
 
+def locked_store_eval_row(
+    call_execution: Any, eval_config_id: str, row: dict[str, Any]
+) -> bool:
+    """Merge one eval row into ``call_execution.eval_outputs`` under a row lock."""
+    key = str(eval_config_id)
+    if (
+        isinstance(call_execution, CallExecution)
+        and call_execution.pk is not None
+        and not call_execution._state.adding
+    ):
+        with transaction.atomic():
+            locked = (
+                CallExecution.objects.select_for_update()
+                .only("id", "eval_outputs")
+                .get(id=call_execution.pk)
+            )
+            outputs = (
+                dict(locked.eval_outputs)
+                if isinstance(locked.eval_outputs, dict)
+                else {}
+            )
+            written = bool(store_eval_row(outputs, key, row))
+            if written:
+                locked.eval_outputs = outputs
+                locked.save(update_fields=["eval_outputs"])
+        call_execution.eval_outputs = outputs
+        return written
+
+    if not isinstance(call_execution.eval_outputs, dict):
+        call_execution.eval_outputs = {}
+    written = bool(store_eval_row(call_execution.eval_outputs, key, row))
+    if written and not isinstance(call_execution, CallExecution):
+        call_execution.save(update_fields=["eval_outputs"])
+    return written
+
+
 def pending_eval_ids(
     metadata: Mapping[str, Any] | None,
     eval_outputs: Mapping[str, Any] | None,
@@ -465,6 +501,46 @@ def mark_eval_progress(call_execution: CallExecution) -> None:
             call_execution_id=str(call_execution.id),
             exc_info=True,
         )
+
+
+def mark_eval_started(call_execution: Any) -> None:
+    """Record ``eval_started=True`` under a row lock without aborting grading."""
+    if (
+        isinstance(call_execution.call_metadata, dict)
+        and call_execution.call_metadata.get("eval_started") is True
+    ):
+        return
+    if (
+        isinstance(call_execution, CallExecution)
+        and call_execution.pk is not None
+        and not call_execution._state.adding
+    ):
+        try:
+
+            def _mark_started(metadata: dict[str, Any]) -> bool | None:
+                if metadata.get("eval_started") is True:
+                    return False
+                metadata["eval_started"] = True
+                return None
+
+            written = locked_call_metadata_update(call_execution.id, _mark_started)
+            if written is not None:
+                call_execution.call_metadata = written
+        except Exception:  # noqa: BLE001 - a missed start stamp must never stop grading
+            logger.warning(
+                "simulate_eval_started_stamp_failed",
+                call_execution_id=str(call_execution.id),
+                exc_info=True,
+            )
+        return
+
+    if not isinstance(call_execution.call_metadata, dict):
+        call_execution.call_metadata = {}
+    call_execution.call_metadata["eval_started"] = True
+    if not isinstance(call_execution, CallExecution) and hasattr(
+        call_execution, "save"
+    ):
+        call_execution.save(update_fields=["call_metadata"])
 
 
 def settle_run(test_execution_id: Any, *, strict: bool = False) -> bool:

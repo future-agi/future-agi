@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "clickhouse-mcp"
+version: "1.0.0"
+name: "ClickHouse Cloud MCP"
+description: "Remote MCP server for running read-only ClickHouse SQL queries and inspecting MergeTree tables."
+vendor:
+  name: "ClickHouse"
+  domains:
+    - "clickhouse.com"
+    - "clickhouse.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "olap"
+  - "columnar-db"
+  - "mcp"
+tags:
+  - "clickhouse"
+  - "sql"
+  - "analytics"
+  - "mcp"
+docsUrl: "https://clickhouse.com/docs/use-cases/AI/MCP/overview"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://clickhouse.com/docs/use-cases/AI/MCP/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -15,7 +15,12 @@ export default function ProviderKeyAuthBanner({ providers }) {
   if (rejected.length === 0) return null;
 
   return (
-    <Stack spacing={2} sx={{ mb: 2, flexShrink: 0 }}>
+    <Stack
+      spacing={2}
+      role="region"
+      aria-label="Rejected API keys"
+      sx={{ mb: 2, flexShrink: 0, maxHeight: 240, overflowY: "auto" }}
+    >
       {rejected.map((p) => {
         // Empty when the time can't be read; the raw value is never shown.
         const failedAt = fDateTimeLocal(p.auth_failed_at);

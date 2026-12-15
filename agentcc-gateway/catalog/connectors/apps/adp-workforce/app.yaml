@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "adp-workforce"
+version: "1.0.0"
+name: "ADP Workforce Now"
+description: "Enterprise HRIS, payroll statements, tax withholdings, and worker onboarding."
+vendor:
+  name: "ADP"
+  domains:
+    - "adp.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hris"
+  - "payroll"
+  - "benefits"
+tags:
+  - "adp"
+  - "payroll"
+  - "associates"
+  - "hris"
+docsUrl: "https://developers.adp.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.adp.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

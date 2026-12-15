@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "magnolia-cms"
+version: "1.0.0"
+name: "Magnolia CMS"
+description: "Enterprise composable CMS unifying visual SPA page authoring, DAM connectors, and personalization."
+vendor:
+  name: "Magnolia International"
+  domains:
+    - "magnolia-cms.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "enterprise-cms"
+  - "dxp"
+  - "headless-cms"
+tags:
+  - "java-cms"
+  - "composable-dxp"
+  - "pages"
+  - "enterprise"
+docsUrl: "https://docs.magnolia-cms.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.magnolia-cms.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

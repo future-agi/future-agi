@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "vouch-insurance"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/vouch-insurance/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Vouch Insurance API key"
+      help: "API credential from your Vouch Insurance developer settings."
+      helpUrl: "https://docs.vouch.us/"
+  verify:
+    tool: "list_vouch_policies"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.vouch.us/"
+    format: "openapi-3"
+    sha256: "b63da377ffde75aa66c45709d6fbb869e677d9e76d5ea7483e9bbc3948561582"
+    licence: "Vendor API specification at vouch.us"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.vouch.us/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

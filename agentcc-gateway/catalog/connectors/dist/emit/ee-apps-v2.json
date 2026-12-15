@@ -1,0 +1,4047 @@
+{
+  "schema": "connector-ee-apps/v2",
+  "bundle": {
+    "version": "2026.12.11.0",
+    "sha256": "1e23408a2e039c00a85abc9c323f7bc59d100100e57c1e38b77b8d63a70e254e"
+  },
+  "apps": [
+    {
+      "id": "affinity",
+      "name": "Affinity",
+      "description": "Search and update companies, opportunities, notes, meetings and reminders in Affinity.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.affinity.co/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_AFFINITY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "An Affinity API key from Settings, Manage Apps. Needs an Affinity Scale, Advanced or Enterprise plan.",
+            "helpUrl": "https://developer.affinity.co/pages/mcp/authentication"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "agentmail",
+      "name": "AgentMail",
+      "description": "Give agents email inboxes: read, send and draft messages and manage threads.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.agentmail.to/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_AGENTMAIL",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "secret": true,
+            "label": "AgentMail API key",
+            "help": "An API key from the AgentMail console.",
+            "helpUrl": "https://docs.agentmail.to/integrations/mcp.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "airtable",
+      "name": "Airtable",
+      "description": "Bases, tables and records.",
+      "category": "data",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://airtable.com/oauth2/v1/authorize",
+        "tokenUrl": "https://airtable.com/oauth2/v1/token",
+        "scopes": "data.records:read data.records:write schema.bases:read schema.bases:write data.recordComments:read data.recordComments:write workspacesAndBases:read",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "basic"
+      },
+      "mcpUrl": "https://mcp.airtable.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_AIRTABLE",
+      "source": "built-in"
+    },
+    {
+      "id": "anchor-browser",
+      "name": "Anchor Browser",
+      "description": "Run browser tasks, execute site actions, and manage browser sessions and identities.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.anchorbrowser.io/v1/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_ANCHOR_BROWSER",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "anchor-api-key",
+            "secret": true,
+            "label": "API key",
+            "help": "Create an API key at app.anchorbrowser.io/api-keys for the desired project. Supply the raw key in the anchor-api-key header. Browser tasks and sessions consume your project's usage credits.",
+            "helpUrl": "https://docs.anchorbrowser.io/advanced/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "apify",
+      "name": "Apify",
+      "description": "Discover and run web-scraping Actors, fetch pages, and retrieve extracted data and run results.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.apify.com",
+      "envPrefix": "OMEGA_INTEGRATION_APIFY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API token",
+            "help": "Get an Apify API token from API & Integrations in Apify Console. It permits Actor runs and access to storage and results within its permissions; runs consume your account's usage allowance.",
+            "helpUrl": "https://docs.apify.com/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "apollo",
+      "name": "Apollo",
+      "description": "Sales prospecting: people and company enrichment, lists, sequences and tasks.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.apollo.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_APOLLO",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-Api-Key",
+            "secret": true,
+            "label": "Master API key",
+            "help": "An Apollo API key created with Set as master key on. Calls act as your workspace's longest-standing active admin and spend workspace credits.",
+            "helpUrl": "https://docs.apollo.io/docs/apollo-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "arize",
+      "name": "Arize",
+      "description": "Inspect traces and manage projects, datasets, experiments, evaluators, monitors and prompts.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.arize.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_ARIZE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Arize API key",
+            "help": "Create a user or service API key in Arize AX Settings > API Keys. Use a global/US account; EU and Canada keys need their regional endpoints. Calls inherit the key's role, including writes and deletes. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://arize.com/docs/api-clients/mcp/authentication"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "asana",
+      "name": "Asana",
+      "description": "Tasks, projects and work in Asana.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://app.asana.com/-/oauth_authorize",
+        "tokenUrl": "https://app.asana.com/-/oauth_token",
+        "scopes": "",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.asana.com/v2/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_ASANA",
+      "source": "built-in"
+    },
+    {
+      "id": "assemblyai",
+      "name": "AssemblyAI",
+      "description": "Transcribe audio, retrieve transcripts, summarize speech, and extract speech insights.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.assemblyai.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_ASSEMBLYAI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "Create an AssemblyAI API key in the dashboard's API Keys page. Transcription and speech-understanding calls use your account's normal API rates and limits.",
+            "helpUrl": "https://www.assemblyai.com/docs/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "atlassian",
+      "name": "Jira and Confluence",
+      "description": "Jira issues and Confluence pages.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.atlassian.com/v2/mcp?tools=all",
+      "envPrefix": "OMEGA_INTEGRATION_ATLASSIAN",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Service account API key",
+            "help": "An API key of an Atlassian service account. Your organization admin must enable API token authentication for Rovo MCP.",
+            "helpUrl": "https://developer.atlassian.com/cloud/rovo-mcp/guides/configuring-authentication-via-api-token/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "axiom",
+      "name": "Axiom",
+      "description": "Explore datasets and query logs, traces and events to investigate application behavior.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.axiom.co/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_AXIOM",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal access token",
+            "help": "Create a PAT in Settings > Profile > Personal tokens > New token. It has your account's full permissions and cannot be narrowed like an API token. Supply the organization ID separately. This is Axiom's US MCP endpoint; query costs apply.",
+            "helpUrl": "https://axiom.co/docs/reference/tokens"
+          },
+          {
+            "in": "header",
+            "name": "x-axiom-org-id",
+            "secret": false,
+            "label": "Organization ID",
+            "help": "Enter the organization ID from Settings > General > ID. Axiom requires it alongside a personal access token on each MCP request.",
+            "helpUrl": "https://axiom.co/docs/reference/tokens"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "bannerbear",
+      "name": "Bannerbear",
+      "description": "Manage templates and publications, generate images and animations, and run creative workflows.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.bannerbear.com",
+      "envPrefix": "OMEGA_INTEGRATION_BANNERBEAR",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Bannerbear v5 API key",
+            "help": "Create a Bannerbear v5 API key under Developers > API Keys and grant only the template access you need. Supply the key without the Bearer prefix. Generation and workflows consume your workspace's credits.",
+            "helpUrl": "https://www.bannerbear.com/blog/how-to-set-up-bannerbear-mcp-in-openclaw/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "baseten",
+      "name": "Baseten",
+      "description": "Manage models and deployments in your Baseten workspace.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.baseten.co/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BASETEN",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Baseten management API key",
+            "help": "Create a dedicated Baseten API key with management permissions for headless access. The MCP server connects to the workspace that owns the key. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.baseten.co/agent-setup"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "better-stack",
+      "name": "Better Stack",
+      "description": "Query telemetry, investigate incidents and errors, and manage monitors and escalation policies.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.betterstack.com",
+      "envPrefix": "OMEGA_INTEGRATION_BETTER_STACK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API token",
+            "help": "Create an API token in Better Stack's API tokens settings. Its scope controls accessible resources. Read & write access is required to create, modify or remove monitors, heartbeats, escalation policies and catalog data.",
+            "helpUrl": "https://betterstack.com/docs/getting-started/integrations/mcp/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "bitbucket",
+      "name": "Bitbucket",
+      "description": "Repositories, pull requests and pipelines through Atlassian's hosted MCP server.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.atlassian.com/v2/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BITBUCKET",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Basic ",
+            "secret": true,
+            "label": "Encoded email and API token",
+            "help": "Base64-encode email:scoped API token created in your Atlassian account security settings. Select Bitbucket permissions. An org admin must enable API token auth, and the Bitbucket workspace must be linked to the org. Supply the encoded pair without the Basic prefix.",
+            "helpUrl": "https://support.atlassian.com/atlassian-rovo-mcp-server/docs/configuring-authentication-via-api-token/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "bland-ai",
+      "name": "Bland AI",
+      "description": "Build and publish voice agents, place calls, send texts and inspect call analytics.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.bland.ai/v1/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BLAND_AI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Bland full-access API key",
+            "help": "Create a full-access Bland API key in dashboard settings; restricted keys cannot connect. Calls act within one organization and may place billable calls or publish agents. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.bland.ai/integrations/mcp/overview"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "box",
+      "name": "Box",
+      "description": "Search and manage files, folders and enterprise content in Box.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://account.box.com/api/oauth2/authorize",
+        "tokenUrl": "https://api.box.com/oauth2/token",
+        "scopes": "",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.box.com/",
+      "envPrefix": "OMEGA_INTEGRATION_BOX",
+      "source": "built-in"
+    },
+    {
+      "id": "braintrust",
+      "name": "Braintrust",
+      "description": "Query traces and experiments, manage datasets and prompts, and run evaluations.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.braintrust.dev/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BRAINTRUST",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Braintrust API key",
+            "help": "Create a Braintrust API key in Settings > API keys. Use the US data plane for this endpoint; EU and self-hosted deployments have different URLs. Calls use the key owner's permissions. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.braintrust.dev/integrations/developer-tools/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "brandfetch",
+      "name": "Brandfetch",
+      "description": "Look up brand logos, colors, fonts and company data from Brandfetch.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.brandfetch.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BRANDFETCH",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Brandfetch MCP token",
+            "help": "An MCP token generated in the Keys and MCP section of the Brandfetch developer dashboard.",
+            "helpUrl": "https://docs.brandfetch.com/mcp/overview.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "brevo",
+      "name": "Brevo",
+      "description": "Manage contacts, email campaigns, transactional messaging, and CRM records.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.brevo.com/v1/brevo/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BREVO",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "MCP server API key",
+            "help": "In Account > SMTP & API > API Keys, generate a key with Create MCP server API key enabled. This MCP token grants full read/write access to your Brevo account; it has no per-token permission scopes.",
+            "helpUrl": "https://developers.brevo.com/docs/integration-guide"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "brex",
+      "name": "Brex",
+      "description": "Inspect expenses, bills, card metadata and banking transactions, and update expense details.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.brex.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BREX",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API token",
+            "help": "An account or card admin creates a scoped token in Settings > Developer > API after accepting the Developer API agreement. Enable Brex in AI assistants under Beta features. Token scopes limit the available tools; permitted tools can update expenses.",
+            "helpUrl": "https://developer.brex.com/docs/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "bright-data",
+      "name": "Bright Data",
+      "description": "Search the web and extract live pages as Markdown using Bright Data's hosted web tools.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.brightdata.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BRIGHT_DATA",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API token",
+            "help": "Create an agent API key in Bright Data account settings, preferably with User permission. Web searches and page reads use your account's free allowance and usage-based billing.",
+            "helpUrl": "https://brightdata.com/blog/ai/lightweight-serp-grounding-with-bright-data-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "browser-use",
+      "name": "Browser Use",
+      "description": "Run cloud browser automation tasks.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.browser-use.com/v3/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BROWSER_USE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Browser Use API key",
+            "help": "An API key from the API keys tab of your Browser Use Cloud settings.",
+            "helpUrl": "https://cloud.browser-use.com/settings?tab=api-keys"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "browserbase",
+      "name": "Browserbase",
+      "description": "A cloud browser session to navigate, act on and extract from web pages.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.browserbase.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BROWSERBASE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "query",
+            "name": "browserbaseApiKey",
+            "secret": true,
+            "label": "API key",
+            "help": "A Browserbase API key, sent as the browserbaseApiKey query parameter of the MCP URL. Browserbase's own access logs may record the key.",
+            "helpUrl": "https://docs.browserbase.com/integrations/mcp/setup"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "browserless",
+      "name": "Browserless",
+      "description": "Automate cloud browsers, scrape and crawl pages, and inspect browser account usage.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.browserless.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BROWSERLESS",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API token",
+            "help": "Copy an API token from your Browserless dashboard. Supply the token without the Bearer prefix. Browser sessions consume account units; proxy traffic and CAPTCHA solving can add usage. The default region is US West.",
+            "helpUrl": "https://docs.browserless.io/mcp/browserless-mcp-server/setup"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "buffer",
+      "name": "Buffer",
+      "description": "Manage social channels, schedule posts, organize ideas, and retrieve post analytics.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.buffer.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_BUFFER",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Buffer API key",
+            "help": "Generate a Buffer API key in Settings > API. Supply the key without the Bearer prefix. The key reaches every organization and channel on your account; enable posting permission only when needed. MCP shares your plan's API limits.",
+            "helpUrl": "https://developers.buffer.com/guides/integrations/other-ai-tools.html"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "buildkite",
+      "name": "Buildkite",
+      "description": "Inspect pipelines, builds, logs and test failures; start builds and retry jobs.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.buildkite.com/direct",
+      "envPrefix": "OMEGA_INTEGRATION_BUILDKITE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API access token",
+            "help": "Create a Buildkite API access token in your user settings with the minimum scopes needed. The hosted server passes it to the Buildkite REST API; scopes control which tools succeed. Starting builds can incur compute charges. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://buildkite.com/docs/apis/managing-api-tokens"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "canva",
+      "name": "Canva",
+      "description": "Create, find, edit and export Canva designs and manage assets.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://www.canva.com/api/oauth/authorize",
+        "tokenUrl": "https://api.canva.com/auth/v1/oauth/token",
+        "scopes": "profile:read design:meta:read design:content:write design:content:read folder:read folder:write brandtemplate:content:read brandtemplate:meta:read brandtemplate:content:write comment:write comment:read asset:read asset:write brandkit:read help:answers:read help:answers:write",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "basic"
+      },
+      "mcpUrl": "https://api.canva.com/connect/v1/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CANVA",
+      "source": "built-in"
+    },
+    {
+      "id": "capsule-crm",
+      "name": "Capsule CRM",
+      "description": "Search and manage contacts, opportunities, projects, tasks and notes in Capsule CRM.",
+      "category": "data",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://api.capsulecrm.com/oauth/authorise",
+        "tokenUrl": "https://api.capsulecrm.com/oauth/token",
+        "scopes": "read write",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp-server.capsulecrm.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CAPSULE_CRM",
+      "source": "built-in"
+    },
+    {
+      "id": "checkly",
+      "name": "Checkly",
+      "description": "Inspect monitoring checks and results, run deployed checks, and manage status page incidents.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.checklyhq.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CHECKLY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Checkly API key",
+            "help": "Create a user API key in User Settings or a service API key in Account Settings. Service keys require Starter, Team or Enterprise and are account-scoped. Deprecated account keys are rejected. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://www.checklyhq.com/docs/admin/creating-api-key"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "circleci",
+      "name": "CircleCI",
+      "description": "Inspect pipeline status, debug failed builds and flaky tests, and run or rerun workflows.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.circleci.com/v1/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CIRCLECI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal API token",
+            "help": "Create a CircleCI personal API token in User Settings. The hosted MCP server uses your account's project access for pipeline inspection and operations. Running builds can consume credits. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://circleci.com/docs/guides/toolkit/managing-api-tokens/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "close",
+      "name": "Close",
+      "description": "Sales CRM: leads, contacts, opportunities and activities.",
+      "category": "data",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://app.close.com/oauth2/authorize/",
+        "tokenUrl": "https://api.close.com/oauth2/token/",
+        "scopes": "mcp.read mcp.write_safe mcp.write_destructive offline_access",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.close.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CLOSE",
+      "source": "built-in"
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "description": "The Cloudflare API through search and execute tools, and developer docs through the docs tool.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.cloudflare.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CLOUDFLARE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API token",
+            "help": "A Cloudflare user or account API token, sent as a bearer token. The agent can do what the token's permissions allow, so grant only what it needs.",
+            "helpUrl": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "cloudinary",
+      "name": "Cloudinary",
+      "description": "Upload, search, transform, organize, rename, and delete image and video assets.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://asset-management.mcp.cloudinary.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CLOUDINARY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "cloudinary-url",
+            "secret": true,
+            "label": "Cloudinary URL",
+            "help": "Use the full Cloudinary URL containing your cloud name, API key and API secret from Console Settings > API Keys. It authorizes asset management and transformations; usage consumes your Cloudinary credits.",
+            "helpUrl": "https://cloudinary.com/documentation/cloudinary_llm_mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "cockroachdb-cloud",
+      "name": "CockroachDB Cloud",
+      "description": "Explore clusters and schemas, run SQL queries and create databases, tables and rows.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://cockroachlabs.cloud/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_COCKROACHDB_CLOUD",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Service account API key",
+            "help": "Create a service account and API key in CockroachDB Cloud Console. Assign Cluster Admin, Cluster Operator or Cluster Data Accessor on the intended clusters. Calls use the service account's permissions. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.cockroachlabs.com/docs/cockroachcloud/connect-to-the-cockroachdb-cloud-mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "comfy-cloud",
+      "name": "Comfy Cloud",
+      "description": "Generate images, video, audio and 3D, and run ComfyUI workflows on Comfy Cloud.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://cloud.comfy.org/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_COMFY_CLOUD",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "secret": true,
+            "label": "API key",
+            "help": "A Comfy Cloud API key, sent in the X-API-Key header. Generations use your account's credits.",
+            "helpUrl": "https://docs.comfy.org/agent-tools/cloud"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "context7",
+      "name": "Context7",
+      "description": "Find current, version-specific library documentation and code examples for coding agents.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.context7.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CONTEXT7",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Context7 API key",
+            "help": "Create an API key in Context7 Dashboard > Settings > API Keys. Keys belong to one teamspace; read-only keys can retrieve documentation. Calls use the team's allowance and paid overage rules. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://context7.com/docs/howto/api-keys"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "coralogix",
+      "name": "Coralogix",
+      "description": "Query observability data and investigate logs, metrics, traces and alerts in the EU2 region.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.eu2.coralogix.com/mgmt/api/v1/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CORALOGIX",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal API key",
+            "help": "Create a personal Coralogix API key, not an ingestion key, for an EU2 account. MCP inherits the key owner's permissions. This fixed endpoint serves EU2 only. Olly tools are not enabled by this provider.",
+            "helpUrl": "https://coralogix.com/docs/user-guides/mcp-server/setup/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "courier",
+      "name": "Courier",
+      "description": "Send notifications and manage templates and journeys across channels with Courier.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.courier.com",
+      "envPrefix": "OMEGA_INTEGRATION_COURIER",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Courier API key",
+            "help": "A Courier API key from the API Keys page of your Courier workspace. Each workspace environment has its own keys, so start with the test environment.",
+            "helpUrl": "https://www.courier.com/docs/resources/mcp.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "crisp",
+      "name": "Crisp",
+      "description": "Read customer conversations, send messages and update conversation state in Crisp.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.crisp.chat/mcp/",
+      "envPrefix": "OMEGA_INTEGRATION_CRISP",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "MCP server token",
+            "help": "Generate an MCP Server Token in Settings > Workspace Settings > Advanced configuration. Supply the token without the Bearer prefix. Token regeneration also rotates related REST API credentials; coordinate before regenerating.",
+            "helpUrl": "https://docs.crisp.chat/guides/mcp-server/quickstart/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "cronitor",
+      "name": "Cronitor",
+      "description": "Manage monitors, status pages, issues, notification lists, groups and environments.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://cronitor.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_CRONITOR",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "SDK Integration API key",
+            "help": "Copy your organization's existing SDK Integration key from API Settings. This organization-wide key may also be used by SDK or CLI installations; rotating it affects those consumers. MCP must be enabled for the organization. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://cronitor.io/docs/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "dataforseo",
+      "name": "DataForSEO",
+      "description": "SEO and search data from DataForSEO: SERP results, keywords, backlinks and on-page analysis.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.dataforseo.com/v3/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_DATAFORSEO",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Basic ",
+            "secret": true,
+            "label": "Base64 API token",
+            "help": "In the DataForSEO API Access dashboard, copy the pre-encoded token, or Base64-encode your API login and password joined by a colon. Supply the encoded value without the Basic prefix. Calls are billed per request to your account.",
+            "helpUrl": "https://dataforseo.com/model-context-protocol"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "dbt-cloud",
+      "name": "dbt Cloud",
+      "description": "Inspect dbt metadata and query models for accounts hosted on cloud.getdbt.com.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://cloud.getdbt.com/api/ai/v1/mcp/",
+      "envPrefix": "OMEGA_INTEGRATION_DBT_CLOUD",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal access token",
+            "help": "Only for accounts whose MCP Endpoint URL uses cloud.getdbt.com. Create a PAT with the linked token guide (a Developer, Read-only or IT license can create one; the Developer permission set is not needed to connect). Tools inherit the token owner's permissions. Service tokens cannot run execute_sql.",
+            "helpUrl": "https://docs.getdbt.com/docs/dbt-apis/user-tokens"
+          },
+          {
+            "in": "header",
+            "name": "x-dbt-prod-environment-id",
+            "secret": false,
+            "label": "Production environment ID",
+            "help": "Enter the numeric production environment ID from Orchestration > Environments, not a URL. It must belong to the same project as the development environment.",
+            "helpUrl": "https://docs.getdbt.com/docs/dbt-ai/setup-remote-mcp"
+          },
+          {
+            "in": "header",
+            "name": "x-dbt-dev-environment-id",
+            "secret": false,
+            "label": "Development environment ID",
+            "help": "Enter the numeric development environment ID from the same project as the production environment. This header is required for execute_sql and dbt v2 tools.",
+            "helpUrl": "https://docs.getdbt.com/docs/dbt-ai/setup-remote-mcp"
+          },
+          {
+            "in": "header",
+            "name": "x-dbt-user-id",
+            "secret": false,
+            "label": "Token owner's user ID",
+            "help": "Enter the numeric dbt user ID of the person who created the PAT. Required for execute_sql and dbt v2 tools; it must match the token owner.",
+            "helpUrl": "https://docs.getdbt.com/docs/dbt-ai/setup-remote-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "deepgram",
+      "name": "Deepgram",
+      "description": "Search Deepgram's documentation and developer knowledge sources.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.dx.deepgram.com/kapa/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_DEEPGRAM",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Deepgram API key from the Deepgram Console. This server only searches Deepgram's documentation.",
+            "helpUrl": "https://github.com/deepgram/skills/blob/main/skills/setup-mcp/SKILL.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "diffbot",
+      "name": "Diffbot",
+      "description": "Search web knowledge, extract structured page data, resolve entities, and crawl sites.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.diffbot.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_DIFFBOT",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API token",
+            "help": "Create a Diffbot account and obtain an API token. Supply the token without the Bearer prefix. Extraction, crawling and Knowledge Graph calls consume your plan's credits.",
+            "helpUrl": "https://www.diffbot.com/docs/interfaces/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "digitalocean",
+      "name": "DigitalOcean",
+      "description": "Discover and invoke tools for cloud compute, apps, databases, networking and storage.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.digitalocean.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_DIGITALOCEAN",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal access token",
+            "help": "Create a DigitalOcean personal access token on the Applications & API page with scopes for the services you need. MCP calls use those permissions and can provision billable infrastructure. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://docs.digitalocean.com/reference/mcp/configure-mcp/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "dropbox",
+      "name": "Dropbox",
+      "description": "Search, read, organize and share files and folders in Dropbox.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://www.dropbox.com/oauth2/authorize",
+        "tokenUrl": "https://api.dropboxapi.com/oauth2/token",
+        "scopes": "account_info.read file_requests.read file_requests.write files.content.read files.content.write files.metadata.read sharing.read sharing.write",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body",
+        "extraAuthorizeParams": {
+          "token_access_type": "offline"
+        }
+      },
+      "mcpUrl": "https://mcp.dropbox.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_DROPBOX",
+      "source": "built-in"
+    },
+    {
+      "id": "dub",
+      "name": "Dub",
+      "description": "Manage partner programs, applications, commissions, and attribution.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.dub.sh/mcp/dub-partners",
+      "envPrefix": "OMEGA_INTEGRATION_DUB",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Mcp-Dub-Token",
+            "secret": true,
+            "label": "Dub API key",
+            "help": "Use a Dub API key for headless clients; do not share or commit it. Header-authenticated connections are not listed in the Connections card; revoke access by deleting the API key.",
+            "helpUrl": "https://dub.co/docs/mcp-server.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "dune",
+      "name": "Dune",
+      "description": "Search Dune blockchain data, write and run DuneSQL queries and read results.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.dune.com/mcp/v1",
+      "envPrefix": "OMEGA_INTEGRATION_DUNE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "x-dune-api-key",
+            "secret": true,
+            "label": "Dune API key",
+            "help": "A Dune API key from your Dune account. Keep it out of the server address.",
+            "helpUrl": "https://docs.dune.com/api-reference/overview/authentication.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "easypost",
+      "name": "EasyPost",
+      "description": "Quote shipping rates, buy labels, track packages and verify addresses.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://app-api.easypost.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_EASYPOST",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Production API key",
+            "help": "Use a production key from your EasyPost API Keys settings, without the Bearer prefix. Test keys are unsupported. All MCP calls run in production; label purchases debit your postage wallet and metered operations may incur charges.",
+            "helpUrl": "https://docs.easypost.com/guides/mcp-guide"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "exa",
+      "name": "Exa",
+      "description": "Web search, page fetching and multi-step research with Exa Agent.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.exa.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_EXA",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "secret": true,
+            "label": "API key",
+            "help": "An Exa API key, sent in the x-api-key header. Calls use your Exa team's plan and limits.",
+            "helpUrl": "https://exa.ai/docs/get-started/exa-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "fal-ai",
+      "name": "Fal.ai",
+      "description": "Inspect fal apps, request logs, model requests, usage, and platform state through read-only tools.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.fal.ai/v1/mcp/platform",
+      "envPrefix": "OMEGA_INTEGRATION_FAL_AI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Key ",
+            "secret": true,
+            "label": "API key",
+            "help": "Create a fal API key at fal.ai/dashboard/keys using the recommended Read-only preset. Platform tools inspect apps, logs, requests and usage within the key's permissions; this is not the model-generation MCP relay.",
+            "helpUrl": "https://fal.ai/docs/documentation/setting-up/platform-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "firecrawl",
+      "name": "Firecrawl",
+      "description": "Web search, page scraping and document parsing for agents.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.firecrawl.dev/v2/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_FIRECRAWL",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Firecrawl API key, sent as a bearer token. It reaches the full tool surface on your team's plan.",
+            "helpUrl": "https://docs.firecrawl.dev/mcp-server/keyless"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "fireflies",
+      "name": "Fireflies.ai",
+      "description": "Meeting transcripts, summaries, action items and soundbites.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.fireflies.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_FIREFLIES",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Fireflies API key, from Settings > Developer Settings in Fireflies.",
+            "helpUrl": "https://docs.fireflies.ai/getting-started/mcp-configuration"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "fivetran",
+      "name": "Fivetran",
+      "description": "Query data and discover business context from a configured Fivetran Context Layer.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.fivetran.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_FIVETRAN",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Context Layer system key",
+            "help": "An admin creates a system key under Context > MCP Access > System keys. Supply the bearer token from Playground > Connect, without Bearer. Requires a configured Context Layer on an eligible plan and destination; this is not a REST API key/secret pair.",
+            "helpUrl": "https://fivetran.com/docs/context-layer/agent-context-mcp/setup-guide"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "front",
+      "name": "Front",
+      "description": "Search and manage shared inbox conversations, messages and contacts in Front.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://app.frontapp.com/oauth/authorize",
+        "tokenUrl": "https://app.frontapp.com/oauth/token",
+        "scopes": "",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.frontapp.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_FRONT",
+      "source": "built-in"
+    },
+    {
+      "id": "fullstory",
+      "name": "Fullstory",
+      "description": "Query Fullstory digital experience data, sessions and behavioral insights.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.fullstory.com/mcp/fullstory",
+      "envPrefix": "OMEGA_INTEGRATION_FULLSTORY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Fullstory API key from Settings > Integrations > API Keys. It belongs to one org.",
+            "helpUrl": "https://developer.fullstory.com/mcp/authentication/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "gitbook",
+      "name": "GitBook",
+      "description": "Configure GitBook sites, open change requests and draft and edit documentation pages.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.gitbook.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_GITBOOK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal access token",
+            "help": "A personal access token from the Developer settings of your GitBook account. It carries the full privileges of the account that created it.",
+            "helpUrl": "https://gitbook.com/docs/developers/gitbook-api/authentication.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "description": "Issues, pull requests and code in your repositories.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://github.com/login/oauth/authorize",
+        "tokenUrl": "https://github.com/login/oauth/access_token",
+        "scopes": "offline_access",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://api.githubcopilot.com/mcp/",
+      "envPrefix": "OMEGA_INTEGRATION_GITHUB",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal access token",
+            "help": "A GitHub personal access token. The server can use many GitHub APIs, so grant only the permissions the agent needs.",
+            "helpUrl": "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "gitlab",
+      "name": "GitLab",
+      "description": "Projects, issues, merge requests, pipelines and code on GitLab.com.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://gitlab.com/api/v4/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_GITLAB",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "PRIVATE-TOKEN",
+            "secret": true,
+            "label": "Fine-grained personal access token",
+            "help": "A GitLab fine-grained personal access token with the MCP tool resource and the Execute permission. A top-level group Owner must allow MCP server access. Calls act as the token's owner.",
+            "helpUrl": "https://docs.gitlab.com/user/model_context_protocol/mcp_server/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "google-analytics",
+      "name": "Google Analytics",
+      "description": "Read Analytics reports, realtime metrics and reporting metadata.",
+      "category": "data",
+      "group": "google",
+      "oauth": {
+        "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+        "tokenUrl": "https://oauth2.googleapis.com/token",
+        "scopes": "https://www.googleapis.com/auth/analytics.readonly",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body",
+        "extraAuthorizeParams": {
+          "access_type": "offline",
+          "prompt": "consent"
+        }
+      },
+      "mcpUrl": "https://analyticsdata.googleapis.com/mcp/v1",
+      "envPrefix": "OMEGA_INTEGRATION_GOOGLE_ANALYTICS",
+      "source": "built-in"
+    },
+    {
+      "id": "google-maps",
+      "name": "Google Maps",
+      "description": "Places, weather and routes from Google Maps, through Maps Experience agent tools.",
+      "category": "data",
+      "group": "google",
+      "oauth": {},
+      "mcpUrl": "https://mapstools.googleapis.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_GOOGLE_MAPS",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-Goog-Api-Key",
+            "secret": true,
+            "label": "API key",
+            "help": "A Google Maps Platform API key from a billing-enabled Cloud project with the Maps Experience agent tools API enabled. Restrict the key to that API.",
+            "helpUrl": "https://developers.google.com/maps/ai/maps-experience-agent-tools"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "hcp-terraform",
+      "name": "HCP Terraform",
+      "description": "Inspect Terraform workspaces and runs, search registries, and manage infrastructure workflows.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.terraform.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_HCP_TERRAFORM",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "HCP Terraform API token",
+            "help": "Create an HCP Terraform user or team API token. Only US HCP Terraform organizations are supported, not Terraform Enterprise or HCP Europe. The hosted server is beta; HashiCorp discourages production use. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://developer.hashicorp.com/terraform/mcp-server/deploy/remote-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "honeycomb",
+      "name": "Honeycomb",
+      "description": "Query telemetry, inspect traces, investigate latency and errors, and manage Boards and alerts.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.honeycomb.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_HONEYCOMB",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Management key ID and secret",
+            "help": "A team owner creates a Management API Key in Account > Team Settings > API Keys. Enter KEY_ID:SECRET_KEY without spaces. Grant Model Context Protocol and Environments read access, plus write only if needed. Enable Honeycomb Intelligence. This endpoint serves the US region.",
+            "helpUrl": "https://docs.honeycomb.io/integrations/mcp/configuration-guide"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "hubspot",
+      "name": "HubSpot",
+      "description": "CRM records, activities, marketing content and analytics.",
+      "category": "data",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://mcp.hubspot.com/oauth/authorize/user",
+        "tokenUrl": "https://mcp.hubspot.com/oauth/v3/token",
+        "scopes": "",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.hubspot.com",
+      "envPrefix": "OMEGA_INTEGRATION_HUBSPOT",
+      "source": "built-in"
+    },
+    {
+      "id": "hugging-face",
+      "name": "Hugging Face",
+      "description": "Search models and datasets, inspect Hub repositories, and use configured Spaces and compute tools.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://huggingface.co/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_HUGGING_FACE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "User access token",
+            "help": "Create a fine-grained user access token in Settings > Access Tokens. It authorizes Hub and configured Space tools subject to its permissions; compute tools can incur charges.",
+            "helpUrl": "https://huggingface.co/docs/hub/en/security-tokens"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "hunter",
+      "name": "Hunter",
+      "description": "Find and verify email addresses, search companies and manage leads and sequences in Hunter.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.hunter.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_HUNTER",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-API-KEY",
+            "secret": true,
+            "label": "Hunter API key",
+            "help": "A Hunter API key from the API keys page of your Hunter account, sent in the X-API-KEY header.",
+            "helpUrl": "https://hunter.io/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "hyperbrowser",
+      "name": "Hyperbrowser",
+      "description": "Search, fetch and crawl the web, extract data and drive cloud browsers with Hyperbrowser.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.hyperbrowser.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_HYPERBROWSER",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "secret": true,
+            "label": "Hyperbrowser API key",
+            "help": "A Hyperbrowser API key from the Hyperbrowser dashboard, sent in the x-api-key header.",
+            "helpUrl": "https://hyperbrowser.ai/docs/integrations/model-context-protocol"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "incident-io",
+      "name": "incident.io",
+      "description": "Incidents, alerts, escalations, on-call and post-mortems.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.incident.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_INCIDENT_IO",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "An incident.io API key from Settings > API keys, with the scopes the agent needs.",
+            "helpUrl": "https://docs.incident.io/ai/remote-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "inngest",
+      "name": "Inngest",
+      "description": "Inspect and manage deployed apps, functions, events, runs, and environments.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.inngest.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_INNGEST",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Inngest API key",
+            "help": "Use an Inngest API key, not a signing key; keep it out of source control and use the narrowest access needed. Some Cloud MCP tools change data; review tool calls before approval, especially in production.",
+            "helpUrl": "https://www.inngest.com/docs-markdown/ai-dev-tools/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "instantly",
+      "name": "Instantly",
+      "description": "Manage cold email campaigns, leads, sending accounts and outreach analytics.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.instantly.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_INSTANTLY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "x-instantly-api-key",
+            "secret": true,
+            "label": "API key",
+            "help": "An Instantly API key, sent in the x-instantly-api-key header.",
+            "helpUrl": "https://developer.instantly.ai/mcp/authentication"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "ipinfo",
+      "name": "IPinfo",
+      "description": "IP address geolocation, ASN, privacy and network data from IPinfo.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.ipinfo.io/",
+      "envPrefix": "OMEGA_INTEGRATION_IPINFO",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "IPinfo access token",
+            "help": "Copy your access token from your IPinfo account page and supply it without the Bearer prefix. Lookups count against your plan quota.",
+            "helpUrl": "https://ipinfo.io/developers/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "jam-dev",
+      "name": "Jam.dev",
+      "description": "Inspect Jam recordings, console logs, network requests and screenshots to investigate bugs.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.jam.dev/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_JAM_DEV",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal access token",
+            "help": "Create a token in Jam Settings > MCP > Personal Access Tokens with MCP Read-only or Read and write permissions. It works in one workspace and cannot exceed your role. CLI-only tokens do not work. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://jam.dev/docs/personal-access-tokens.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "jina-ai",
+      "name": "Jina AI",
+      "description": "Search the web, read pages and PDFs, rerank results, and deduplicate text and images.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.jina.ai/v1",
+      "envPrefix": "OMEGA_INTEGRATION_JINA_AI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "Get a Jina AI API key at jina.ai. It unlocks search, reranking and PDF extraction, raises reader limits, and charges token usage to your key.",
+            "helpUrl": "https://github.com/jina-ai/MCP"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "kagi",
+      "name": "Kagi",
+      "description": "Search the web with Kagi and extract page content for research and agent workflows.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.kagi.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_KAGI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "Create a Kagi API key in the API dashboard at kagi.com/api/keys. It authorizes Search and Extract tools, billed by search requests and extracted pages.",
+            "helpUrl": "https://kagi.com/api/docs"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "keepa",
+      "name": "Keepa",
+      "description": "Look up Amazon product, price history and sales rank data from Keepa.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://keepa.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_KEEPA",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Keepa API key",
+            "help": "Your Keepa API access key. Calls use your Keepa token allowance.",
+            "helpUrl": "https://keepa.com/api-docs/mcp.html"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "kernel",
+      "name": "Kernel",
+      "description": "Launch and control Kernel cloud browsers, run Playwright code and invoke apps for agents.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.onkernel.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_KERNEL",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Kernel API key",
+            "help": "A Kernel API key, ideally scoped to one project and given a short expiry.",
+            "helpUrl": "https://www.kernel.sh/docs/reference/mcp-server/authentication.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "knock",
+      "name": "Knock",
+      "description": "Create notification workflows, manage resources, and inspect environments.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.knock.app/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_KNOCK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Knock service token",
+            "help": "Have an account owner or admin create a service token in Settings > Service tokens; it inherits full Management API access. Service-token sessions skip consent and enable all MCP capabilities, including deprecated ones; treat the token as a secret.",
+            "helpUrl": "https://docs.knock.app/ai/mcp-server.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "krea",
+      "name": "Krea",
+      "description": "Generate images and video with Krea: discover models, inspect their schemas and run generations.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.krea.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_KREA",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Krea API token",
+            "help": "Create an API token at krea.ai/app/api/tokens; only workspace owners and admins can. Supply the token without the Bearer prefix. Generations bill to your workspace API balance.",
+            "helpUrl": "https://www.krea.ai/docs/developers/mcp.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "langfuse",
+      "name": "Langfuse",
+      "description": "Query traces and observations, manage prompts and datasets, and inspect evaluations.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://cloud.langfuse.com/api/public/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_LANGFUSE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Basic ",
+            "secret": true,
+            "label": "Base64 project API key pair",
+            "help": "Create project API keys in Langfuse Cloud EU project settings. Base64-encode public-key:secret-key without a trailing newline and supply the encoded token without the Basic prefix. The server accesses that project; other regions require different endpoints.",
+            "helpUrl": "https://langfuse.com/docs/api-and-data-platform/features/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "lemlist",
+      "name": "lemlist",
+      "description": "Manage lemlist campaigns, search leads and analyze outreach performance.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://app.lemlist.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_LEMLIST",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "secret": true,
+            "label": "API key",
+            "help": "A lemlist API key, created in Settings > Team > Integrations and sent in the X-API-Key header.",
+            "helpUrl": "https://developer.lemlist.com/mcp/setup"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "letta",
+      "name": "Letta",
+      "description": "Create stateful Letta agents and delegate work to them.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.letta.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_LETTA",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Letta API key",
+            "help": "An API key from the API keys page of the Letta web app.",
+            "helpUrl": "https://chat.letta.com/preferences/api-keys"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "linear",
+      "name": "Linear",
+      "description": "Issues, projects and cycles.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://linear.app/oauth/authorize",
+        "tokenUrl": "https://api.linear.app/oauth/token",
+        "scopes": "read write",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.linear.app/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_LINEAR",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Linear API key. A key with only the Read permission gives read-only access.",
+            "helpUrl": "https://linear.app/docs/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "linkup",
+      "name": "Linkup",
+      "description": "Search the web, fetch page content, and run research tasks with sourced answers.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.linkup.so/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_LINKUP",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "Create a Linkup account at app.linkup.so and copy its API key. Supply the key without the Bearer prefix. Search, fetch and research calls consume your account's usage.",
+            "helpUrl": "https://docs.linkup.so/pages/integrations/mcp/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "logz-io",
+      "name": "Logz.io",
+      "description": "Search logs, query metrics, manage dashboards and inspect alerts and observability insights.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.logz.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_LOGZ_IO",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-API-TOKEN",
+            "secret": true,
+            "label": "API token",
+            "help": "Create a Logz.io API token in your account settings for the US region. One token covers logs, metrics, dashboards and alerts within its permissions. Account-discovery tools may require admin access; AI-agent operations require AI enablement and consume AI usage.",
+            "helpUrl": "https://docs.logz.io/docs/open360/logzio-mcp/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "lokalise",
+      "name": "Lokalise",
+      "description": "Manage Lokalise localization projects, keys, translations, tasks, files and glossaries.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.lokalise.com/mcp/project-management",
+      "envPrefix": "OMEGA_INTEGRATION_LOKALISE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "apikey",
+            "secret": true,
+            "label": "Lokalise API token",
+            "help": "A Lokalise API token from your profile settings. A read-only token lists and reads; changing anything needs a read and write token.",
+            "helpUrl": "https://docs.lokalise.com/en/articles/1929556-api-and-ota-tokens"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "lusha",
+      "name": "Lusha",
+      "description": "Look up B2B contacts and companies and find prospects in Lusha.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.lusha.com",
+      "envPrefix": "OMEGA_INTEGRATION_LUSHA",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "secret": true,
+            "label": "Lusha API key",
+            "help": "A Lusha API key from API > Manage API Keys in the Lusha dashboard, sent in the x-api-key header.",
+            "helpUrl": "https://docs.lusha.com/mcp/setup"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "mailchimp",
+      "name": "Mailchimp",
+      "description": "Send transactional messages, manage email templates, and diagnose delivery failures.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mandrillapp.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_MAILCHIMP",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Transactional API key",
+            "help": "Create a key in Mailchimp Transactional Settings > API Keys. Unrestricted keys work by default; restricted keys must enable the AI Agents group and the actions needed. Sending requires an authenticated domain; SMS requires a configured number.",
+            "helpUrl": "https://mailchimp.com/developer/transactional/guides/how-to-use-mailchimps-transactional-messaging-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "make",
+      "name": "Make",
+      "description": "Run Make scenarios and manage automations for organizations hosted in the EU2 zone.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://eu2.make.com/mcp/v2",
+      "envPrefix": "OMEGA_INTEGRATION_MAKE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "EU2 API key",
+            "help": "Only for organizations hosted at eu2.make.com. Create a token under Profile > API access, selecting mcp:use for scenario tools and any needed management scopes. Calls use the selected scopes; scenario actions consume Make credits. Management tools require a paid plan.",
+            "helpUrl": "https://developers.make.com/mcp-server/connect-using-mcp-token"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "medusa",
+      "name": "Medusa",
+      "description": "Search Medusa documentation and retrieve implementation guides for commerce development.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://docs.medusajs.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_MEDUSA",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Cloud personal access key",
+            "help": "Requires a Medusa Cloud account. Create a personal key under Access keys > Personal in the Cloud dashboard and supply it without the Bearer prefix. This endpoint searches documentation and implementation guides; it does not access store data.",
+            "helpUrl": "https://docs.medusajs.com/cloud/access-keys"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "mem0",
+      "name": "Mem0",
+      "description": "Store, search, update, and delete memories for users and agents.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.mem0.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_MEM0",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Mem0 Platform API key",
+            "help": "Use a Mem0 Platform API key; keep it out of committed files. Memories live in your Mem0 account; free-plan adds require a separate LLM key after 30 days, billed by that provider.",
+            "helpUrl": "https://docs.mem0.ai/platform/mem0-mcp.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "meta-ads",
+      "name": "Meta Ads",
+      "description": "Create and manage Meta ads for Facebook and Instagram, and read how they perform.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.facebook.com/ads",
+      "envPrefix": "OMEGA_INTEGRATION_META_ADS",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Access token",
+            "help": "A Meta user access token, or an Employee-role system user token (Admin-role ones are refused), with ads_mcp_management and ads_read or ads_management.",
+            "helpUrl": "https://developers.facebook.com/documentation/ads-commerce/ads-ai-connectors/ads-mcp-server/ads-mcp-server-get-started"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "mistral-ai",
+      "name": "Mistral AI",
+      "description": "Manage workspace prompts, evaluations, knowledge bases, traces and workflows.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.mistral.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_MISTRAL_AI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Mistral API key",
+            "help": "Create a workspace-scoped API key in the Mistral admin console. Calls use that key's permissions; some tools require workspace features to be enabled. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.mistral.ai/resources/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "mixpanel",
+      "name": "Mixpanel",
+      "description": "Read and write Mixpanel data through its hosted US MCP endpoint.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.mixpanel.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_MIXPANEL",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer Basic ",
+            "secret": true,
+            "label": "base64(service-account username:secret)",
+            "help": "Enter base64(service-account username:secret) only; the gateway adds 'Bearer Basic '. The AI assistant can read and write Mixpanel data on your behalf. Data is sent to the connected AI provider; review its data policies. Free plans may have Query API access limits.",
+            "helpUrl": "https://docs.mixpanel.com/docs/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "monday-com",
+      "name": "monday.com",
+      "description": "Boards, items, updates and docs in monday.com work management.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.monday.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_MONDAY_COM",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal API token",
+            "help": "A monday.com personal API token (profile picture > Developers > My access tokens). Calls act with that person's monday.com permissions.",
+            "helpUrl": "https://developer.monday.com/api-reference/docs/mcp-api-token"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "motherduck",
+      "name": "MotherDuck",
+      "description": "Explore MotherDuck databases and shares, inspect schemas and query data with SQL.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.motherduck.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_MOTHERDUCK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Access token",
+            "help": "Create a personal or service-account access token using MotherDuck's linked token guides. Tools run as its owner and use that identity's databases, shares and Duckling settings. A read scaling token limits queries to read-only access.",
+            "helpUrl": "https://motherduck.com/docs/key-tasks/ai-and-motherduck/mcp-workflows/connect-with-access-token/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "mux",
+      "name": "Mux",
+      "description": "Manage video assets and live streams, query playback analytics, and run video workflows.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.mux.com",
+      "envPrefix": "OMEGA_INTEGRATION_MUX",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Basic ",
+            "secret": true,
+            "label": "Encoded access token",
+            "help": "Create a token in Mux Dashboard > Settings > Access Tokens. Base64-encode its ID and secret joined by a colon; enter the encoded value without Basic. Calls use that token's environment and permissions; prefer Read-only when possible.",
+            "helpUrl": "https://www.mux.com/docs/integrations/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "nango",
+      "name": "Nango",
+      "description": "Manage Nango environments, integrations, connections and connect sessions.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.nango.dev/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_NANGO",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Nango environment API key",
+            "help": "An environment API key from Environment Settings > API Keys. One key covers one environment.",
+            "helpUrl": "https://nango.dev/docs/reference/backend/management-mcp.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "neon",
+      "name": "Neon",
+      "description": "Neon Postgres: projects, branches, SQL queries and schema changes.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.neon.tech/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_NEON",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Neon API key. Neon recommends its MCP server for development and testing only, never production databases.",
+            "helpUrl": "https://neon.com/docs/ai/neon-mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "ngrok",
+      "name": "ngrok",
+      "description": "Inspect and manage ngrok endpoints, traffic and account settings.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.ngrok.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_NGROK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "ngrok personal access token",
+            "help": "A personal access token from the ngrok dashboard, scoped to what you need. The dashboard shows it once. The vendor lists tokens as early access.",
+            "helpUrl": "https://ngrok.com/docs/mcp-server/index.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "northflank",
+      "name": "Northflank",
+      "description": "Deploy applications, manage databases and jobs, and inspect team infrastructure.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.northflank.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_NORTHFLANK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Team API token",
+            "help": "Create a team-scoped Northflank API token with the resource permissions you need. Personal and organization-scoped logins are unsupported. Deployments create billable resources. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://northflank.com/docs/v1/application/ai-agents/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "description": "Search, read and write pages and databases.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.notion.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_NOTION",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "MCP token",
+            "help": "A Notion MCP token, made by a workspace owner with New MCP token in Notion's developer portal.",
+            "helpUrl": "https://developers.notion.com/guides/mcp/get-started-with-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "olostep",
+      "name": "Olostep",
+      "description": "Scrape, search, crawl and map web pages and get answers with sources through Olostep.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.olostep.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_OLOSTEP",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Olostep API key",
+            "help": "An Olostep API key from the API keys page of your Olostep dashboard. Calls spend credits from your plan.",
+            "helpUrl": "https://docs.olostep.com/integrations/mcp-server.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "orb",
+      "name": "Orb",
+      "description": "Manage customers, subscriptions, invoices, credits, plans and usage-based billing.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.withorb.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_ORB",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Orb API key",
+            "help": "Use an Orb API key from Developers > API keys. The server inherits the key's permissions and test/live mode. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.withorb.com/api-reference/mcp-server.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "oxylabs",
+      "name": "Oxylabs",
+      "description": "Search the web, scrape pages as Markdown or structured data, and inspect scraping jobs.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.oxylabs.io/web-api-mcp",
+      "envPrefix": "OMEGA_INTEGRATION_OXYLABS",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Web API key",
+            "help": "Create a Web API product instance in the Oxylabs dashboard and copy its API key. Supply the key without the Bearer prefix. Calls consume Web API usage; Agent Browser username/password credentials do not apply.",
+            "helpUrl": "https://developers.oxylabs.io/ai-workflows/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "paddle",
+      "name": "Paddle",
+      "description": "Manage subscriptions, customers, products, invoices and billing reports.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.paddle.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_PADDLE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Live API key",
+            "help": "Create a live API key in Paddle > My account > Settings > Authentication > API keys. Grant only the permissions the agent needs; permitted calls can modify live subscriptions and billing data. Sandbox keys do not work with this live endpoint.",
+            "helpUrl": "https://developer.paddle.com/api-reference/about/api-keys"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "parallel-search",
+      "name": "Parallel Search",
+      "description": "Web search and page content extraction from Parallel.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://search.parallel.ai/mcp-oauth",
+      "envPrefix": "OMEGA_INTEGRATION_PARALLEL_SEARCH",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Parallel API key, sent as a bearer token. Every request is attributed to your Parallel account; there is no anonymous fallback.",
+            "helpUrl": "https://docs.parallel.ai/integrations/mcp/search-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "parallel-task",
+      "name": "Parallel Task",
+      "description": "Deep research reports and dataset enrichment, run as async tasks.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://task-mcp.parallel.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_PARALLEL_TASK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Parallel API key, sent as a bearer token.",
+            "helpUrl": "https://docs.parallel.ai/integrations/mcp/task-mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "perigon",
+      "name": "Perigon",
+      "description": "Search news, stories, journalists, and entities; analyze coverage and Signal Insights.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.perigon.io/v1/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_PERIGON",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Perigon API key",
+            "help": "Get a Perigon API key from the dashboard. Every tool permitted by the key is enabled by default, including Signal Insights sandbox tools; tool filtering does not expand permissions.",
+            "helpUrl": "https://perigon.io/docs/api/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "description": "Web search, answers, deep research and reasoning from Perplexity.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.perplexity.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_PERPLEXITY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Perplexity API key, sent as a bearer token. Tool calls are billed to this key at Perplexity's API pricing.",
+            "helpUrl": "https://docs.perplexity.ai/docs/getting-started/integrations/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "plane",
+      "name": "Plane",
+      "description": "Search and manage projects, work items, cycles and initiatives in Plane.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.plane.so/http/api-key/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_PLANE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Plane access token",
+            "help": "Create a personal token in Profile Settings > Personal Access Tokens, or a workspace token in Workspace Settings > Access Tokens. Supply the token without the Bearer prefix. Use the hosted endpoint for Plane Cloud.",
+            "helpUrl": "https://developers.plane.so/dev-tools/mcp-server"
+          },
+          {
+            "in": "header",
+            "name": "x-workspace-slug",
+            "secret": false,
+            "label": "Workspace slug",
+            "help": "Enter the workspace's URL slug, the path segment after app.plane.so/. Every request requires this header and is scoped to that workspace.",
+            "helpUrl": "https://developers.plane.so/dev-tools/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "planetscale",
+      "name": "PlanetScale",
+      "description": "Manage databases and branches, inspect query insights and execute SQL on PlanetScale.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.pscale.dev/mcp/planetscale",
+      "envPrefix": "OMEGA_INTEGRATION_PLANETSCALE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Service token secret",
+            "help": "Create a service token in PlanetScale organization settings. Supply its secret, not its ID. Tools use the token's organization and database permissions; grant only the access needed, especially for SQL writes.",
+            "helpUrl": "https://planetscale.com/docs/connect/mcp-service-token"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "posthog",
+      "name": "PostHog",
+      "description": "Product analytics, feature flags, insights, dashboards and SQL in PostHog.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.posthog.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_POSTHOG",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Personal API key",
+            "help": "A PostHog personal API key made with the MCP Server preset, which scopes it to one project.",
+            "helpUrl": "https://posthog.com/docs/model-context-protocol/faq"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "pulumi",
+      "name": "Pulumi",
+      "description": "Search cloud resources, inspect stacks and policy violations, and automate infrastructure tasks.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.ai.pulumi.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_PULUMI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Pulumi access token",
+            "help": "Use a dedicated Pulumi access token, preferably an organization token. Without an organization header, the server selects the first organization the token can access. Neo usage is billed to that organization. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://www.pulumi.com/docs/ai/guides/set-up-mcp-server/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "razorpay",
+      "name": "Razorpay",
+      "description": "Manage Razorpay payments, orders, payment links, refunds, QR codes, settlements and payouts.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.razorpay.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_RAZORPAY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Basic ",
+            "secret": true,
+            "label": "Merchant token",
+            "help": "The base64 of your Razorpay Key ID and Key Secret joined by a colon (key_id:key_secret), made from API keys in the Razorpay Dashboard.",
+            "helpUrl": "https://razorpay.com/docs/mcp-server/remote.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "readme",
+      "name": "ReadMe",
+      "description": "Read and edit ReadMe documentation projects, including pages, branches and the changelog.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://docs.readme.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_README",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "ReadMe project API key",
+            "help": "A key from the API Keys settings of one ReadMe project. Each key works with exactly one project, so connect once per project.",
+            "helpUrl": "https://docs.readme.com/main/docs/readme-mcp.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "rebrandly",
+      "name": "Rebrandly",
+      "description": "Create and manage branded short links, workspaces, and link analytics.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.rebrandly.com/v1/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_REBRANDLY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "REBRANDLY_API_KEY",
+            "secret": true,
+            "label": "Rebrandly API key",
+            "help": "Create a dedicated API key from your Rebrandly profile > API > New API key; do not share or reuse it. Your account permissions and plan limits still apply.",
+            "helpUrl": "https://developers.rebrandly.com/docs/mcp-installation.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "recall-ai",
+      "name": "Recall.ai",
+      "description": "Inspect meeting bots, recordings, calendar sync, webhook deliveries and usage in US East.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://us-east-1.recall.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_RECALL_AI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Recall MCP API key",
+            "help": "In a US East workspace, create a key under Dashboard > Developers > MCP API Keys. Use an MCP key, not a REST API key; grant only needed read or write scopes. Other regions need their own endpoint. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.recall.ai/docs/mcp.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "reducto",
+      "name": "Reducto",
+      "description": "Parse, extract from, split and edit documents with Reducto.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.reducto.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_REDUCTO",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Reducto API key",
+            "help": "Create an API key in Reducto Studio under API keys and supply it without the Bearer prefix. Document processing consumes credits on your plan.",
+            "helpUrl": "https://docs.reducto.ai/mcp-server/index.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "ref",
+      "name": "Ref",
+      "description": "Search documentation and read pages for coding agents, public and private.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.ref.tools/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_REF",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "x-ref-api-key",
+            "secret": true,
+            "label": "Ref API key",
+            "help": "An API key from the keys page of your Ref account.",
+            "helpUrl": "https://ref.tools/keys"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "render",
+      "name": "Render",
+      "description": "Inspect services, logs and metrics; create cloud resources and trigger deployments.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.render.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_RENDER",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Render API key",
+            "help": "Create an API key from Render Account Settings. It grants MCP access to your workspaces and services, including potentially destructive deploy and environment-variable operations. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://render.com/docs/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "reply-io",
+      "name": "Reply.io",
+      "description": "Sales engagement: sequences, contacts, inbox, tasks and the Jason AI SDR.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.reply.io/",
+      "envPrefix": "OMEGA_INTEGRATION_REPLY_IO",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A Reply.io personal API key from Settings, API Key. Its scopes limit which tools it can call.",
+            "helpUrl": "https://docs.reply.io/mcp/connect"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "resend",
+      "name": "Resend",
+      "description": "Send email, read received messages, and manage contacts, broadcasts, templates, and domains.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.resend.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_RESEND",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "Create a key on Resend's API Keys page. Sending-access keys can send email; full-access keys can manage other resources. Choose only the permissions your agent needs.",
+            "helpUrl": "https://resend.com/docs/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "retell-ai",
+      "name": "Retell AI",
+      "description": "Manage voice agents, calls, phone numbers, knowledge bases and testing through Retell APIs.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.retellai.com",
+      "envPrefix": "OMEGA_INTEGRATION_RETELL_AI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Retell API key",
+            "help": "Generate a Retell API key with only the needed permissions. The invoke_api_endpoint tool can call every endpoint the key permits, including delete and publish; approve each call individually. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.retellai.com/accounts/manage-api-keys"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "rootly",
+      "name": "Rootly",
+      "description": "Investigate and update incidents, inspect alerts, and coordinate on-call schedules and handoffs.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.rootly.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_ROOTLY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Rootly API token",
+            "help": "Create a key under Account > Manage API keys > Generate New API Key. Personal keys inherit your permissions, Team keys are team-scoped, and Global keys provide organization-wide access. Select the narrowest access needed. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://docs.rootly.com/integrations/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "runpod",
+      "name": "Runpod",
+      "description": "Manage Runpod GPU Pods, Serverless endpoints, templates, network volumes and container registries.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.runpod.io/",
+      "envPrefix": "OMEGA_INTEGRATION_RUNPOD",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Runpod API key",
+            "help": "Create an API key in the Runpod console and supply it without the Bearer prefix. Pods and endpoints the agent starts are billed to your account; prefer a restricted key.",
+            "helpUrl": "https://docs.runpod.io/get-started/mcp-servers.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "sanity",
+      "name": "Sanity",
+      "description": "Query and edit Sanity content, manage schemas and datasets, and upload assets.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.sanity.io",
+      "envPrefix": "OMEGA_INTEGRATION_SANITY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API token",
+            "help": "Create a Sanity API token in sanity.io/manage or with the Sanity CLI tokens command. Calls use the token's role and permissions; content API usage and AI image tools can consume quotas or credits.",
+            "helpUrl": "https://www.sanity.io/docs/ai/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "schematic",
+      "name": "Schematic",
+      "description": "Read and manage plans, features, entitlements and company overrides.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.schematichq.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SCHEMATIC",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Secret API key",
+            "help": "A secret API key from Settings > API Keys in the Schematic app, not a publishable key. Each key works in one environment; a read-only key can use only the read tools.",
+            "helpUrl": "https://docs.schematichq.com/building-with-ai"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "scrapegraphai",
+      "name": "ScrapeGraphAI",
+      "description": "Scrape and extract structured data from web pages with ScrapeGraphAI.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.scrapegraphai.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SCRAPEGRAPHAI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "ScrapeGraphAI API key",
+            "help": "An API key from the ScrapeGraphAI dashboard.",
+            "helpUrl": "https://scrapegraphai.com/dashboard"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "scrapeless",
+      "name": "Scrapeless",
+      "description": "Browse, scrape and search the web through Scrapeless browsers and scraping APIs.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.scrapeless.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SCRAPELESS",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "x-api-token",
+            "secret": true,
+            "label": "Scrapeless API key",
+            "help": "Create an API key under API Key Management in the Scrapeless dashboard and supply it as the x-api-token header value. Usage is billed to your account.",
+            "helpUrl": "https://raw.githubusercontent.com/scrapeless-ai/scrapeless-mcp-server/main/README.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "scraperapi",
+      "name": "ScraperAPI",
+      "description": "Scrape web pages and retrieve structured search and shopping results.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.scraperapi.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SCRAPERAPI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "Create a ScraperAPI account and copy your dashboard API key. Supply the key without the Bearer prefix. Successful scraping calls consume your account's API credits.",
+            "helpUrl": "https://www.scraperapi.com/solutions/ai/mcp/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "scrapfly",
+      "name": "Scrapfly",
+      "description": "Scrape web pages, take screenshots, run cloud browsers and extract structured data with Scrapfly.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.scrapfly.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SCRAPFLY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Scrapfly API key",
+            "help": "A Scrapfly API key from your Scrapfly dashboard. Calls spend API credits from your plan.",
+            "helpUrl": "https://scrapfly.io/docs/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "scrapingant",
+      "name": "ScrapingAnt",
+      "description": "Scrape web pages with ScrapingAnt: browser rendering, rotating proxies and AI extraction.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.scrapingant.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SCRAPINGANT",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "secret": true,
+            "label": "ScrapingAnt API key",
+            "help": "Copy your API key from the ScrapingAnt dashboard and supply it as the x-api-key header value. Requests consume API credits on your plan.",
+            "helpUrl": "https://docs.scrapingant.com/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "scrapingbee",
+      "name": "ScrapingBee",
+      "description": "Scrape web pages, with proxies and JavaScript rendering, through ScrapingBee.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.scrapingbee.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SCRAPINGBEE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "ScrapingBee API key",
+            "help": "A ScrapingBee API key, sent as a bearer token.",
+            "helpUrl": "https://mcp.scrapingbee.com/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "se-ranking",
+      "name": "SE Ranking",
+      "description": "Research keywords and competitors, inspect backlinks, and analyze SEO projects and AI visibility.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.seranking.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SE_RANKING",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-Api-Key",
+            "secret": true,
+            "label": "SE Ranking API key",
+            "help": "Copy your key from the API Dashboard in your SE Ranking or SE Visible master account. Sub-account users need their administrator's key. The key has your account's access; restricted or read-only API keys are not available.",
+            "helpUrl": "https://seranking.com/api/integrations/mcp/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "semgrep",
+      "name": "Semgrep",
+      "description": "AppSec findings, triage, fixes, scans and policies in Semgrep AppSec Platform.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://semgrep.dev/api/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SEMGREP",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API token",
+            "help": "A Semgrep Web API token (read and write) or Read-only token, from Settings > Tokens > API tokens. Member tokens are not supported.",
+            "helpUrl": "https://docs.semgrep.dev/semgrep-appsec-platform/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "semrush",
+      "name": "Semrush",
+      "description": "Research keyword rankings, competitor domains, backlinks, and website traffic.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.semrush.com/v2/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SEMRUSH",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Apikey ",
+            "secret": true,
+            "label": "Semrush API key",
+            "help": "Create a Semrush v4 API key in your profile's API keys section. Supply the key without the Apikey prefix. MCP calls consume the API units available to your plan.",
+            "helpUrl": "https://developer.semrush.com/api/v4/get-started/authorization/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "serpapi",
+      "name": "SerpApi",
+      "description": "Search engine results through SerpApi.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.serpapi.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SERPAPI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "A SerpApi API key, sent as a bearer token in the Authorization header.",
+            "helpUrl": "https://serpapi.com/integrations/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "description": "Read channels and post messages.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://slack.com/oauth/v2_user/authorize",
+        "tokenUrl": "https://slack.com/api/oauth.v2.user.access",
+        "scopes": "search:read.public channels:history channels:read chat:write users:read",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.slack.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SLACK",
+      "source": "built-in"
+    },
+    {
+      "id": "smartsheet",
+      "name": "Smartsheet",
+      "description": "Read and update sheets, rows, columns, folders and workspaces in Smartsheet.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.smartsheet.com",
+      "envPrefix": "OMEGA_INTEGRATION_SMARTSHEET",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Smartsheet API token",
+            "help": "Generate a token in Account > Personal Settings > API Access. Requires a Business, Enterprise, or Advanced Work Management plan. Use a US-environment token for this endpoint; regional tokens are not interchangeable. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://developers.smartsheet.com/api/smartsheet/guides/getting-started"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "sonarcloud",
+      "name": "SonarCloud",
+      "description": "Inspect code quality, coverage, security hotspots, issues and quality gates in SonarQube Cloud.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.sonarcloud.io/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SONARCLOUD",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "SonarQube user token",
+            "help": "Create a user personal access token in SonarQube Cloud under My account > Access tokens. Use a user token, not a project or organization token. This endpoint serves default-region organizations; pass organization in tool calls. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://docs.sonarsource.com/sonarqube-cloud/managing-your-account/managing-tokens"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "spider-cloud",
+      "name": "Spider Cloud",
+      "description": "Crawl and scrape websites, search the web, and control browser sessions.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.spider.cloud/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SPIDER_CLOUD",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "Create an API key at spider.cloud/api-keys. Supply the key without the Bearer prefix. Calls consume credits and open browser sessions continue billing until closed. AI tools additionally require an AI Studio subscription.",
+            "helpUrl": "https://spider.cloud/docs/integrations/mcp/"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "splunk",
+      "name": "Splunk",
+      "description": "Query Splunk Observability Cloud metrics, traces and alerts for the US1 realm.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://region-pdx10.api.scs.splunk.com/system/mcp-gateway/v1/",
+      "envPrefix": "OMEGA_INTEGRATION_SPLUNK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-SF-TOKEN",
+            "secret": true,
+            "label": "Observability user API access token",
+            "help": "For a US1 Observability Cloud account, open Settings, your profile, then Show User API Access Token. Supply the raw token. A token copied there expires at logout or after 30 days, whichever comes first. This connection does not provide Splunk Cloud Platform tools.",
+            "helpUrl": "https://help.splunk.com/en/splunk-observability-cloud/administer/authentication-and-security/authentication-tokens/api-access-tokens"
+          },
+          {
+            "in": "header",
+            "name": "X-SF-REALM",
+            "value": "us1",
+            "secret": false,
+            "label": "Observability realm",
+            "help": "Fixed US1 realm for the documented Oregon gateway. Use an account in this realm.",
+            "helpUrl": "https://help.splunk.com/en/splunk-enterprise/mcp-server-for-splunk-platform/2.1/connect-splunk-mcp-server-to-other-products-and-clients/configure-splunk-observability-tools-with-splunk-mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "statsig",
+      "name": "Statsig",
+      "description": "Inspect feature flags, experiments and metrics, and manage project configuration.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.statsig.com/v3/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_STATSIG",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "statsig-api-key",
+            "secret": true,
+            "label": "Console API key",
+            "help": "Create or select a Console API key on Statsig's API keys page. Read-only keys can inspect project data; write-capable keys can modify it, subject to project and token permissions. Personal key creation may require your organization owner's enablement.",
+            "helpUrl": "https://docs.statsig.com/integrations/mcp/claude-code"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "steel",
+      "name": "Steel",
+      "description": "Create and release Steel cloud browser sessions, scrape pages and drive them with clicks and typing.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.steel.dev/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_STEEL",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Steel API key",
+            "help": "A project-scoped Steel API key. An organization key is not tied to a project, so session creation and scraping fail with one.",
+            "helpUrl": "https://steel.dev/docs/control/mcp-server.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "stigg",
+      "name": "Stigg",
+      "description": "Manage pricing plans, features, customers, subscriptions, entitlements and usage.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.stigg.io",
+      "envPrefix": "OMEGA_INTEGRATION_STIGG",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-API-KEY",
+            "secret": true,
+            "label": "Stigg environment API key",
+            "help": "Use your Stigg environment API key from Integrations > API keys. The key selects the environment; start with a sandbox key. Supply the raw key for the X-API-KEY header.",
+            "helpUrl": "https://docs.stigg.io/api-and-sdks/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "storyblok",
+      "name": "Storyblok",
+      "description": "Search and manage Storyblok stories, components, assets, and spaces through the Management API.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.storyblok.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_STORYBLOK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Storyblok personal access token",
+            "help": "Generate a personal access token in My account > Account settings > Personal access tokens. Limit its spaces and permissions where available. Supply the token without Bearer. This server exposes the Management API, not the Content Delivery API.",
+            "helpUrl": "https://www.storyblok.com/docs/concepts/access-tokens"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "stripe",
+      "name": "Stripe",
+      "description": "Payments data: customers, invoices, products and balances.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.stripe.com",
+      "envPrefix": "OMEGA_INTEGRATION_STRIPE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Agent API key",
+            "help": "A Stripe agent API key. From December 2026 Stripe MCP refuses other secret and restricted keys.",
+            "helpUrl": "https://docs.stripe.com/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "supabase",
+      "name": "Supabase",
+      "description": "Projects, databases, SQL, edge functions and branches.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://api.supabase.com/v1/oauth/authorize",
+        "tokenUrl": "https://api.supabase.com/v1/oauth/token",
+        "scopes": "organizations:read projects:read projects:write database:write database:read analytics:read secrets:read edge_functions:read edge_functions:write environment:read environment:write storage:read storage:write",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.supabase.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SUPABASE",
+      "source": "built-in"
+    },
+    {
+      "id": "superhuman-docs",
+      "name": "Superhuman Docs",
+      "description": "Read, create and update documents, pages and tables in Superhuman Docs.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://docs.superhuman.com/apis/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_SUPERHUMAN_DOCS",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "MCP-enabled personal access token",
+            "help": "Use a personal access token with the MCP option explicitly selected, entered without the Bearer prefix. Selecting specific docs limits API access only; it does not restrict the MCP to those docs.",
+            "helpUrl": "https://help.superhuman.com/hc/en-us/articles/46210310809613-Generate-API-tokens-for-Docs"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "tavily",
+      "name": "Tavily",
+      "description": "Web search, page extraction, site crawling and mapping, and research.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.tavily.com/mcp/",
+      "envPrefix": "OMEGA_INTEGRATION_TAVILY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "query",
+            "name": "tavilyApiKey",
+            "secret": true,
+            "label": "API key",
+            "help": "A Tavily API key, sent as the tavilyApiKey query parameter of the MCP URL. Tavily's own access logs may record the key.",
+            "helpUrl": "https://docs.tavily.com/documentation/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "teamwork-com",
+      "name": "Teamwork.com",
+      "description": "Manage projects, tasks, time entries and team content in Teamwork.com.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.ai.teamwork.com",
+      "envPrefix": "OMEGA_INTEGRATION_TEAMWORK_COM",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Teamwork bearer token",
+            "help": "Generate a permanent bearer token with Teamwork's teamwork-get-bearer-token helper or documented app-login flow. Supply the resulting token without the Bearer prefix, not a basic-auth API key. A paid account and administrator-enabled MCP under Settings > AI are required.",
+            "helpUrl": "https://github.com/teamwork/mcp/blob/main/docs/usage/teamwork-cli.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "telnyx",
+      "name": "Telnyx",
+      "description": "Use Telnyx API tools to manage communications resources and perform account actions.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.telnyx.com/v2/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_TELNYX",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Telnyx API key",
+            "help": "Create an API key in the Telnyx Mission Control Portal. Calls can perform billable or state-changing API actions; approve these individually. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://developers.telnyx.com/development/api-fundamentals/authentication"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "ticktick",
+      "name": "TickTick",
+      "description": "Manage tasks and review your work in TickTick.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.ticktick.com",
+      "envPrefix": "OMEGA_INTEGRATION_TICKTICK",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "TickTick API token",
+            "help": "In the TickTick web app, open your avatar menu, then Settings > Account & Security > API Token to create a token. Supply the token without the Bearer prefix.",
+            "helpUrl": "https://help.ticktick.com/articles/7438129581631995904"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "tinybird",
+      "name": "Tinybird",
+      "description": "Query data, inspect data sources and call published Tinybird Endpoints.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.tinybird.co",
+      "envPrefix": "OMEGA_INTEGRATION_TINYBIRD",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Tinybird Token",
+            "help": "Create a region-aware static Token with the resource scopes your tools need. Older Tokens or JWTs needing a host query parameter are not supported by this fixed-URL configuration. Supply the Token without the Bearer prefix.",
+            "helpUrl": "https://www.tinybird.co/docs/forward/work-with-data/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "typefully",
+      "name": "Typefully",
+      "description": "Draft, edit, schedule, and manage social posts, media, tags, and publishing queues.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.typefully.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_TYPEFULLY",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Typefully API key",
+            "help": "Create a current Typefully API key in Settings > API. Supply the key without the Bearer prefix. This static-key route supports headless or scripted MCP clients and can manage and schedule your social posts.",
+            "helpUrl": "https://support.typefully.com/en/articles/8718287-typefully-api"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "upstash",
+      "name": "Upstash",
+      "description": "Manage Upstash Redis, Vector, Search, QStash, workflows, boxes and blobs.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.upstash.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_UPSTASH",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Email and Developer API key",
+            "help": "Create a Developer API key in the Upstash console and supply your account email followed by a colon and the key, without Bearer. Developer API access requires a native Upstash account. Read-only keys disable state-changing tools.",
+            "helpUrl": "https://upstash.com/docs/agent-resources/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "uptimerobot",
+      "name": "UptimeRobot",
+      "description": "Inspect uptime and response times, manage monitors, and maintain status pages and incidents.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.uptimerobot.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_UPTIMEROBOT",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "UptimeRobot API key",
+            "help": "Copy a Main or Read-only API Key from Integrations & API in your UptimeRobot dashboard. Prefer Read-only for inspection; a Main key is needed for monitor changes. Tool availability and rate limits follow your plan. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://help.uptimerobot.com/en/articles/12928342-uptimerobot-mcp-integration-guide"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "valyu",
+      "name": "Valyu",
+      "description": "Search the web, filings and papers, read URLs and run cited research reports with Valyu.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.valyu.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_VALYU",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "X-API-Key",
+            "secret": true,
+            "label": "Valyu API key",
+            "help": "A Valyu API key from your Valyu platform account. Usage is billed to the organization that owns the key.",
+            "helpUrl": "https://docs.valyu.ai/integrations/mcp-server.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "vapi",
+      "name": "Vapi",
+      "description": "Create voice assistants, place calls and inspect calls, phone numbers and tools.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.vapi.ai/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_VAPI",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Vapi private (server-side) API key",
+            "help": "Use a PRIVATE (server-side) Vapi API key from the dashboard, not a public SDK key. The server can create assistants and place billable outbound calls; outbound calling requires an imported number. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.vapi.ai/security-and-privacy/api-keys"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "virustotal",
+      "name": "VirusTotal",
+      "description": "Look up file, URL, domain and IP reports and submit files and URLs for analysis in VirusTotal.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://ai.virustotal.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_VIRUSTOTAL",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "VTAI Agent Token",
+            "help": "A VTAI Agent Token, not a VirusTotal API key. Report lookups and submissions count against its query quota.",
+            "helpUrl": "https://github.com/VirusTotal/virustotal-mcp/blob/main/docs/access.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "webex",
+      "name": "Webex",
+      "description": "Meetings, summaries, recordings, transcripts, spaces and messages across the Webex Suite.",
+      "category": "communication",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://webexapis.com/v1/authorize",
+        "tokenUrl": "https://webexapis.com/v1/access_token",
+        "scopes": "spark:mcp meeting:schedules_read meeting:schedules_write meeting:participants_read meeting:summaries_read meeting:recordings_read meeting:transcripts_read spark:messages_write spark:messages_read spark:rooms_write spark:rooms_read spark:memberships_read spark:memberships_write spark:webhooks_write Identity:Organization Identity:Config",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.webexapis.com/mcp/webex-suite",
+      "envPrefix": "OMEGA_INTEGRATION_WEBEX",
+      "source": "built-in"
+    },
+    {
+      "id": "weights-and-biases",
+      "name": "Weights & Biases",
+      "description": "Query training runs and Weave traces, compare experiments, and create reports.",
+      "category": "developer",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.withwandb.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_WEIGHTS_AND_BIASES",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "W&B API key",
+            "help": "Create a W&B API key in account settings. This endpoint is for multi-tenant Cloud, not Dedicated Cloud or Self-Managed instances. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://docs.coreweave.com/products/wandb/platform/ai-assistants"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "wrike",
+      "name": "Wrike",
+      "description": "Search, create and update tasks, folders and projects in Wrike.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.wrike.com/v2",
+      "envPrefix": "OMEGA_INTEGRATION_WRIKE",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Permanent access token",
+            "help": "In Wrike, open Apps & Integrations > API, create or select an app, and generate its Permanent access token. API permissions are required. The token inherits your Wrike permissions. Supply it without the Bearer prefix.",
+            "helpUrl": "https://developers.wrike.com/docs/mcp-legacy-authentication-pat"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "x-twitter",
+      "name": "X (Twitter)",
+      "description": "Search posts, look up users, and read trends and news through the X API.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.x.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_X_TWITTER",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "App-only Bearer token",
+            "help": "Your X app's App-only Bearer token (X Developer Portal > your app > Keys and tokens). Read-only endpoints; calls spend the app's X API credits.",
+            "helpUrl": "https://docs.x.com/tools/mcp"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "xata",
+      "name": "Xata",
+      "description": "Inspect schemas, run SQL and manage Xata projects, branches and resources.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.xata.tech/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_XATA",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Xata API key",
+            "help": "Create a dedicated Xata user or organization API key in the dashboard or CLI. Scope it to the projects, branches and operations the agent needs. User keys also inherit the creator's organization role. Supply the key without the Bearer prefix.",
+            "helpUrl": "https://xata.io/docs/platform/api-key"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "you-com",
+      "name": "You.com",
+      "description": "Search the live web, retrieve page content, and check API account balance.",
+      "category": "research",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://api.you.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_YOU_COM",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "API key",
+            "help": "Create an API key at you.com/platform. Supply the key without the Bearer prefix. Requests use your You.com account balance; research and finance tools require explicit opt-in.",
+            "helpUrl": "https://you.com/docs/agents/mcp-server"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "zapier",
+      "name": "Zapier",
+      "description": "Run actions in thousands of apps through a Zapier MCP server you configure.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.zapier.com/api/v1/connect",
+      "envPrefix": "OMEGA_INTEGRATION_ZAPIER",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "Connection token",
+            "help": "A Zapier MCP connection token: at mcp.zapier.com open your server, choose Other as the client, and generate a token. Treat it like a password.",
+            "helpUrl": "https://docs.zapier.com/mcp/get-started/authentication"
+          }
+        ]
+      },
+      "source": "built-in"
+    },
+    {
+      "id": "zendesk",
+      "name": "Zendesk",
+      "description": "Tickets, users, organizations and knowledge through Zendesk Bridge.",
+      "category": "productivity",
+      "group": "other",
+      "oauth": {
+        "authorizeUrl": "https://mcp.zendesk.com/integrations/mcp/oauth/authorize",
+        "tokenUrl": "https://mcp.zendesk.com/integrations/mcp/oauth/token",
+        "scopes": "read write",
+        "pkce": true,
+        "tokenBody": "form",
+        "clientAuth": "body"
+      },
+      "mcpUrl": "https://mcp.zendesk.com/integrations/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_ZENDESK",
+      "source": "built-in"
+    },
+    {
+      "id": "zenrows",
+      "name": "ZenRows",
+      "description": "Scrape, crawl and extract live web pages, including protected sites, with ZenRows.",
+      "category": "data",
+      "group": "other",
+      "oauth": {},
+      "mcpUrl": "https://mcp.zenrows.com/mcp",
+      "envPrefix": "OMEGA_INTEGRATION_ZENROWS",
+      "apiKey": {
+        "parts": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "prefix": "Bearer ",
+            "secret": true,
+            "label": "ZenRows API key",
+            "help": "A ZenRows API key from the API keys page of your ZenRows dashboard. Tool calls spend credits from your plan.",
+            "helpUrl": "https://docs.zenrows.com/authentication.md"
+          }
+        ]
+      },
+      "source": "built-in"
+    }
+  ]
+}

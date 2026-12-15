@@ -1,0 +1,27 @@
+schema: "connector-manifest/v1#app"
+id: weights-and-biases
+version: 1.0.1
+name: Weights & Biases
+description: "Query training runs and Weave traces, compare experiments, and create reports."
+vendor:
+  name: Weights & Biases
+  domains: [wandb.ai, withwandb.com, coreweave.com]
+eeCategory: developer
+group: other
+categories: [developer, observability]
+tags: [tracing, datasets, evaluations]
+docsUrl: https://docs.coreweave.com/products/wandb/platform/ai-assistants
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFBE00" d="M2.48 0a1.55 1.55 0 1 0 0 3.1 1.55 1.55 0 0 0 0-3.1zm19.04 0a1.55 1.55 0 1 0 0 3.101 1.55 1.55 0 0 0 0-3.101zM12 2.295a1.55 1.55 0 1 0 0 3.1 1.55 1.55 0 0 0 0-3.1zM2.48 5.272a2.48 2.48 0 1 0 0 4.96 2.48 2.48 0 0 0 0-4.96zm19.04 0a2.48 2.48 0 1 0 0 4.96 2.48 2.48 0 0 0 0-4.96zM12 8.496a1.55 1.55 0 1 0 0 3.1 1.55 1.55 0 0 0 0-3.1zm-9.52 3.907a1.55 1.55 0 1 0 0 3.1 1.55 1.55 0 0 0 0-3.1zm19.04 0a1.55 1.55 0 1 0 0 3.102 1.55 1.55 0 0 0 0-3.102zM12 13.767a2.48 2.48 0 1 0 0 4.962 2.48 2.48 0 0 0 0-4.962zm-9.52 3.907a2.48 2.48 0 1 0 .001 4.962 2.48 2.48 0 0 0 0-4.962zm19.04.93a1.55 1.55 0 1 0 0 3.102 1.55 1.55 0 0 0 0-3.101zM12 20.9a1.55 1.55 0 1 0 0 3.1 1.55 1.55 0 0 0 0-3.1Z"/></svg>'
+  color: '#FFBE00'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/weightsandbiases.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.coreweave.com/products/wandb/platform/ai-assistants
+    fetchedAt: 2026-11-09
