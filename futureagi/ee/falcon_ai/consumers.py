@@ -602,6 +602,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             await self._refuse_workspace_unavailable(content)
             return
 
+        pending_ids = getattr(self, "_pending_user_message_ids", None)
+        if pending_ids is None:
+            pending_ids = {}
+            self._pending_user_message_ids = pending_ids
+        pending_ids[str(conversation_id)] = getattr(user_message, "id", None)
+
         # Launch agent loop — pass full context + file context + images
         self._start_agent_run(
             self._run_agent(
@@ -612,7 +618,6 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 context_info,
                 file_images,
                 skill_id=skill_id,
-                user_message_id=user_message.id,
             )
         )
 
@@ -1188,6 +1193,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         # A cluster-analysis run bills its spend from its worker thread, under
         # this conversation (see ee.agenthub.cluster_rca.falcon_bridge).
         conv_key = str(conversation_id)
+        if user_message_id is None:
+            pending_ids = getattr(self, "_pending_user_message_ids", None)
+            if isinstance(pending_ids, dict):
+                user_message_id = pending_ids.pop(conv_key, None)
         run_task: Any = asyncio.current_task()
         if run_task is not None:
             run_task._run_source_id = conv_key

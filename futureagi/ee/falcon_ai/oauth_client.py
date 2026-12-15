@@ -617,6 +617,11 @@ def get_valid_access_token(connector) -> str:
     if not _token_needs_refresh(connector):
         return access_token
 
+    if connector.oauth_refresh_token:
+        # Validate the caller's refresh token at rest before DB re-read so a
+        # typed credential refusal is never masked by a stale DB snapshot.
+        _decode_token(connector.oauth_refresh_token)
+
     lost = False
     fresh = None
     with _connector_refresh_lock(connector.pk):
