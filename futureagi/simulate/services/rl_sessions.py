@@ -3780,7 +3780,11 @@ _LOCK_REFUSAL_SECONDS = 60
 
 
 def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
-    """Cached non-retryable ``rl_built.refusal`` message for a built lock, or None."""
+    """Cached ``rl_built.refusal`` message for a built lock, or None.
+
+    Caches ``""`` for allowed locks, retryable refusals, and failed reads so
+    polling avoids hitting storage repeatedly.
+    """
     key = f"{_LOCK_REFUSAL_CACHE}{lock.id}"
     cached = cache.get(key)
     if cached is not None:
