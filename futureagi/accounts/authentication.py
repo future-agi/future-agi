@@ -452,8 +452,14 @@ class APIKeyAuthentication(BaseAuthentication):
         """
         if org_api_key.is_expired:
             if org_api_key.enabled:
-                org_api_key.enabled = False
-                org_api_key.save(update_fields=["enabled"])
+                updated = OrgApiKey.no_workspace_objects.filter(
+                    pk=org_api_key.pk,
+                    enabled=True,
+                    deleted=False,
+                    expires_at=org_api_key.expires_at,
+                ).update(enabled=False)
+                if updated:
+                    org_api_key.enabled = False
             raise AuthenticationFailed(
                 get_error_message("API_KEY_EXPIRED"),
                 code=ApiErrorCode.API_KEY_EXPIRED,
