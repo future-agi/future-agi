@@ -309,6 +309,13 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         "tracer/tests/test_exact_attribute_detail.py",
         "tracer/tests/test_span_attribute_null_target_grain.py",
     )
+    # These modules landed with the auto top-up consent receipt, so the 21
+    # measured ledger skips that named them as missing cannot happen on CI.
+    # Their rules are gone as well.
+    LANDED = (
+        "agentcc.models.auto_reload_consent",
+        "agentcc.services.auto_reload_consent",
+    )
     # The measurement date; rules are read as of it so these tests do not age.
     DAY = datetime.date(2026, 11, 22)
 
@@ -411,12 +418,15 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # change-discovery tests added later, plus four ready-copy source cases
         # measured on 9 Dec. Each is under an exact, ticketed,
         # owned and expiring rule.
-        # The SIDECAR files' 2 skips are left out (see SIDECAR).
+        # The SIDECAR files' 2 skips and the LANDED modules' 21 are left out.
         self.assertEqual(self.MEASURED["total"], 749)
         kept = {
             **self.MEASURED,
             "pairs": [
-                p for p in self.MEASURED["pairs"] if p["file"] not in self.SIDECAR
+                p
+                for p in self.MEASURED["pairs"]
+                if p["file"] not in self.SIDECAR
+                and not any(f"'{module}'" in p["reason"] for module in self.LANDED)
             ],
         }
         error, report, _ = self.report(
@@ -425,7 +435,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(report["tests"], [])
         self.assertEqual(report["rule_problems"], [])
-        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 2)
+        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 2 - 21)
 
     def test_enforced_a_measured_oss_run_passes(self):
         # Every skipped test of a real merge group on 22 Nov. An oss run also
