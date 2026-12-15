@@ -1615,6 +1615,13 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
             trace.input = input_val
         if output_val:
             trace.output = output_val
+    span_tags = getattr(observation_span, "tags", None)
+    if span_tags:
+        from tracer.utils.trace_ingestion import _merge_trace_tags
+
+        merged_tags = _merge_trace_tags(getattr(trace, "tags", None), span_tags)
+        if merged_tags:
+            trace.tags = merged_tags
     trace.save()
 
     # CH-derived-dimensions P3b flip: NO PG ``TraceSession.get/create``. STAMP the

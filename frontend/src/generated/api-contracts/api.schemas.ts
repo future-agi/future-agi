@@ -480,12 +480,19 @@ export interface UserIdsRequestApi {
   user_ids: string[];
 }
 
+export interface CreatedGatewayKeyRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface AccountsBulkUserMutationItemApi {
   user_id: string;
   /** @minLength 1 */
   message?: string;
   /** @minLength 1 */
   error?: string;
+  created_gateway_keys?: CreatedGatewayKeyRefApi[];
 }
 
 export interface UserChecksResultApi {
@@ -930,6 +937,7 @@ export interface MemberUserMutationResultApi {
   /** @minLength 1 */
   message: string;
   user_id: string;
+  created_gateway_keys?: CreatedGatewayKeyRefApi[];
 }
 
 export interface MemberUserMutationResponseApi {
@@ -26692,6 +26700,7 @@ export type AgentVersionCheckFailureApi = {
   files?: string[];
   calls?: number;
   limit?: number;
+  provider_failure?: "provider_busy" | "provider_refused";
 } | null;
 
 export type AgentVersionReadingEnvironmentApi = {
@@ -26774,6 +26783,7 @@ export interface AgentVersionListResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   source?: AgentVersionSourceApi | null;
   readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   readonly created_at?: string;
@@ -26956,6 +26966,7 @@ export interface AgentVersionResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -27129,6 +27140,7 @@ export interface AgentVersionDetailResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly participants?: readonly HarnessEnvironmentWorkerApi[];

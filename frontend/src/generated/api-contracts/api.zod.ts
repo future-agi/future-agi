@@ -492,6 +492,14 @@ export const AccountsDeleteUsersDeleteResponseItem = zod.object({
   user_id: zod.guid(),
   message: zod.string().min(1).optional(),
   error: zod.string().min(1).optional(),
+  created_gateway_keys: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
 });
 export const AccountsDeleteUsersDeleteResponse = zod.array(
   AccountsDeleteUsersDeleteResponseItem,
@@ -1027,6 +1035,14 @@ export const AccountsOrganizationMembersReactivateCreateResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.guid(),
+    created_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -1044,6 +1060,14 @@ export const AccountsOrganizationMembersRemoveDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.guid(),
+    created_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -1489,6 +1513,14 @@ export const AccountsResendInvitationEmailsCreateResponseItem = zod.object({
   user_id: zod.guid(),
   message: zod.string().min(1).optional(),
   error: zod.string().min(1).optional(),
+  created_gateway_keys: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
 });
 export const AccountsResendInvitationEmailsCreateResponse = zod.array(
   AccountsResendInvitationEmailsCreateResponseItem,
@@ -2181,6 +2213,14 @@ export const AccountsWorkspaceMembersRemoveDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.guid(),
+    created_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -57969,6 +58009,9 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
           files: zod.array(zod.string().min(1)).optional(),
           calls: zod.number().optional(),
           limit: zod.number().optional(),
+          provider_failure: zod
+            .enum(["provider_busy", "provider_refused"])
+            .optional(),
         })
         .describe(
           "Why a failed check failed, when the version carries a reason.",
@@ -57993,6 +58036,7 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
       zod.null(),
     ])
     .optional(),
+  no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
   source: zod
     .union([
       zod.object({
@@ -58310,6 +58354,9 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
               files: zod.array(zod.string().min(1)).optional(),
               calls: zod.number().optional(),
               limit: zod.number().optional(),
+              provider_failure: zod
+                .enum(["provider_busy", "provider_refused"])
+                .optional(),
             })
             .describe(
               "Why a failed check failed, when the version carries a reason.",
@@ -58334,6 +58381,7 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
           zod.null(),
         ])
         .optional(),
+      no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     })
@@ -58556,6 +58604,9 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
           files: zod.array(zod.string().min(1)).optional(),
           calls: zod.number().optional(),
           limit: zod.number().optional(),
+          provider_failure: zod
+            .enum(["provider_busy", "provider_refused"])
+            .optional(),
         })
         .describe(
           "Why a failed check failed, when the version carries a reason.",
@@ -58580,6 +58631,7 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
       zod.null(),
     ])
     .optional(),
+  no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   participants: zod
@@ -58766,6 +58818,9 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
                 files: zod.array(zod.string().min(1)).optional(),
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
+                provider_failure: zod
+                  .enum(["provider_busy", "provider_refused"])
+                  .optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -58790,6 +58845,7 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
             zod.null(),
           ])
           .optional(),
+        no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
@@ -59871,6 +59927,9 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
                 files: zod.array(zod.string().min(1)).optional(),
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
+                provider_failure: zod
+                  .enum(["provider_busy", "provider_refused"])
+                  .optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -59895,6 +59954,7 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
             zod.null(),
           ])
           .optional(),
+        no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
@@ -60060,6 +60120,9 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
                 files: zod.array(zod.string().min(1)).optional(),
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
+                provider_failure: zod
+                  .enum(["provider_busy", "provider_refused"])
+                  .optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -60084,6 +60147,7 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
             zod.null(),
           ])
           .optional(),
+        no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
