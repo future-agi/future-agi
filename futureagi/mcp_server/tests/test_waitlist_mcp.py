@@ -29,6 +29,7 @@ from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.oauth_provider import (
     APPROVE_PREFIX,
+    CLIENT_PREFIX,
     CODE_PREFIX,
     REFRESH_PREFIX,
     FutureAGIAuthorizationCode,
@@ -232,6 +233,10 @@ class TestConsent:
 class TestProviderGrants:
     @pytest.fixture
     def provider(self):
+        # A grant is only stored for a registered client.
+        cache.set(
+            f"{CLIENT_PREFIX}{CLIENT.client_id}", CLIENT.model_dump(mode="json"), 600
+        )
         return FutureAGIOAuthProvider(frontend_url="https://app.example.com")
 
     def _code(self, gated_org, workspace=None) -> FutureAGIAuthorizationCode:
@@ -294,8 +299,13 @@ class TestProviderGrants:
             CLIENT, self._code(gated_org, gated_workspace)
         )
         assert issued.access_token
+        # A refresh is honoured only for the connection the grant created, so
+        # refresh the token the exchange issued rather than a hand-made one.
+        refresh = async_to_sync(provider.load_refresh_token)(
+            CLIENT, issued.refresh_token
+        )
         refreshed = async_to_sync(provider.exchange_refresh_token)(
-            CLIENT, self._refresh(gated_org, gated_workspace), ["evaluations"]
+            CLIENT, refresh, ["evaluations"]
         )
         assert refreshed.access_token
 

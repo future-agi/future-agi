@@ -61,6 +61,11 @@ def _connect(path: str, user: User, subprotocols=None) -> tuple[bool, int | str]
     async def run():
         socket = WebsocketCommunicator(APPLICATION, path, subprotocols=subprotocols)
         connected, code = await socket.connect(timeout=10)
+        # A route may accept only to deliver its refusal code.
+        if connected and not await socket.receive_nothing(timeout=0.3):
+            frame = await socket.receive_output(timeout=1)
+            if frame["type"] == "websocket.close":
+                connected, code = False, frame["code"]
         await socket.disconnect()
         return connected, code
 
