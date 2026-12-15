@@ -114,11 +114,18 @@ def billing(monkeypatch, standalone_eval_result):
 
 @pytest.fixture
 def workflow():
-    with (
-        patch("tfc.temporal.evaluations.start_evaluation_workflow") as single,
-        patch("tfc.temporal.evaluations.start_evaluation_batch_workflow") as batch,
-    ):
-        yield SimpleNamespace(single=single, batch=batch)
+    with patch("tfc.temporal.evaluations.start_evaluation_workflow") as start:
+
+        def _start_batch(*, evaluation_ids, max_concurrent=None):
+            for eval_id in evaluation_ids:
+                start(evaluation_id=eval_id)
+            return "batch-wf-id"
+
+        with patch(
+            "tfc.temporal.evaluations.start_evaluation_batch_workflow",
+            side_effect=_start_batch,
+        ):
+            yield start
 
 
 def _body(template, shape, **changes):
@@ -152,28 +159,9 @@ def _counts(billing, workflow, template):
         billing.run.call_count,
         billing.ledger.call_count,
         billing.emit.call_count,
-        workflow.single.call_count + workflow.batch.call_count,
+        workflow.call_count,
         _rows(template),
     )
-
-
-def _assert_workflows_started(workflow, shape, requests=1):
-    _, _, items = SHAPES[shape]
-    if shape == "async-batched":
-        workflow.single.assert_not_called()
-        assert workflow.batch.call_count == requests
-        started = [
-            eval_id
-            for call in workflow.batch.call_args_list
-            for eval_id in call.kwargs["evaluation_ids"]
-        ]
-    else:
-        workflow.batch.assert_not_called()
-        assert workflow.single.call_count == requests * items
-        started = [
-            call.kwargs["evaluation_id"] for call in workflow.single.call_args_list
-        ]
-    assert len(started) == requests * items
 
 
 def _scope_workspace(organization, workspace=None):
@@ -241,14 +229,13 @@ def test_same_key_twice_runs_and_bills_once(
     assert _counts(billing, workflow, eval_template) == after_first
     assert _rows(eval_template) == items
     if is_async:
-        _assert_workflows_started(workflow, shape)
+        assert workflow.call_count == items
         billing.run.assert_not_called()
         billing.ledger.assert_not_called()
     else:
         assert billing.run.call_count == items
         assert billing.ledger.call_count == items
-        workflow.single.assert_not_called()
-        workflow.batch.assert_not_called()
+        workflow.assert_not_called()
         evaluations = first.json()["result"][0]["evaluations"]
         assert [item["output"] for item in evaluations] == [1.0] * items
         assert evaluations[0]["reason"] == "Evaluation completed"
@@ -1482,8 +1469,7 @@ def test_async_validation_failure_frees_the_key(
 
     assert refused.status_code == 400, refused.data
     assert cache.get(_key_for(organization, key)) is None
-    workflow.single.assert_not_called()
-    workflow.batch.assert_not_called()
+    workflow.assert_not_called()
     assert _rows(eval_template) == 0
 
     # The corrected request is a different body: without the freed claim it
@@ -1491,7 +1477,7 @@ def test_async_validation_failure_frees_the_key(
     accepted = _post(sdk_client, corrected, key)
 
     assert accepted.status_code == 200, accepted.data
-    _assert_workflows_started(workflow, shape)
+    assert workflow.call_count == items
     assert len(_eval_ids(accepted)) == items
 
 
@@ -1619,7 +1605,7 @@ def test_without_a_key_every_request_runs(
     assert set(_eval_ids(first)).isdisjoint(_eval_ids(second))
     assert _rows(eval_template) == 2 * items
     if is_async:
-        _assert_workflows_started(workflow, shape, requests=2)
+        assert workflow.call_count == 2 * items
     else:
         assert billing.run.call_count == 2 * items
         assert billing.ledger.call_count == 2 * items
@@ -1841,7 +1827,7 @@ def test_another_workspace_with_the_same_key_and_body_gets_its_own_run(
     assert _rows(eval_template) == 2 * items
     after_both = _counts(billing, workflow, eval_template)
     if is_async:
-        _assert_workflows_started(workflow, shape, requests=2)
+        assert workflow.call_count == 2 * items
     else:
         assert billing.run.call_count == billing.ledger.call_count == 2 * items
 

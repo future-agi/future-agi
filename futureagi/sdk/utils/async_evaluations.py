@@ -55,9 +55,9 @@ def _start_evaluation_batch_workflow_safely(
         try:
             Evaluation.no_workspace_objects.filter(
                 id__in=evaluation_ids,
-                status=StatusChoices.PENDING,
+                status=StatusChoices.PENDING.value,
             ).update(
-                status=StatusChoices.FAILED,
+                status=StatusChoices.FAILED.value,
                 error_message=START_FAILURE_MESSAGE,
                 updated_at=timezone.now(),
             )

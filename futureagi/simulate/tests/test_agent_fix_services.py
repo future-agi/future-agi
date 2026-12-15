@@ -4270,10 +4270,20 @@ class TestClose:
             AgentFixRun.no_workspace_objects.get(id=fix_run.id).state == State.STOPPED
         )
 
-    def test_a_cancel_that_fails_does_not_stop_the_close(self, source_run, temporal):
+    def test_a_cancel_that_fails_does_not_stop_the_close(
+        self, source_run, temporal, monkeypatch
+    ):
         fix_run = _fix_run(source_run)
         open_run = _check(fix_run)
         temporal.cancel_run.side_effect = RuntimeError("temporal is down")
+
+        def _gateway_cancel_fails(*_args, **_kwargs):
+            raise RuntimeError("gateway is down")
+
+        monkeypatch.setattr(
+            "simulate.services.agent_fix_runs.HostedHarnessGateway.cancel",
+            _gateway_cancel_fails,
+        )
 
         closed = close_fix_run(
             fix_run.id,

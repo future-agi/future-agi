@@ -17,7 +17,7 @@ from model_hub.utils.workspace_scope import (
     request_workspace_filter,
 )
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema
-from tfc.utils.base_viewset import BaseModelViewSetMixin, workspace_read_allowed
+from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 
 
@@ -38,9 +38,7 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         organization = getattr(self.request, "organization", None)
-        if organization is None or not workspace_read_allowed(
-            self.request, organization
-        ):
+        if organization is None:
             return PromptFolder.no_workspace_objects.none()
         custom_scope = models.Q(organization=organization) & request_workspace_filter(
             self.request

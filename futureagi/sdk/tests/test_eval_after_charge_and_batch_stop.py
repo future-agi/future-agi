@@ -69,12 +69,12 @@ def billing(monkeypatch):
     monkeypatch.setattr(evaluations, "log_and_deduct_cost_for_api_request", open_row)
     monkeypatch.setattr(evaluations, "_emit_jev_usage", lambda *a, **kw: False)
     monkeypatch.setattr(
-        "ee.usage.services.config.BillingConfig.get_eval_per_run_fee",
-        lambda self: 0,
-    )
-    monkeypatch.setattr(
-        "ee.usage.services.config.BillingConfig.calculate_ai_credits",
-        lambda self, cost: 1.0,
+        "ee.usage.services.config.BillingConfig.get",
+        lambda *a, **kw: SimpleNamespace(
+            get_eval_per_run_fee=lambda: 0,
+            calculate_ai_credits=lambda cost: 1.0,
+            get_entitlement_default=lambda *a, **kw: None,
+        ),
     )
     monkeypatch.setattr(
         "ee.usage.services.emitter.emit",

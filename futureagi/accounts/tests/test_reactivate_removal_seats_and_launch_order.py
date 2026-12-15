@@ -63,17 +63,14 @@ def test_retry_fix_run_refuses_disconnected_installation_before_usage_or_tree():
         status_code=422,
     )
     failed = SimpleNamespace(
-        id="fix-1",
         state="failed",
         retried_from=None,
-        retried_from_id=None,
-        started_at=None,
-        retry_taken=False,
         source_run=SimpleNamespace(deleted=False),
         organization_id="org-1",
         request={},
     )
     with (
+        patch("simulate.services.agent_fix_runs.is_retryable", return_value=True),
         patch(
             "simulate.services.agent_fix_runs.launch_blocker", return_value=blocker
         ) as mock_blocker,
@@ -101,16 +98,14 @@ def test_continue_fix_run_refuses_disconnected_installation_before_usage_or_tree
     )
     original = SimpleNamespace(
         id="run-1",
-        state="out_of_time",
-        closed_as="",
-        source_run_id="src-1",
-        continuation_taken=False,
+        state="completed",
         source_run=SimpleNamespace(deleted=False),
         organization_id="org-1",
         request={},
         budget_credits=100,
     )
     with (
+        patch("simulate.services.agent_fix_runs.is_continuable", return_value=True),
         patch(
             "simulate.services.agent_fix_runs.launch_blocker", return_value=blocker
         ) as mock_blocker,
@@ -141,7 +136,7 @@ def test_reactivate_filters_workspace_seats_by_removal_timestamp():
         is_active=False,
         deleted=False,
         updated_at=removal_ts,
-        role="Member",
+        role="member",
         level=3,
         level_or_legacy=3,
         save=MagicMock(),
@@ -171,15 +166,16 @@ def test_reactivate_filters_workspace_seats_by_removal_timestamp():
             return_value=target_membership,
         ),
         patch.object(
+            rbac_views.OrganizationMembership.all_objects,
+            "select_for_update",
+        ) as mock_org_lock,
+        patch.object(
             rbac_views,
             "get_org_membership",
             return_value=actor_membership,
         ),
         patch.object(rbac_views.transaction, "atomic") as mock_atomic,
         patch.object(rbac_views.User.objects, "select_for_update") as mock_user_lock,
-        patch.object(
-            rbac_views.OrganizationMembership.all_objects, "select_for_update"
-        ) as mock_org_lock,
         patch.object(
             rbac_views.WorkspaceMembership._base_manager,
             "filter",
@@ -190,7 +186,7 @@ def test_reactivate_filters_workspace_seats_by_removal_timestamp():
         mock_atomic.return_value.__enter__.return_value = None
         mock_atomic.return_value.__exit__.return_value = False
         mock_user_lock.return_value.filter.return_value.order_by.return_value = [
-            SimpleNamespace(pk="admin-1", is_active=True)
+            SimpleNamespace(pk="admin-1", is_active=True),
         ]
         mock_org_lock.return_value.filter.return_value.order_by.return_value = [
             actor_membership,
