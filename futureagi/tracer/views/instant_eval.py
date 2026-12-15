@@ -673,7 +673,9 @@ class InstantEvalRecentView(InstantEvalLicenseRequired, APIView):
         # The projects the project picker lists.
         projects = {
             p.id: p
-            for p in project_queryset_for_request(request).filter(trace_type="observe")
+            for p in request_project_queryset(
+                request, organization=getattr(request, "organization", None)
+            ).filter(trace_type="observe")
         }
         if not projects:
             return self._gm.success_response({"runs": []})

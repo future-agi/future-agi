@@ -15,6 +15,7 @@ from django.db.models import Q, QuerySet
 from tfc.utils.base_viewset import reads_every_workspace_of
 from tracer.models.why import RESCORE_CONFIG_KEY
 
+
 def project_workspace_scope_q(
     organization_id,
     workspace,

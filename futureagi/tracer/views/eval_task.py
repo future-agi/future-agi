@@ -70,6 +70,7 @@ from tracer.models.observation_span import EvalEntryStatus, EvalLogger, Observat
 from tracer.models.project import Project
 from tracer.selectors.eval_tasks.scope import (
     eval_tasks_in_scope,
+    project_workspace_scope_q,
     public_eval_config_scope,
 )
 from tracer.serializers.eval_task import (
