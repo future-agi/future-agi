@@ -1214,6 +1214,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.filter_value_reads": {
         "_latest_span_value_cte": _FILTER_VALUE_PICKER,
+        # The tag picker's CTE while FI_SAVED_TAGS_ENABLED is on and saved_tags
+        # exists: the same project ids, with the saved tags in place of the
+        # ingested ones.
+        "_latest_tag_value_cte": _FILTER_VALUE_PICKER,
         "_latest_voice_value_cte": _FILTER_VALUE_PICKER,
         "read_session_message_filter_values": filed(
             PROJECT_SET,
@@ -1391,7 +1395,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "the seed's own root window, never a filter"
             ),
         ),
-        "ClickHouseFilterBuilder._build_native_trace_tags_condition": filed(
+        # The trace tag filter leaf; its FROM moved here from
+        # _build_native_trace_tags_condition.
+        "ClickHouseFilterBuilder._native_trace_tags_latest_sql": filed(
             NO_SPAN_TABLE,
             why="trace tag filter leaf",
             table="tracer_trace",
@@ -2044,6 +2050,18 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_latest_spans_argmax_cte": _SESSION_OR_USER,
         "_touched_survivor_map_subquery": _SURVIVOR_MAP,
         "latest_physical_span_rows_sql": _SESSION_OR_USER,
+    },
+    "tracer.services.clickhouse.v2.saved_tags_writer": {
+        "span_project_in_scope": filed(
+            PROJECT_SET,
+            why=(
+                "tenancy lookup of the span tags endpoint for a span with no "
+                "Postgres row: the project, among the project ids the view took "
+                "from Project.no_workspace_objects in the caller's organization "
+                "and workspace, that holds the span id it is given; an empty set "
+                "reads nothing"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.span_reader": {
         "CHSpanReader._roots_resolved": filed(

@@ -60,6 +60,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.serializer_fields import StringOrObjectField
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project, ProjectSourceChoices
@@ -170,6 +171,17 @@ from tracer.services.clickhouse.v2.query_builders.agent_graph import (
     AgentGraphQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_TRACE,
+    MAX_TAGS,
+    InvalidTagsError,
+    SavedTagsError,
+    normalize_tag_items,
+    trace_project_in_scope,
+    write_saved_tags,
+)
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 from tracer.services.clickhouse.v2.span_selectors import (
     bound_observe_list_value,
@@ -521,6 +533,20 @@ def _trace_row_gate(
     return _TraceRowGate(gate, read=read)
 
 
+def _trace_list_row_tags(row: dict) -> Any:
+    """A trace list row's tags.
+
+    With ``FI_SAVED_TAGS_ENABLED`` off, the value as read, as before saved
+    tags. With it on, a list parsed from the JSON text ClickHouse returns
+    (``parse_ingested_tags``): items keep their stored shape, an ingested list
+    the tag endpoints would refuse is kept as ingested, and unreadable text
+    gives no tags."""
+
+    if not saved_tags_enabled():
+        return row.get("trace_tags") or []
+    return parse_ingested_tags(row.get("trace_tags"))
+
+
 def _format_trace_list_created_at(value: datetime) -> str:
     """Serialize a ClickHouse datetime as canonical RFC 3339 UTC."""
 
@@ -692,8 +718,51 @@ class TraceNavigationReadUnavailable(RuntimeError):
         super().__init__(code)
 
 
+class TagItemsField(serializers.ListField):
+    """Tag items, each a name string or a {name, color} object.
+
+    drf-yasg drops a child's swagger_schema_fields, so the array schema is set
+    here; the generated contract then accepts both item shapes, as the API does.
+
+    With ``FI_SAVED_TAGS_ENABLED`` off the field checks what it checked before
+    saved tags: a list of non-blank strings.
+    """
+
+    child = StringOrObjectField()
+
+    def to_internal_value(self, data: Any) -> list[Any]:
+        if not saved_tags_enabled():
+            legacy = serializers.ListField(
+                child=serializers.CharField(), allow_empty=True
+            )
+            validated: list[Any] = legacy.run_validation(data)
+            return validated
+        return super().to_internal_value(data)
+
+    class Meta:
+        swagger_schema_fields = {
+            "type": "array",
+            "maxItems": MAX_TAGS,
+            "items": {
+                "type": "object",
+                "x-string-or-object": True,
+                "description": "A tag name, or a {name, color} object.",
+            },
+        }
+
+
 class TraceTagsUpdateSerializer(serializers.Serializer):
-    tags = serializers.ListField(child=serializers.CharField(), allow_empty=True)
+    # Each tag is a string or a {name, color} object, checked by
+    # normalize_tag_items, the rule the span tags endpoint applies too.
+    tags = TagItemsField(allow_empty=True)
+
+    def validate_tags(self, value: list[Any]) -> list[str | dict[str, str]]:
+        if not saved_tags_enabled():
+            return value
+        try:
+            return normalize_tag_items(value)
+        except InvalidTagsError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
 
 def _sanitize_nonfinite_floats(value):
@@ -1206,6 +1275,21 @@ def _build_agent_graph_pg(project_id, filters, builder):
 
 def _get_request_organization(request):
     return getattr(request, "organization", None)
+
+
+def _collector_trace_project(request, trace_id: Any) -> Project | None:
+    """The caller's project that holds ``trace_id`` in ClickHouse, for a trace
+    with no Postgres row; ``None`` when no project the caller can write holds it
+    or the id is not a UUID."""
+    try:
+        parsed = UUID(str(trace_id))
+    except ValueError:
+        return None
+    projects = _project_queryset_for_request(request)
+    project_id = trace_project_in_scope(
+        str(parsed), projects.values_list("id", flat=True)
+    )
+    return projects.filter(id=project_id).first() if project_id else None
 
 
 def _has_voice_conversation_roots(
@@ -2930,6 +3014,61 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     @action(detail=True, methods=["patch"], url_path="tags")
     def update_tags(self, request, *args, **kwargs):
         """Update tags for a trace."""
+        # The docstring above is the published API description; keep it as is.
+        # With FI_SAVED_TAGS_ENABLED off (the default) this is the Postgres-only
+        # edit of a trace with a Postgres row. With it on, a trace that exists
+        # only in ClickHouse can be tagged too. The PII-scrubbed tags are saved
+        # to the Postgres row first, when there is one, and then to the
+        # saved-tags table. A failed saved-tags write answers 500 and leaves the
+        # Postgres edit in place.
+        if not saved_tags_enabled():
+            return self._update_tags_postgres_only(request, **kwargs)
+        try:
+            trace_id = kwargs.get("pk")
+            tags = request.validated_data["tags"]
+            trace = (
+                self.get_queryset()
+                .using("default")
+                .select_related("project")
+                .filter(id=trace_id)
+                .first()
+            )
+            project = (
+                trace.project
+                if trace is not None
+                else _collector_trace_project(request, trace_id)
+            )
+            if project is None:
+                return self._gm.bad_request("Trace not found")
+            entity_id = str(trace.id) if trace is not None else str(UUID(str(trace_id)))
+            row: dict[str, Any] = {"project": project, "tags": tags}
+            scrub_pii_in_trace_rows([row])
+            tags = row["tags"]
+            if trace is not None:
+                trace.tags = tags
+                trace.save(update_fields=["tags", "updated_at"])
+            write_saved_tags(
+                project_id=project.id,
+                entity_type=ENTITY_TRACE,
+                entity_id=entity_id,
+                tags=tags,
+                organization_id=project.organization_id,
+                workspace_id=project.workspace_id,
+                updated_by=getattr(request.user, "id", None),
+            )
+            return self._gm.success_response({"id": entity_id, "tags": tags})
+        except SavedTagsError:
+            logger.exception("Error saving trace tags")
+            return self._gm.internal_server_error_response("Error updating tags")
+        except (OperationalError, InterfaceError):
+            raise
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
+            logger.error("trace_tags_update_failed", error_type=type(e).__name__)
+            return self._gm.bad_request("Error updating tags")
+
+    def _update_tags_postgres_only(self, request, **kwargs):
+        """The trace tags edit while ``FI_SAVED_TAGS_ENABLED`` is off: the
+        Postgres row only, with no saved-tags read or write."""
         try:
             trace_id = kwargs.get("pk")
             traces = self.get_queryset().using("default").select_related("project")
@@ -6504,7 +6643,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "status": row.get("status"),
                 "model": row.get("model"),
                 "provider": row.get("provider"),
-                "tags": row.get("trace_tags") or [],
+                "tags": _trace_list_row_tags(row),
                 "user_id": user_id_map.get(
                     (str(row.get("project_id") or project_id or ""), trace_id)
                 ),
@@ -8319,7 +8458,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     if str(row.get("trace_session_id", "")) == NIL_UUID
                     else row.get("trace_session_id")
                 ),
-                "tags": row.get("trace_tags") or [],
+                "tags": _trace_list_row_tags(row),
                 "user_id": user_id_map.get(
                     (str(row.get("project_id") or project_id), trace_id)
                 ),
