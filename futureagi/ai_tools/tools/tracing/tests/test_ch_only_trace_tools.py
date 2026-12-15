@@ -79,7 +79,7 @@ def test_ch_only_trace_explore_read_and_submit_finding_succeeds_and_isolates_wor
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from accounts.models.workspace import Workspace, WorkspaceMembership
-    from tfc.constants.roles import Level
+    from tfc.constants.levels import Level
     from tracer.models.project import Project
 
     org = Organization.objects.create(name="CH Trace Org")
@@ -117,14 +117,14 @@ def test_ch_only_trace_explore_read_and_submit_finding_succeeds_and_isolates_wor
         organization=org,
         workspace=ws_a,
         model_type="GenerativeLLM",
-        trace_type="Observe",
+        trace_type="observe",
     )
     project_b = Project.objects.create(
         name="Project B",
         organization=org,
         workspace=ws_b,
         model_type="GenerativeLLM",
-        trace_type="Observe",
+        trace_type="observe",
     )
 
     # Collector trace IDs with NO PostgreSQL Trace row.
@@ -160,7 +160,7 @@ def test_ch_only_trace_explore_read_and_submit_finding_succeeds_and_isolates_wor
                 "input": "user prompt",
                 "output": "error output",
                 "metadata": {},
-                "events": [],
+                "span_events": [],
             },
         ),
         patch.object(ExploreTraceTool, "_run_chauffeur", return_value={}),

@@ -202,17 +202,30 @@ class SubmitTraceFindingTool(BaseTool):
 
             # Create a new analysis record for this run when none exists yet
             if analysis is None:
-                analysis = TraceErrorAnalysis.objects.create(
-                    trace_id=params.trace_id,
-                    project=project,
-                    overall_score=None,
-                    total_errors=0,
-                    high_impact_errors=0,
-                    medium_impact_errors=0,
-                    low_impact_errors=0,
-                    recommended_priority="LOW",
-                    agent_version="falcon-skill-1.0",
-                )
+                if pg_trace is not None:
+                    analysis = TraceErrorAnalysis.objects.create(
+                        trace=pg_trace,
+                        project=project,
+                        overall_score=None,
+                        total_errors=0,
+                        high_impact_errors=0,
+                        medium_impact_errors=0,
+                        low_impact_errors=0,
+                        recommended_priority="LOW",
+                        agent_version="falcon-skill-1.0",
+                    )
+                else:
+                    analysis = TraceErrorAnalysis.objects.create(
+                        trace_id=params.trace_id,
+                        project=project,
+                        overall_score=None,
+                        total_errors=0,
+                        high_impact_errors=0,
+                        medium_impact_errors=0,
+                        low_impact_errors=0,
+                        recommended_priority="LOW",
+                        agent_version="falcon-skill-1.0",
+                    )
 
             if isinstance(getattr(context, "trace_analysis_ids", None), dict):
                 context.trace_analysis_ids[scope_key] = analysis.id

@@ -154,27 +154,25 @@ class ExploreTraceTool(BaseTool):
         # Verify trace access. Check PG Trace first for legacy traces; for
         # collector traces (stored only in ClickHouse), resolve the authorized
         # project from ClickHouse within the caller's project scope.
-        with get_reader() as reader:
-            try:
-                trace: Any = Trace.objects.select_related("project").get(
-                    project_scope_q(context), id=params.trace_id
-                )
-                project_id = trace.project_id
-            except Trace.DoesNotExist:
-                project, ambig_err = resolve_ch_trace_project(
-                    params.trace_id, context, reader=reader
-                )
-                if ambig_err is not None:
-                    return ToolResult.validation_error(ambig_err)
-                if project is None:
-                    return ToolResult.not_found("Trace", str(params.trace_id))
-                project_id = project.id
-                trace = SimpleNamespace(
-                    id=params.trace_id, project_id=project_id, metadata=None
-                )
+        try:
+            trace: Any = Trace.objects.select_related("project").get(
+                project_scope_q(context), id=params.trace_id
+            )
+            project_id = trace.project_id
+        except Trace.DoesNotExist:
+            project, ambig_err = resolve_ch_trace_project(params.trace_id, context)
+            if ambig_err is not None:
+                return ToolResult.validation_error(ambig_err)
+            if project is None:
+                return ToolResult.not_found("Trace", str(params.trace_id))
+            project_id = project.id
+            trace = SimpleNamespace(
+                id=params.trace_id, project_id=project_id, metadata=None
+            )
 
-            # Load all spans from CH 25.3 scoped to the verified project: the
-            # same trace id can exist in another project or organization.
+        # Load all spans from CH 25.3 scoped to the verified project: the
+        # same trace id can exist in another project or organization.
+        with get_reader() as reader:
             spans = reader.list_by_trace(
                 str(params.trace_id), project_id=str(project_id)
             )
