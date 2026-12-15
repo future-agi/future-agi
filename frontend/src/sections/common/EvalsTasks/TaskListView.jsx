@@ -471,6 +471,15 @@ const TaskListView = ({
       refetch();
       setDeleteTarget(null);
       setRowSelection({});
+    } catch (error) {
+      const message =
+        error?.response?.data?.message ||
+        error?.response?.data?.result?.message ||
+        error?.response?.data?.detail ||
+        (typeof error === "string" ? error : error?.message) ||
+        "Failed to delete task";
+      enqueueSnackbar(message, { variant: "error" });
+      setDeleteTarget(null);
     } finally {
       setDeleteLoading(false);
     }
@@ -837,17 +846,29 @@ const TaskListView = ({
       )}
 
       {/* Delete confirmation */}
-      {deleteTarget && (
-        <DeleteConfirmation
-          open={Boolean(deleteTarget)}
-          selectedItems={Array.isArray(deleteTarget) ? deleteTarget : [deleteTarget]}
-          title={`Delete ${Array.isArray(deleteTarget) ? deleteTarget.length : 1} task(s)?`}
-          content="This action cannot be undone. The task(s) and their logs will be permanently removed."
-          onClose={() => setDeleteTarget(null)}
-          onConfirm={handleDelete}
-          isLoading={deleteLoading}
-        />
-      )}
+      {deleteTarget && (() => {
+        const selectedForDelete = Array.isArray(deleteTarget)
+          ? deleteTarget
+          : [deleteTarget];
+        const deleteCount = selectedForDelete.length;
+        return (
+          <DeleteConfirmation
+            open={Boolean(deleteTarget)}
+            selectedItems={selectedForDelete}
+            title={
+              deleteCount > 1 ? `Delete ${deleteCount} Tasks` : "Delete Task"
+            }
+            content={
+              deleteCount > 1
+                ? `Are you sure you want to delete the selected ${deleteCount} tasks? All evaluation results for them will also be deleted.`
+                : "Are you sure you want to delete this task? All evaluation results for it will also be deleted."
+            }
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={handleDelete}
+            isLoading={deleteLoading}
+          />
+        );
+      })()}
     </Box>
   );
 };
