@@ -1066,11 +1066,12 @@ def _demo_publication_table_ready():
 def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True):
     publish = publish and _demo_publication_table_ready()
     try:
-        organization = Organization.objects.get(id=organization_id)
+        # Only the ids are needed. Loading just that column keeps the shipped
+        # accounts.0020 reseed working on a schema from before later
+        # Organization and User columns were added.
+        organization = Organization.objects.only("id").get(id=organization_id)
 
-        # Only the user's id is needed (as the workspace creator). Loading just
-        # that column keeps the shipped accounts.0020 reseed working on a schema
-        # from before later User columns were added.
+        # The user's id is needed as the workspace creator.
         if user_id:
             user = User.objects.only("id").get(id=user_id)
             if not OrganizationMembership.no_workspace_objects.filter(

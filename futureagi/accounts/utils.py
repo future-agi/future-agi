@@ -26,7 +26,9 @@ from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
+from accounts.models.waitlist import WaitlistEntry
 from accounts.serializers.user import UserSignupSerializer
+from accounts.waitlist.gate import signup_is_gated, waitlist_env_enabled
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
@@ -35,10 +37,11 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
-from tfc.constants.email import FREE_EMAIL_DOMAINS
+from tfc.constants.email import FREE_EMAIL_DOMAINS, normalize_email_domain
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
+from tfc.routers import force_primary
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
 from tfc.utils.parse_errors import parse_serialized_errors
@@ -415,14 +418,9 @@ def is_work_email(email):
             "SAML authentication is required for your organization. Please log in using SAML."
         )
 
-    # Extract the domain part from the email, in the form sign-up counts it
-    # under (accounts.views.signup._signup_email_domain): a full-width or
-    # other compatibility spelling of a free provider is that provider.
-    domain = email.split("@")[-1]
-    try:
-        domain = domain.encode("idna").decode("ascii")
-    except UnicodeError:
-        pass
+    # The domain in the form sign-up counts it under: a full-width or other
+    # compatibility spelling of a free provider is that provider.
+    domain = normalize_email_domain(email)
 
     if domain in free_domains:
         return False
@@ -431,7 +429,21 @@ def is_work_email(email):
 
 
 @transaction.atomic
-def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True):
+def first_signup(
+    data,
+    mode=None,
+    telemetry_source="web",
+    *,
+    seed_demo_data: bool = True,
+    self_serve: bool = False,
+    email_verified: bool = False,
+):
+    """Create a user who owns a new organization.
+
+    ``self_serve``: a public signup (email, Google, GitHub, Microsoft); only these
+    can join the launch waitlist. ``email_verified``: the provider or flow proved
+    the address; an unverified one never gets the allow-list exemption.
+    """
     if not data.get("email"):
         raise Exception("Email not provided")
 
@@ -463,14 +475,19 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
     allow_any_email = (
         os.getenv("ALLOW_ANY_EMAIL", "false" if is_cloud else "true").lower() == "true"
     )
-    if not allow_any_email and not is_work_email(data.get("email")):
-        raise WorkEmailRequired()
+    work_email: bool | None = None  # None: not checked
+    if not allow_any_email:
+        work_email = is_work_email(data.get("email"))
+        if not work_email:
+            raise WorkEmailRequired()
+
+    gated = self_serve and signup_is_gated(data["email"], email_verified=email_verified)
 
     serializer = UserSignupSerializer(data=data)
     if serializer.is_valid():
         user = serializer.save()
         organization = Organization.objects.create(
-            name=data["company_name"], region=settings.REGION
+            name=data["company_name"], region=settings.REGION, waitlist_gated=gated
         )
         user.organization = organization
         user.organization_role = "Owner"
@@ -501,6 +518,11 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
             create_organization_subscription_if_not_exists(organization)
         except ImportError:
             pass
+
+        if gated:
+            WaitlistEntry.objects.create(
+                user=user, organization=organization, work_email=bool(work_email)
+            )
     else:
         raise DRFValidationError(serializer.errors)
 
@@ -521,8 +543,9 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
         track_mixpanel_event(event_name, properties)
 
         if len(apiKeys) == 0:
+            # A waitlisted org's only system key stays disabled until the grant.
             system_key = OrgApiKey.no_workspace_objects.create(
-                organization=organization, type="system"
+                organization=organization, type="system", enabled=not gated
             )
             transaction.on_commit(
                 lambda key_id=system_key.id, org_id=organization.id: (
@@ -532,9 +555,7 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
         # The intent and account commit together. Only the E2E image's explicit
         # clean-actor endpoint opts out; public signup always uses the default.
         if seed_demo_data:
-            from accounts.models.demo_seed import DemoSeedRequest
-
-            DemoSeedRequest.objects.create(user=user, organization=organization)
+            ensure_demo_seed_intent(organization.id, user.id, dispatch=False)
             transaction.on_commit(
                 lambda user_id=user.id, password=generated_password: (
                     process_post_registration(user_id, password)
@@ -1008,6 +1029,31 @@ def _dispatch_demo_seeding(organization_id):
         )
 
 
+def ensure_demo_seed_intent(organization_id, user_id, *, dispatch: bool) -> bool:
+    """Create the durable seed intent unless the org is on the waitlist; optionally dispatch.
+
+    Reads the org's flag, not the gate, so a waitlisted org is seeded only through
+    its grant, even while the runtime switch is off.
+    """
+    from accounts.models.demo_seed import DemoSeedRequest
+
+    if waitlist_env_enabled():
+        with force_primary():
+            if Organization.objects.filter(
+                pk=organization_id, waitlist_gated=True
+            ).exists():
+                return False
+    DemoSeedRequest.objects.get_or_create(
+        organization_id=organization_id, defaults={"user_id": user_id}
+    )
+    if dispatch:
+        if transaction.get_connection().in_atomic_block:
+            transaction.on_commit(lambda: _dispatch_demo_seeding(organization_id))
+        else:
+            _dispatch_demo_seeding(organization_id)
+    return True
+
+
 def _run_post_registration(user_id, generated_password, organization_id=None):
     """Process post-registration steps in a separate thread"""
     user = User.objects.get(id=user_id)
@@ -1026,13 +1072,8 @@ def _run_post_registration(user_id, generated_password, organization_id=None):
         org_id = organization_id or (org.id if org else None)
         if org_id is None:
             return
-        from accounts.models.demo_seed import DemoSeedRequest
-
         # Also accept workflows dispatched by older app versions.
-        DemoSeedRequest.objects.get_or_create(
-            organization_id=org_id, defaults={"user": user}
-        )
-        _dispatch_demo_seeding(org_id)
+        ensure_demo_seed_intent(org_id, user.id, dispatch=True)
 
 
 def existing_member_access_will_change(
@@ -1077,7 +1118,6 @@ def process_post_registration(user_id, generated_password, organization_id=None)
 
     # Import the activity to register it
     import tfc.temporal.background_tasks.activities  # noqa: F401
-    from accounts.models.demo_seed import DemoSeedRequest
     from tfc.temporal.drop_in import start_activity
 
     if organization_id is None:
@@ -1085,9 +1125,7 @@ def process_post_registration(user_id, generated_password, organization_id=None)
         organization_id = organization.id if organization else None
     # Marketplace / additional-org onboarding also needs a durable intent.
     if organization_id is not None:
-        DemoSeedRequest.objects.get_or_create(
-            organization_id=organization_id, defaults={"user_id": user_id}
-        )
+        ensure_demo_seed_intent(organization_id, user_id, dispatch=False)
     start_activity(
         "run_post_registration_activity",
         args=(user_id, generated_password),

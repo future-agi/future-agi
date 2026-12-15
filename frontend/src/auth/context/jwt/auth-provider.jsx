@@ -7,6 +7,7 @@ import axiosPackage from "axios";
 import { HOST_API } from "src/config-global";
 
 import { AuthContext } from "./auth-context";
+import { confirmPendingAuthMethod } from "../../last-auth-method";
 import {
   clearTokens,
   getRefreshToken,
@@ -104,6 +105,12 @@ const STORAGE_KEY = "accessToken";
 export function AuthProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const queryClient = useQueryClient();
+
+  // A sign-in method the user started becomes "last used" once a session
+  // exists (see src/auth/last-auth-method.js).
+  useEffect(() => {
+    if (state.user) confirmPendingAuthMethod();
+  }, [state.user]);
 
   const initialize = useCallback(async () => {
     try {
@@ -377,6 +384,16 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  // Re-reads user-info into context. Unlike initialize(), a failure rejects
+  // and leaves the current user in place.
+  const refreshUser = useCallback(async () => {
+    const { data } = await axios.get(endpoints.auth.me);
+    // Signed out while the request was in flight: do not revive the user.
+    if (!localStorage.getItem(STORAGE_KEY)) return data;
+    dispatch({ type: "UPDATE", payload: { user: data } });
+    return data;
+  }, []);
+
   // ----------------------------------------------------------------------
 
   const { user, loading } = state;
@@ -402,6 +419,7 @@ export function AuthProvider({ children }) {
       logout,
       initialize,
       updateUserData,
+      refreshUser,
       marketplaceRegister,
     }),
     [
@@ -412,6 +430,7 @@ export function AuthProvider({ children }) {
       logout,
       initialize,
       updateUserData,
+      refreshUser,
       marketplaceRegister,
     ],
   );

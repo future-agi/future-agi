@@ -100,6 +100,19 @@ def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
         close_old_connections()
 
 
+def _org_is_gated_on_fresh_connection(organization_id) -> bool:
+    """The launch waitlist gate, with the same connection handling as above."""
+    from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
+
+    if not waitlist_env_enabled():
+        return False
+    close_old_connections()
+    try:
+        return org_is_gated(organization_id)
+    finally:
+        close_old_connections()
+
+
 def _access_token_hash(token: str) -> str:
     # Hash the decoded bytes, decoded the way Fernet decodes them: base64
     # decoding skips stray characters, so one token has many spellings that
@@ -461,6 +474,17 @@ class FutureAGIOAuthProvider:
                 error="invalid_grant",
                 error_description="authorization code expired or already used",
             )
+        # Refused before the owner claim, so a refusal consumes nothing.
+        if await sync_to_async(_org_is_gated_on_fresh_connection)(
+            authorization_code.organization_id
+        ):
+            logger.warning(
+                "oauth_code_org_waitlisted", user_id=authorization_code.user_id
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code is no longer valid",
+            )
 
         # Claim and mirror the owner before consuming the code or writing tokens.
         # If cache.add or the metadata write fails, the client can retry the code
@@ -641,6 +665,9 @@ class FutureAGIOAuthProvider:
             active = await sync_to_async(_principal_is_active_on_fresh_connection)(
                 refresh_token.user_id, refresh_token.organization_id
             )
+            gated = active and await sync_to_async(_org_is_gated_on_fresh_connection)(
+                refresh_token.organization_id
+            )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
                 "oauth_refresh_principal_check_unavailable",
@@ -651,6 +678,14 @@ class FutureAGIOAuthProvider:
         if not active:
             logger.warning(
                 "oauth_refresh_token_principal_inactive", user_id=refresh_token.user_id
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            )
+        if gated:
+            logger.warning(
+                "oauth_refresh_token_org_waitlisted", user_id=refresh_token.user_id
             )
             raise TokenError(
                 error="invalid_grant",

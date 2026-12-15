@@ -86,6 +86,7 @@ from analytics.utils import (
 )
 from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.email import SHARED_MAIL_PROVIDER_DOMAINS
+from tfc.constants.email import normalize_email_domain as _signup_email_domain
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
@@ -320,15 +321,6 @@ def _signup_ip_bucket(client_ip):
     return str(address)
 
 
-def _signup_email_domain(email):
-    """The lowercased domain of ``email``; internationalised names as punycode."""
-    domain = email.rsplit("@", 1)[-1].lower()
-    try:
-        return domain.encode("idna").decode("ascii")
-    except UnicodeError:
-        return domain
-
-
 def _reserve_signup_slots(request, email):
     """Count this signup against the caps on its client IP and email domain.
 
@@ -536,7 +528,11 @@ def user_signup(request):
             if refused is not None:
                 return refused
         try:
-            user = first_signup(sanitized_data)
+            # Off OSS the password is emailed, never set here, so only the
+            # inbox owner can sign in: the address counts as verified.
+            user = first_signup(
+                sanitized_data, self_serve=True, email_verified=not is_oss()
+            )
         except Exception:
             # No account was created, so this signup does not count.
             _refund_signup_slots(reserved_slots)

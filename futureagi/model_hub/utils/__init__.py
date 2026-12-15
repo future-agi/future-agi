@@ -1,11 +1,14 @@
 import json
+from contextlib import nullcontext
 from urllib.parse import urlparse
 
 import requests
 import structlog
 from django.conf import settings
+from django.db import IntegrityError, transaction
 
 from accounts.models import OrgApiKey
+from accounts.waitlist.gate import org_is_gated
 from tfc.ee_loader import is_cloud_env
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tfc.utils.websocket_relay_auth import relay_headers
@@ -62,9 +65,28 @@ def call_websocket(organization_id, message, send_to_uuid=False, uuid=None):
                 organization__id=organization_id, type="system", enabled=True
             )
         except OrgApiKey.DoesNotExist:
-            org_key = OrgApiKey.no_workspace_objects.create(
-                organization_id=organization_id, type="system"
+            # One system key per org: a disabled one (a waitlisted org) is
+            # never replaced, and a missing one is never created enabled for it.
+            # A savepoint keeps a caller's transaction usable after a conflict.
+            savepoint = (
+                transaction.atomic()
+                if transaction.get_connection().in_atomic_block
+                else nullcontext()
             )
+            created: OrgApiKey | None
+            try:
+                with savepoint:
+                    created = OrgApiKey.no_workspace_objects.create(
+                        organization_id=organization_id,
+                        type="system",
+                        enabled=not org_is_gated(organization_id),
+                    )
+            except IntegrityError:
+                created = None
+            if created is None or not created.enabled:
+                logger.error("websocket_relay_key_disabled")
+                return {"status": "error", "message": "Failed to generate API keys"}
+            org_key = created
         if not org_key.api_key or not org_key.secret_key:
             logger.error("websocket_relay_missing_credentials")
             return {"status": "error", "message": "Failed to generate API keys"}

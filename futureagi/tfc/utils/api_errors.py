@@ -64,6 +64,10 @@ class ApiErrorCode(StrEnum):
     SOURCE_HAS_NO_MANAGED_SETTINGS = "source_has_no_managed_settings"
     NOTHING_TO_ROLL_BACK = "nothing_to_roll_back"
     NAME_TAKEN = "name_taken"
+    # Launch waitlist.
+    WAITLISTED = "waitlisted"
+    WAITLIST_RELEASE_PENDING = "waitlist_release_pending"
+    WAITLIST_POST_NOT_ALLOWED = "waitlist_post_not_allowed"
 
 
 API_ERROR_TYPE_CHOICES = [(item.value, item.value) for item in ApiErrorType]

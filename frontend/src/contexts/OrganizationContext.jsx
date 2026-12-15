@@ -11,6 +11,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { useAuthContext } from "src/auth/hooks";
 import { enqueueSnackbar } from "src/components/snackbar";
 import logger from "src/utils/logger";
+import { isWaitlistGated } from "src/auth/waitlist";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
   SS_KEY_ORG_ID,
@@ -191,6 +192,11 @@ export function OrganizationProvider({ children }) {
         setIsReady(true);
       }
     };
+    // Gated users never call the org list; it re-runs once the user is let in.
+    if (isWaitlistGated(user)) {
+      setIsReady(true);
+      return;
+    }
     seedFromMembership();
   }, [authenticated, user]);
 

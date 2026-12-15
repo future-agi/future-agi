@@ -57,7 +57,9 @@ async function submitPassword(view, button) {
     screen.getByPlaceholderText("Confirm your password"),
     "Example123",
   );
-  await user.click(screen.getByRole("button", { name: button }));
+  const submit = screen.getByRole("button", { name: button });
+  await user.click(submit);
+  return submit;
 }
 
 it.each([
@@ -72,7 +74,7 @@ it.each([
       finishLogin = resolve;
     }),
   );
-  await submitPassword(<InviteAcceptedPage />, "Set Password & Continue");
+  await submitPassword(<InviteAcceptedPage />, "Set password & continue");
   await waitFor(() => expect(mocks.login).toHaveBeenCalledWith(response));
   expect(replace).not.toHaveBeenCalled();
   finishLogin();
@@ -87,7 +89,7 @@ it.each([
   if (invite) mocks.login.mockRejectedValueOnce(new Error("Login unavailable"));
   await submitPassword(
     invite ? <InviteAcceptedPage /> : <ResetPasswordView />,
-    invite ? "Set Password & Continue" : "Update Password",
+    invite ? "Set password & continue" : "Update password",
   );
   await waitFor(() =>
     expect(replace).toHaveBeenCalledExactlyOnceWith("/auth/jwt/login"),
@@ -96,6 +98,20 @@ it.each([
   consumePasswordSuccessNotice(enqueue);
   consumePasswordSuccessNotice(enqueue);
   expect(enqueue).toHaveBeenCalledExactlyOnceWith(message, { variant: "success" });
+});
+
+it.each([
+  [false, "Update password"],
+  [true, "Set password & continue"],
+])("keeps the submit busy while the page leaves (invite: %s)", async (invite, button) => {
+  mocks.post.mockResolvedValue({ status: 200, data: {} });
+  // The busy submit shows its progress label, so keep the element itself.
+  const submit = await submitPassword(
+    invite ? <InviteAcceptedPage /> : <ResetPasswordView />,
+    button,
+  );
+  await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+  expect(submit).toBeDisabled();
 });
 
 it("keeps the in-memory success toast when a storage write fails", () => {

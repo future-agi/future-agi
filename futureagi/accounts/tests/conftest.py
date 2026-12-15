@@ -28,6 +28,8 @@ from unittest.mock import patch
 
 import pytest
 
+from accounts.tests.waitlist_fixtures import gated_org, waitlist_on  # noqa: F401
+
 
 @pytest.fixture(autouse=True)
 def _allow_custom_role_gate_for_accounts_tests(monkeypatch):

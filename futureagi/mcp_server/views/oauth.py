@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import RequiresIndependentAuth
+from accounts.waitlist.gate import org_is_gated
 from mcp_server.constants import TOOL_GROUPS
 from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
@@ -440,6 +441,11 @@ class MCPOAuthTokenView(APIView):
                 error_description="Redirect URI mismatch",
             )
 
+        if org_is_gated(auth_code.organization_id):
+            return self._invalid_token_response(
+                request, error="invalid_grant", status=400, reason="waitlisted"
+            )
+
         # Atomically claim the code before minting tokens. Django compiles this to a
         # single `UPDATE ... SET used=true WHERE pk=? AND used=false`, so exactly one
         # of two concurrent exchanges can flip the flag; `.update()` returns the number
@@ -571,6 +577,11 @@ class MCPOAuthTokenView(APIView):
                 error="invalid_grant",
                 status=400,
                 reason="refresh_connection_not_found",
+            )
+
+        if org_is_gated(org_id):
+            return self._invalid_token_response(
+                request, error="invalid_grant", status=400, reason="waitlisted"
             )
 
         clear_invalid_token_attempts(request)

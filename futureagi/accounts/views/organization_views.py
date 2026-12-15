@@ -191,7 +191,7 @@ class OrganizationUpdateAPIView(APIView):
         if display_name is not None:
             org.display_name = display_name.strip()
 
-        org.save()
+        org.save(update_fields=["name", "display_name"])
 
         return self._gm.success_response(
             {

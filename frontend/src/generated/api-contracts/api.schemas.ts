@@ -639,7 +639,28 @@ export interface SnoozeRequestApi {
   action?: SnoozeRequestApiAction;
 }
 
+export type UserOnboardingResultApiStage =
+  (typeof UserOnboardingResultApiStage)[keyof typeof UserOnboardingResultApiStage];
+
+export const UserOnboardingResultApiStage = {
+  exploring: "exploring",
+  prototype: "prototype",
+  production: "production",
+} as const;
+
+export type UserOnboardingResultApiNeededBy =
+  (typeof UserOnboardingResultApiNeededBy)[keyof typeof UserOnboardingResultApiNeededBy];
+
+export const UserOnboardingResultApiNeededBy = {
+  this_week: "this_week",
+  this_month: "this_month",
+  exploring: "exploring",
+} as const;
+
 export interface UserOnboardingResultApi {
+  building?: string;
+  stage?: UserOnboardingResultApiStage;
+  needed_by?: UserOnboardingResultApiNeededBy;
   role: string;
   goals: string[];
   completed: boolean;
@@ -650,16 +671,62 @@ export interface UserOnboardingResponseApi {
   result: UserOnboardingResultApi;
 }
 
+export type UserOnboardingApiStage =
+  (typeof UserOnboardingApiStage)[keyof typeof UserOnboardingApiStage];
+
+export const UserOnboardingApiStage = {
+  exploring: "exploring",
+  prototype: "prototype",
+  production: "production",
+} as const;
+
+export type UserOnboardingApiNeededBy =
+  (typeof UserOnboardingApiNeededBy)[keyof typeof UserOnboardingApiNeededBy];
+
+export const UserOnboardingApiNeededBy = {
+  this_week: "this_week",
+  this_month: "this_month",
+  exploring: "exploring",
+} as const;
+
 export interface UserOnboardingApi {
   /**
    * @minLength 1
    * @maxLength 255
    */
   role: string;
-  goals: string[];
+  goals?: string[];
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  building?: string;
+  stage?: UserOnboardingApiStage;
+  needed_by?: UserOnboardingApiNeededBy;
 }
 
+export type UserOnboardingDataApiStage =
+  (typeof UserOnboardingDataApiStage)[keyof typeof UserOnboardingDataApiStage];
+
+export const UserOnboardingDataApiStage = {
+  exploring: "exploring",
+  prototype: "prototype",
+  production: "production",
+} as const;
+
+export type UserOnboardingDataApiNeededBy =
+  (typeof UserOnboardingDataApiNeededBy)[keyof typeof UserOnboardingDataApiNeededBy];
+
+export const UserOnboardingDataApiNeededBy = {
+  this_week: "this_week",
+  this_month: "this_month",
+  exploring: "exploring",
+} as const;
+
 export interface UserOnboardingDataApi {
+  building?: string;
+  stage?: UserOnboardingDataApiStage;
+  needed_by?: UserOnboardingDataApiNeededBy;
   /** @minLength 1 */
   role: string;
   goals: string[];
@@ -1393,6 +1460,25 @@ export interface UpdateUserApi {
   organization_role?: UpdateUserApiOrganizationRole;
 }
 
+export type UserInfoResponseApiWaitlistStatus =
+  (typeof UserInfoResponseApiWaitlistStatus)[keyof typeof UserInfoResponseApiWaitlistStatus];
+
+export const UserInfoResponseApiWaitlistStatus = {
+  waitlisted: "waitlisted",
+  priority_review: "priority_review",
+  granted: "granted",
+} as const;
+
+export type UserInfoResponseApiProfilingStep =
+  (typeof UserInfoResponseApiProfilingStep)[keyof typeof UserInfoResponseApiProfilingStep];
+
+export const UserInfoResponseApiProfilingStep = {
+  role: "role",
+  goals: "goals",
+  building: "building",
+  done: "done",
+} as const;
+
 export interface UserInfoOrganizationApi {
   id: string;
   /** @minLength 1 */
@@ -1435,6 +1521,9 @@ export interface UserInfoResponseApi {
   org_2fa_required?: boolean;
   org_2fa_grace_ends_at?: string;
   restrict_simulate_to_environments: boolean;
+  waitlist_status: UserInfoResponseApiWaitlistStatus;
+  profiling_step: UserInfoResponseApiProfilingStep;
+  org_setup_pending: boolean;
 }
 
 export interface DeactivateUserApi {
@@ -1555,6 +1644,47 @@ export interface UserRoleUpdateResultApi {
 export interface UserRoleUpdateResponseApi {
   status: boolean;
   result: UserRoleUpdateResultApi;
+}
+
+export type WaitlistStateApiStatus =
+  (typeof WaitlistStateApiStatus)[keyof typeof WaitlistStateApiStatus];
+
+export const WaitlistStateApiStatus = {
+  waitlisted: "waitlisted",
+  priority_review: "priority_review",
+  granted: "granted",
+} as const;
+
+export type WaitlistStateApiRejectionReason =
+  (typeof WaitlistStateApiRejectionReason)[keyof typeof WaitlistStateApiRejectionReason];
+
+export const WaitlistStateApiRejectionReason = {
+  post_unavailable: "post_unavailable",
+  off_topic: "off_topic",
+  other: "other",
+} as const;
+
+export interface WaitlistStateApi {
+  status: WaitlistStateApiStatus;
+  /** @minLength 1 */
+  post_url: string;
+  rejection_reason: WaitlistStateApiRejectionReason;
+  /** @minLength 1 */
+  call_url: string;
+  building: string;
+}
+
+export interface WaitlistStateResponseApi {
+  status: boolean;
+  result: WaitlistStateApi;
+}
+
+export interface WaitlistPostRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 512
+   */
+  url: string;
 }
 
 export type WorkspaceInviteApiRole =

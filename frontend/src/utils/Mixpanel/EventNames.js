@@ -672,4 +672,10 @@ export const Events = {
   workspaceCreateRequestSubmitted:
     "Workspace_create_workspaces_request_submitted",
   workspaceNewWorkspaceSelected: "Workspace_new_workspace_selected",
+
+  //launch waitlist
+  waitlistViewed: "waitlist_viewed",
+  waitlistPostClicked: "waitlist_post_clicked",
+  waitlistPostSubmitted: "waitlist_post_submitted",
+  waitlistCallClicked: "waitlist_call_clicked",
 };

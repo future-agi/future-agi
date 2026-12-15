@@ -11,6 +11,7 @@ from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.core.exceptions import ValidationError
 
+from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
 from ai_tools.base import ToolContext
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.stream_buffer import StreamBuffer
@@ -185,6 +186,11 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         if self.organization is None:
             await self._refuse(NO_ORGANIZATION_CLOSE_CODE, "no_organization")
+            return
+        if waitlist_env_enabled() and await database_sync_to_async(org_is_gated)(
+            self.organization
+        ):
+            await self._refuse(NO_ORGANIZATION_CLOSE_CODE, "waitlisted")
             return
         auth_scope = self.scope.get("auth_scope")
         if auth_scope is not None and str(self.organization.id) != str(

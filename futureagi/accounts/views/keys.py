@@ -40,6 +40,7 @@ from model_hub.models.api_key import mask_key
 from tfc.constants.roles import RolePermissions
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -124,6 +125,14 @@ class GetKeysView(APIView):
                 organization=user_organization, type="system", enabled=True
             )
             if not apiKeys.exists():
+                # A waitlisted org keeps its one (disabled) system key until the
+                # grant enables it; creating another would hit the unique key.
+                if user_organization is not None and user_organization.waitlist_gated:
+                    return self._gm.custom_error_response(
+                        409,
+                        get_error_message("WAITLIST_RELEASE_PENDING"),
+                        code=ApiErrorCode.WAITLIST_RELEASE_PENDING.value,
+                    )
                 org_api_key = OrgApiKey.no_workspace_objects.create(
                     organization=user_organization, type="system"
                 )
