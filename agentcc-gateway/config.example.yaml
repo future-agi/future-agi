@@ -201,12 +201,9 @@ providers:
   # (120s timeout, 10 max_concurrent, 10 pool size).
 
   # vllm:
-  #   # Both http://localhost:8000 and http://localhost:8000/v1 are accepted.
-  #   base_url: "http://localhost:8000/v1"
+  #   base_url: "http://localhost:8000"
   #   api_format: "openai"
   #   type: "vllm"
-  #   # Required when vLLM is started with --api-key; also used for model discovery.
-  #   api_key: "${VLLM_API_KEY}"
   #   # models: auto-discovered from /v1/models
 
   # ollama:
