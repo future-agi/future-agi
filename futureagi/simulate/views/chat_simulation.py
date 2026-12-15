@@ -126,7 +126,7 @@ def _is_moved_retry_claim(call_execution) -> bool:
     return pending and None not in (call_execution.started_at, call_execution.ended_at)
 
 
-def exclude_platform_owned_calls(queryset):
+def exclude_platform_owned_calls(queryset, *, exclude_prompt: bool = True):
     """Narrow ``queryset`` to calls not owned or placed by the platform.
 
     Platform-owned calls include calls queued through ``CreateCallExecution``,
@@ -138,9 +138,10 @@ def exclude_platform_owned_calls(queryset):
         CreateCallExecution._base_manager.filter(call_execution_id=OuterRef("pk"))
     )
     queryset = queryset.filter(~placed_by_platform)
-    queryset = queryset.exclude(
-        test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT
-    )
+    if exclude_prompt:
+        queryset = queryset.exclude(
+            test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT
+        )
     queryset = queryset.exclude(
         test_execution__execution_metadata__has_key="environment_job_id"
     )
@@ -685,10 +686,14 @@ class ChatSendMessageView(APIView):
                 return self.gm.not_found("Organization not found for the user.")
 
             is_internal_runner = getattr(request.user, "is_internal_service", False)
+            asks_initiate = (request.validated_data or {}).get("initiate_chat") is True
             calls_qs = (
                 CallExecution.objects.all()
                 if is_internal_runner
-                else exclude_platform_owned_calls(CallExecution.objects.all())
+                else exclude_platform_owned_calls(
+                    CallExecution.objects.all(),
+                    exclude_prompt=not asks_initiate,
+                )
             )
             call_execution = get_object_or_404(
                 calls_qs,

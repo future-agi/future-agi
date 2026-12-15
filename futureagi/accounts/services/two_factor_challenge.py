@@ -73,6 +73,31 @@ def _count(key, timeout):
         return cache.incr(key)
 
 
+def log_challenge_outcome(
+    outcome: str,
+    user_id=None,
+    *,
+    method: str | None = None,
+    methods: list[str] | None = None,
+) -> None:
+    """Emit a structured 2FA challenge audit event with a pseudonymous user ref.
+
+    Never includes email, password, verification code, or raw challenge id.
+    """
+    fields: dict[str, object] = {
+        "outcome": outcome,
+        "user_id_hash": hashed_user_id(user_id),
+    }
+    if method:
+        fields["method"] = method
+    if methods is not None:
+        fields["methods"] = list(methods)
+    if outcome == "rate_limited":
+        logger.warning("2fa_challenge_event", **fields)
+    else:
+        logger.info("2fa_challenge_event", **fields)
+
+
 def create_challenge(user, available_methods):
     """Create a 2FA challenge token in Redis.
     Returns the challenge ID (UUID string).
@@ -93,6 +118,7 @@ def create_challenge(user, available_methods):
         json.dumps(challenge_data),
         timeout=CHALLENGE_TTL,
     )
+    log_challenge_outcome("issued", user.id, methods=list(available_methods))
     return challenge_id
 
 
@@ -106,12 +132,16 @@ def validate_challenge(challenge_id, count_attempt=True):
     cache_key = f"2fa_challenge:{challenge_id}"
     raw = cache.get(cache_key)
     if not raw:
+        if count_attempt:
+            log_challenge_outcome("expired")
         return None
 
     data = json.loads(raw)
 
     if _issued_before_invalidation(data):
         cache.delete(cache_key)
+        if count_attempt:
+            log_challenge_outcome("expired", data.get("user_id"))
         return None
 
     if not count_attempt:
@@ -125,6 +155,7 @@ def validate_challenge(challenge_id, count_attempt=True):
     if _count(_attempts_key(challenge_id), CHALLENGE_TTL) > MAX_ATTEMPTS:
         cache.delete(cache_key)
         logger.warning("2fa_challenge_rate_limited", challenge_id=challenge_id)
+        log_challenge_outcome("rate_limited", data.get("user_id"))
         return None
 
     user_id = data.get("user_id")
@@ -135,6 +166,7 @@ def validate_challenge(challenge_id, count_attempt=True):
                 user_id_hash=hashed_user_id(user_id),
                 window_seconds=window,
             )
+            log_challenge_outcome("rate_limited", user_id)
             return None
 
     return data

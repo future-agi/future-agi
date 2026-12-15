@@ -4539,14 +4539,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     amount=variable_count,
                 )
                 if not usage_check.allowed:
-                    return Response(
+                    limited = self._gm.custom_error_response(
+                        status.HTTP_402_PAYMENT_REQUIRED,
                         {
-                            "status": False,
                             "message": usage_check.reason or "Usage limit exceeded",
                             "error_code": "USAGE_LIMIT_EXCEEDED",
                         },
-                        status=status.HTTP_402_PAYMENT_REQUIRED,
                     )
+                    limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                    return limited
 
             prompt_instructions = request.data.get("prompt_instructions")
             token_text = f"{prompt_name} {' '.join(str(v) for v in variable_names)}"

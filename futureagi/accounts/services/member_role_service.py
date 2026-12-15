@@ -12,7 +12,11 @@ from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    Workspace,
+    WorkspaceMembership,
+    seat_admits_workspace_admin,
+)
 from tfc.constants.levels import Level
 from tfc.permissions.utils import can_invite_at_level, get_org_membership
 
@@ -858,11 +862,7 @@ def _revocable_workspace_ids(
         workspace__organization=organization,
         is_active=True,
     ).only("workspace_id", "level", "role")
-    return {
-        m.workspace_id
-        for m in memberships
-        if m.level_or_legacy >= Level.WORKSPACE_ADMIN
-    }
+    return {m.workspace_id for m in memberships if seat_admits_workspace_admin(m)}
 
 
 def _apply_ws_level_change(

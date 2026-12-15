@@ -1248,3 +1248,6 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
             )
         except Exception as e:
             return self._gm.bad_request(f"Error resolving logs: {str(e)}")
+
+
+UserAlertMonitorView.preview_graph._read_query_post = True
