@@ -38,12 +38,11 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         organization = getattr(self.request, "organization", None)
-        if organization is not None:
-            custom_scope = models.Q(
-                organization=organization
-            ) & request_workspace_filter(self.request)
-        else:
-            custom_scope = models.Q(pk__in=[])
+        if organization is None:
+            return PromptFolder.no_workspace_objects.none()
+        custom_scope = models.Q(organization=organization) & request_workspace_filter(
+            self.request
+        )
         sample_scope = models.Q(
             is_sample=True,
             organization__isnull=True,
