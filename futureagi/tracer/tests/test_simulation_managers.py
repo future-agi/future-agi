@@ -297,7 +297,7 @@ def test_a_hidden_project_cannot_be_renamed(path, auth_client, organization, wor
             {"project_id": str(hidden.id), "name": HARMLESS_NAME},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         assert response.json()["message"] == get_error_message("PROJECT_NOT_FOUND")
     assert Project.with_simulation.get(pk=hidden.pk).name == "Hidden project"
 
