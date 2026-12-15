@@ -2352,21 +2352,23 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
             from tracer.utils.usage_emit import emit_span_ingestion_usage
 
-            if isinstance(data_arr, list):
-                data_arr, dropped_zdr = filter_gateway_otel_spans(
-                    data_arr, organization_id
+            raw_spans: Any = data_arr
+            if isinstance(raw_spans, list):
+                raw_spans, dropped_zdr = filter_gateway_otel_spans(
+                    raw_spans, organization_id
                 )
+                data_arr = raw_spans
                 if dropped_zdr:
                     logger.info(
                         "gateway_otel_spans_dropped_zdr",
                         org_id=str(organization_id),
                         dropped_count=dropped_zdr,
                     )
-                    if not data_arr:
+                    if not raw_spans:
                         return self._gm.success_response({"ids": []}, status=201)
             elif (
-                isinstance(data_arr, Mapping)
-                and is_gateway_otel_span(data_arr)
+                isinstance(raw_spans, Mapping)
+                and is_gateway_otel_span(raw_spans)
                 and is_gateway_log_storage_off(organization_id)
             ):
                 logger.info(
@@ -2376,7 +2378,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 return self._gm.success_response({"ids": []}, status=201)
 
-            raw_spans: Any = data_arr
             span_count = len(raw_spans) if isinstance(raw_spans, list) else 1
             usage_check = check_usage(
                 str(organization_id),

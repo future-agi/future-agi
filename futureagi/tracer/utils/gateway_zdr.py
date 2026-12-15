@@ -136,8 +136,10 @@ def strip_gateway_spans_from_otlp_payload(
     for rs in resource_spans:
         if not isinstance(rs, Mapping):
             continue
-        res = rs.get("resource") if isinstance(rs.get("resource"), Mapping) else {}
-        res_attrs = res.get("attributes")
+        resource = rs.get("resource")
+        res_attrs = (
+            resource.get("attributes") if isinstance(resource, Mapping) else None
+        )
         ss_key = "scope_spans" if "scope_spans" in rs else "scopeSpans"
         for ss in rs.get(ss_key) or []:
             if not isinstance(ss, Mapping):
@@ -157,8 +159,10 @@ def strip_gateway_spans_from_otlp_payload(
         if not isinstance(rs, Mapping):
             cleaned_rs.append(rs)
             continue
-        res = rs.get("resource") if isinstance(rs.get("resource"), Mapping) else {}
-        res_attrs = res.get("attributes")
+        resource = rs.get("resource")
+        res_attrs = (
+            resource.get("attributes") if isinstance(resource, Mapping) else None
+        )
         ss_key = "scope_spans" if "scope_spans" in rs else "scopeSpans"
         scope_spans = rs.get(ss_key)
         if not isinstance(scope_spans, list):

@@ -27,9 +27,9 @@ from ee.usage.models.retention_policy import (
 )
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services.retention_policy import (
+    PLAN_RETENTION_CONFIGS,
     apply_retention_change,
     clamp_org_retention_policies_to_plan,
-    PLAN_RETENTION_CONFIGS,
 )
 from ee.usage.views.retention_policy import RetentionPolicyUpdateView
 from model_hub.models.ai_model import AIModel

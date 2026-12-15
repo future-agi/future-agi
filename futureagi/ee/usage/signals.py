@@ -21,7 +21,6 @@ _ENTITLEMENT_LOG_STORAGE_FEATURES = frozenset(
         "gateway_log_storage_enabled",
     }
 )
-_CONNECTED = False
 
 
 @contextmanager
@@ -68,10 +67,10 @@ def _on_plan_entitlement_change(sender, instance, **kwargs) -> None:
 
 
 def connect_signals() -> None:
-    """Connect retention and entitlement post_save/post_delete receivers once."""
-    global _CONNECTED
-    if _CONNECTED:
-        return
+    """Connect retention and entitlement post_save/post_delete receivers.
+
+    Each receiver has a ``dispatch_uid``, so calling this again connects nothing new.
+    """
     from ee.usage.models.retention_policy import OrganizationRetentionPolicy
     from ee.usage.models.usage import PlanEntitlement
 
@@ -95,4 +94,3 @@ def connect_signals() -> None:
         sender=PlanEntitlement,
         dispatch_uid="usage_entitlement_gateway_push_delete",
     )
-    _CONNECTED = True
