@@ -1930,6 +1930,7 @@ class MemberRemoveAPIView(APIView):
                     .filter(
                         user_id=user_id,
                         workspace__organization=organization,
+                        workspace__is_active=True,
                         is_active=True,
                         deleted=False,
                     )

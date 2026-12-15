@@ -908,16 +908,76 @@ class WorkspaceManagementView(APIView):
             return self._gm.bad_request("Cannot delete default workspace")
 
         # Both writes land together or not at all, so a failure part way never
-        # leaves active memberships in an inactive workspace.
+        # leaves active memberships in an inactive workspace. Lock affected
+        # members in deterministic ascending id order (matching member-removal
+        # paths) and re-check remaining active workspace seats so a concurrent
+        # removal or delete never strands a member with zero active workspaces.
         with transaction.atomic():
+            member_user_ids = list(
+                WorkspaceMembership._base_manager.filter(
+                    workspace_id=workspace.id,
+                    is_active=True,
+                    deleted=False,
+                )
+                .order_by("user_id")
+                .values_list("user_id", flat=True)
+                .distinct()
+            )
+            active_org_user_ids = []
+            if member_user_ids:
+                for target_user in User.objects.filter(id__in=member_user_ids).order_by(
+                    "id"
+                ):
+                    target_membership = lock_account_and_membership(
+                        organization, target_user
+                    )
+                    if target_membership is None or target_membership.is_active:
+                        active_org_user_ids.append(target_user.id)
+
+            locked_workspace = (
+                Workspace.objects.select_for_update()
+                .filter(id=workspace.id, organization=organization, is_active=True)
+                .first()
+            )
+            if locked_workspace is None:
+                return self._gm.not_found("Workspace not found")
+            if locked_workspace.is_default:
+                return self._gm.bad_request("Cannot delete default workspace")
+
+            if active_org_user_ids:
+                active_rows = list(
+                    WorkspaceMembership._base_manager.select_for_update(of=("self",))
+                    .filter(
+                        user_id__in=active_org_user_ids,
+                        workspace__organization=organization,
+                        workspace__is_active=True,
+                        is_active=True,
+                        deleted=False,
+                    )
+                    .order_by("pk")
+                    .values_list("user_id", "workspace_id")
+                )
+                seats_by_user = {}
+                for uid, wid in active_rows:
+                    seats_by_user.setdefault(uid, set()).add(wid)
+                for uid in active_org_user_ids:
+                    seats = seats_by_user.get(uid, set())
+                    if (
+                        locked_workspace.id in seats
+                        and len(seats - {locked_workspace.id}) == 0
+                    ):
+                        return self._gm.bad_request(
+                            get_error_message("CANNOT_REMOVE_LAST_WS")
+                        )
+
             # Soft delete workspace
-            workspace.is_active = False
-            workspace.save()
+            locked_workspace.is_active = False
+            locked_workspace.save(update_fields=["is_active", "updated_at"])
 
             # Remove all workspace memberships
-            WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
-                is_active=False
-            )
+            WorkspaceMembership.no_workspace_objects.filter(
+                workspace=locked_workspace
+            ).update(is_active=False)
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
@@ -1523,6 +1583,7 @@ class WorkspaceMembershipView(APIView):
             active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
                 user_id=member_id,
                 workspace__organization=organization,
+                workspace__is_active=True,
                 is_active=True,
             ).count()
             if active_ws_count <= 1:
