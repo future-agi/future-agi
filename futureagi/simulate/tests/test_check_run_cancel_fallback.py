@@ -10,8 +10,7 @@ import pytest
 from django.utils import timezone
 
 from simulate.models.hosted_harness import HostedHarnessJob
-from simulate.services import agent_fix_runs
-from simulate.services import hosted_harness_gateway
+from simulate.services import agent_fix_runs, hosted_harness_gateway
 
 
 def test_cancel_check_run_workflow_falls_back_to_gateway_cancel_when_signal_raises():
