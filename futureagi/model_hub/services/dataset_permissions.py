@@ -315,12 +315,18 @@ def enforce_dataset_operation(request, view, route_kwargs):
         for kind, (name, _) in PARENTS.items():
             if model.__name__ == name:
                 _references({f"{kind}_id": route_kwargs["pk"]}, found)
-    query = {key: request.query_params.getlist(key) for key in request.query_params}
+    params = getattr(request, "query_params", None)
+    if params is None:
+        params = getattr(request, "GET", {})
+    query = {
+        key: params.getlist(key) if hasattr(params, "getlist") else [params[key]]
+        for key in params
+    }
     _references(
         {key: items[0] if len(items) == 1 else items for key, items in query.items()},
         found,
     )
-    if request.method not in ("GET", "HEAD", "OPTIONS"):
+    if request.method not in ("GET", "HEAD", "OPTIONS") and hasattr(request, "data"):
         _references(request.data, found)
     ids = set()
     for kind, values in found.items():

@@ -3688,9 +3688,7 @@ class CreateDatasetFromLocalFileRequestSerializer(serializers.Serializer):
     )
     file = serializers.FileField()
     new_dataset_name = serializers.CharField(required=False, allow_blank=True)
-    model_type = serializers.CharField(
-        required=False, allow_blank=True, default=ModelTypes.GENERATIVE_LLM.value
-    )
+    model_type = serializers.CharField(required=False, allow_blank=True)
     source = serializers.CharField(required=False, allow_blank=True)
     column_roles = serializers.JSONField(
         required=False,

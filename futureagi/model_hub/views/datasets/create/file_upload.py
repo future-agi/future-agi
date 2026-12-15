@@ -1125,6 +1125,11 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                     else validation_err.detail
                 )
                 return too_large_refusal(str(detail), MAX_FILE_SIZE_MB)
+            except DjangoValidationError as exc:
+                detail = getattr(exc, "message_dict", exc.messages)
+                if isinstance(detail, list) and len(detail) == 1:
+                    detail = detail[0]
+                return self._gm.bad_request(detail)
 
             # Quick file validation and row count check. F32: a JSON/JSONL
             # dialog upload admitted while ON uses the previewed reader
@@ -1192,10 +1197,7 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 )
                 if refusal is not None:
                     return refusal
-                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
-                call_log_row_entry.save()
 
-            if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
                     organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
@@ -1207,6 +1209,8 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 )
                 if row_refusal is not None:
                     return row_refusal
+                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
+                call_log_row_entry.save()
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 

@@ -48,6 +48,7 @@ class TestDatasetRunPromptStatsStatusCodes:
 
         view = DatasetRunPromptStatsView()
         with (
+            patch("model_hub.services.dataset_permissions.enforce_dataset_operation"),
             patch("model_hub.views.run_prompt.Dataset.objects.filter") as mock_ds,
             patch(
                 "model_hub.views.run_prompt.RunPrompter.objects.filter",
@@ -69,6 +70,7 @@ class TestDatasetRunPromptStatsStatusCodes:
 
         view = DatasetRunPromptStatsView()
         with (
+            patch("model_hub.services.dataset_permissions.enforce_dataset_operation"),
             patch("model_hub.views.run_prompt.Dataset.objects.filter") as mock_ds,
             patch(
                 "model_hub.views.run_prompt.RunPrompter.objects.filter",
@@ -103,9 +105,22 @@ class TestScoreDestroyStatusCode:
         )
 
         viewset = ScoreViewSet()
-        with patch(
-            "model_hub.views.scores.Score.objects.get",
-            return_value=score,
+        viewset.request = request
+        with (
+            patch("model_hub.services.dataset_permissions.enforce_dataset_operation"),
+            patch(
+                "model_hub.views.scores.resolve_org_role",
+                return_value=OrganizationRoles.MEMBER,
+            ),
+            patch.object(
+                viewset,
+                "get_queryset",
+                return_value=MagicMock(get=MagicMock(return_value=score)),
+            ),
+            patch(
+                "model_hub.views.scores.Score.objects.get",
+                return_value=score,
+            ),
         ):
             response = viewset.destroy(request, pk=str(score_pk))
 

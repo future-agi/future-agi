@@ -577,6 +577,34 @@ class UpdateSyntheticDatasetConfigView(APIView):
             ):
                 return self._gm.bad_request(get_error_message("DATASET_EXIST_IN_ORG"))
 
+            # Handle row limit before mutating dataset name, columns, or queueing tasks.
+            existing_rows = Row.objects.filter(dataset=dataset, deleted=False)
+            current_row_count = existing_rows.count()
+            new_row_count = validated_data["num_rows"]
+            new_rows_id = []
+            rows_to_add_count = max(new_row_count - current_row_count, 0)
+
+            # Only charge row-add usage when this edit actually appends rows.
+            # Description-only config saves should not mutate existing status
+            # or consume row capacity.
+            if (
+                rows_to_add_count > 0
+                and log_and_deduct_cost_for_resource_request is not None
+            ):
+                call_log_row = log_and_deduct_cost_for_resource_request(
+                    _request_organization(request),
+                    api_call_type=APICallTypeChoices.ROW_ADD.value,
+                    config={"total_rows": rows_to_add_count},
+                    workspace=request.workspace,
+                )
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
+
             # Update the dataset name if it changed
             if new_dataset_name != dataset.name:
                 dataset.name = new_dataset_name
@@ -664,34 +692,6 @@ class UpdateSyntheticDatasetConfigView(APIView):
                         gen_columns=[],
                         max_order=len(row_ids),
                     )
-
-            # Handle row changes
-            existing_rows = Row.objects.filter(dataset=dataset, deleted=False)
-            current_row_count = existing_rows.count()
-            new_row_count = validated_data["num_rows"]
-            new_rows_id = []
-            rows_to_add_count = max(new_row_count - current_row_count, 0)
-
-            # Only charge row-add usage when this edit actually appends rows.
-            # Description-only config saves should not mutate existing status
-            # or consume row capacity.
-            if (
-                rows_to_add_count > 0
-                and log_and_deduct_cost_for_resource_request is not None
-            ):
-                call_log_row = log_and_deduct_cost_for_resource_request(
-                    _request_organization(request),
-                    api_call_type=APICallTypeChoices.ROW_ADD.value,
-                    config={"total_rows": rows_to_add_count},
-                    workspace=request.workspace,
-                )
-                row_refusal = dataset_row_add_refusal(
-                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
-                )
-                if row_refusal is not None:
-                    return row_refusal
-                call_log_row.status = APICallStatusChoices.SUCCESS.value
-                call_log_row.save()
 
             if new_row_count > current_row_count:
                 last_row = (
