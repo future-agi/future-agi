@@ -8,6 +8,7 @@ import * as Sentry from "@sentry/react";
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";
 import { dashboardRoutes } from "./dashboard";
+import { omegaStandaloneRoutes } from "./omega";
 import { useAuthContext } from "src/auth/hooks";
 import { AuthGuard } from "src/auth/guard";
 import { SplashScreen } from "src/components/loading-screen";
@@ -19,6 +20,7 @@ import {
 import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
+import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 import { useWhyExplainerRoute } from "src/sections/topics/why/whyExplainerFlag";
 
 // Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
@@ -62,11 +64,23 @@ export default function Router() {
   // The change explainer route exists only while its flag is on (or its
   // PostHog answer is still on the way).
   const whyExplainer = useWhyExplainerRoute();
+  const { enabled: omegaEnabled, pending: omegaPending } = useOmegaConsole();
 
   const dashboardRoutesArray = useMemo(
     () =>
-      dashboardRoutes(user, currentWorkspaceRole, { isCloud, whyExplainer }),
-    [user, currentWorkspaceRole, isCloud, whyExplainer],
+      dashboardRoutes(user, currentWorkspaceRole, {
+        isCloud,
+        whyExplainer,
+        omega: { enabled: omegaEnabled, pending: omegaPending },
+      }),
+    [
+      user,
+      currentWorkspaceRole,
+      isCloud,
+      whyExplainer,
+      omegaEnabled,
+      omegaPending,
+    ],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 
@@ -88,7 +102,11 @@ export default function Router() {
     () => [
       {
         path: "/",
-        element: <Navigate to={rootTarget} replace />,
+        element: omegaPending ? (
+          <SplashScreen />
+        ) : (
+          <Navigate to={rootTarget} replace />
+        ),
       },
       {
         path: paths.ossSetup,
@@ -130,6 +148,12 @@ export default function Router() {
       // Auth routes
       ...authRoutes,
 
+      // Standalone Omega routes
+      ...omegaStandaloneRoutes({
+        enabled: omegaEnabled,
+        pending: omegaPending,
+      }),
+
       // Dashboard routes
       ...dashboardRoutesArray,
 
@@ -149,7 +173,7 @@ export default function Router() {
       // No match 404
       { path: "*", element: <Navigate to="/404" replace /> },
     ],
-    [rootTarget, dashboardRoutesArray],
+    [rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
   );
   useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
   const element = useSentryRoutes(routes);

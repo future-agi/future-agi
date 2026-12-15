@@ -10637,6 +10637,8 @@ export const ApiCapabilitiesListResponse = zod.object({
         "FEATURE_NOT_IN_GRACE",
         "EE_CODE_UNAVAILABLE",
         "RESOLVER_UNAVAILABLE",
+        "PRODUCT_NOT_ADMITTED",
+        "PRODUCT_PAUSED",
         "QUOTA_EXCEEDED",
         "SERVICE_UNAVAILABLE",
         "NETWORK_REQUIRED",
@@ -33494,6 +33496,8 @@ export const modelHubRunPromptCreateBodyModelMax = 255;
 export const modelHubRunPromptCreateBodyNameMax = 255;
 
 export const modelHubRunPromptCreateBodyConcurrencyDefault = 5;
+export const modelHubRunPromptCreateBodyConcurrencyMax = 10;
+
 export const modelHubRunPromptCreateBodyOutputFormatDefault = `string`;
 export const modelHubRunPromptCreateBodyTemperatureMin = 0;
 export const modelHubRunPromptCreateBodyTemperatureMax = 1;
@@ -33515,6 +33519,8 @@ export const ModelHubRunPromptCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubRunPromptCreateBodyNameMax),
   concurrency: zod
     .number()
+    .min(1)
+    .max(modelHubRunPromptCreateBodyConcurrencyMax)
     .default(modelHubRunPromptCreateBodyConcurrencyDefault),
   messages: zod
     .array(zod.record(zod.string(), zod.string().min(1)))
@@ -58805,8 +58811,8 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
     .union([
       zod
         .object({
-          id: zod.string().min(1).optional(),
-          name: zod.string().min(1).optional(),
+          id: zod.union([zod.string().min(1), zod.null()]).optional(),
+          name: zod.union([zod.string().min(1), zod.null()]).optional(),
         })
         .describe(
           "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -59153,8 +59159,8 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
         .union([
           zod
             .object({
-              id: zod.string().min(1).optional(),
-              name: zod.string().min(1).optional(),
+              id: zod.union([zod.string().min(1), zod.null()]).optional(),
+              name: zod.union([zod.string().min(1), zod.null()]).optional(),
             })
             .describe(
               "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -59411,8 +59417,8 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
     .union([
       zod
         .object({
-          id: zod.string().min(1).optional(),
-          name: zod.string().min(1).optional(),
+          id: zod.union([zod.string().min(1), zod.null()]).optional(),
+          name: zod.union([zod.string().min(1), zod.null()]).optional(),
         })
         .describe(
           "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -59624,8 +59630,8 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
           .union([
             zod
               .object({
-                id: zod.string().min(1).optional(),
-                name: zod.string().min(1).optional(),
+                id: zod.union([zod.string().min(1), zod.null()]).optional(),
+                name: zod.union([zod.string().min(1), zod.null()]).optional(),
               })
               .describe(
                 "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -60745,8 +60751,8 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
           .union([
             zod
               .object({
-                id: zod.string().min(1).optional(),
-                name: zod.string().min(1).optional(),
+                id: zod.union([zod.string().min(1), zod.null()]).optional(),
+                name: zod.union([zod.string().min(1), zod.null()]).optional(),
               })
               .describe(
                 "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -60937,8 +60943,8 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
           .union([
             zod
               .object({
-                id: zod.string().min(1).optional(),
-                name: zod.string().min(1).optional(),
+                id: zod.union([zod.string().min(1), zod.null()]).optional(),
+                name: zod.union([zod.string().min(1), zod.null()]).optional(),
               })
               .describe(
                 "The environment still reading this version; nothing is built from it until the read finishes.",
@@ -108602,7 +108608,28 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.number(),
-    verdict: zod.string().min(1),
+    verdict: zod
+      .string()
+      .min(1)
+      .describe(
+        'The call on ``delta``: "no_held_out" when the basis is training.',
+      ),
+    training: zod
+      .object({
+        delta: zod
+          .number()
+          .describe(
+            "Last run's training pass rate minus the first's; null when either has none scored.",
+          ),
+        verdict: zod
+          .enum(["improved", "worse", "not enough to tell"])
+          .describe(
+            "A change of 10 points or more with 3 or more scored on each side is a call.",
+          ),
+      })
+      .describe(
+        "The training change and its own call, whichever basis the headline takes.",
+      ),
   }),
   counts: zod.object({
     better: zod.number(),
@@ -108648,6 +108675,7 @@ export const SimulateApiRlUiReadyHeldOutListResponse = zod.object({
   results: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       trains: zod.string().min(1),
       run_ref: zod.string().min(1),
@@ -108719,6 +108747,7 @@ export const SimulateApiRlUiReadyHeldOutReadParams = zod.object({
 
 export const SimulateApiRlUiReadyHeldOutReadResponse = zod.object({
   evaluation_id: zod.string().uuid(),
+  lock: zod.string().uuid(),
   checkpoint: zod.string().min(1),
   trains: zod.string().min(1),
   run_ref: zod.string().min(1),
@@ -108777,10 +108806,22 @@ export const SimulateApiRlUiReadyRunsListQueryParams = zod.object({
     .min(1)
     .max(simulateApiRlUiReadyRunsListQueryPageSizeMax)
     .optional(),
+  lock: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Keep only the attempts played on this lock and the runs that have any.",
+    ),
 });
 
 export const SimulateApiRlUiReadyRunsListResponse = zod.object({
-  count: zod.number(),
+  count: zod
+    .number()
+    .describe("Every row, the untagged bucket included when there is one."),
+  named_count: zod
+    .number()
+    .describe("The named runs only: ``count`` without the untagged bucket."),
   page: zod.number(),
   page_size: zod.number(),
   results: zod.array(
@@ -108790,6 +108831,16 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
       trains: zod.string().min(1),
       name: zod.string().min(1),
       state: zod.string().min(1),
+      lock: zod
+        .object({
+          id: zod.string().uuid(),
+          label: zod.string().min(1),
+          locked_at: zod.string().datetime({ offset: true }),
+          unlocked_at: zod.string().datetime({ offset: true }),
+        })
+        .describe(
+          "The lock the run's first attempt was played on; null before any attempt.",
+        ),
       rounds: zod.number(),
       last_checkpoint: zod.string().min(1),
       attempts: zod.number(),
@@ -108802,6 +108853,7 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
       credits_partial: zod.boolean(),
       held_out: zod.object({
         evaluation_id: zod.string().uuid(),
+        lock: zod.string().uuid(),
         state: zod.string().min(1),
         checkpoint: zod.string().min(1),
         pass_rate: zod.number(),
@@ -108825,6 +108877,16 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
   trains: zod.string().min(1),
   name: zod.string().min(1),
   state: zod.string().min(1),
+  lock: zod
+    .object({
+      id: zod.string().uuid(),
+      label: zod.string().min(1),
+      locked_at: zod.string().datetime({ offset: true }),
+      unlocked_at: zod.string().datetime({ offset: true }),
+    })
+    .describe(
+      "The lock the run's first attempt was played on; null before any attempt.",
+    ),
   tiles: zod.object({
     training_pass_rate: zod.number(),
     attempts: zod.number(),
@@ -108846,6 +108908,7 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       state: zod.string().min(1),
       pass_rate: zod.number(),
@@ -108974,6 +109037,81 @@ export const SimulateApiRlUiReadySupportListResponse = zod.object({
     reason_code: zod.string().min(1),
     reason: zod.string().min(1),
   }),
+});
+
+/**
+ * Runs of every environment of the workspace, for the RL training page.
+ */
+
+export const simulateApiRlUiWorkspaceRunsListQueryPageSizeMax = 200;
+
+export const SimulateApiRlUiWorkspaceRunsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiWorkspaceRunsListQueryPageSizeMax)
+    .optional(),
+});
+
+export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
+  count: zod.number(),
+  page: zod.number(),
+  page_size: zod.number(),
+  results: zod.array(
+    zod.object({
+      environment_id: zod.string().uuid(),
+      environment_name: zod.string().min(1),
+      active_lock: zod
+        .object({
+          id: zod.string().uuid(),
+          label: zod.string().min(1),
+          locked_at: zod.string().datetime({ offset: true }),
+          unlocked_at: zod.string().datetime({ offset: true }),
+        })
+        .describe(
+          "The lock the run's first attempt was played on; null before any attempt.",
+        ),
+      run: zod.object({
+        run_ref: zod.string().min(1),
+        kind: zod.string().min(1),
+        trains: zod.string().min(1),
+        name: zod.string().min(1),
+        state: zod.string().min(1),
+        lock: zod
+          .object({
+            id: zod.string().uuid(),
+            label: zod.string().min(1),
+            locked_at: zod.string().datetime({ offset: true }),
+            unlocked_at: zod.string().datetime({ offset: true }),
+          })
+          .describe(
+            "The lock the run's first attempt was played on; null before any attempt.",
+          ),
+        rounds: zod.number(),
+        last_checkpoint: zod.string().min(1),
+        attempts: zod.number(),
+        scored: zod.number(),
+        passed: zod.number(),
+        not_scored: zod.number(),
+        training_pass_rate: zod.number(),
+        trend: zod.array(zod.number()),
+        credits: zod.string().min(1),
+        credits_partial: zod.boolean(),
+        held_out: zod.object({
+          evaluation_id: zod.string().uuid(),
+          lock: zod.string().uuid(),
+          state: zod.string().min(1),
+          checkpoint: zod.string().min(1),
+          pass_rate: zod.number(),
+          ci95: zod.array(zod.number()),
+          coverage_too_low: zod.boolean(),
+        }),
+        started_at: zod.string().datetime({ offset: true }),
+        ended_at: zod.string().datetime({ offset: true }),
+      }),
+    }),
+  ),
 });
 
 /**
@@ -109112,7 +109250,28 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.number(),
-    verdict: zod.string().min(1),
+    verdict: zod
+      .string()
+      .min(1)
+      .describe(
+        'The call on ``delta``: "no_held_out" when the basis is training.',
+      ),
+    training: zod
+      .object({
+        delta: zod
+          .number()
+          .describe(
+            "Last run's training pass rate minus the first's; null when either has none scored.",
+          ),
+        verdict: zod
+          .enum(["improved", "worse", "not enough to tell"])
+          .describe(
+            "A change of 10 points or more with 3 or more scored on each side is a call.",
+          ),
+      })
+      .describe(
+        "The training change and its own call, whichever basis the headline takes.",
+      ),
   }),
   counts: zod.object({
     better: zod.number(),
@@ -109158,6 +109317,7 @@ export const SimulateApiRlUiHeldOutListResponse = zod.object({
   results: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       trains: zod.string().min(1),
       run_ref: zod.string().min(1),
@@ -109229,6 +109389,7 @@ export const SimulateApiRlUiHeldOutReadParams = zod.object({
 
 export const SimulateApiRlUiHeldOutReadResponse = zod.object({
   evaluation_id: zod.string().uuid(),
+  lock: zod.string().uuid(),
   checkpoint: zod.string().min(1),
   trains: zod.string().min(1),
   run_ref: zod.string().min(1),
@@ -109245,6 +109406,35 @@ export const SimulateApiRlUiHeldOutReadResponse = zod.object({
   coverage_too_low: zod.boolean(),
   started_at: zod.string().datetime({ offset: true }),
   ended_at: zod.string().datetime({ offset: true }),
+});
+
+/**
+ * Every lock an environment has had, active or not, newest first.
+ */
+export const SimulateApiRlUiLocksListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlUiLocksListResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      label: zod.string().min(1),
+      locked_at: zod.string().datetime({ offset: true }),
+      unlocked_at: zod.string().datetime({ offset: true }),
+      stale: zod
+        .boolean()
+        .describe(
+          "The environment's scenario or environment version is no longer the one this lock froze.",
+        ),
+      changed_at: zod
+        .string()
+        .datetime({ offset: true })
+        .describe(
+          "When the environment's current versions became its default (or last changed their default agent), if after the lock; else null.",
+        ),
+    }),
+  ),
 });
 
 /**
@@ -109287,10 +109477,22 @@ export const SimulateApiRlUiRunsListQueryParams = zod.object({
     .min(1)
     .max(simulateApiRlUiRunsListQueryPageSizeMax)
     .optional(),
+  lock: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Keep only the attempts played on this lock and the runs that have any.",
+    ),
 });
 
 export const SimulateApiRlUiRunsListResponse = zod.object({
-  count: zod.number(),
+  count: zod
+    .number()
+    .describe("Every row, the untagged bucket included when there is one."),
+  named_count: zod
+    .number()
+    .describe("The named runs only: ``count`` without the untagged bucket."),
   page: zod.number(),
   page_size: zod.number(),
   results: zod.array(
@@ -109300,6 +109502,16 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
       trains: zod.string().min(1),
       name: zod.string().min(1),
       state: zod.string().min(1),
+      lock: zod
+        .object({
+          id: zod.string().uuid(),
+          label: zod.string().min(1),
+          locked_at: zod.string().datetime({ offset: true }),
+          unlocked_at: zod.string().datetime({ offset: true }),
+        })
+        .describe(
+          "The lock the run's first attempt was played on; null before any attempt.",
+        ),
       rounds: zod.number(),
       last_checkpoint: zod.string().min(1),
       attempts: zod.number(),
@@ -109312,6 +109524,7 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
       credits_partial: zod.boolean(),
       held_out: zod.object({
         evaluation_id: zod.string().uuid(),
+        lock: zod.string().uuid(),
         state: zod.string().min(1),
         checkpoint: zod.string().min(1),
         pass_rate: zod.number(),
@@ -109335,6 +109548,16 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
   trains: zod.string().min(1),
   name: zod.string().min(1),
   state: zod.string().min(1),
+  lock: zod
+    .object({
+      id: zod.string().uuid(),
+      label: zod.string().min(1),
+      locked_at: zod.string().datetime({ offset: true }),
+      unlocked_at: zod.string().datetime({ offset: true }),
+    })
+    .describe(
+      "The lock the run's first attempt was played on; null before any attempt.",
+    ),
   tiles: zod.object({
     training_pass_rate: zod.number(),
     attempts: zod.number(),
@@ -109356,6 +109579,7 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       state: zod.string().min(1),
       pass_rate: zod.number(),

@@ -2178,7 +2178,7 @@ def _analyze_source_archive(
         archive, subfolder=subfolder
     )
     api_keys, optional_api_keys, nullable_api_keys = detect_source_api_key_reads(
-        archive, subfolder=subfolder
+        archive, subfolder=subfolder, entry=_picked_entry_text(payload)
     )
     if payload["agent"]["connector"] != "auto":
         detected = []
