@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import { runsFromApi } from "src/api/rl-training/trainingRuns";
@@ -7,6 +7,7 @@ const reads = vi.hoisted(() => ({
   access: null,
   locks: null,
   lockRuns: null,
+  runsRead: vi.fn(),
 }));
 vi.mock("src/api/rl-training/rlAccess", () => ({
   useRlAccess: () => reads.access,
@@ -16,7 +17,10 @@ vi.mock("src/api/rl-training/support", () => ({
 }));
 vi.mock("src/api/rl-training/trainingRuns", async (importOriginal) => ({
   ...(await importOriginal()),
-  useTrainingRuns: () => reads.lockRuns,
+  useTrainingRuns: (...args) => {
+    reads.runsRead(...args);
+    return reads.lockRuns;
+  },
 }));
 
 const { default: RlGradingDrawer } = await import("../RlGradingDrawer");
@@ -45,6 +49,8 @@ const runRow = {
 };
 
 describe("RL help drawers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("walks a pass, a fail and a not-scored attempt with the lock's reward version", async () => {
     reads.access = ok({
       locked: true,
@@ -99,5 +105,42 @@ describe("RL help drawers", () => {
     reads.locks = ok([]);
     rerender(<RlEarlierLocksDrawer {...props} />);
     expect(screen.getByText(/^No earlier locks/)).toBeInTheDocument();
+  });
+
+  it("reads a lock's runs only once its section is in view", () => {
+    // Only the first lock's section is on screen.
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback) {
+          this.callback = callback;
+        }
+        observe(target) {
+          this.callback([
+            { isIntersecting: target.textContent.startsWith("v1 ") },
+          ]);
+        }
+        disconnect() {}
+      },
+    );
+    reads.locks = ok(
+      ["v1", "v2", "v3"].map((label) => ({
+        id: label,
+        label,
+        lockedAt: null,
+        unlockedAt: null,
+      })),
+    );
+    reads.lockRuns = pending;
+    reads.runsRead.mockClear();
+    render(<RlEarlierLocksDrawer {...props} />);
+
+    const asked = reads.runsRead.mock.calls
+      .filter(([, options]) => options.enabled)
+      .map(([, options]) => options.lockId);
+    expect(new Set(asked)).toEqual(new Set(["v1"]));
+    // Pending runs hold the no-runs line's shape, not a table, so an empty lock never shrinks.
+    expect(screen.getAllByTestId("rl-lock-runs-skeleton")).toHaveLength(3);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 });

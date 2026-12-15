@@ -1,6 +1,5 @@
 export const rlTrainingKeys = {
   all: ["rl-training"],
-  // The same cache as src/api/simulate-environments/rlAccess.ts, which reads the same route.
   access: (envId) => ["simulate", "rl-access", envId],
   support: (envId) => ["rl-training", "support", envId],
   // Without a page: the prefix every page of one environment's runs shares.

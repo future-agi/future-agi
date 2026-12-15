@@ -160,7 +160,8 @@ const NO_RUNS = { count: 0, named_count: 0, results: [] };
 
 // The Training runs tab lists the active lock's runs (runs/?lock=<id>); earlier locks'
 // runs stay with those locks. With no active lock there are none, so nothing is read.
-// lockId reads one given lock's runs instead (an earlier lock's).
+// lockId reads one given lock's runs instead (an earlier lock's). keepPage keeps the page
+// on screen while another page or size of the same lock loads (isPlaceholderData).
 export const useTrainingRuns = (
   envId,
   {
@@ -169,6 +170,7 @@ export const useTrainingRuns = (
     enabled = true,
     refetchInterval,
     lockId,
+    keepPage = false,
   } = {},
 ) => {
   const access = useRlAccess(envId, { enabled: enabled && !lockId });
@@ -197,6 +199,14 @@ export const useTrainingRuns = (
     select: runsFromApi,
     enabled: Boolean(envId) && enabled && lock !== undefined,
     refetchInterval,
+    // Never another environment's or another lock's runs.
+    placeholderData: keepPage
+      ? (previous, previousQuery) =>
+          previousQuery?.queryKey[2] === envId &&
+          previousQuery.queryKey[3]?.lock === lock
+            ? previous
+            : undefined
+      : undefined,
     meta: { errorHandled: true },
   });
 };
@@ -239,5 +249,7 @@ export const useCompare = (envId, refs = [], { enabled = true } = {}) =>
       ).data,
     select: compareFromApi,
     enabled: Boolean(envId) && refs.length >= 2 && enabled,
+    // The comparison on screen stays while an added or removed run loads.
+    placeholderData: keepPreviousData,
     meta: { errorHandled: true },
   });

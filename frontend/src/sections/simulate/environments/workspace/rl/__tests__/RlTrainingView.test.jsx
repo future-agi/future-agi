@@ -40,6 +40,7 @@ vi.mock("../RlCompareView", () => ({
 }));
 
 const { default: RlTrainingView } = await import("../RlTrainingView");
+const { runsPollMs } = await import("../rlPolling");
 
 const ok = (data) => ({
   data,
@@ -61,15 +62,15 @@ const Search = () => (
   <output data-nav={useNavigationType()}>{useLocation().search}</output>
 );
 const theme = createTheme({ palette: palette("light") });
-const renderView = (props = {}) =>
-  render(
-    <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={["/env?tab=rl-training"]}>
-        <RlTrainingView env={{ id: "env-1" }} {...props} />
-        <Search />
-      </MemoryRouter>
-    </ThemeProvider>,
-  );
+const view = (props = {}) => (
+  <ThemeProvider theme={theme}>
+    <MemoryRouter initialEntries={["/env?tab=rl-training"]}>
+      <RlTrainingView env={{ id: "env-1" }} {...props} />
+      <Search />
+    </MemoryRouter>
+  </ThemeProvider>
+);
+const renderView = (props = {}) => render(view(props));
 
 beforeEach(() => {
   reads.access = ok({
@@ -145,6 +146,38 @@ describe("RlTrainingView", () => {
     expect(screen.getAllByRole("row")[1]).toHaveTextContent(
       "Untagged attempts",
     );
+  });
+
+  it("starts another lock's list on page 1 with nothing picked", async () => {
+    reads.access.data.lock = { id: "lock-1", label: "2026.12.1" };
+    const { rerender } = renderView({ actionsSlot: document.body });
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Select rebook-ppo-10" }),
+    );
+    expect(screen.getByText("11–13 of 13")).toBeInTheDocument();
+    reads.access = ok({
+      ...reads.access.data,
+      lock: { id: "lock-2", label: "2026.12.2" },
+    });
+    rerender(view({ actionsSlot: document.body }));
+    expect(screen.getByText("1–10 of 13")).toBeInTheDocument();
+    expect(screen.getByText("Select 2 to 5 runs to compare")).toBeVisible();
+  });
+
+  it.each([
+    ["listening with no runs", { count: 0 }, true, false, 3000],
+    ["listening with a run", { count: 1, results: [{}] }, true, false, false],
+    [
+      "a held-out test running",
+      { count: 1, results: [{ held_out: { state: "running" } }] },
+      false,
+      false,
+      30000,
+    ],
+    ["a run or comparison open", { count: 0 }, true, true, false],
+  ])("polls runs/ while %s", (_, body, listening, inPlace, ms) => {
+    expect(runsPollMs(body, { listening, inPlace })).toBe(ms);
   });
 
   it("holds the compare line hidden with one named run, so nothing moves", () => {

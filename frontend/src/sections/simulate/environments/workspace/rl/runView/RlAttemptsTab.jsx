@@ -30,7 +30,6 @@ import {
   RL_TABLE_SX,
 } from "../rl.constants";
 import { RlTabEmpty, RlTabError, RlTableSkeleton } from "./RlTabStates";
-import useShownData from "./useShownData";
 
 const COPY = RL_RUN_VIEW_COPY.attempts;
 
@@ -106,7 +105,7 @@ export default function RlAttemptsTab({
     page,
     pageSize,
   });
-  const data = useShownData(query);
+  const data = query.data;
   const paged = data?.count > RL_MIN_PAGE_SIZE;
   // Untagged attempts have no rounds, so their table drops the column.
   const withRound = data?.results.some((attempt) => attempt.round != null);
@@ -223,7 +222,7 @@ export default function RlAttemptsTab({
             page={page - 1}
             pageSize={pageSize}
             total={data.count}
-            disabled={query.data === undefined}
+            disabled={query.isPlaceholderData}
             onPageChange={(next) => setPaging({ result, page: next + 1 })}
             onPageSizeChange={(size) => {
               setPageSize(size);

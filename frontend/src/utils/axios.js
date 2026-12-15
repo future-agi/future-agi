@@ -487,10 +487,6 @@ export const endpoints = {
     generateSecretKey: apiPath("/accounts/key/generate_secret_key/"),
   },
   rlTraining: {
-    access: (environmentId) =>
-      apiPath("/simulate/api/rl-access/{environment_id}/", {
-        environment_id: environmentId,
-      }),
     support: (environmentId) =>
       apiPath("/simulate/api/rl-ui/{environment_id}/support/", {
         environment_id: environmentId,

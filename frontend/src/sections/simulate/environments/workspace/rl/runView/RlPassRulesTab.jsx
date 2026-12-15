@@ -21,7 +21,6 @@ import {
   pct,
 } from "../rl.constants";
 import { RlTabEmpty, RlTabError, RlTableSkeleton } from "./RlTabStates";
-import useShownData from "./useShownData";
 
 const COPY = RL_RUN_VIEW_COPY.rules;
 
@@ -81,7 +80,7 @@ RuleName.propTypes = { rule: PropTypes.object.isRequired };
 // How often each pass rule held across the run's scored attempts.
 export default function RlPassRulesTab({ envId, runId }) {
   const query = useRunPassRules(envId, runId);
-  const rows = useShownData(query);
+  const rows = query.data;
 
   if (query.isError && !rows) {
     return (

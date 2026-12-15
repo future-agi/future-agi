@@ -30,7 +30,6 @@ import {
 } from "../rl.constants";
 import { RlAttemptLog } from "../RlAttemptDrawer";
 import { RlTabEmpty, RlTabError, RlTableSkeleton } from "./RlTabStates";
-import useShownData from "./useShownData";
 
 const COPY = RL_RUN_VIEW_COPY.logs;
 const RESULTS = RL_RUN_VIEW_COPY.attempts.results;
@@ -60,7 +59,7 @@ export default function RlLogsTab({ envId, runId }) {
   const [pageSize, setPageSize] = useState(PART_ROWS_PER_PAGE);
   const [openIds, setOpenIds] = useState(() => new Set());
   const query = useRunLogs(envId, runId, { page, pageSize });
-  const data = useShownData(query);
+  const data = query.data;
   const rows = data?.results;
   const paged = data?.count > RL_MIN_PAGE_SIZE;
 
@@ -212,7 +211,7 @@ export default function RlLogsTab({ envId, runId }) {
           page={page - 1}
           pageSize={pageSize}
           total={data.count}
-          disabled={query.data === undefined}
+          disabled={query.isPlaceholderData}
           onPageChange={(next) => setPage(next + 1)}
           onPageSizeChange={(size) => {
             setPageSize(size);

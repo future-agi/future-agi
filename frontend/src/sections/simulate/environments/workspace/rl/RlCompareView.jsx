@@ -1,5 +1,4 @@
 import PropTypes from "prop-types";
-import { useRef } from "react";
 import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useCompare, useTrainingRuns } from "src/api/rl-training/trainingRuns";
@@ -35,10 +34,7 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
   const kind = listed.find((run) => runIds.includes(run.id))?.trains;
   const startedAt = (id) =>
     listed.find((run) => run.id === id)?.startedAt ?? "";
-  // The comparison on screen stays while an added or removed run loads.
-  const shown = useRef(null);
-  if (compare.data) shown.current = compare.data;
-  const data = compare.data ?? (compare.isError ? null : shown.current);
+  const data = compare.data;
 
   const header = (
     <Stack direction="row" alignItems="center" spacing={1.5} minWidth={0}>

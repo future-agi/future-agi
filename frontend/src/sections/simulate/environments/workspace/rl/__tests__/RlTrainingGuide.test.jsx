@@ -145,6 +145,44 @@ describe("RlTrainingGuide", () => {
     expect(onGo).toHaveBeenCalledWith("overview");
   });
 
+  it("still offers Lock when trainer sessions can't run, and says why under your agent outside", async () => {
+    const { supportFromApi } = await vi.importActual(
+      "src/api/rl-training/support",
+    );
+    const { supportFixture } = await import(
+      "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/support"
+    );
+    support.current = {
+      isPending: false,
+      data: supportFromApi(supportFixture.unknown),
+    };
+    renderGuide(
+      {
+        locked: false,
+        lock: null,
+        rlAvailable: false,
+        unavailableReason: "Voice environments can't run trainer sessions.",
+      },
+      { canLock: true },
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Lock versions" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Not supported. Voice environments can't run trainer sessions.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps Unlock and no reason in the lock box when trainer sessions can't run", () => {
+    renderGuide({ ...ACCESS, rlAvailable: false, unavailableReason: null });
+
+    expect(screen.getByRole("button", { name: "Unlock" })).toBeInTheDocument();
+    expect(screen.queryByText(/RL training isn't available/)).toBeNull();
+  });
+
   it("says the outside agent's unplayable list isn't known until its first session", async () => {
     const { supportFromApi } = await vi.importActual(
       "src/api/rl-training/support",

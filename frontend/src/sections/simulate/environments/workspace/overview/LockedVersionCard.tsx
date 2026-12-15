@@ -82,8 +82,8 @@ interface LockedVersionCardProps {
   envId: string;
   // Jumps to a workspace tab, for the refusals the author fixes there.
   onGo?: (tab: string) => void;
-  // The detail's surface, for the RL training row: none until it lands (no row yet).
-  surface?: string;
+  // Shows the RL training row; a ready-made release has its own on BenchmarkReleaseCard.
+  rlRow?: boolean;
 }
 
 interface UnlockButtonProps {
@@ -135,7 +135,7 @@ const shortDate = (at: string) =>
 export default function LockedVersionCard({
   envId,
   onGo,
-  surface,
+  rlRow = false,
 }: LockedVersionCardProps) {
   const { data } = useEnvironmentVersions(envId);
   const { data: lock } = useLockPreview(envId);
@@ -404,7 +404,7 @@ export default function LockedVersionCard({
         )}
       </Stack>
 
-      {surface && <RlTrainingRow envId={envId} surface={surface} />}
+      {rlRow && <RlTrainingRow envId={envId} />}
 
       {earlier.length > 0 && (
         <Box sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}>

@@ -142,6 +142,13 @@ const useRunPart = (envId, runRef, part, path, params, select, enabled) =>
     queryFn: async () => (await axios.get(path, { params })).data,
     select,
     enabled: Boolean(envId && runRef) && enabled,
+    // The last page or filter stays while the next loads; never another run's rows.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[2] === envId &&
+      previousQuery.queryKey[3] === runRef &&
+      previousQuery.queryKey[4] === part
+        ? previous
+        : undefined,
     meta: { errorHandled: true },
   });
 

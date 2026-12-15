@@ -18,10 +18,9 @@ import { useSimulationRunPolicy } from "src/api/simulate-environments/runPolicy"
 import {
   mintRlTrainerKey,
   rlTrainerKeyName,
-  useRlAccess,
   type MintedRlTrainerKey,
-  type RlAccessResponse,
 } from "src/api/simulate-environments/rlAccess";
+import { useRlAccess, type RlAccess } from "src/api/rl-training/rlAccess";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
@@ -177,7 +176,7 @@ function RlTrainPanelContent({
 }: {
   input: RunFromCodeInput;
   sdkUrls: SdkUrls | null;
-  rlAccess?: RlAccessResponse;
+  rlAccess?: RlAccess;
   loading: boolean;
 }) {
   const [minting, setMinting] = useState(false);
@@ -186,16 +185,16 @@ function RlTrainPanelContent({
 
   const apiOrigin = sdkUrls?.apiUrl || "https://api.futureagi.com";
   const baseUrl =
-    rlAccess?.lock?.base_url ||
+    rlAccess?.lock?.baseUrl ||
     `${apiOrigin.replace(/\/+$/, "")}/simulate/api/rl/v1`;
   const locked = rlAccess?.locked ?? false;
   const served = Boolean(
-    rlAccess?.lock?.served_to_trainers && rlAccess?.lock?.env_name,
+    rlAccess?.lock?.servedToTrainers && rlAccess?.lock?.envName,
   );
-  const envName = rlAccess?.lock?.env_name ?? null;
+  const envName = rlAccess?.lock?.envName ?? null;
   const exampleEnvName = envName ?? "<env-name>";
-  const trainTasks = rlAccess?.lock?.train_tasks ?? 0;
-  const testTasks = rlAccess?.lock?.test_tasks ?? 0;
+  const trainTasks = rlAccess?.lock?.trainTasks ?? 0;
+  const testTasks = rlAccess?.lock?.testTasks ?? 0;
 
   const handleMintKey = async () => {
     setMinting(true);

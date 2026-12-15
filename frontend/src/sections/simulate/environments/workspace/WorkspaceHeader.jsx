@@ -358,6 +358,6 @@ WorkspaceHeader.propTypes = {
   // Runs open the run plan, whose Trials per scenario sets this, so the header has no picker of its own.
   trialsInPlan: PropTypes.bool,
   scenarioCount: PropTypes.number,
-  // The workspace's RL gate (backed, not a template, versioning on, not voice).
+  // Shows wherever rl-access exists (backed, not a template, versioning on); rl-access says what can run.
   rlTraining: PropTypes.bool,
 };

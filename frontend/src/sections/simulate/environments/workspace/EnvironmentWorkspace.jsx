@@ -98,7 +98,6 @@ import WorkspaceDraftBar from "./drafts/WorkspaceDraftBar";
 import TemplateLockBanner from "./TemplateLockBanner";
 import WorkspacePanels from "./WorkspacePanels";
 import RlTrainingDrawer from "./rl/RlTrainingDrawer";
-import { rlAvailable } from "./rl/rl.constants";
 import RunDialog from "./run/RunDialog";
 import useFixInChat from "./run/readiness/useFixInChat";
 import { inlineRunError } from "./run/runErrors";
@@ -1431,12 +1430,9 @@ export default function EnvironmentWorkspace() {
             : {}),
         }
       : env;
-  // No RL without versioning (the lock routes 404) or on voice. The drawer and the header button share it.
-  const rlOn =
-    backed &&
-    !locked &&
-    Boolean(displayEnv?.versioning?.enabled) &&
-    rlAvailable(displayEnv);
+  // rl-access and the lock routes exist only with versioning on (they 404 otherwise). The drawer,
+  // the header button and Training runs share it; rl-access itself says whether RL can train here.
+  const rlOn = backed && !locked && Boolean(displayEnv?.versioning?.enabled);
 
   // Overview summary tiles need the detail's real counts: the job poll (which
   // drives

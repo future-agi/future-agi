@@ -38,16 +38,10 @@ import {
   compareIds,
   lockSpan,
 } from "./rl.constants";
+import { runsPollMs } from "./rlPolling";
 
 // The runs skeleton's height (header, ten rows, pager), so an error in its place keeps the foot still.
 const SKELETON_HEIGHT = 33 + 10 * ROW_HEIGHT.default + 44;
-
-// While listening for a first run or a held-out test is going, look again this often.
-const POLL_MS = 3000;
-
-const hasNoRuns = (body) => Boolean(body) && !body.count;
-const anyTesting = (body) =>
-  (body?.results ?? []).some((run) => run.held_out?.state === "running");
 
 // Runs › Training runs: each run a trainer sends, with its held-out score. The empty
 // list offers the RL training drawer; with a lock and a key it listens for the first run.
@@ -68,20 +62,23 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
 
   const access = useRlAccess(env.id);
   const listeningFor = Boolean(access.data?.locked && access.data.trainerKey);
-  // The list is hidden while a run or a comparison is open, so it stops polling then.
+  // Another lock's list (after Unlock and Lock, here or by a teammate) starts on page 1 with
+  // nothing picked: its own page 2 may not exist.
+  const lockId = access.data?.lock?.id;
+  const [listLock, setListLock] = useState(lockId);
+  if (listLock !== lockId) {
+    setListLock(lockId);
+    setPage(1);
+    setSelected([]);
+  }
   const runs = useTrainingRuns(env.id, {
     page,
     pageSize,
+    keepPage: true,
     refetchInterval: ({ state }) =>
-      !inPlace &&
-      ((listeningFor && hasNoRuns(state.data)) || anyTesting(state.data))
-        ? POLL_MS
-        : false,
+      runsPollMs(state.data, { listening: listeningFor, inPlace }),
   });
-  // The page on screen stays while the next one loads, so the pager never jumps.
-  const shown = useRef({ data: null, page, pageSize });
-  if (runs.data) shown.current = { data: runs.data, page, pageSize };
-  const data = runs.data ?? (runs.isError ? null : shown.current.data);
+  const data = runs.data;
   const empty = Boolean(data) && !data.count;
 
   const setParam = (name, value, { push = false } = {}) =>
@@ -233,14 +230,14 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
     body = (
       <RlRunsTable
         data={data}
-        page={shown.current.page}
-        pageSize={shown.current.pageSize}
+        page={page}
+        pageSize={pageSize}
         onPageChange={setPage}
         onPageSizeChange={(size) => {
           setPageSize(size);
           setPage(1);
         }}
-        pageBusy={!runs.data}
+        pageBusy={runs.isPlaceholderData}
         selected={selected}
         onToggle={toggle}
         onOpenRun={openRun}
