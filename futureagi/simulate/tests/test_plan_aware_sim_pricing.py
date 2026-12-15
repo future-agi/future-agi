@@ -187,7 +187,7 @@ def test_provisional_batch_and_native_sim_usd_use_org_plan_aware_v2_rates(
     )
 
     # Developer: 2 * $0.25 ($0.50) + 100_000 * $0.000002 ($0.20) = $0.7000.
-    # Billing V2 rates model cost at list price (no FA-side markup).
+    # The text-token rate is the catalog's, as listed.
     dev_usd, _ = harness_usage.provisional_sim_usd(dev_job)
     assert dev_usd == Decimal("0.7000")
 
@@ -383,7 +383,7 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
     biz_decision = harness_usage.check_harness_usage(biz_attempt, "voice_call")
     assert biz_decision["allowed"] is True
 
-    # Billing V2 keeps any RL/Simulate markup in ee's catalog, not in FA's rate.
+    # FA reports the catalog's text-token rate as listed.
     assert harness_usage.dimension_unit_usd(
         "text_sim_tokens", org_id=str(organization.id)
     ) == Decimal("0.000002")

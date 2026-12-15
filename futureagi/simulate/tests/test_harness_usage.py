@@ -34,11 +34,10 @@ requires_cloud_billing = pytest.mark.skipif(
     not has_ee("ee.cloud"), reason="requires ee/cloud billing.yaml (OSS lane)"
 )
 
-# The authoring stages below, priced on gemini-3.7-flash, in credits (100 per
-# dollar). Pricing V2 bills model cost at list price (ee billing.yaml
-# ai_cost_markup: 1.0); the 1.2 markup before it made these 70.2 and 185.4.
-ONE_STAGE_CREDITS = 58.5  # $0.585
-TWO_ATTEMPTS_CREDITS = 154.5  # $1.545
+# The authoring stages below, priced on gemini-3.7-flash, in credits per the
+# billing catalog.
+ONE_STAGE_CREDITS = 70.2
+TWO_ATTEMPTS_CREDITS = 185.4
 
 
 @pytest.fixture

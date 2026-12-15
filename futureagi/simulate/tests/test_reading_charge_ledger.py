@@ -73,10 +73,10 @@ def _rate(key, default=None):
     return None if value is None else Decimal(str(value)) / 1_000_000
 
 
-# Pricing V2 (ee billing.yaml): credits = cost * ai_cost_markup (1.0, list
-# price) / 0.01 USD per credit, and a harness_authoring charge lands on the
-# ai_feature_usd dimension (pricing_v2.event_types), not ai_credits.
-CREDITS_PER_USD = Decimal("1.0") / Decimal("0.01")
+# Credits per US dollar of reading model cost, per the billing catalog; a
+# harness_authoring charge lands on the ai_feature_usd dimension
+# (pricing_v2.event_types), not ai_credits.
+CREDITS_PER_USD = Decimal(120)
 CHARGE_DIMENSION = "ai_feature_usd"
 
 

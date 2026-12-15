@@ -41,10 +41,8 @@ AUTHORING_SPEND = {
         }
     ]
 }
-# AUTHORING_SPEND's $0.585 of model cost in credits (100 per dollar). Pricing V2
-# bills model cost at list price (ee billing.yaml ai_cost_markup: 1.0); the
-# 1.2 markup before it made this 70.2.
-AUTHORING_CREDITS = 58.5
+# AUTHORING_SPEND in credits, per the billing catalog.
+AUTHORING_CREDITS = 70.2
 
 
 def _fresh_attempt(organization):

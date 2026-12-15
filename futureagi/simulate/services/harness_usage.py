@@ -258,6 +258,19 @@ def dimension_unit_usd(
     return _paid_unit_usd(config, dimension)
 
 
+def rl_environment_credits_for_usd(usd: Decimal | int | float | None) -> float:
+    """Credits (100 per US dollar) that RL environment model spend uses, such as
+    harness authoring and agent readings, at the rate the billing catalog sets for
+    RL environment model usage. Without that rate, the plain AI credit conversion."""
+    from ee.usage.services.config import BillingConfig
+
+    cost = Decimal(str(usd or 0))
+    rate = _v2_dimension_unit_usd("rl_environment_model_usd")
+    if cost <= 0 or rate is None or rate <= 0:
+        return float(BillingConfig.get().calculate_ai_credits(cost))
+    return float(cost * rate / Decimal("0.01"))
+
+
 def ai_credits_for_usd(usd: Decimal | int | float | None) -> float:
     """Convert raw LLM USD cost to billed AI credits; 0.0 when cloud billing is inactive."""
     if not is_cloud_billing_active():
@@ -1370,7 +1383,6 @@ def _authoring_stage_record(item: dict) -> dict | None:
         calculate_total_cost,
     )
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
-    from ee.usage.services.config import BillingConfig
 
     counts = {}
     for field in ("tokens_in", "tokens_out", "tokens_cached"):
@@ -1435,7 +1447,7 @@ def _authoring_stage_record(item: dict) -> dict | None:
         "model": model,
         **counts,
         "cost_usd": cost["total_cost"],
-        "credits": BillingConfig.get().calculate_ai_credits(cost["total_cost"]),
+        "credits": rl_environment_credits_for_usd(cost["total_cost"]),
         "pricing_source": cost["pricing_source"],
     }
 
@@ -1639,18 +1651,16 @@ def _source_generation_records(
             records.append(record)
     if records:
         return records
-    from ee.usage.services.config import BillingConfig
-
     fallback_usd = _positive_finite_float(
         spend.get("total_usd") if isinstance(spend, dict) else None
     )
     if fallback_usd is not None:
         raw_usd = fallback_usd
-        credits = float(BillingConfig.get().calculate_ai_credits(raw_usd))
+        credits = rl_environment_credits_for_usd(raw_usd)
         pricing_source = "spend_total_usd"
     else:
         raw_usd = 0.0
-        credits = max(1.0, float(BillingConfig.get().calculate_ai_credits(0)))
+        credits = max(1.0, rl_environment_credits_for_usd(0))
         pricing_source = "fallback"
     logger.warning(
         "source_writer_spend_fallback generation_id=%s attempt_index=%s "
