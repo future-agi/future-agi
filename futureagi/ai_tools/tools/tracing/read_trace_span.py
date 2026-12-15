@@ -14,8 +14,14 @@ from ai_tools.formatting import (
 from ai_tools.registry import register_tool
 from ai_tools.tools.tracing._scope import project_scope_q
 
-# Spans larger than this are truncated (head+tail) unless exact=True
-LARGE_SPAN_THRESHOLD = 3000
+# Default section budgets fit a full span preview (header + input + output +
+# metadata) inside ContextManager.MAX_RESULT_CHARS (6000) while reserving
+# space for Output so model answers are not dropped by the agent loop.
+LARGE_SPAN_THRESHOLD = 2200
+DEFAULT_INPUT_MAX_CHARS = 2000
+DEFAULT_OUTPUT_MAX_CHARS = 2600
+DEFAULT_AUX_MAX_CHARS = 600
+EXACT_SECTION_MAX_CHARS = 20000
 
 
 class ReadTraceSpanInput(PydanticBaseModel):
@@ -24,9 +30,9 @@ class ReadTraceSpanInput(PydanticBaseModel):
     exact: bool = Field(
         default=False,
         description=(
-            "If True, return the FULL raw content regardless of size. "
+            "If True, return verbatim content up to 20,000 characters per section. "
             "Use this when you need verbatim quotes for evidence in submit_trace_finding. "
-            "If False (default), large spans are truncated to save context."
+            "If False (default), large spans are previewed within the tool result budget."
         ),
     )
 
@@ -206,27 +212,36 @@ class ReadTraceSpanTool(BaseTool):
 
         content = section(f"Span: {span.name or span.id}", info)
 
-        # Content size limit depends on exact flag
-        max_len = 50000 if params.exact else LARGE_SPAN_THRESHOLD
+        # Content size limits depend on exact flag. Default previews budget
+        # Input, Output, Metadata, and Events to fit within the agent's tool
+        # result cap while reserving space for Output.
+        if params.exact:
+            input_limit = EXACT_SECTION_MAX_CHARS
+            output_limit = EXACT_SECTION_MAX_CHARS
+            aux_limit = 1000
+        else:
+            input_limit = DEFAULT_INPUT_MAX_CHARS
+            output_limit = DEFAULT_OUTPUT_MAX_CHARS
+            aux_limit = DEFAULT_AUX_MAX_CHARS
 
         # Input
         if served["input"]:
-            formatted = _format_content(served["input"], max_len)
+            formatted = _format_content(served["input"], input_limit)
             content += f"\n\n### Input\n\n```\n{formatted}\n```"
 
         # Output
         if served["output"]:
-            formatted = _format_content(served["output"], max_len)
+            formatted = _format_content(served["output"], output_limit)
             content += f"\n\n### Output\n\n```\n{formatted}\n```"
 
         # Metadata
         if served["metadata"] and str(served["metadata"]) != "{}":
-            formatted = _format_content(served["metadata"], min(max_len, 1000))
+            formatted = _format_content(served["metadata"], aux_limit)
             content += f"\n\n### Metadata\n\n```\n{formatted}\n```"
 
         # Span events (errors, logs, etc.)
         if served["span_events"] and str(served["span_events"]) != "[]":
-            formatted = _format_content(served["span_events"], min(max_len, 1000))
+            formatted = _format_content(served["span_events"], aux_limit)
             content += f"\n\n### Events\n\n```\n{formatted}\n```"
 
         data = {
@@ -238,6 +253,7 @@ class ReadTraceSpanTool(BaseTool):
             "latency_ms": span.latency_ms,
             "total_tokens": span.total_tokens,
             "parent_span_id": span.parent_span_id,
+            "exact": bool(params.exact),
         }
 
         return ToolResult(content=content, data=data)

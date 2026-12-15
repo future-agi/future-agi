@@ -1883,12 +1883,12 @@ def _miss_account_lookups(mocker, email, *, times, queries=None):
     real_lookup = invite_users._locked_account_for_address
     lookups = []
 
-    def lookup(address, organization):
+    def lookup(address, organization, **kwargs):
         if address == email:
             lookups.append(None if queries is None else len(queries.captured_queries))
             if len(lookups) <= times:
                 return None
-        return real_lookup(address, organization)
+        return real_lookup(address, organization, **kwargs)
 
     mocker.patch.object(invite_users, "_locked_account_for_address", side_effect=lookup)
     return lookups

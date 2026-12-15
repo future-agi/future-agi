@@ -2954,13 +2954,11 @@ class AgentEvaluator:
                 pass
 
         if self.user_id:
-            try:
-                user = User.objects.get(id=self.user_id)
-            except User.DoesNotExist:
-                pass
-        elif org:
-            # Fallback to first user in org
-            user = User.objects.filter(organization=org).first()
+            candidate = User.objects.filter(id=self.user_id, is_active=True).first()
+            if candidate is not None and (
+                org is None or candidate.can_access_organization(org)
+            ):
+                user = candidate
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 

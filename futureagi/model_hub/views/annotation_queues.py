@@ -4533,6 +4533,98 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if not column_mapping:
             return self._gm.bad_request("Select at least one export column.")
 
+        from typing import Any
+
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        from model_hub.validators.dataset_validators import (
+            validate_dataset_name_unique,
+        )
+        from model_hub.views.utils.dataset_limit import (
+            dataset_add_refusal,
+            dataset_row_limit_reached_response,
+        )
+        from tfc.constants.api_calls import (
+            APICallStatusChoices,
+            APICallTypeChoices,
+        )
+
+        row_limit_message: str | None = None
+        log_resource_request: Any = None
+        try:
+            from ee.usage.utils.usage_entries import (
+                ROW_LIMIT_REACHED_MESSAGE,
+                log_and_deduct_cost_for_resource_request,
+            )
+
+            row_limit_message = ROW_LIMIT_REACHED_MESSAGE
+            log_resource_request = log_and_deduct_cost_for_resource_request
+        except ImportError:
+            pass
+
+        max_column_name_len = 255
+        for mapping in column_mapping:
+            col_name = mapping.get("column")
+            if (
+                not isinstance(col_name, str)
+                or not col_name.strip()
+                or len(col_name) > max_column_name_len
+            ):
+                return self._gm.bad_request(
+                    f"Mapped column name must be a non-empty string up to {max_column_name_len} characters."
+                )
+
+        if not dataset_id:
+            try:
+                validate_dataset_name_unique(dataset_name, request.organization)
+            except (DjangoValidationError, DRFValidationError, ValueError) as err:
+                detail = getattr(err, "detail", None)
+                msg = (
+                    str(detail[0])
+                    if isinstance(detail, (list, tuple)) and detail
+                    else str(err)
+                )
+                return self._gm.bad_request(msg)
+
+        existing_row_count = (
+            Row.objects.filter(dataset=dataset, deleted=False).count()
+            if dataset_id
+            else 0
+        )
+        total_rows_after_export = existing_row_count + len(items_list)
+
+        call_log_dataset_add = None
+        call_log_row_add = None
+        if (
+            log_resource_request is not None
+            and APICallTypeChoices is not None
+            and APICallStatusChoices is not None
+        ):
+            if not dataset_id:
+                call_log_dataset_add = log_resource_request(
+                    organization=request.organization,
+                    api_call_type=APICallTypeChoices.DATASET_ADD.value,
+                    workspace=export_workspace,
+                )
+                refusal = dataset_add_refusal(call_log_dataset_add)
+                if refusal is not None:
+                    return refusal
+
+            if items_list:
+                call_log_row_add = log_resource_request(
+                    organization=request.organization,
+                    api_call_type=APICallTypeChoices.ROW_ADD.value,
+                    config={"total_rows": total_rows_after_export},
+                    workspace=export_workspace,
+                )
+                if call_log_row_add is None:
+                    return self._gm.internal_server_error_response(
+                        "Unable to verify dataset row limit right now."
+                    )
+                if call_log_row_add.status == APICallStatusChoices.RESOURCE_LIMIT.value:
+                    return dataset_row_limit_reached_response(row_limit_message)
+
         if not dataset_id:
             dataset = Dataset.objects.create(
                 name=dataset_name,
@@ -4540,6 +4632,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 workspace=queue.workspace,
                 user=request.user,
             )
+
+        if call_log_dataset_add is not None and APICallStatusChoices is not None:
+            call_log_dataset_add.status = APICallStatusChoices.SUCCESS.value
+            call_log_dataset_add.save()
 
         existing_columns = {
             col.name.lower(): col
@@ -4695,6 +4791,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             ]
             if backfill_cells:
                 Cell.objects.bulk_create(backfill_cells, batch_size=500)
+
+        if call_log_row_add is not None and APICallStatusChoices is not None:
+            call_log_row_add.status = APICallStatusChoices.SUCCESS.value
+            call_log_row_add.save()
 
         return self._gm.success_response(
             {
