@@ -1395,6 +1395,134 @@ last_bootstrap_failure() {
   '
 }
 
+# Live progress line for the readiness wait, redrawn in place on a TTY only.
+# Piped and CI output keep the plain lines, byte for byte, and take none of
+# these code paths (no extra clock reads, no temp file, no docker exec).
+progress_active=0
+progress_started=0
+migrations_total=0        # 0 = unknown, -1 = nothing pending, >0 = attempts expected
+migrations_total_file=""
+migrations_total_pid=""
+migrations_total_base=0   # attempts seen when the pending plan was collected
+migrations_total_next=0
+migrations_rate_since=0
+migrations_rate_base=0
+
+fmt_secs() { printf '%dm%02ds' $(( $1 / 60 )) $(( $1 % 60 )); }
+
+progress_clear() {
+  if (( progress_active )); then printf '\r\033[K'; progress_active=0; fi
+}
+
+# How many migrations `migrate` still has to apply: the length of Django's
+# migration plan against the database, so a re-install or an upgrade counts
+# only what is pending rather than the whole graph. The numerator counts
+# `Applying` lines (attempts), so the total is the attempts seen when the
+# result is collected plus the plan. Taking the base at collection rather than
+# at spawn means the Django boot inside the container can only overcount (by
+# at most one poll), never claim migrations done early. Read in the background
+# and retried at most every 30s while the database is not reachable yet.
+refresh_migrations_total() {
+  local now="$1" value
+  (( migrations_total != 0 )) && return 0
+  if [[ -n "$migrations_total_pid" ]]; then
+    kill -0 "$migrations_total_pid" 2>/dev/null && return 0
+    wait "$migrations_total_pid" 2>/dev/null || true
+    migrations_total_pid=""
+    value=$(tail -1 "$migrations_total_file" 2>/dev/null || true)
+    if [[ "$value" =~ ^[0-9]+$ ]]; then
+      migrations_total_base="$last_migrations_applied"
+      if (( value == 0 && migrations_total_base == 0 )); then
+        migrations_total=-1
+      else
+        migrations_total=$(( migrations_total_base + value ))
+      fi
+      return 0
+    fi
+  fi
+  (( now >= migrations_total_next )) || return 0
+  migrations_total_next=$(( now + 30 ))
+  [[ -n "$migrations_total_file" ]] || migrations_total_file=$(mktemp)
+  : >"$migrations_total_file"
+  ( $DC exec -T "$APP_SVC" python -c 'import django; django.setup()
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+executor = MigrationExecutor(connection)
+print(len(executor.migration_plan(executor.loader.graph.leaf_nodes())))' \
+      2>/dev/null | tail -1 >"$migrations_total_file" || true ) &
+  migrations_total_pid=$!
+}
+
+# The last lifecycle marker in the app's log: entrypoint.sh's lines for the
+# distributed backend, Django's migrate output and the bootstrap's ready line
+# for the single app container.
+app_phase() {
+  $DC logs --tail 2000 "$APP_SVC" 2>/dev/null \
+    | grep -aoE 'Waiting for database|Running database migrations|Running migrations:|Migrations completed|Static files collected|Listening at|Future AGI is ready' \
+    | tail -1 || true
+}
+
+render_progress() {
+  local now elapsed label bar="" pct applied left eta="" i
+  [[ -t 1 ]] || return 0
+  now=$(date +%s)
+  (( progress_started > 0 )) || progress_started="$now"
+  elapsed=$(( now - progress_started ))
+  if (( all_ready == 1 )); then
+    label="all services up, confirming stable $(( now - ready_since ))/${stability_seconds}s"
+  elif (( backend_healthy == 1 )); then
+    label="backend up, waiting on ${pending_gate}"
+  else
+    refresh_migrations_total "$now"
+    case "$(app_phase)" in
+      "Waiting for database")        label="${APP_SVC} waiting for Postgres" ;;
+      "Running database migrations") label="loading Django before migrations (slowest under emulation)" ;;
+      "Running migrations:")         label="applying migrations" ;;
+      "Migrations completed")        label="collecting static files" ;;
+      "Static files collected")      label="booting the web server" ;;
+      "Listening at"|"Future AGI is ready") label="web server up, waiting for /health/" ;;
+      *)                             label="starting the ${APP_SVC} container" ;;
+    esac
+    if [[ "$label" == "applying migrations" ]]; then
+      applied="$last_migrations_applied"
+      if (( migrations_rate_since == 0 )); then
+        migrations_rate_since="$now"; migrations_rate_base="$applied"
+      fi
+      if (( migrations_total > 0 && applied >= migrations_total )); then
+        label="migrations applied, finishing startup"
+      elif (( migrations_total > 0 )); then
+        pct=$(( applied * 100 / migrations_total ))
+        for (( i = 0; i < 25; i++ )); do
+          if (( i < pct / 4 )); then bar+="█"; else bar+="░"; fi
+        done
+        bar="${bar} ${pct}%  "
+        left=$(( migrations_total - applied ))
+        if (( applied > migrations_rate_base )); then
+          eta=" · ~$(fmt_secs $(( left * (now - migrations_rate_since) / (applied - migrations_rate_base) ))) left"
+        fi
+        label="applying migrations ${applied}/${migrations_total}${eta}"
+      else
+        label="applying migrations (${applied} attempts so far)"
+      fi
+    fi
+  fi
+  printf '\r\033[K  %s%s%s · %s elapsed%s' "$DIM" "$bar" "$label" "$(fmt_secs "$elapsed")" "$RESET"
+  progress_active=1
+}
+
+stop_progress() {
+  progress_clear
+  if [[ -n "$migrations_total_pid" ]]; then
+    kill "$migrations_total_pid" 2>/dev/null || true
+    migrations_total_pid=""
+  fi
+  if [[ -n "$migrations_total_file" ]]; then
+    rm -f "$migrations_total_file"
+    migrations_total_file=""
+  fi
+  return 0
+}
+
 save_readiness_diagnostics() {
   $DC ps -a >&3 2>&1 || true
   if (( DISTRIBUTED == 1 )); then
@@ -1441,6 +1569,8 @@ declare -a catalog_services=(
   fi-property-catalog-consumer
 )
 
+# Clears the live line and removes its temp file on any exit from the wait.
+trap stop_progress EXIT
 while true; do
   now=$(date +%s)
   all_ready=1
@@ -1563,7 +1693,12 @@ while true; do
         fi
         last_migrations_applied="$migrations_applied"
         mig_elapsed=$(( now - ${wait_loop_started_at:-$now} ))
-        say "  ${DIM}Phase: database migrations — migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window (${mig_elapsed}s elapsed)${RESET}"
+        if [[ -t 1 ]]; then
+          # The live progress line shows the count; keep the plain line in the log.
+          log_only "  Phase: database migrations — migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window (${mig_elapsed}s elapsed)"
+        else
+          say "  ${DIM}Phase: database migrations — migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window (${mig_elapsed}s elapsed)${RESET}"
+        fi
         deadline=$(( now + ready_timeout ))
         (( deadline > hard_deadline )) && deadline=$hard_deadline
       fi
@@ -1571,6 +1706,7 @@ while true; do
   fi
 
   if [[ -n "$fatal_reason" ]]; then
+    stop_progress
     save_readiness_diagnostics
     die "$fatal_reason. Relevant service logs were appended to $LOG_FILE"
   fi
@@ -1580,6 +1716,7 @@ while true; do
       last_ready_signature="$ready_signature"
       ready_since="$now"
     elif (( now - ready_since >= stability_seconds )); then
+      stop_progress
       if (( DISTRIBUTED == 1 )); then
         ok "Kafka healthy; observation topic and isolated catalog bootstrap completed"
         ok "Collector and observation consumer stable for ${stability_seconds}s"
@@ -1595,6 +1732,7 @@ while true; do
   fi
 
   if (( now >= deadline )); then
+    stop_progress
     save_readiness_diagnostics
     if (( last_migrations_applied > 0 )); then
       die "Stack did not become fully ready, still waiting on ${pending_gate:-$GATE_CONTAINERS}. Relevant service logs were appended to $LOG_FILE. The stack keeps starting: on a slow host, check '$DC logs -f ${APP_SVC}', or raise INSTALL_READY_MAX_SECONDS (up to 7200) in .env and run ./bin/install again."
@@ -1602,8 +1740,10 @@ while true; do
       die "Stack did not become fully ready, still waiting on ${pending_gate:-$GATE_CONTAINERS}. No migration progress was observed before the timeout; inspect '$DC logs --tail 100 ${APP_SVC}' and $LOG_FILE for startup errors."
     fi
   fi
+  render_progress
   sleep 5
 done
+trap - EXIT
 
 # ---------------- provision SQL Workbench principal ----------------
 sql_wb_user=$(env_value SQL_WORKBENCH_CH_USER "")
