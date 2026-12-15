@@ -1,5 +1,5 @@
 import { request } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from '../../lib/licensed-customer';
 import { ApiClient } from '../../lib/api-client';
 import { sendTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
@@ -76,6 +76,19 @@ test('ERR-E2E-002: every issue trigger sends only after its selected transition'
   const callback = await req.get(install.result.authorization_url);
   expect(callback.ok()).toBeTruthy();
 
+  // Select one option from a single-select combobox, assert the visible value
+  // committed, and wait for its menu listbox (including hidden copies) to
+  // detach so its closing backdrop cannot intercept the next control.
+  const selectSingle = async (label: string, option: string, exact = false) => {
+    const combo = page.getByRole('combobox', { name: label, exact });
+    await combo.click();
+    await page.getByRole('option', { name: option }).click();
+    await expect(combo).toHaveText(option);
+    await expect(
+      page.getByRole('listbox', { name: label, exact, includeHidden: true }),
+    ).toHaveCount(0);
+  };
+
   for (const [index, item] of cases.entries()) {
     const ruleName = `e2e-${item.trigger}-${suffix}`;
     const group = `E2EGroup${index}${suffix}`;
@@ -84,21 +97,17 @@ test('ERR-E2E-002: every issue trigger sends only after its selected transition'
       await page.goto('/dashboard/error-feed/alerts', { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Create alert' }).first().click();
       await page.getByRole('textbox', { name: 'Rule name' }).fill(ruleName);
-      await page.getByRole('combobox', { name: 'Project' }).click();
-      await page.getByRole('option', { name: projectName }).click();
-      await page.getByRole('combobox', { name: 'Issue event' }).click();
-      await page.getByRole('option', { name: item.label }).click();
+      await selectSingle('Project', projectName);
+      await selectSingle('Issue event', item.label);
       if (item.trigger === 'severity_reached') {
-        await page.getByRole('combobox', { name: 'Severity', exact: true }).click();
-        await page.getByRole('option', { name: 'High' }).click();
+        await selectSingle('Severity', 'High', true);
       }
       if (item.trigger === 'occurrences_crossed') {
         await page.getByRole('spinbutton', { name: 'Occurrence threshold' }).fill('7');
       }
       await page.getByRole('combobox', { name: 'Issue groups' }).fill(group);
       await page.getByRole('combobox', { name: 'Issue groups' }).press('Enter');
-      await page.getByRole('combobox', { name: 'Slack workspace' }).click();
-      await page.getByRole('option', { name: 'E2E Slack Workspace' }).click();
+      await selectSingle('Slack workspace', 'E2E Slack Workspace');
       await page.getByRole('combobox', { name: 'Channel' }).fill('e2e-alerts');
       await page.getByRole('option', { name: '#e2e-alerts' }).click();
       await page.getByRole('button', { name: 'Create alert' }).last().click();

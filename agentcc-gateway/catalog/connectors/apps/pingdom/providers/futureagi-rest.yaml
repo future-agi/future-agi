@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "pingdom"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/pingdom/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SolarWinds Pingdom API key"
+      help: "API credential from your SolarWinds Pingdom developer settings."
+      helpUrl: "https://docs.pingdom.com/api/"
+  verify:
+    tool: "list_pingdom_checks"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.pingdom.com/api/"
+    format: "openapi-3"
+    sha256: "fcef49eb6304e04f69d53fbbff33b27688a82979eb7b4bd65b3111becc7c370a"
+    licence: "Vendor API specification at pingdom.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.pingdom.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

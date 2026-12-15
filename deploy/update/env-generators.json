@@ -20,13 +20,13 @@
       "reason": "The installer fills an absent Fernet key without replacing an existing key."
     },
     {
-      "variables": ["AGENTCC_WEBHOOK_SECRET", "REDIS_PASSWORD"],
+      "variables": ["AGENTCC_WEBHOOK_SECRET", "REDIS_PASSWORD", "CODE_EXECUTOR_API_TOKEN"],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_secret",
       "entrypoint": "write_secrets",
       "availability": "every_install",
-      "reason": "The installer fills absent webhook and Standalone Redis credentials; existing values are retained."
+      "reason": "The installer fills absent webhook, code-executor and Standalone Redis credentials; existing values are retained."
     }
   ]
 }

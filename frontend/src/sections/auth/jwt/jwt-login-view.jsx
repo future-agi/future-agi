@@ -12,7 +12,7 @@ import { paths } from "src/routes/paths";
 import { useRouter } from "src/routes/hooks";
 
 import { useAuthContext } from "src/auth/hooks";
-import { setSession, setRefreshToken } from "src/auth/context/jwt/utils";
+import { adoptRefreshCookie, setSession } from "src/auth/context/jwt/utils";
 
 import FormProvider from "src/components/hook-form";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
@@ -117,9 +117,17 @@ export default function JwtLoginView() {
 
   // Only apply OSS treatment on a confirmed "oss" response; a failed
   // deployment-info read falls back to the full login (social/SSO shown).
-  const { isOSS, isCloud, isSuccess: modeConfirmed } = useDeploymentMode();
+  const {
+    isOSS,
+    isCloud,
+    accountExists,
+    publicSignupOpen,
+    isSuccess: modeConfirmed,
+  } = useDeploymentMode();
   const showSocial = !(modeConfirmed && isOSS);
   const requireWorkEmail = modeConfirmed && isCloud;
+  const selfHostedSignupClosed =
+    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
 
   const [inviteFailed, setInviteFailed] = useState(false);
   // No reCAPTCHA token could be obtained for the last submit.
@@ -316,7 +324,8 @@ export default function JwtLoginView() {
         // User was removed from their org — redirect to org-removed page
         if (response.data.requires_org_setup) {
           setSession(response.data.access, null);
-          if (response.data.refresh) setRefreshToken(response.data.refresh);
+          // The API keeps the refresh token in its HttpOnly cookie.
+          if (!response.data.refresh) adoptRefreshCookie();
           // This sign-in's account is read on the next page load; an id the
           // tab kept from an earlier account must not name it until then.
           sessionStorage.removeItem(SS_KEY_USER_ID);
@@ -781,11 +790,15 @@ export default function JwtLoginView() {
         autoComplete="email"
         error={
           noAccount ? (
-            <>
-              No account found with this email. Please{" "}
-              <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
-              to create one.
-            </>
+            selfHostedSignupClosed ? (
+              "No account found with this email. Ask your workspace admin for an invite."
+            ) : (
+              <>
+                No account found with this email. Please{" "}
+                <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
+                to create one.
+              </>
+            )
           ) : undefined
         }
       />
@@ -814,14 +827,19 @@ export default function JwtLoginView() {
       <Button type="submit" busy={isSubmitting} busyLabel="Logging in">
         Log in
       </Button>
-      {!marketplaceRefusal && (
-        <p className="sg-foot">
-          New to Future AGI?{" "}
-          <LinkBtn to={paths.auth.jwt.register + search}>
-            Create an account
-          </LinkBtn>
-        </p>
-      )}
+      {!marketplaceRefusal &&
+        (selfHostedSignupClosed ? (
+          <p className="sg-foot">
+            Need an account? Ask your workspace admin for an invite.
+          </p>
+        ) : (
+          <p className="sg-foot">
+            New to Future AGI?{" "}
+            <LinkBtn to={paths.auth.jwt.register + search}>
+              Create an account
+            </LinkBtn>
+          </p>
+        ))}
     </>
   );
 

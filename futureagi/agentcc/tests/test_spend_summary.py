@@ -13,7 +13,7 @@ from rest_framework.test import APIClient
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog
 
-ADMIN_TOKEN = "agentcc-admin-secret"
+ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
 
 @pytest.fixture(autouse=True)

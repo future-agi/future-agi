@@ -32,6 +32,8 @@ export const ONE_TIME_PARAMS = new Set([
   "samlresponse",
   "samlrequest",
   "relaystate",
+  "connect",
+  "t",
 ]);
 
 // Every parameter whose name starts with one of these is one-time as well:
@@ -71,6 +73,8 @@ export const ONE_TIME_SECRET_PARAMS = new Set([
   "aws_link_code",
   "samlresponse",
   "relaystate",
+  "connect",
+  "t",
 ]);
 
 const BASE = "https://analytics-url.invalid";

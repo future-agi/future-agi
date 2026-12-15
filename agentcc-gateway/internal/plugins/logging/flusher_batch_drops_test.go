@@ -43,8 +43,8 @@ func TestLogFlusherSplitsLargeBatchesAndTracksDrops(t *testing.T) {
 	defer mu.Unlock()
 	total := 0
 	for _, sz := range batchSizes {
-		if sz > maxFlushBatchRecords {
-			t.Fatalf("batch size %d exceeded cap %d", sz, maxFlushBatchRecords)
+		if sz > defaultMaxWebhookBatch {
+			t.Fatalf("batch size %d exceeded cap %d", sz, defaultMaxWebhookBatch)
 		}
 		total += sz
 	}

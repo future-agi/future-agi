@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.gem.com/v0/reference",
+    "sha256": "9454cd8c7324bfc99f86a6f20a5f62b762c29b8c0d2ca445f861f31e7fc3e2b4"
+  },
+  "tools": [
+    {
+      "name": "list_gem_candidates",
+      "title": "List Gem gem candidates",
+      "description": "Retrieve a paginated list of gem candidates from Gem.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gem candidates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gem_candidate",
+      "title": "Get Gem gem candidate",
+      "description": "Fetch full details for one Gem gem candidate by gem_candidate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/candidates/{gem_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gem_candidate_id": {
+            "type": "string",
+            "description": "Gem gem candidate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "gem_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gem_candidate",
+      "title": "Create Gem gem candidate",
+      "description": "Create a new gem candidate record in Gem.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "emails": {
+            "type": "array",
+            "description": "Candidate emails",
+            "items": {
+              "type": "string"
+            }
+          },
+          "linked_in_handle": {
+            "type": "string",
+            "description": "LinkedIn slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "emails"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gem_candidate",
+      "title": "Update Gem gem candidate",
+      "description": "Update fields on an existing Gem gem candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/candidates/{gem_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gem_candidate_id": {
+            "type": "string",
+            "description": "Gem gem candidate identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "emails": {
+            "type": "array",
+            "description": "Candidate emails",
+            "items": {
+              "type": "string"
+            }
+          },
+          "linked_in_handle": {
+            "type": "string",
+            "description": "LinkedIn slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "gem_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gem_candidate",
+      "title": "Delete Gem gem candidate",
+      "description": "Permanently delete a gem candidate from Gem.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/candidates/{gem_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gem_candidate_id": {
+            "type": "string",
+            "description": "Gem gem candidate identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "gem_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gem_projects",
+      "title": "List Gem gem projects",
+      "description": "Retrieve a paginated list of gem projects from Gem.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gem projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gem_project",
+      "title": "Get Gem gem project",
+      "description": "Fetch full details for one Gem gem project by gem_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/projects/{gem_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gem_project_id": {
+            "type": "string",
+            "description": "Gem gem project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "gem_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gem_project",
+      "title": "Create Gem gem project",
+      "description": "Create a new gem project record in Gem.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sourcing project name"
+          },
+          "privacy_type": {
+            "type": "string",
+            "description": "shared or private"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gem_project",
+      "title": "Update Gem gem project",
+      "description": "Update fields on an existing Gem gem project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/projects/{gem_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gem_project_id": {
+            "type": "string",
+            "description": "Gem gem project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sourcing project name"
+          },
+          "privacy_type": {
+            "type": "string",
+            "description": "shared or private"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "gem_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gem_sequences",
+      "title": "List Gem gem sequences",
+      "description": "Retrieve a paginated list of gem sequences from Gem.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/sequences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gem sequences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gem_sequence",
+      "title": "Get Gem gem sequence",
+      "description": "Fetch full details for one Gem gem sequence by gem_sequence_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/sequences/{gem_sequence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gem_sequence_id": {
+            "type": "string",
+            "description": "Gem gem sequence identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "gem_sequence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gem_sequences",
+      "title": "Search Gem gem sequences",
+      "description": "Search and filter Gem gem sequences by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/sequences/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for gem sequences"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_candidate_notes",
+      "title": "List Gem candidate notes",
+      "description": "Retrieve a paginated list of candidate notes from Gem.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/candidates/{candidate_id}/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum candidate notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_candidate_note",
+      "title": "Get Gem candidate note",
+      "description": "Fetch full details for one Gem candidate note by candidate_note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/candidates/{candidate_id}/notes/{candidate_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "candidate_note_id": {
+            "type": "string",
+            "description": "Gem candidate note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "candidate_id",
+          "candidate_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_candidate_note",
+      "title": "Create Gem candidate note",
+      "description": "Create a new candidate note record in Gem.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/candidates/{candidate_id}/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Recruiter note body"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Author user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "candidate_id",
+          "content",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_gem_candidate_to_project",
+      "title": "Add Gem candidate to project",
+      "description": "Attach one or more sourced candidates into a Gem recruiting project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/projects/{project_id}/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "candidate_ids": {
+            "type": "array",
+            "description": "Candidate IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "project_id",
+          "candidate_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "log_gem_outreach_activity",
+      "title": "Log Gem outreach touchpoint",
+      "description": "Record a recruiting email, call, or InMail touchpoint on a candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/candidates/{candidate_id}/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "activity_type": {
+            "type": "string",
+            "description": "email, call, or inmail"
+          },
+          "content": {
+            "type": "string",
+            "description": "Activity summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gem.com",
+        "required": [
+          "candidate_id",
+          "activity_type",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

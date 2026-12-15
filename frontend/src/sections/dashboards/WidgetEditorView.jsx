@@ -1,5 +1,6 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
 import { copyToClipboard } from "src/utils/copyToClipboard";
+import { replayBlockProps } from "src/utils/replay-block";
 import { statusColors } from "src/utils/runStatus";
 import React, {
   useState,
@@ -142,6 +143,7 @@ import {
   isDenseChartSeries,
   getChartMarkerSizes,
   isAbsentChartPoint,
+  buildHorizontalBarRows,
   getSeriesScalar,
   groupPieSeries,
   getSuggestedUnitConfig,
@@ -302,7 +304,7 @@ const CHART_TYPES = [
   {
     label: "Distribution",
     value: "distribution",
-    icon: "mdi:chart-histogram",
+    icon: "solar:chart-2-linear",
     group: "other",
   },
 ];
@@ -2438,6 +2440,7 @@ export function FilterValuePickerPopup({
         {canSpecifyExactValue && (
           <ButtonBase
             component="div"
+            {...replayBlockProps()}
             data-widget-filter-exact-value={exactSearchValue}
             onClick={() => toggleValue(exactSearchValue, exactValueType)}
             sx={{
@@ -4865,30 +4868,23 @@ function WidgetEditorBody() {
     leftAxisFormatConfig,
   ]);
 
-  // Horizontal bar: aggregate each series into one bar
+  // Horizontal bar / stacked bar: shared row builder
   const barData = useMemo(() => {
     if (!isHorizontal) return null;
-    const categories = chartSeries.map((s) => {
-      const name = s.name || "";
-      return name.length > 25 ? name.slice(0, 22) + "..." : name;
+    const { rows, maxVal } = buildHorizontalBarRows(chartSeries, {
+      stacked: isStacked,
     });
-    const values = chartSeries.map((s) => {
-      // Same aggregation-aware value the metric card, table and pie use, so
-      // one widget cannot read differently per chart type.
-      const value = getSeriesScalar(s.data, s.aggregation);
-      return {
-        value,
-        numericValue: value == null ? 0 : value,
-      };
+    const categories = rows.map((r) => {
+      const name = r.label || "";
+      return name.length > 25 ? name.slice(0, 22) + "..." : name;
     });
     return {
       categories,
-      series: [
-        { name: "Value", data: values.map((item) => item.numericValue) },
-      ],
-      rows: values,
+      series: [{ name: "Value", data: rows.map((r) => r.numericTotal) }],
+      rows,
+      maxVal,
     };
-  }, [isHorizontal, chartSeries]);
+  }, [isHorizontal, isStacked, chartSeries]);
 
   const showChart = viewMode !== "table" && chartHeight > 0;
   const _showTable = true;
@@ -5708,10 +5704,7 @@ function WidgetEditorBody() {
             !previewPreparing &&
             !previewFailureBlocksRendering
               ? (() => {
-                  const maxVal = Math.max(
-                    ...barData.series[0].data.map(Math.abs),
-                    1,
-                  );
+                  const maxVal = barData.maxVal || 1;
                   const allIndicesBar = previewSeries.map((_, idx) => idx);
                   const toggleBarSeries = (si) => {
                     const current = visibleSeries || new Set(allIndicesBar);
@@ -5831,23 +5824,20 @@ function WidgetEditorBody() {
                             </Typography>
                           </Box>
                           {/* Bar rows */}
-                          <Box sx={{ flex: 1, overflow: "auto", px: 2 }}>
+                          <Box
+                            data-testid="horizontal-bar-chart"
+                            data-stacked={String(isStacked)}
+                            sx={{ flex: 1, overflow: "auto", px: 2 }}
+                          >
                             {barData.rows.map((row, i) => {
-                              const val = row.numericValue;
-                              const color = getSeriesColor(
-                                chartSeries[i]?.name,
-                                seriesColorMap,
-                                palette,
-                              );
-                              const pct =
-                                maxVal > 0 ? (Math.abs(val) / maxVal) * 100 : 0;
                               const fmtVal =
-                                row.value == null
+                                row.total == null
                                   ? "—"
-                                  : formatValFn(row.value);
+                                  : formatValFn(row.total);
                               return (
                                 <Box
-                                  key={i}
+                                  key={row.key}
+                                  data-testid="horizontal-bar-row"
                                   sx={{
                                     display: "flex",
                                     alignItems: "center",
@@ -5870,10 +5860,7 @@ function WidgetEditorBody() {
                                       whiteSpace: "nowrap",
                                       pr: 1.5,
                                     }}
-                                    title={
-                                      chartSeries[i]?.name ||
-                                      barData.categories[i]
-                                    }
+                                    title={row.label || barData.categories[i]}
                                   >
                                     {barData.categories[i]}
                                   </Typography>
@@ -5892,17 +5879,49 @@ function WidgetEditorBody() {
                                         bgcolor: "action.hover",
                                         borderRadius: "4px",
                                         overflow: "hidden",
+                                        display: "flex",
                                       }}
                                     >
-                                      <Box
-                                        sx={{
-                                          height: "100%",
-                                          width: `${Math.max(pct, 1)}%`,
-                                          bgcolor: color,
-                                          borderRadius: "4px",
-                                          transition: "width 0.4s ease",
-                                        }}
-                                      />
+                                      {row.segments.map((seg, segIdx) => {
+                                        const color = getSeriesColor(
+                                          seg.colorKey,
+                                          seriesColorMap,
+                                          palette,
+                                        );
+                                        const pct =
+                                          maxVal > 0
+                                            ? (Math.abs(seg.numericValue) /
+                                                maxVal) *
+                                              100
+                                            : 0;
+                                        const segWidth = isStacked
+                                          ? pct
+                                          : Math.max(pct, 1);
+                                        return (
+                                          <Box
+                                            key={seg.key}
+                                            data-testid="horizontal-bar-segment"
+                                            title={
+                                              isStacked
+                                                ? `${seg.name}: ${seg.value == null ? "—" : formatValFn(seg.value)}`
+                                                : undefined
+                                            }
+                                            sx={{
+                                              height: "100%",
+                                              width: `${segWidth}%`,
+                                              bgcolor: color,
+                                              borderRadius: isStacked
+                                                ? segIdx === 0 &&
+                                                  row.segments.length === 1
+                                                  ? "4px"
+                                                  : 0
+                                                : "4px",
+                                              transition: "width 0.4s ease",
+                                              flexShrink: 0,
+                                            }}
+                                          />
+                                        );
+                                      })}
                                     </Box>
                                     <Typography
                                       variant="body2"

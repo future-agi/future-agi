@@ -5,12 +5,15 @@ Tests for the gRPC OTLP trace endpoint.
 """
 
 import asyncio
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import grpc
 import pytest
 from django.conf import settings
 from django.utils.module_loading import import_string
+from django_socio_grpc.settings import grpc_settings
 from google.protobuf.json_format import MessageToJson
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
@@ -25,6 +28,7 @@ from opentelemetry.proto.trace.v1.trace_pb2 import (
     Status,
 )
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from structlog.testing import capture_logs
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
@@ -35,8 +39,16 @@ from accounts.tests._api_key_tenant import (
     system_key_tenant,
     user_key_tenant,
 )
-from tfc.middleware.workspace_context import clear_workspace_context
-from tracer.services.grpc import ObservationSpanService
+from accounts.tests.legacy_org_helpers import (
+    member_of_b_with_fk_a,
+    org_with_workspace,
+    user_key,
+)
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
+from tracer.services.grpc import _UNAUTHENTICATED_MESSAGE, ObservationSpanService
 
 REFUSED = f"^{INVALID_API_KEY_MESSAGE}$"
 NOT_A_MEMBER = "^You're not a member of this organization.$"
@@ -105,6 +117,9 @@ class TestObservationSpanServiceUnit:
             # Create mock context
             mock_context = MagicMock()
             mock_context.user = mock_user
+            mock_context.organization = mock_org
+            mock_context.org_api_key = None
+            mock_context.workspace = None
             mock_context.abort = AsyncMock()
 
             # Create service and call Export
@@ -149,6 +164,9 @@ class TestObservationSpanServiceUnit:
 
             mock_context = MagicMock()
             mock_context.user = mock_user
+            mock_context.organization = mock_org
+            mock_context.org_api_key = None
+            mock_context.workspace = None
             mock_context.abort = AsyncMock()
 
             service = ObservationSpanService()
@@ -189,6 +207,9 @@ class TestObservationSpanServiceUnit:
 
             mock_context = MagicMock()
             mock_context.user = mock_user
+            mock_context.organization = mock_org
+            mock_context.org_api_key = None
+            mock_context.workspace = None
             mock_context.abort = AsyncMock()
 
             service = ObservationSpanService()
@@ -219,6 +240,9 @@ class TestObservationSpanServiceUnit:
 
             mock_context = MagicMock()
             mock_context.user = mock_user
+            mock_context.organization = None
+            mock_context.org_api_key = None
+            mock_context.workspace = None
             mock_context.abort = AsyncMock()
 
             service = ObservationSpanService()
@@ -335,3 +359,232 @@ class TestGRPCAPIKeyUser:
             with pytest.raises(PermissionDenied) as refusal:
                 self._authenticate(key)
             assert refusal.value.get_codes() == NO_WORKSPACE_ACCESS_CODE
+
+
+class _GrpcServerContext:
+    """Minimal grpc.aio servicer context for exercising ObservationSpanService."""
+
+    def __init__(self, api_key: str, secret_key: str):
+        self._api_key = api_key
+        self._secret_key = secret_key
+        self._code = None
+        self._details = None
+        self._trailing_metadata: tuple[tuple[str, str], ...] = ()
+
+    def invocation_metadata(self):
+        return (
+            ("x-api-key", self._api_key),
+            ("x-secret-key", self._secret_key),
+        )
+
+    def peer(self):
+        return "ipv4:10.0.0.1:50000"
+
+    def code(self):
+        return self._code
+
+    def trailing_metadata(self):
+        return self._trailing_metadata
+
+    def set_trailing_metadata(self, metadata):
+        self._trailing_metadata = tuple(metadata)
+
+    async def abort(self, code, details):
+        self._code = code
+        self._details = details
+        raise grpc.aio.AbortError()
+
+
+class TestGRPCOtlpOrganizationScope:
+    """gRPC OTLP resolves organization from auth context, not user.organization."""
+
+    @pytest.fixture(autouse=True)
+    def _clear_context(self):
+        clear_workspace_context()
+        yield
+        clear_workspace_context()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_async_export_uses_authenticated_key_organization_not_legacy_fk(self):
+        org_a, ws_a = org_with_workspace("gRPC Legacy Org A")
+        org_b, ws_b = org_with_workspace("gRPC Active Org B")
+        user = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b, still_in_a=False)
+        key = user_key(user, org_b, ws_b)
+
+        # Even if stale ambient context points at Org A, async gRPC Export must
+        # resolve Org B from the authenticated context / API key, never from
+        # user.organization (Org A) or ambient context.
+        set_workspace_context(organization=org_a, workspace=ws_a)
+        server_context = _GrpcServerContext(key.api_key, key.secret_key)
+
+        with (
+            patch.object(grpc_settings, "GRPC_ASYNC", True),
+            patch.dict(
+                sys.modules,
+                {"ee.usage.services.rate_limiter": SimpleNamespace(RateLimiter=None)},
+            ),
+            patch(
+                "tracer.services.grpc.payload_storage.store",
+                return_value="payload-key",
+            ),
+            patch(
+                "tracer.services.grpc.bulk_create_observation_span_task.apply_async"
+            ) as mock_apply_async,
+        ):
+            servicer = ObservationSpanService.as_servicer()
+            response = asyncio.run(
+                servicer.Export(create_test_otlp_request(), server_context)
+            )
+
+        assert isinstance(response, ExportTraceServiceResponse)
+        assert server_context.code() is None
+        mock_apply_async.assert_called_once()
+        task_args = mock_apply_async.call_args.kwargs["args"]
+        assert task_args[0] == "payload-key"
+        assert task_args[1] == org_b.id
+        assert task_args[2] == user.id
+        assert task_args[3] == str(ws_b.id)
+        assert task_args[4] == "protobuf"
+
+    @pytest.mark.parametrize(
+        "bound_workspace",
+        [True, False],
+        ids=["bound_ws_b", "explicit_none_ws"],
+    )
+    def test_direct_export_uses_context_org_and_workspace_over_user_fk_and_ambient(
+        self, bound_workspace
+    ):
+        org_a = SimpleNamespace(id="00000000-0000-0000-0000-000000000aaa")
+        ws_a = SimpleNamespace(id="00000000-0000-0000-0000-000000000a01")
+        org_b = SimpleNamespace(id="00000000-0000-0000-0000-000000000bbb")
+        ws_b = SimpleNamespace(id="00000000-0000-0000-0000-000000000b01")
+        user = SimpleNamespace(id="user-1", organization=org_a)
+
+        # Ambient thread-local context and user.organization both hold Org A /
+        # ws_a while the authenticated gRPC context is bound to Org B.
+        set_workspace_context(organization=org_a, workspace=ws_a)
+        context = SimpleNamespace(
+            user=user,
+            organization=org_b,
+            workspace=ws_b if bound_workspace else None,
+            abort=AsyncMock(),
+        )
+
+        with (
+            patch.dict(
+                sys.modules,
+                {"ee.usage.services.rate_limiter": SimpleNamespace(RateLimiter=None)},
+            ),
+            patch(
+                "tracer.services.grpc.payload_storage.store",
+                return_value="payload-key",
+            ),
+            patch(
+                "tracer.services.grpc.bulk_create_observation_span_task.apply_async"
+            ) as mock_apply_async,
+        ):
+            response = asyncio.run(
+                ObservationSpanService().Export(create_test_otlp_request(), context)
+            )
+
+        assert isinstance(response, ExportTraceServiceResponse)
+        context.abort.assert_not_awaited()
+        mock_apply_async.assert_called_once()
+        task_args = mock_apply_async.call_args.kwargs["args"]
+        assert task_args[0] == "payload-key"
+        assert task_args[1] == org_b.id
+        assert task_args[2] == user.id
+        assert task_args[3] == (str(ws_b.id) if bound_workspace else None)
+        assert task_args[4] == "protobuf"
+
+    @pytest.mark.parametrize(
+        "explicit_none",
+        [True, False],
+        ids=["denied_none", "missing_attr"],
+    )
+    def test_export_denies_when_context_has_no_organization_even_with_legacy_fk(
+        self, explicit_none
+    ):
+        legacy_org = SimpleNamespace(id="00000000-0000-0000-0000-000000000aaa")
+        legacy_ws = SimpleNamespace(id="00000000-0000-0000-0000-000000000bbb")
+        user = SimpleNamespace(id="user-1", organization=legacy_org)
+        set_workspace_context(organization=legacy_org, workspace=legacy_ws)
+
+        if explicit_none:
+            context = SimpleNamespace(
+                user=user,
+                organization=None,
+                workspace=None,
+                abort=AsyncMock(),
+            )
+        else:
+            context = SimpleNamespace(user=user, abort=AsyncMock())
+
+        with (
+            patch.dict(
+                sys.modules,
+                {"ee.usage.services.rate_limiter": SimpleNamespace(RateLimiter=None)},
+            ),
+            patch("tracer.services.grpc.payload_storage.store") as mock_store,
+            patch(
+                "tracer.services.grpc.bulk_create_observation_span_task.apply_async"
+            ) as mock_apply_async,
+        ):
+            asyncio.run(
+                ObservationSpanService().Export(create_test_otlp_request(), context)
+            )
+
+        context.abort.assert_awaited_once_with(
+            grpc.StatusCode.UNAUTHENTICATED,
+            _UNAUTHENTICATED_MESSAGE,
+        )
+        mock_store.assert_not_called()
+        mock_apply_async.assert_not_called()
+
+    def test_export_unauthenticated_returns_fixed_message_and_logs_detail(self):
+        org = SimpleNamespace(id="00000000-0000-0000-0000-000000000ccc")
+        user = SimpleNamespace(id="user-1", organization=org)
+        secret_detail = "internal-auth-detail-do-not-expose"
+        context = SimpleNamespace(
+            user=user,
+            organization=org,
+            workspace=None,
+            abort=AsyncMock(),
+        )
+        failing_limiter = SimpleNamespace(
+            check=MagicMock(side_effect=AuthenticationFailed(secret_detail))
+        )
+
+        with (
+            capture_logs() as captured_logs,
+            patch.dict(
+                sys.modules,
+                {
+                    "ee.usage.services.rate_limiter": SimpleNamespace(
+                        RateLimiter=failing_limiter
+                    )
+                },
+            ),
+            patch("tracer.services.grpc.payload_storage.store") as mock_store,
+            patch(
+                "tracer.services.grpc.bulk_create_observation_span_task.apply_async"
+            ) as mock_apply_async,
+        ):
+            asyncio.run(
+                ObservationSpanService().Export(create_test_otlp_request(), context)
+            )
+
+        context.abort.assert_awaited_once_with(
+            grpc.StatusCode.UNAUTHENTICATED,
+            _UNAUTHENTICATED_MESSAGE,
+        )
+        assert secret_detail not in context.abort.await_args.args[1]
+        mock_store.assert_not_called()
+        mock_apply_async.assert_not_called()
+        assert any(
+            entry.get("event") == "grpc_export_unauthenticated"
+            and entry.get("log_level") == "warning"
+            and entry.get("error_type") == "AuthenticationFailed"
+            and entry.get("detail") == secret_detail
+            for entry in captured_logs
+        ), captured_logs
