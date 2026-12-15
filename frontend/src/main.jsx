@@ -322,7 +322,7 @@ function ReplayRoute() {
     // Remember token-bearing routes even if Replay loads after this commit.
     noteSentryReplayPath(pathname);
     syncPostHogReplay(pathname);
-    // Sentry Replay records nothing on Insights and sign-in pages.
+    // Sentry Replay records nothing on Insights, sign-in and Omega frame pages.
     applyReplayRouteRule(pathname);
   }, [pathname]);
   return null;
