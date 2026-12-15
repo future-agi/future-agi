@@ -64,9 +64,9 @@ def test_selection_write_refusal_blocks_read_only_support_session():
 
 def test_rbac_get_members_excludes_pending_invites_case_insensitively():
     """Dual-written active memberships are excluded case-insensitively when a pending invite exists."""
-    from accounts.views.rbac_views import OrganizationMembersView
+    from accounts.views.rbac_views import MemberListAPIView
 
-    view = OrganizationMembersView()
+    view = MemberListAPIView()
     qs = MagicMock()
     qs.select_related.return_value = qs
     qs.alias.return_value = qs
