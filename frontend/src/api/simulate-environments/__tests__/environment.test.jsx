@@ -20,6 +20,7 @@ const { getHarnessEnvironment } = await import(
 );
 const {
   useEnvironment,
+  isVersioningPending,
   harnessJobToEnvironment,
   stageOutputsToWorld,
   harnessEnvState,
@@ -1281,5 +1282,51 @@ describe("building environment scenario counts", () => {
     expect(harnessJobToEnvironment(stoppedWithZeroTarget).env.counts).toEqual({
       scenarios: 12,
     });
+  });
+});
+
+describe("isVersioningPending and canRunHeader gating", () => {
+  const readyEnv = (versioning) => ({
+    status: ENV_STATUS.READY,
+    platform: { runTestId: "rt-1" },
+    versioning,
+  });
+
+  it("blocks running while the harness job detail read is still pending and versioning is unknown", () => {
+    const env = readyEnv(null);
+    const pending = isVersioningPending("harness", env, true);
+    expect(pending).toBe(true);
+    expect(canRunHeader("harness", env, true, { versioningPending: pending })).toBe(
+      false,
+    );
+  });
+
+  it("allows running once versioning resolves on or off", () => {
+    const versionedEnv = readyEnv({ enabled: true });
+    const unversionedEnv = readyEnv({ enabled: false });
+    const settledNullEnv = readyEnv(null);
+
+    expect(isVersioningPending("harness", versionedEnv, true)).toBe(false);
+    expect(isVersioningPending("harness", versionedEnv, false)).toBe(false);
+    expect(
+      canRunHeader("harness", versionedEnv, true, { versioningPending: false }),
+    ).toBe(true);
+
+    expect(isVersioningPending("harness", unversionedEnv, false)).toBe(false);
+    expect(
+      canRunHeader("harness", unversionedEnv, true, { versioningPending: false }),
+    ).toBe(true);
+
+    expect(isVersioningPending("harness", settledNullEnv, false)).toBe(false);
+    expect(
+      canRunHeader("harness", settledNullEnv, true, { versioningPending: false }),
+    ).toBe(true);
+  });
+
+  it("never blocks non-harness environments on job detail pending state", () => {
+    expect(isVersioningPending("local", readyEnv(null), true)).toBe(false);
+    expect(canRunHeader("local", readyEnv(null), true, { versioningPending: true })).toBe(
+      true,
+    );
   });
 });

@@ -90,6 +90,25 @@ export function connectorServerIds(mcp) {
     .sort();
 }
 
+// Servers whose tool hints the gateway trusts for approvals: the stored
+// trusted_annotations, read under the first spelling present as the API
+// reads it. Unset is not trusted.
+export function trustedServerIds(mcp) {
+  const servers =
+    mcp?.servers && typeof mcp.servers === "object" ? mcp.servers : {};
+  return Object.keys(servers)
+    .filter((id) => {
+      const server = servers[id];
+      if (!server || typeof server !== "object") return false;
+      const value =
+        server.trusted_annotations !== undefined
+          ? server.trusted_annotations
+          : server.trustedAnnotations;
+      return value === true;
+    })
+    .sort();
+}
+
 function upstreamName(tool) {
   if (tool.upstream_name) return tool.upstream_name;
   const prefix = `${tool.server_id}__`;
@@ -121,7 +140,23 @@ export function toolCandidates(entry, tools) {
         if (anyMatch(exclude, names)) return;
         const override = names.map((n) => overrides[n]).find(Boolean);
         if (override?.hidden) return;
-        out.push({ ref, server: member.server, names });
+        // The tool's MCP hints and the names an approval pattern matches
+        // (server/tool and server__tool, as the gateway checks), for the
+        // approval preview.
+        out.push({
+          ref,
+          server: member.server,
+          names,
+          annotations: tool.annotations,
+          approvalNames: [
+            ...new Set([
+              ...names,
+              `${member.server}/${name}`,
+              `${member.server}__${name}`,
+              tool.name,
+            ]),
+          ].filter(Boolean),
+        });
       });
   });
   return out.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));

@@ -13,7 +13,7 @@ from channels.db import database_sync_to_async
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai._compat import acts_in_organization
-from ee.falcon_ai.context_manager import ContextManager
+from ee.falcon_ai.context_manager import ContextManager, frame_tool_result
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
     detect_mode,
@@ -21,7 +21,7 @@ from ee.falcon_ai.modes import (
     filter_tools_for_message,
     load_tools_for_mode,
 )
-from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE, PromptBuilder
 from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
@@ -34,6 +34,45 @@ REPETITION_THRESHOLD = 3  # warn if same tool called this many times
 _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 _UUID_IN_BACKTICKS = re.compile(rf"`{_UUID}`")
 _JSON_ID_FIELD = re.compile(rf'"id"\s*:\s*"{_UUID}"')
+
+_PENDING_DESTRUCTIVE_KEY = "pending_destructive_confirmation"
+_CANCEL_CONFIRMATION_RE = re.compile(
+    r"\b(?:cancel|abort|stop|no|nope|deny|reject|never\s*mind|nevermind|don'?t|do\s+not)\b",
+    re.IGNORECASE,
+)
+_ACCEPT_CONFIRMATION_RE = re.compile(
+    r"\b(?:confirm|confirmed|yes|approve|approved|proceed|go\s+ahead)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_destructive_tool(tool: Any) -> bool:
+    """Return True when a tool declares destructive behavior."""
+    if tool is None:
+        return False
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
+        return True
+    return getattr(tool, "destructive", False) is True
+
+
+def _canonical_tool_args(args: Any) -> str:
+    """Canonical JSON encoding for exact tool argument matching."""
+    return json.dumps(args or {}, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _classify_confirmation_reply(user_message: Any) -> str:
+    """Classify an explicit user message as 'confirm', 'cancel', or 'other'."""
+    if not isinstance(user_message, str):
+        return "other"
+    text = user_message.strip()
+    if not text:
+        return "other"
+    if _CANCEL_CONFIRMATION_RE.search(text):
+        return "cancel"
+    if _ACCEPT_CONFIRMATION_RE.search(text):
+        return "confirm"
+    return "other"
 
 
 def _extract_primary_entity_id(result_text: str) -> str | None:
@@ -129,6 +168,45 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        self._confirmed_destructive_calls: set[tuple[str, str]] = set()
+        self._pending_destructive_confirmations: list[dict[str, Any]] = []
+
+    def _read_pending_destructive_confirmations(self) -> list[dict[str, Any]]:
+        if self.conversation is None:
+            return list(self._pending_destructive_confirmations)
+        metadata = getattr(self.conversation, "metadata", None)
+        if not isinstance(metadata, dict):
+            return []
+        pending = metadata.get(_PENDING_DESTRUCTIVE_KEY)
+        if not isinstance(pending, list):
+            return []
+        return [item for item in pending if isinstance(item, dict)]
+
+    async def _write_pending_destructive_confirmations(
+        self, pending: list[dict[str, Any]]
+    ) -> None:
+        self._pending_destructive_confirmations = list(pending)
+        if self.conversation is None:
+            return
+        metadata = getattr(self.conversation, "metadata", None)
+        updated_metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        if pending:
+            updated_metadata[_PENDING_DESTRUCTIVE_KEY] = list(pending)
+        else:
+            updated_metadata.pop(_PENDING_DESTRUCTIVE_KEY, None)
+        self.conversation.metadata = updated_metadata
+
+        from ee.falcon_ai.models import Conversation
+
+        if isinstance(self.conversation, Conversation) and self.conversation.pk:
+
+            @database_sync_to_async
+            def _persist():
+                Conversation.no_workspace_objects.filter(
+                    pk=self.conversation.pk
+                ).update(metadata=updated_metadata)
+
+            await _persist()
 
     @staticmethod
     def _apply_precontent_to_last_user_message(
@@ -290,6 +368,20 @@ class AgentLoop:
         if background_guard is not None:
             self.tool_context = await background_guard.checkpoint()
         self.tool_context.require_foreground_execution()
+
+        # Evaluate any pending destructive-tool confirmation strictly from this
+        # explicit user message (never from tool-role results appended mid-loop).
+        pending_confirmations = self._read_pending_destructive_confirmations()
+        self._confirmed_destructive_calls = set()
+        if pending_confirmations:
+            if _classify_confirmation_reply(user_message) == "confirm":
+                self._confirmed_destructive_calls = {
+                    (item["tool_name"], item["args_canonical"])
+                    for item in pending_confirmations
+                    if isinstance(item.get("tool_name"), str)
+                    and isinstance(item.get("args_canonical"), str)
+                }
+            await self._write_pending_destructive_confirmations([])
 
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
         # first turn, hand off to the dedicated cluster-analysis agent: it streams
@@ -900,10 +992,60 @@ class AgentLoop:
                     }
                 )
 
+            # Server-side confirmation gate for destructive tools: suspend
+            # execution and persist the exact proposed call until a subsequent
+            # user turn explicitly confirms the same tool and arguments.
+            suspended_destructive_calls: list[dict[str, Any]] = []
+            for exec_info in tool_executions:
+                if not _is_destructive_tool(exec_info["tool"]):
+                    continue
+                canonical_args = _canonical_tool_args(exec_info["args"])
+                call_key = (exec_info["tool_name"], canonical_args)
+                if call_key in self._confirmed_destructive_calls:
+                    self._confirmed_destructive_calls.discard(call_key)
+                    continue
+                exec_info["requires_confirmation"] = True
+                suspended_destructive_calls.append(
+                    {
+                        "tool_name": exec_info["tool_name"],
+                        "args": exec_info["args"],
+                        "args_canonical": canonical_args,
+                    }
+                )
+
+            if suspended_destructive_calls:
+                await self._write_pending_destructive_confirmations(
+                    suspended_destructive_calls
+                )
+                for exec_info in tool_executions:
+                    if exec_info.get("requires_confirmation"):
+                        await send_callback(
+                            {
+                                "type": "confirmation_required",
+                                "data": {
+                                    "message_id": assistant_message_id,
+                                    "call_id": exec_info["call_id"],
+                                    "tool_name": exec_info["tool_name"],
+                                    "params": exec_info["args"],
+                                    "step": exec_info["step"],
+                                },
+                            }
+                        )
+
             # Execute all tool calls in parallel
             async def _run_tool(exec_info):
                 if background_guard is not None:
                     self.tool_context = await background_guard.checkpoint()
+                if exec_info.get("requires_confirmation"):
+                    proposed_args = json.dumps(
+                        exec_info["args"] or {}, sort_keys=True, default=str
+                    )
+                    return (
+                        f"Confirmation required before executing destructive tool "
+                        f"'{exec_info['tool_name']}' with parameters {proposed_args}. "
+                        f"No changes were made.",
+                        True,
+                    )
                 if exec_info["tool"]:
                     refusal = await self._workspace_refusal()
                     if refusal is not None:
@@ -1107,9 +1249,20 @@ class AgentLoop:
                     {
                         "role": "tool",
                         "tool_call_id": exec_info["tc"]["id"],
-                        "content": truncated_result,
+                        "content": frame_tool_result(truncated_result),
                     }
                 )
+                if (
+                    messages
+                    and messages[0].get("role") == "system"
+                    and REPLAYED_BLOCK_NOTICE not in messages[0].get("content", "")
+                ):
+                    base_sys = messages[0].get("content", "")
+                    messages[0]["content"] = (
+                        f"{base_sys}\n\n{REPLAYED_BLOCK_NOTICE}"
+                        if base_sys
+                        else REPLAYED_BLOCK_NOTICE
+                    )
 
                 # Check for completion card
                 if not is_error and exec_info["tool_name"].startswith("create_"):
@@ -1125,6 +1278,33 @@ class AgentLoop:
                     conversation_id=str(self.conversation.id),
                     iteration=iteration + 1,
                 )
+                break
+
+            if suspended_destructive_calls:
+                proposals = "\n".join(
+                    f"- `{item['tool_name']}` with parameters `{item['args_canonical']}`"
+                    for item in suspended_destructive_calls
+                )
+                confirmation_prompt = (
+                    "Confirmation required before running destructive action(s):\n"
+                    f"{proposals}\n\n"
+                    "Reply with confirmation to proceed, or cancel to abort."
+                )
+                if full_content and not full_content.endswith("\n"):
+                    full_content += "\n\n"
+                full_content += confirmation_prompt
+                self.partial_content = full_content
+                self.final_turn_content = confirmation_prompt
+                await send_callback(
+                    {
+                        "type": "token",
+                        "data": {
+                            "message_id": assistant_message_id,
+                            "content": confirmation_prompt,
+                        },
+                    }
+                )
+                finish_reason = "confirmation_required"
                 break
 
             # Self-correction: track consecutive errors
@@ -1409,8 +1589,83 @@ class AgentLoop:
             self._entitlement_verdicts[tool.name] = bool(kept)
         return self._entitlement_verdicts[tool.name]
 
+    async def _execute_tool(self, tool, params):
+        """Execute a built-in tool, running pure network tools off the DB executor."""
+        if not getattr(tool, "uses_database", True):
+            dispatch_context, denial = await self._prepare_non_db_tool_context(tool)
+            if denial is not None:
+                return denial
+            return await asyncio.to_thread(
+                self._run_non_db_tool, tool, params, dispatch_context
+            )
+        return await self._execute_db_tool(tool, params)
+
     @database_sync_to_async
-    def _execute_tool(self, tool, params):
+    def _prepare_non_db_tool_context(self, tool):
+        """Run lightweight DB access checks before dispatching a non-DB tool off-executor."""
+        from accounts.models.user import User
+        from ee.falcon_ai._compat import background_tool_denial
+        from ee.falcon_ai.mcp_tools import MCPToolWrapper
+
+        context = self.tool_context
+        background_guard = getattr(context, "background_analysis", None)
+        if background_guard is not None:
+            context = background_guard.check()
+        denial = background_tool_denial(tool, context)
+        if denial is not None:
+            return None, denial
+        dispatch_context = context
+        if (
+            not getattr(context, "interactive_falcon_socket", False)
+            and not isinstance(tool, MCPToolWrapper)
+            and context.workspace is not None
+            and not workspace_access_allowed(context, context.workspace)
+        ):
+            from dataclasses import replace
+
+            dispatch_context = replace(context, workspace=None)
+        if getattr(
+            dispatch_context, "interactive_falcon_socket", False
+        ) and not isinstance(tool, MCPToolWrapper):
+            active_user = (
+                dispatch_context.user is not None
+                and User.objects.filter(
+                    pk=dispatch_context.user.pk, is_active=True
+                ).exists()
+            )
+            allowed = active_user and (
+                workspace_access_allowed(dispatch_context, dispatch_context.workspace)
+                if dispatch_context.workspace is not None
+                else acts_in_organization(
+                    dispatch_context.user, dispatch_context.organization
+                )
+            )
+            if not allowed:
+                return None, ToolResult.error(
+                    "Access to this workspace has been revoked.",
+                    error_code="workspace_access_revoked",
+                )
+        return dispatch_context, None
+
+    def _run_non_db_tool(self, tool, params, dispatch_context):
+        """Execute a non-DB tool outside Channels single-thread DB executor."""
+        try:
+            with authenticated_tool_scope(dispatch_context):
+                return tool.run(params, dispatch_context)
+        except Exception as e:
+            logger.error(
+                "tool_execution_error",
+                tool=tool.name,
+                error=str(e),
+                exc_info=True,
+            )
+            return ToolResult.error(
+                f"Tool {tool.name} failed: {e}",
+                error_code="tool_execution_error",
+            )
+
+    @database_sync_to_async
+    def _execute_db_tool(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
         from accounts.models.user import User
         from ee.falcon_ai.mcp_tools import MCPToolWrapper

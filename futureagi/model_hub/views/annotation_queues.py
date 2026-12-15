@@ -4563,6 +4563,18 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         except ImportError:
             pass
 
+        max_column_name_len = 255
+        for mapping in column_mapping:
+            col_name = mapping.get("column")
+            if (
+                not isinstance(col_name, str)
+                or not col_name.strip()
+                or len(col_name) > max_column_name_len
+            ):
+                return self._gm.bad_request(
+                    f"Mapped column name must be a non-empty string up to {max_column_name_len} characters."
+                )
+
         if not dataset_id:
             try:
                 validate_dataset_name_unique(dataset_name, request.organization)
@@ -4606,11 +4618,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     config={"total_rows": total_rows_after_export},
                     workspace=export_workspace,
                 )
-                if (
-                    call_log_row_add is None
-                    or call_log_row_add.status
-                    == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
+                if call_log_row_add is None:
+                    return self._gm.internal_server_error_response(
+                        "Unable to verify dataset row limit right now."
+                    )
+                if call_log_row_add.status == APICallStatusChoices.RESOURCE_LIMIT.value:
                     return dataset_row_limit_reached_response(row_limit_message)
 
         if not dataset_id:
@@ -4624,9 +4636,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if call_log_dataset_add is not None and APICallStatusChoices is not None:
             call_log_dataset_add.status = APICallStatusChoices.SUCCESS.value
             call_log_dataset_add.save()
-        if call_log_row_add is not None and APICallStatusChoices is not None:
-            call_log_row_add.status = APICallStatusChoices.SUCCESS.value
-            call_log_row_add.save()
 
         existing_columns = {
             col.name.lower(): col
@@ -4782,6 +4791,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             ]
             if backfill_cells:
                 Cell.objects.bulk_create(backfill_cells, batch_size=500)
+
+        if call_log_row_add is not None and APICallStatusChoices is not None:
+            call_log_row_add.status = APICallStatusChoices.SUCCESS.value
+            call_log_row_add.save()
 
         return self._gm.success_response(
             {
