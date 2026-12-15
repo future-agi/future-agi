@@ -69,8 +69,8 @@ export const MADE_REAL = Object.freeze({
     "exp.results.bestOf", // DSX-WALK-RES-51
     // Iterate dock runs and durable run-local drafts.
     "exp.results.iterateDock", // DSX-WALK-RES-52
-    // Cross-dataset workspace leaderboards.
-    "exp.leaderboards", // DSX-WALK-RES-66
+    // exp.leaderboards stays unclaimed: its walk spec is a draft with no
+    // recorded passing two-tenant run, so its two paths stay refused too.
   ]),
   // END RES claims
 
@@ -177,21 +177,20 @@ export const MADE_REAL = Object.freeze({
     "dataset.rowExtras.activity", // DSX-WALK-COLLAB-11
     // Translate dataset rows from the row and grid controls.
     "dataset.collab.translate", // DSX-WALK-COLLAB-14
-    // Row comments, assignments, corrections, reviews, QA invites, and sharing.
+    // Row comments and assignments.
     "dataset.collab.comments", // DSX-WALK-COLLAB-02
     "dataset.collab.assignments", // DSX-WALK-COLLAB-02
-    "dataset.collab.corrections", // DSX-WALK-COLLAB-04
-    "dataset.collab.reviews", // DSX-WALK-COLLAB-03
-    "dataset.collab.sendToQa", // DSX-WALK-COLLAB-03
-    "dataset.share", // DSX-WALK-COLLAB-03
+    // Corrections, outside reviews, Send to QA and dataset sharing stay
+    // unclaimed: their walk specs are drafts with no recorded passing
+    // two-tenant run, so their paths stay refused too.
   ]),
   // END COLLAB claims
 
   // BEGIN SRC claims (append only; include the two-tenant walk id)
   SRC: Object.freeze([
     // T-SRC claims go here after acceptance.
-    // Shown so "Already running" sources can be reviewed.
-    "exp.new.runningSources", // EXP-E2E-008
+    // exp.new.runningSources stays unclaimed: every browser walk in its spec
+    // is test.fixme and none has a recorded passing two-tenant run.
     "dataset.sdkRunTraces", // DSX-WALK-SRC-01
     // Connected machines and cooperative local-run activity/control.
     "runners.connect", // DSX-WALK-SRC-01
@@ -242,9 +241,6 @@ export const MADE_REAL_PATHS = Object.freeze({
     // Iterate dock runs and durable drafts.
     "/model-hub/experiments/v2/{experiment_id}/runs/", // DSX-WALK-RES-52
     "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/session/", // DSX-WALK-RES-52
-    // Workspace leaderboards.
-    "/model-hub/leaderboards/", // DSX-WALK-RES-66
-    "/model-hub/leaderboards/{leaderboard_id}/", // DSX-WALK-RES-66
     // Dataset voice summary metrics.
     "/model-hub/r4/datasets/{dataset_id}/voice-summary/", // DSX-WALK-RES-61
     // Compare runs and side-by-side task review.
@@ -325,19 +321,8 @@ export const MADE_REAL_PATHS = Object.freeze({
     // Row assignments.
     "/model-hub/datasets/{dataset_id}/assignments/", // DSX-WALK-COLLAB-02
     "/model-hub/datasets/{dataset_id}/assignments/{assignment_id}/", // DSX-WALK-COLLAB-02
-    // Proposed cell corrections.
-    "/model-hub/datasets/{dataset_id}/corrections/", // DSX-WALK-COLLAB-04
-    "/model-hub/datasets/{dataset_id}/corrections/{correction_id}/", // DSX-WALK-COLLAB-04
-    // Result reviews and public review links.
-    "/model-hub/datasets/{dataset_id}/result-reviews/", // DSX-WALK-COLLAB-03
-    "/model-hub/review-links/{token}/", // DSX-WALK-COLLAB-03
-    "/model-hub/review-links/{token}/items/{item_id}/", // DSX-WALK-COLLAB-03
-    // Annotation queue reviewer invites.
-    "/model-hub/annotation-queues/{queue_id}/invites/", // DSX-WALK-COLLAB-03
-    "/model-hub/annotation-queues/{queue_id}/invites/{invite_id}/", // DSX-WALK-COLLAB-03
-    // Dataset access grants and workspace sharing policy.
-    "/model-hub/datasets/{dataset_id}/access/", // DSX-WALK-COLLAB-03
-    "/model-hub/workspaces/{workspace_id}/sharing-policy/", // DSX-WALK-COLLAB-03
+    // Corrections, result reviews, public review links, QA queue invites,
+    // dataset access and the sharing policy stay refused (see the claims).
   ]),
   // END COLLAB paths
 

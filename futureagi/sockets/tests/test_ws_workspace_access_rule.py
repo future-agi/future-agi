@@ -214,12 +214,13 @@ def test_graph_socket_null_workspace_project_without_default_workspace():
     async def run():
         member_ws = WebsocketCommunicator(
             APPLICATION,
-            f"/ws/graphs/?token={quote(member_token, safe='')}"
-            f"&organization_id={org.pk}",
+            f"/ws/graphs/?organization_id={org.pk}",
+            subprotocols=["fi.auth.v1", f"bearer.{quote(member_token, safe='')}"],
         )
         owner_ws = WebsocketCommunicator(
             APPLICATION,
-            f"/ws/graphs/?token={quote(owner_token, safe='')}&organization_id={org.pk}",
+            f"/ws/graphs/?organization_id={org.pk}",
+            subprotocols=["fi.auth.v1", f"bearer.{quote(owner_token, safe='')}"],
         )
         try:
             assert (await member_ws.connect(timeout=10))[0] is True
@@ -280,14 +281,14 @@ def test_graph_socket_explicit_workspace_id_gated_at_connect_and_frame():
         # Member of workspace A asking to connect with workspace B is closed 4403.
         denied_ws = WebsocketCommunicator(
             APPLICATION,
-            f"/ws/graphs/?token={quote(token_a, safe='')}"
-            f"&organization_id={org.pk}&workspace_id={ws_b.pk}",
+            f"/ws/graphs/?organization_id={org.pk}&workspace_id={ws_b.pk}",
+            subprotocols=["fi.auth.v1", f"bearer.{quote(token_a, safe='')}"],
         )
         # Member of workspace B connects cleanly with workspace B and reads project B.
         allowed_ws = WebsocketCommunicator(
             APPLICATION,
-            f"/ws/graphs/?token={quote(token_b, safe='')}"
-            f"&organization_id={org.pk}&workspace_id={ws_b.pk}",
+            f"/ws/graphs/?organization_id={org.pk}&workspace_id={ws_b.pk}",
+            subprotocols=["fi.auth.v1", f"bearer.{quote(token_b, safe='')}"],
         )
         try:
             connected, _ = await denied_ws.connect(timeout=10)

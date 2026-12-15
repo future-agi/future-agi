@@ -129,6 +129,7 @@ const COOKIE_TOKEN_TRANSPORT_PATHS = [
   "/accounts/token/refresh/",
   "/accounts/logout/",
   "/accounts/signup/",
+  "/accounts/change-password/",
   "/accounts/passkey/authenticate/verify/",
   "/accounts/2fa/verify/totp/",
   "/accounts/2fa/verify/recovery/",
@@ -1497,6 +1498,41 @@ export const endpoints = {
     downloadInvoice: apiPath("/usage/download-invoice/"),
   },
   project: {
+    // Per-project run summary (Deployments list and Runs tab).
+    runSummary: (projectId) =>
+      apiPath("/tracer/project/{project_id}/run-summary/", {
+        project_id: projectId,
+      }),
+    runSummaries: () => apiPath("/tracer/project/run-summary/"),
+    // Per-project OTLP trace forwarding (Owner or Admin).
+    otlpForwarding: (projectId) =>
+      apiPath("/tracer/project/{project_id}/otlp-forwarding/", {
+        project_id: projectId,
+      }),
+    otlpForwardingTest: (projectId) =>
+      apiPath("/tracer/project/{project_id}/otlp-forwarding/test/", {
+        project_id: projectId,
+      }),
+    // Comments and @mentions on traces, spans and sessions.
+    observeComments: {
+      list: () => apiPath("/tracer/observe-comments/"),
+      counts: () => apiPath("/tracer/observe-comments/counts/"),
+      detail: (commentId) =>
+        apiPath("/tracer/observe-comments/{comment_id}/", {
+          comment_id: commentId,
+        }),
+    },
+    embeddingProjection: () => apiPath("/tracer/embedding-projection/"),
+    // Bulk export jobs and scheduled exports to a storage destination.
+    createBulkExport: apiPath("/tracer/bulk-exports/"),
+    bulkExportStatus: (jobId) =>
+      apiPath("/tracer/bulk-exports/{job_id}/", {
+        job_id: jobId,
+      }),
+    createExportSchedule: apiPath("/tracer/export-schedules/"),
+    testExportScheduleConnection: apiPath(
+      "/tracer/export-schedules/test-connection/",
+    ),
     projectExperimentList: apiPath("/tracer/project/"),
     projectObserveList: apiPath("/tracer/project/list_projects/"),
     updateProject: apiPath("/tracer/project/update_project_name/"),

@@ -12,7 +12,10 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models.workspace import WorkspaceMembership
+from accounts.models.workspace import (
+    WorkspaceMembership,
+    seat_admits_workspace_admin,
+)
 from agentcc.services.org_config_secrets import mask_url
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 from ee.falcon_ai._permissions import FalconAILicenseRequired
@@ -202,9 +205,7 @@ def _is_workspace_admin(user, workspace_id):
     membership = WorkspaceMembership.no_workspace_objects.filter(
         user=user, workspace_id=workspace_id, is_active=True
     ).first()
-    return (
-        membership is not None and membership.level_or_legacy >= Level.WORKSPACE_ADMIN
-    )
+    return seat_admits_workspace_admin(membership)
 
 
 def _can_manage_connector_user(user, connector):

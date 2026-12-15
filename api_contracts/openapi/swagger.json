@@ -5758,7 +5758,8 @@
                             "enum": [
                                 "Active",
                                 "Pending",
-                                "Expired"
+                                "Expired",
+                                "Deactivated"
                             ]
                         },
                         "default": []
@@ -92691,6 +92692,14 @@
                         "type": "integer",
                         "maximum": 200,
                         "minimum": 1
+                    },
+                    {
+                        "name": "lock",
+                        "in": "query",
+                        "description": "Keep only the attempts played on this lock and the runs that have any.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -92911,6 +92920,49 @@
                     "type": "string"
                 }
             ]
+        },
+        "/simulate/api/rl-ui/workspace/runs/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_workspace_runs_list",
+                "description": "Runs of every environment of the workspace, for the RL training page.",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiWorkspaceRunList"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
         },
         "/simulate/api/rl-ui/{environment_id}/attempts/": {
             "get": {
@@ -93245,6 +93297,39 @@
                 }
             ]
         },
+        "/simulate/api/rl-ui/{environment_id}/locks/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_locks_list",
+                "description": "Every lock an environment has had, active or not, newest first.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiLockList"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/rl-ui/{environment_id}/pass-rules/": {
             "get": {
                 "operationId": "simulate_api_rl-ui_pass-rules_list",
@@ -93311,6 +93396,14 @@
                         "type": "integer",
                         "maximum": 200,
                         "minimum": 1
+                    },
+                    {
+                        "name": "lock",
+                        "in": "query",
+                        "description": "Keep only the attempts played on this lock and the runs that have any.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -111827,6 +111920,114 @@
                 }
             ]
         },
+        "/tracer/omega/deployments/{deployment_id}/observe/": {
+            "post": {
+                "operationId": "tracer_omega_deployments_observe_create",
+                "description": "Get or create the Observe project and default monitors for one workspace deployment.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OmegaDeploymentObserveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OmegaDeploymentObserveResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "deployment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/omega/deployments/{deployment_id}/run-events/outcomes/": {
+            "get": {
+                "operationId": "tracer_omega_deployments_run-events_outcomes_list",
+                "description": "Webhook delivery outcome of each run notice of one linked deployment.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "deployment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/project-version/": {
             "get": {
                 "operationId": "tracer_project-version_list",
@@ -129398,7 +129599,10 @@
                             "prompt.version.created",
                             "prompt.label.changed",
                             "deployment.run.completed",
-                            "deployment.run.failed"
+                            "deployment.run.failed",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed"
                         ]
                     },
                     {
@@ -129651,7 +129855,11 @@
                             "prompt.*",
                             "deployment.run.completed",
                             "deployment.run.failed",
-                            "deployment.run.*"
+                            "deployment.run.*",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed",
+                            "epoch.*"
                         ]
                     },
                     {
@@ -129909,7 +130117,10 @@
                             "prompt.version.created",
                             "prompt.label.changed",
                             "deployment.run.completed",
-                            "deployment.run.failed"
+                            "deployment.run.failed",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed"
                         ]
                     },
                     {
@@ -130312,7 +130523,10 @@
                             "prompt.version.created",
                             "prompt.label.changed",
                             "deployment.run.completed",
-                            "deployment.run.failed"
+                            "deployment.run.failed",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed"
                         ]
                     },
                     {
@@ -143114,6 +143328,8 @@
                         "FEATURE_NOT_IN_GRACE",
                         "EE_CODE_UNAVAILABLE",
                         "RESOLVER_UNAVAILABLE",
+                        "PRODUCT_NOT_ADMITTED",
+                        "PRODUCT_PAUSED",
                         "QUOTA_EXCEEDED",
                         "SERVICE_UNAVAILABLE",
                         "NETWORK_REQUIRED",
@@ -154609,6 +154825,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 }
             }
@@ -171221,8 +171438,18 @@
                 },
                 "choices": {
                     "title": "Choices",
-                    "type": "object",
-                    "x-nullable": true
+                    "description": "Template choices as a list, an object, or null.",
+                    "x-nullable": true,
+                    "x-anyOf": [
+                        {
+                            "type": "array",
+                            "items": {}
+                        },
+                        {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    ]
                 },
                 "multi_choice": {
                     "title": "Multi choice",
@@ -180450,7 +180677,9 @@
                 "concurrency": {
                     "title": "Concurrency",
                     "type": "integer",
-                    "default": 5
+                    "default": 5,
+                    "maximum": 10,
+                    "minimum": 1
                 },
                 "messages": {
                     "description": "List of messages with format [{'role': 'user/assistant', 'content': 'text'}]",
@@ -206461,13 +206690,15 @@
                     "title": "Id",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "name": {
                     "title": "Name",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -213858,7 +214089,8 @@
                     "title": "Agent type",
                     "description": "``voice`` or ``chat``.",
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -250631,12 +250863,39 @@
                 }
             }
         },
+        "RlUiCompareTraining": {
+            "description": "The training change and its own call, whichever basis the headline takes.",
+            "required": [
+                "delta",
+                "verdict"
+            ],
+            "type": "object",
+            "properties": {
+                "delta": {
+                    "title": "Delta",
+                    "description": "Last run's training pass rate minus the first's; null when either has none scored.",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "description": "A change of 10 points or more with 3 or more scored on each side is a call.",
+                    "type": "string",
+                    "enum": [
+                        "improved",
+                        "worse",
+                        "not enough to tell"
+                    ]
+                }
+            }
+        },
         "RlUiCompareHeadline": {
             "required": [
                 "basis",
                 "baseline",
                 "delta",
-                "verdict"
+                "verdict",
+                "training"
             ],
             "type": "object",
             "properties": {
@@ -250657,8 +250916,12 @@
                 },
                 "verdict": {
                     "title": "Verdict",
+                    "description": "The call on ``delta``: \"no_held_out\" when the basis is training.",
                     "type": "string",
                     "minLength": 1
+                },
+                "training": {
+                    "$ref": "#/definitions/RlUiCompareTraining"
                 }
             }
         },
@@ -250771,6 +251034,7 @@
         "RlUiHeldOut": {
             "required": [
                 "evaluation_id",
+                "lock",
                 "checkpoint",
                 "trains",
                 "run_ref",
@@ -250794,6 +251058,12 @@
                     "title": "Evaluation id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "lock": {
+                    "title": "Lock",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "checkpoint": {
                     "title": "Checkpoint",
@@ -251038,9 +251308,44 @@
                 }
             }
         },
+        "RlUiLockRef": {
+            "description": "The lock the run's first attempt was played on; null before any attempt.",
+            "required": [
+                "id",
+                "label",
+                "locked_at",
+                "unlocked_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "locked_at": {
+                    "title": "Locked at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "unlocked_at": {
+                    "title": "Unlocked at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "RlUiHeldOutSummary": {
             "required": [
                 "evaluation_id",
+                "lock",
                 "state",
                 "checkpoint",
                 "pass_rate",
@@ -251053,6 +251358,12 @@
                     "title": "Evaluation id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "lock": {
+                    "title": "Lock",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "state": {
                     "title": "State",
@@ -251090,6 +251401,7 @@
                 "trains",
                 "name",
                 "state",
+                "lock",
                 "rounds",
                 "last_checkpoint",
                 "attempts",
@@ -251130,6 +251442,9 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "lock": {
+                    "$ref": "#/definitions/RlUiLockRef"
                 },
                 "rounds": {
                     "title": "Rounds",
@@ -251197,6 +251512,7 @@
         "RlUiRunList": {
             "required": [
                 "count",
+                "named_count",
                 "page",
                 "page_size",
                 "results"
@@ -251205,6 +251521,12 @@
             "properties": {
                 "count": {
                     "title": "Count",
+                    "description": "Every row, the untagged bucket included when there is one.",
+                    "type": "integer"
+                },
+                "named_count": {
+                    "title": "Named count",
+                    "description": "The named runs only: ``count`` without the untagged bucket.",
                     "type": "integer"
                 },
                 "page": {
@@ -251309,6 +251631,7 @@
         "RlUiRunHeldOutItem": {
             "required": [
                 "evaluation_id",
+                "lock",
                 "checkpoint",
                 "state",
                 "pass_rate",
@@ -251321,6 +251644,12 @@
                     "title": "Evaluation id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "lock": {
+                    "title": "Lock",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "checkpoint": {
                     "title": "Checkpoint",
@@ -251357,6 +251686,7 @@
                 "trains",
                 "name",
                 "state",
+                "lock",
                 "tiles",
                 "by_round",
                 "held_out"
@@ -251387,6 +251717,9 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "lock": {
+                    "$ref": "#/definitions/RlUiLockRef"
                 },
                 "tiles": {
                     "$ref": "#/definitions/RlUiRunTiles"
@@ -251775,6 +252108,122 @@
                 },
                 "held_out": {
                     "$ref": "#/definitions/RlUiHeldOutSupport"
+                }
+            }
+        },
+        "RlUiWorkspaceRunRow": {
+            "required": [
+                "environment_id",
+                "environment_name",
+                "active_lock",
+                "run"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_name": {
+                    "title": "Environment name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "active_lock": {
+                    "$ref": "#/definitions/RlUiLockRef"
+                },
+                "run": {
+                    "$ref": "#/definitions/RlUiRunRow"
+                }
+            }
+        },
+        "RlUiWorkspaceRunList": {
+            "required": [
+                "count",
+                "page",
+                "page_size",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiWorkspaceRunRow"
+                    }
+                }
+            }
+        },
+        "RlUiLockListItem": {
+            "required": [
+                "id",
+                "label",
+                "locked_at",
+                "unlocked_at",
+                "stale",
+                "changed_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "locked_at": {
+                    "title": "Locked at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "unlocked_at": {
+                    "title": "Unlocked at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "stale": {
+                    "title": "Stale",
+                    "description": "The environment's scenario or environment version is no longer the one this lock froze.",
+                    "type": "boolean"
+                },
+                "changed_at": {
+                    "title": "Changed at",
+                    "description": "When the environment's current versions became its default (or last changed their default agent), if after the lock; else null.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RlUiLockList": {
+            "required": [
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiLockListItem"
+                    }
                 }
             }
         },
@@ -287551,6 +288000,193 @@
                 }
             }
         },
+        "OmegaDeploymentObserveRequest": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,39}$",
+                    "maxLength": 40,
+                    "minLength": 1
+                }
+            }
+        },
+        "OmegaDeploymentObserveAlert": {
+            "required": [
+                "id",
+                "kind",
+                "name",
+                "metricType",
+                "thresholdType",
+                "criticalThreshold",
+                "warningThreshold",
+                "alertFrequencyMinutes",
+                "isMuted"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "errors_spike",
+                        "daily_tokens"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "metricType": {
+                    "title": "Metrictype",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "thresholdType": {
+                    "title": "Thresholdtype",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "criticalThreshold": {
+                    "title": "Criticalthreshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "warningThreshold": {
+                    "title": "Warningthreshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "alertFrequencyMinutes": {
+                    "title": "Alertfrequencyminutes",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "isMuted": {
+                    "title": "Ismuted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "OmegaDeploymentObserveUpgradeCta": {
+            "required": [
+                "text",
+                "plan"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "plan": {
+                    "title": "Plan",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "OmegaDeploymentObserveAlertsDeferred": {
+            "required": [
+                "code",
+                "message",
+                "needed",
+                "limit",
+                "currentUsage",
+                "upgradeCta"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "needed": {
+                    "title": "Needed",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "currentUsage": {
+                    "title": "Currentusage",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "upgradeCta": {
+                    "$ref": "#/definitions/OmegaDeploymentObserveUpgradeCta"
+                }
+            },
+            "x-nullable": true
+        },
+        "OmegaDeploymentObserveResult": {
+            "required": [
+                "projectId",
+                "projectName",
+                "alerts",
+                "alertsDeferred"
+            ],
+            "type": "object",
+            "properties": {
+                "projectId": {
+                    "title": "Projectid",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "projectName": {
+                    "title": "Projectname",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "alerts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OmegaDeploymentObserveAlert"
+                    }
+                },
+                "alertsDeferred": {
+                    "$ref": "#/definitions/OmegaDeploymentObserveAlertsDeferred"
+                }
+            }
+        },
+        "OmegaDeploymentObserveResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/OmegaDeploymentObserveResult"
+                }
+            }
+        },
         "ProjectVersion": {
             "required": [
                 "project",
@@ -300919,7 +301555,10 @@
                         "prompt.version.created",
                         "prompt.label.changed",
                         "deployment.run.completed",
-                        "deployment.run.failed"
+                        "deployment.run.failed",
+                        "epoch.completed",
+                        "epoch.ready_for_review",
+                        "epoch.failed"
                     ]
                 },
                 "subject": {
@@ -301471,7 +302110,7 @@
             "properties": {
                 "event_type": {
                     "title": "Event type",
-                    "description": "A catalog type or prompt.* / deployment.run.*",
+                    "description": "A catalog type or prompt.* / deployment.run.* / epoch.*",
                     "type": "string",
                     "maxLength": 100,
                     "minLength": 1

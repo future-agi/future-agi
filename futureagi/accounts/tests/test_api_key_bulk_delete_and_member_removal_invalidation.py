@@ -192,5 +192,10 @@ def test_member_removal_publishes_revocation_for_removed_org_personal_keys_only(
                 format="json",
             )
             assert resp.status_code == 200, resp.data
-        publisher.assert_called_once_with("fi:auth:revoke", digest_a)
+        # The removal view and the membership socket hook both publish on
+        # commit; every message names org A's key and none names org B's.
+        assert publisher.call_args_list
+        assert {c.args for c in publisher.call_args_list} == {
+            ("fi:auth:revoke", digest_a)
+        }
     assert OrgApiKey.no_workspace_objects.filter(pk=key_b.pk, enabled=True).exists()

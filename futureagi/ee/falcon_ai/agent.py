@@ -13,7 +13,11 @@ from channels.db import database_sync_to_async
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai._compat import acts_in_organization
-from ee.falcon_ai.context_manager import ContextManager
+from ee.falcon_ai.context_manager import (
+    ContextManager,
+    PromptBudgetExceededError,
+    frame_tool_result,
+)
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
     detect_mode,
@@ -21,7 +25,7 @@ from ee.falcon_ai.modes import (
     filter_tools_for_message,
     load_tools_for_mode,
 )
-from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE, PromptBuilder
 from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
@@ -30,6 +34,7 @@ logger = structlog.get_logger(__name__)
 
 SELF_CORRECTION_THRESHOLD = 3  # inject hint after this many consecutive errors
 REPETITION_THRESHOLD = 3  # warn if same tool called this many times
+_DATASET_APPEND_NAMESPACE = uuid.UUID("7f3b5c1e-8d9a-4b2c-9e1f-0a6d4c2b8e11")
 
 _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 _UUID_IN_BACKTICKS = re.compile(rf"`{_UUID}`")
@@ -168,6 +173,7 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        self._pending_dataset_appends: dict[str, dict[str, Any]] = {}
         self._confirmed_destructive_calls: set[tuple[str, str]] = set()
         self._pending_destructive_confirmations: list[dict[str, Any]] = []
 
@@ -514,6 +520,21 @@ class AgentLoop:
             if extra.get("instruction"):
                 context_str += f"\n\n## Mode Instructions\n{extra['instruction']}"
 
+            base_system_prompt = self.prompt_builder.build(
+                mode=self.mode,
+                skill=skill,
+                memories=[],
+                tools=self.tools,
+                context=context_str,
+                workspace_name=workspace_name,
+                user_email=user_email,
+            )
+            memory_char_budget = self.context_manager.memory_char_budget(
+                base_system_prompt=base_system_prompt,
+                history=history_messages,
+                user_message=user_message,
+                context_summary=self.conversation.context_summary,
+            )
             system_prompt = self.prompt_builder.build(
                 mode=self.mode,
                 skill=skill,
@@ -522,6 +543,7 @@ class AgentLoop:
                 context=context_str,
                 workspace_name=workspace_name,
                 user_email=user_email,
+                memory_char_budget=memory_char_budget,
             )
 
         # 3. Context compaction — multi-tier: light strip or full LLM summarization
@@ -544,12 +566,23 @@ class AgentLoop:
             self.llm_client._simple_output_tokens = 0
 
         # 4. Build messages with context management
-        messages = self.context_manager.prepare_messages(
-            system_prompt,
-            history_messages,
-            user_message,
-            context_summary=self.conversation.context_summary,
-        )
+        try:
+            messages = self.context_manager.prepare_messages(
+                system_prompt,
+                history_messages,
+                user_message,
+                context_summary=self.conversation.context_summary,
+            )
+        except PromptBudgetExceededError as exc:
+            error_msg = str(exc)
+            await send_callback({"type": "error", "data": {"error": error_msg}})
+            return {
+                "content": error_msg,
+                "tool_calls": [],
+                "model": "",
+                "input_tokens": 0,
+                "output_tokens": 0,
+            }
 
         self._apply_precontent_to_last_user_message(
             messages,
@@ -1071,11 +1104,18 @@ class AgentLoop:
                                 timeout=45,  # MCP tools get more time (network calls)
                             )
                         else:
-                            # Built-in tools: run in thread pool
-                            result = await asyncio.wait_for(
-                                self._execute_tool(tool, exec_info["args"]),
-                                timeout=30,
+                            # Built-in tools: run in thread pool with write reconciliation
+                            (
+                                content,
+                                is_err,
+                                one_time_display,
+                            ) = await self._dispatch_builtin_tool(
+                                tool,
+                                exec_info["tool_name"],
+                                exec_info["args"],
                             )
+                            exec_info["one_time_display"] = one_time_display
+                            return content, is_err
                     except TimeoutError:
                         return (
                             f"Tool '{exec_info['tool_name']}' timed out after 30s",
@@ -1249,9 +1289,20 @@ class AgentLoop:
                     {
                         "role": "tool",
                         "tool_call_id": exec_info["tc"]["id"],
-                        "content": truncated_result,
+                        "content": frame_tool_result(truncated_result),
                     }
                 )
+                if (
+                    messages
+                    and messages[0].get("role") == "system"
+                    and REPLAYED_BLOCK_NOTICE not in messages[0].get("content", "")
+                ):
+                    base_sys = messages[0].get("content", "")
+                    messages[0]["content"] = (
+                        f"{base_sys}\n\n{REPLAYED_BLOCK_NOTICE}"
+                        if base_sys
+                        else REPLAYED_BLOCK_NOTICE
+                    )
 
                 # Check for completion card
                 if not is_error and exec_info["tool_name"].startswith("create_"):
@@ -1578,8 +1629,188 @@ class AgentLoop:
             self._entitlement_verdicts[tool.name] = bool(kept)
         return self._entitlement_verdicts[tool.name]
 
+    BUILTIN_TOOL_TIMEOUT_SECONDS = 30
+
+    @staticmethod
+    def _prepare_dataset_append_args(
+        args: dict[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
+        """Attach deterministic row IDs derived from a stable operation_id.
+
+        Returns (operation_id, sanitized_args_without_operation_id). Two
+        separate logical appends without an operation_id receive distinct
+        operation_ids so identical cell values still create distinct rows.
+        """
+        raw = dict(args or {})
+        op_id = str(raw.pop("operation_id", "") or "").strip() or str(uuid.uuid4())
+        rows = raw.get("rows")
+        if isinstance(rows, list):
+            prepared_rows = []
+            for idx, row in enumerate(rows):
+                if isinstance(row, dict) and not row.get("id"):
+                    row_copy = dict(row)
+                    row_copy["id"] = str(
+                        uuid.uuid5(_DATASET_APPEND_NAMESPACE, f"{op_id}:{idx}")
+                    )
+                    prepared_rows.append(row_copy)
+                else:
+                    prepared_rows.append(row)
+            raw["rows"] = prepared_rows
+        return op_id, raw
+
+    async def _dispatch_builtin_tool(
+        self, tool, tool_name: str, args: dict[str, Any]
+    ) -> tuple[str, bool, Any]:
+        """Run a built-in tool with deadline handling and write reconciliation."""
+        timeout = self.BUILTIN_TOOL_TIMEOUT_SECONDS
+        if tool_name == "add_dataset_rows":
+            op_id, prepared_args = self._prepare_dataset_append_args(args)
+            pending = self._pending_dataset_appends.get(op_id)
+            if pending is not None:
+                task = pending["task"]
+                if not task.done():
+                    done, _ = await asyncio.wait({task}, timeout=timeout)
+                    if task not in done:
+                        return (
+                            f"Tool '{tool_name}' is still running after {timeout}s; "
+                            "its outcome is unknown. Retry with "
+                            f"operation_id='{op_id}' to reconcile without "
+                            "creating duplicate rows.",
+                            True,
+                            None,
+                        )
+                self._pending_dataset_appends.pop(op_id, None)
+                try:
+                    committed = task.result()
+                    if committed and not committed.is_error:
+                        return (
+                            committed.content,
+                            False,
+                            getattr(committed, "one_time_display", None),
+                        )
+                except Exception as exc:  # noqa: BLE001 - fall through to idempotent retry
+                    logger.warning(
+                        "dataset_append_reconcile_fallback",
+                        operation_id=op_id,
+                        error=str(exc),
+                    )
+
+            task = asyncio.create_task(self._execute_tool(tool, prepared_args))
+            done, _ = await asyncio.wait({task}, timeout=timeout)
+            if task not in done:
+                self._pending_dataset_appends[op_id] = {
+                    "task": task,
+                    "args": prepared_args,
+                }
+                return (
+                    f"Tool '{tool_name}' timed out after {timeout}s while the write "
+                    "was still running; its outcome is unknown. Retry with "
+                    f"operation_id='{op_id}' to reconcile the committed result "
+                    "without creating duplicate rows.",
+                    True,
+                    None,
+                )
+            result = task.result()
+            return (
+                result.content if result else "No result",
+                result.is_error if result else True,
+                getattr(result, "one_time_display", None) if result else None,
+            )
+
+        try:
+            result = await asyncio.wait_for(
+                self._execute_tool(tool, args),
+                timeout=timeout,
+            )
+        except TimeoutError:
+            return (
+                f"Tool '{tool_name}' timed out after {timeout}s",
+                True,
+                None,
+            )
+        return (
+            result.content if result else "No result",
+            result.is_error if result else True,
+            getattr(result, "one_time_display", None) if result else None,
+        )
+
+    async def _execute_tool(self, tool, params):
+        """Execute a built-in tool, running pure network tools off the DB executor."""
+        if not getattr(tool, "uses_database", True):
+            dispatch_context, denial = await self._prepare_non_db_tool_context(tool)
+            if denial is not None:
+                return denial
+            return await asyncio.to_thread(
+                self._run_non_db_tool, tool, params, dispatch_context
+            )
+        return await self._execute_db_tool(tool, params)
+
     @database_sync_to_async
-    def _execute_tool(self, tool, params):
+    def _prepare_non_db_tool_context(self, tool):
+        """Run lightweight DB access checks before dispatching a non-DB tool off-executor."""
+        from accounts.models.user import User
+        from ee.falcon_ai._compat import background_tool_denial
+        from ee.falcon_ai.mcp_tools import MCPToolWrapper
+
+        context = self.tool_context
+        background_guard = getattr(context, "background_analysis", None)
+        if background_guard is not None:
+            context = background_guard.check()
+        denial = background_tool_denial(tool, context)
+        if denial is not None:
+            return None, denial
+        dispatch_context = context
+        if (
+            not getattr(context, "interactive_falcon_socket", False)
+            and not isinstance(tool, MCPToolWrapper)
+            and context.workspace is not None
+            and not workspace_access_allowed(context, context.workspace)
+        ):
+            from dataclasses import replace
+
+            dispatch_context = replace(context, workspace=None)
+        if getattr(
+            dispatch_context, "interactive_falcon_socket", False
+        ) and not isinstance(tool, MCPToolWrapper):
+            active_user = (
+                dispatch_context.user is not None
+                and User.objects.filter(
+                    pk=dispatch_context.user.pk, is_active=True
+                ).exists()
+            )
+            allowed = active_user and (
+                workspace_access_allowed(dispatch_context, dispatch_context.workspace)
+                if dispatch_context.workspace is not None
+                else acts_in_organization(
+                    dispatch_context.user, dispatch_context.organization
+                )
+            )
+            if not allowed:
+                return None, ToolResult.error(
+                    "Access to this workspace has been revoked.",
+                    error_code="workspace_access_revoked",
+                )
+        return dispatch_context, None
+
+    def _run_non_db_tool(self, tool, params, dispatch_context):
+        """Execute a non-DB tool outside Channels single-thread DB executor."""
+        try:
+            with authenticated_tool_scope(dispatch_context):
+                return tool.run(params, dispatch_context)
+        except Exception as e:
+            logger.error(
+                "tool_execution_error",
+                tool=tool.name,
+                error=str(e),
+                exc_info=True,
+            )
+            return ToolResult.error(
+                f"Tool {tool.name} failed: {e}",
+                error_code="tool_execution_error",
+            )
+
+    @database_sync_to_async
+    def _execute_db_tool(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
         from accounts.models.user import User
         from ee.falcon_ai.mcp_tools import MCPToolWrapper

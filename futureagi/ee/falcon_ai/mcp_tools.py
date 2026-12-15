@@ -196,12 +196,8 @@ class MCPToolWrapper(BaseTool):
 
         # Set instance attributes (override class-level)
         tool_name = tool_schema.get("name", "unknown")
-        # Prefix with connector name + connector ID hash to prevent cross-connector collisions
-        self.name = _model_tool_name(
-            connector.name,
-            tool_name,
-            connector_id=getattr(connector, "id", None),
-        )
+        # Prefix with connector name to avoid collisions with built-in tools
+        self.name = _model_tool_name(connector.name, tool_name)
         self._remote_tool_name = tool_name  # original name for the MCP call
 
         raw_description = str(tool_schema.get("description") or tool_name).strip()
@@ -401,6 +397,18 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
                         tool_name,
                         connector.name,
                         e,
+                    )
+
+        name_counts: dict[str, int] = {}
+        for wrapper in tools:
+            name_counts[wrapper.name] = name_counts.get(wrapper.name, 0) + 1
+        if any(count > 1 for count in name_counts.values()):
+            for wrapper in tools:
+                if name_counts[wrapper.name] > 1:
+                    wrapper.name = _model_tool_name(
+                        wrapper._connector.name,
+                        wrapper._remote_tool_name,
+                        connector_id=getattr(wrapper._connector, "id", None),
                     )
 
         logger.info(
