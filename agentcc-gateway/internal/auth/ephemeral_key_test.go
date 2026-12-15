@@ -55,3 +55,54 @@ func TestEphemeralKeyExpiryAndSyncPreservation(t *testing.T) {
 		t.Fatalf("expected expired ephemeral key to be pruned during SyncFromHashes, got %+v", got)
 	}
 }
+
+// The metadata Django's sandbox_ephemeral_key sends for an RL session key, on
+// a control-plane gateway: the key is created as ephemeral with the metadata
+// expiry and the caller's identity, and keeps authenticating through a key
+// sync that does not list it.
+func TestEphemeralSandboxKeyFromDjangoMetadataOnControlPlane(t *testing.T) {
+	ks := NewKeyStore(config.AuthConfig{Enabled: true}, true)
+	const org = "2b1f3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	const user = "7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+	exp := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Microsecond)
+	meta := map[string]string{
+		"budget_limit_usd": "25.00",
+		"budget_period":    "grant",
+		"scope":            "simulate_sandbox",
+		"run_id":           "rl-session-1",
+		"ephemeral":        "true",
+		"expires_at":       exp.Format("2006-01-02T15:04:05.000000-07:00"), // Python isoformat
+		"ttl_seconds":      "7200",
+		"max_spend_usd":    "25.00",
+		"org_id":           org,
+		"user_id":          user,
+		"rl_session_id":    "1",
+	}
+	key, raw := ks.Create("sandbox-rl-session-1", "simulate-sandbox", []string{"gpt-4o-mini"}, nil, meta)
+	if key == nil {
+		t.Fatal("control-plane gateway refused the RL sandbox key")
+	}
+	if key.Source != "ephemeral" {
+		t.Fatalf("Source = %q, want ephemeral", key.Source)
+	}
+	if key.ExpiresAt == nil || !key.ExpiresAt.Equal(exp) {
+		t.Fatalf("ExpiresAt = %v, want %v", key.ExpiresAt, exp)
+	}
+	if got := ks.Identity(key); got.UserID != user || got.OrgID != org {
+		t.Fatalf("Identity = %+v, want org %s user %s", got, org, user)
+	}
+	if ks.Authenticate(raw) == nil {
+		t.Fatal("RL sandbox key does not authenticate")
+	}
+
+	ks.SyncFromHashes([]SyncedKey{{
+		ID:       "synced-1",
+		Name:     "org-key",
+		Owner:    "org-1",
+		KeyHash:  HashKey("sk-synced-1"),
+		Metadata: map[string]string{"org_id": org, "user_id": user},
+	}})
+	if ks.Authenticate(raw) == nil {
+		t.Fatal("RL sandbox key was dropped by a key sync that does not list it")
+	}
+}

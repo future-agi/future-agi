@@ -65,11 +65,11 @@ def _ephemeral_keys_enabled() -> bool:
 
 
 def _ephemeral_keys_required() -> bool:
-    if os.environ.get(
-        "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY"
-    ) is None and os.environ.get("DJANGO_SETTINGS_MODULE", "").endswith(".test"):
-        return False
-    return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=True)
+    # Off unless set: on a control-plane gateway a key without org_id and
+    # user_id is refused (person_required), and the hosted harness mints
+    # without them, so requiring the key would fail those runs instead of
+    # falling back to the deployment's scoped harness key.
+    return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
 
 
 def _sandbox_key_max_spend_usd(override: float | None = None) -> float:
@@ -204,8 +204,11 @@ def issue_ephemeral_sandbox_key(
     spend_cap = _sandbox_key_max_spend_usd(max_spend_usd)
     expires_at = timezone.now() + timedelta(seconds=clamped_ttl)
 
+    # budget_limit_usd + budget_period "grant" are the gateway's key budget
+    # (keyscope): the key stops at spend_cap for its whole life. No "scopes"
+    # entry: a scoped key could not reach /v1/messages, which the Claude
+    # harness gateway (ALK_CLAUDE_GATEWAY_URL) calls with this key.
     metadata = {
-        "scopes": "models",
         "budget_limit_usd": f"{spend_cap:.2f}",
         "budget_period": "grant",
         "scope": "simulate_sandbox",
