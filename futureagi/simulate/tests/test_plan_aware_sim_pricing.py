@@ -30,27 +30,23 @@ def _install_fake_v2_billing(
     org_plans: dict[str, str],
     voice_plan_usd: dict[str, float],
     text_usd: float = 0.000002,
-    rl_simulate_markup: float | None = None,
 ):
     """Install lightweight fake ee.cloud.billing modules for unit/DB verification."""
     voice_rate = SimpleNamespace(
         plan_usd=voice_plan_usd,
         usd=None,
         tiers=None,
-        rl_simulate_markup=None,
     )
     text_rate = SimpleNamespace(
         plan_usd=None,
         usd=text_usd,
         tiers=None,
-        rl_simulate_markup=rl_simulate_markup,
     )
     catalog = SimpleNamespace(
         usage_rates={
             "voice_sim_minutes": voice_rate,
             "simulate_text_tokens": text_rate,
         },
-        rl_simulate_markup=rl_simulate_markup,
     )
 
     pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
@@ -107,7 +103,7 @@ def test_provisional_batch_and_native_sim_usd_use_org_plan_aware_v2_rates(
 ):
     """provisional_sim_usd, provisional_sim_usd_batch, and native_sim_usd share
     dimension_unit_usd so Developer ($0.25/min), Business ($0.20/min), and
-    Founder's 1.2x RL/Simulate pricing all price identically across gates."""
+    text-token rates all price identically across gates."""
     from accounts.models import Organization, Workspace
 
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
@@ -130,7 +126,6 @@ def test_provisional_batch_and_native_sim_usd_use_org_plan_aware_v2_rates(
         },
         voice_plan_usd={"developer": 0.25, "team": 0.25, "business": 0.20},
         text_usd=0.000002,
-        rl_simulate_markup=1.2,
     )
 
     dev_job = HostedHarnessJob.no_workspace_objects.create(
@@ -187,7 +182,7 @@ def test_provisional_batch_and_native_sim_usd_use_org_plan_aware_v2_rates(
     )
 
     # Developer: 2 * $0.25 ($0.50) + 100_000 * $0.000002 ($0.20) = $0.7000.
-    # Billing V2 rates model cost at list price (no FA-side markup).
+    # The text-token rate comes straight from the Billing V2 catalog.
     dev_usd, _ = harness_usage.provisional_sim_usd(dev_job)
     assert dev_usd == Decimal("0.7000")
 
@@ -322,7 +317,6 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
         },
         voice_plan_usd={"developer": 0.25, "team": 0.25, "business": 0.20},
         text_usd=0.000002,
-        rl_simulate_markup=1.2,
     )
 
     dev_job = HostedHarnessJob.no_workspace_objects.create(
@@ -383,7 +377,7 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
     biz_decision = harness_usage.check_harness_usage(biz_attempt, "voice_call")
     assert biz_decision["allowed"] is True
 
-    # Billing V2 keeps any RL/Simulate markup in ee's catalog, not in FA's rate.
+    # The text-token unit rate is the catalog rate, unchanged by FA.
     assert harness_usage.dimension_unit_usd(
         "text_sim_tokens", org_id=str(organization.id)
     ) == Decimal("0.000002")
