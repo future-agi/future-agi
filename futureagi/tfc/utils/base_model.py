@@ -39,6 +39,33 @@ def workspace_scope_q(model, workspace) -> models.Q:
     return models.Q(workspace=workspace)
 
 
+def tenant_organization_field(model):
+    """The lookup a model names in ``tenant_organization_field``, or None.
+
+    A model opts in to organization scoping by its managers by setting the
+    class attribute, for example ``tenant_organization_field = "organization"``
+    or ``"project__organization"``. Models that do not set it are unchanged.
+    """
+    field = getattr(model, "tenant_organization_field", None)
+    return field if isinstance(field, str) and field else None
+
+
+def bound_tenant_scope(queryset, model):
+    """Narrow an opted-in model's ``queryset`` to the bound organization.
+
+    Applies only while an organization is bound (authentication binds one
+    for each request; tasks bind one with ``workspace_context``). Without a
+    bound organization, as in management commands, nothing changes.
+    """
+    field = tenant_organization_field(model)
+    if field is None:
+        return queryset
+    organization = get_current_organization()
+    if organization is None:
+        return queryset
+    return queryset.filter(**{field: organization})
+
+
 class WorkspaceAutoAssignMixin:
     """
     Mixin to automatically assign workspace from workspace context.
@@ -76,6 +103,9 @@ class BaseModelManager(models.Manager):
             # (tasks, jobs, management commands) are left unchanged.
             queryset = queryset.none()
 
+        # Opt-in organization scope (``tenant_organization_field``).
+        queryset = bound_tenant_scope(queryset, model)
+
         # Apply soft delete filter
         return queryset.filter(deleted=False)
 
@@ -95,6 +125,9 @@ class AllObjectsManager(models.Manager):
             # The same rule as BaseModelManager: no workspace row for a
             # context marked no_workspace_access.
             queryset = queryset.none()
+
+        # Opt-in organization scope (``tenant_organization_field``).
+        queryset = bound_tenant_scope(queryset, model)
 
         # Note: No soft delete filter for all_objects
         return queryset

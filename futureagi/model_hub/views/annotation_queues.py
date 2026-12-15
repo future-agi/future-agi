@@ -3600,7 +3600,8 @@ class AnnotationQueuePagination(ExtendedPageNumberPagination):
 
         page_size = getattr(request, "validated_query_data", {}).get("page_size")
         if page_size is not None:
-            return page_size
+            # The same cap as ``limit`` (clamped, not refused).
+            return min(page_size, self.max_page_size)
 
         return super().get_page_size(request)
 
