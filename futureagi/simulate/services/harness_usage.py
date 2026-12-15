@@ -991,7 +991,54 @@ def is_billable_receipt(status: str, call: object, failure_domain: str | None) -
     )
 
 
-def _billable_records(
+def _expected_harness_call_action(job: HostedHarnessJob) -> str:
+    """Server-decided billing action for a hosted harness call."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    return (
+        "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
+    )
+
+
+def _server_measured_call_usage(
+    receipt: HostedHarnessReceipt | None, expected_action: str
+) -> tuple[float | int, str] | None:
+    """Measure a hosted call from server-side records when guest action disagrees.
+
+    Voice calls are billed in minutes from ``CallExecution.duration_seconds``;
+    text calls are billed in tokens from stored ``ChatMessageModel`` rows.
+    """
+    if receipt is None:
+        return None
+    call_execution = None
+    execution = receipt.execution if receipt.execution_id else None
+    if execution is not None:
+        call_execution = execution.call_execution
+    if call_execution is None:
+        scenario = getattr(receipt, "scenario", None)
+        if scenario is not None:
+            call_execution = scenario.call_execution
+    if call_execution is None:
+        return None
+
+    if expected_action == "voice_call":
+        seconds = billable_voice_sim_seconds(call_execution)
+        if seconds <= 0:
+            return None
+        return float(voice_sim_seconds_to_minutes(seconds)), "minutes"
+
+    if expected_action == "text_call":
+        from simulate.services.test_executor import text_call_usage_totals
+
+        _, total_tokens = text_call_usage_totals(call_execution)
+        if total_tokens <= 0:
+            return None
+        return int(total_tokens), "tokens"
+
+    return None
+
+
+def _billable_records_with_receipts(
     attempt: HostedHarnessAttempt,
     report: dict,
     *,
@@ -1012,14 +1059,24 @@ def _billable_records(
         for receipt in (
             cached
             if cached is not None
-            else attempt.result_receipts.select_related("scenario", "execution").all()
+            else attempt.result_receipts.select_related(
+                "scenario",
+                "scenario__call_execution",
+                "execution",
+                "execution__call_execution",
+            ).all()
         )
     }
     history = attempt.receipt_history or {}
+    expected_call_action = _expected_harness_call_action(attempt.job)
     for item in report["records"]:
         if record_ids is not None and item["id"] not in record_ids:
             continue
-        if not item["amount"]:
+        is_mismatched_call = (
+            item.get("action") in ("text_call", "voice_call")
+            and item.get("action") != expected_call_action
+        )
+        if not item["amount"] and not is_mismatched_call:
             continue
         receipt = receipts.get(item["scenario_key"])
         if receipt is not None:
@@ -1041,6 +1098,22 @@ def _billable_records(
             continue
         # Hosted simulator usage is always platform-funded.  Keep the guest field in properties
         # for audit, but never let an untrusted value suppress a billable simulator call.
+        yield item, receipt
+
+
+def _billable_records(
+    attempt: HostedHarnessAttempt,
+    report: dict,
+    *,
+    record_ids: frozenset[str] | None = None,
+    prefetched_receipts=None,
+):
+    for item, _receipt in _billable_records_with_receipts(
+        attempt,
+        report,
+        record_ids=record_ids,
+        prefetched_receipts=prefetched_receipts,
+    ):
         yield item
 
 
@@ -1079,14 +1152,43 @@ def emit_harness_usage(
     from ee.usage.services.emitter import emit
 
     job = attempt.job
-    for item in _billable_records(attempt, report, record_ids=record_ids):
+    expected_call_action = _expected_harness_call_action(job)
+    for item, receipt in _billable_records_with_receipts(
+        attempt, report, record_ids=record_ids
+    ):
         event_id = usage_event_id(attempt.id, str(item["id"]))
+        event_type = item["action"]
+        amount = item["amount"]
+        extra_props: dict[str, Any] = {}
+        if (
+            event_type in ("text_call", "voice_call")
+            and event_type != expected_call_action
+        ):
+            logger.warning(
+                "harness_usage_action_mismatch",
+                extra={
+                    "harness_job_id": str(job.id),
+                    "attempt_id": str(attempt.id),
+                    "record_id": str(item["id"]),
+                    "scenario_key": str(item["scenario_key"]),
+                },
+            )
+            measured = _server_measured_call_usage(receipt, expected_call_action)
+            if measured is None:
+                continue
+            amount, unit = measured
+            event_type = expected_call_action
+            extra_props = {
+                "unit": unit,
+                "measured_by": "server_fallback",
+                "reported_action": item["action"],
+            }
         emit(
             UsageEvent(
                 event_id=str(event_id),
                 org_id=str(job.organization_id),
-                event_type=item["action"],
-                amount=item["amount"],
+                event_type=event_type,
+                amount=amount,
                 timestamp=_bounded_usage_timestamp(attempt, item["occurred_at"]),
                 properties={
                     "source": "rl_environment",
@@ -1099,6 +1201,7 @@ def emit_harness_usage(
                     "funding": item["funding"],
                     "outcome": item.get("outcome", "completed"),
                     "failure_domain": item.get("failure_domain"),
+                    **extra_props,
                 },
             )
         )
