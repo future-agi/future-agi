@@ -579,6 +579,18 @@ _MANIFEST_MAX_BYTES = 64 * 1024
 _PROVIDER_NAMES = {"vapi": "Vapi", "retell": "Retell"}
 
 
+class _NoAliasLoader(yaml.SafeLoader):
+    """SafeLoader that refuses aliases, which a lifecycle manifest never needs, so a
+    small file cannot expand into a huge structure."""
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.composer.ComposerError(
+                None, None, "aliases are not allowed", self.peek_event().start_mark
+            )
+        return super().compose_node(parent, index)
+
+
 def _manifest_text(archive: bytes, path: str) -> str | None:
     """The repo-root-relative file at ``path``, or None when absent, too big or
     unreadable."""
@@ -614,15 +626,12 @@ def manifest_finding(
     path = "/".join(parts)
     text = _manifest_text(archive, path)
     try:
-        data = yaml.safe_load(text) if text is not None else None
-    except yaml.YAMLError:
+        data = yaml.load(text, Loader=_NoAliasLoader) if text is not None else None
+    except (yaml.YAMLError, ValueError, TypeError, RecursionError):
         return None
     provider = data.get("provider") if isinstance(data, dict) else None
-    declared = (
-        str(provider.get("type") or "").strip().lower()
-        if isinstance(provider, dict)
-        else ""
-    )
+    kind = provider.get("type") if isinstance(provider, dict) else None
+    declared = kind.strip().lower() if isinstance(kind, str) else ""
     if not declared:
         return None
     matches = declared == built

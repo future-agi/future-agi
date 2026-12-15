@@ -1416,8 +1416,21 @@ class TestProviderConfigFailures:
                 "credentials_rejected",
                 {},
             ),
+            (
+                "provider_import/spawn_failed: "
+                "provider_import_public_capability_invalid: 'x' is not an HTTP "
+                "capability",
+                "entrypoint_ambiguous",
+                {},
+            ),
         ],
-        ids=["capability-ambiguous", "tool-missing", "key-401", "rejected-403"],
+        ids=[
+            "capability-ambiguous",
+            "tool-missing",
+            "key-401",
+            "rejected-403",
+            "capability-invalid",
+        ],
     )
     @pytest.mark.parametrize("guest", [_REPAIR_EXHAUSTED, None])
     def test_a_provider_config_error_is_the_users_to_fix(
@@ -1436,13 +1449,34 @@ class TestProviderConfigFailures:
         assert verdict.fields == fields
         assert verdict.evidence_source == "guest"
 
+    def test_an_invalid_public_capability_reads_as_an_unclear_start(self):
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=_REPAIR_EXHAUSTED,
+            preflight_reason=None,
+            message=(
+                "provider_import/spawn_failed: "
+                "provider_import_public_capability_invalid: 'x' is not an HTTP "
+                "capability"
+            ),
+        )
+
+        assert (
+            render_code_sentence(verdict.code, verdict.fields)
+            == "We couldn't tell which way to start your agent."
+        )
+
     @pytest.mark.parametrize(
         "message",
         [
             "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 500",
             "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 429",
-            "provider_import_public_capability_invalid: 'x' is not an HTTP capability",
             "provider_lifecycle_connector_mismatch: job=vapi, manifest=retell",
+            "provider_import_public_capability_ambiguous: configure public_capability; "
+            "found []",
             "",
         ],
     )
