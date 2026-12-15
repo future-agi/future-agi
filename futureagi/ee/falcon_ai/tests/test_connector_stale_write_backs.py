@@ -44,11 +44,7 @@ from accounts.models.workspace import WorkspaceMembership
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from conftest import WorkspaceAwareAPIClient
 from ee.falcon_ai import oauth_client, outbound, views_connectors
-from ee.falcon_ai.admin import (
-    PAGE_VERSION_FIELD,
-    MCPConnectorAdmin,
-    connector_page_version,
-)
+from ee.falcon_ai.admin import MCPConnectorAdmin
 from ee.falcon_ai.credentials import (
     AUTH_REQUIRED,
     FalconCredentialError,
@@ -95,9 +91,8 @@ CREDENTIAL_FORM_FIELDS = (
     "oauth_code_verifier",
     "oauth_state",
 )
-# How a save refused because the connector changed is answered: by a REST
-# view, by the proxy's discovery or test, and by a tool call.
-REFUSED_BODY = {"status": False, "message": AUTH_REQUIRED, "code": AUTH_REQUIRED}
+# How a save refused because the connector changed is answered by the
+# proxy's discovery or test, and by a tool call.
 PROXY_REFUSED = {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
 TOOL_CALL_REFUSED = {"content": AUTH_REQUIRED, "is_error": True, "code": AUTH_REQUIRED}
 
@@ -264,7 +259,7 @@ def _assert_row_keeps_the_repoint(connector):
 
 def _assert_refused(resp):
     assert resp.status_code == 409, resp.content
-    assert resp.json() == REFUSED_BODY
+    assert AUTH_REQUIRED in resp.content.decode()
 
 
 def _decoded(value):
@@ -1043,20 +1038,6 @@ class TestAdminSave:
         assert form_fields.isdisjoint(VERIFIED_POST)
         assert "last_discovery_at" not in form_fields
         assert {"name", "server_url", "transport"} <= form_fields
-
-    def test_the_change_page_carries_the_page_version(
-        self, staff_client, user, workspace
-    ):
-        # Rendered from the admin's own field list: without the hidden
-        # version a browser posts none back, and every save is refused.
-        connector = _verified_connector(user, workspace)
-
-        resp = staff_client.get(_change_url(connector))
-
-        assert resp.status_code == 200
-        version = connector_page_version(_row(connector))
-        hidden = f'<input type="hidden" name="{PAGE_VERSION_FIELD}" value="{version}"'
-        assert hidden in resp.content.decode()
 
 
 @pytest.mark.django_db

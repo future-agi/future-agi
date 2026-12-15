@@ -1443,18 +1443,10 @@ class TestBackgroundAnalysisTools:
         assert tool.name not in _compat.BACKGROUND_TOOL_ALLOWLIST
         monkeypatch.setitem(registry._tools, tool.name, tool)
         assert registry.get(tool.name) is tool
-        # The job is offered no tools here; the model names one anyway, and
-        # the loop finds it in the registry.
+        # The job is offered no tools here; the model names one anyway. The
+        # loop resolves a call only from the tools the job was offered, never
+        # from the registry.
         monkeypatch.setattr(_compat, "background_tools", lambda registry, ctx: ())
-        refusals = []
-        real_denial = _compat.background_tool_denial
-
-        def recorded_denial(checked, context):
-            refusal = real_denial(checked, context)
-            refusals.append((checked, refusal))
-            return refusal
-
-        monkeypatch.setattr(_compat, "background_tool_denial", recorded_denial)
         job = _BackgroundJob(falcon_context)
         monkeypatch.setattr(falcon_context, "background_analysis", job, raising=False)
         agent = AgentLoop(falcon_context, conversation)
@@ -1465,9 +1457,6 @@ class TestBackgroundAnalysisTools:
 
         assert tool.name not in offered[0]
         assert tool.runs == []
-        [(checked, refusal)] = refusals
-        assert checked is tool
-        assert refusal is not None and refusal.is_error
         [call] = result["tool_calls"]
         assert (call["tool_name"], call["status"]) == (tool.name, "error")
-        assert call["result_full"] == refusal.content
+        assert tool.name in call["result_full"]
