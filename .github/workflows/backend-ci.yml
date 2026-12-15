@@ -1753,6 +1753,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Audit ee/requirements.txt for fixable CRITICAL/HIGH CVEs (pip-audit)
+        # Fails on any new fixable CRITICAL/HIGH CVE in ee/requirements.txt or
+        # any occurrence of banned python-jose (OME-1919 AC3). Unfixed upstream
+        # pins (e.g. chromadb) warn without blocking; explicitly documented
+        # upstream-blocked legacy pins live in ee/pip-audit-exceptions.json.
+        run: |
+          set -euo pipefail
+          python3 scripts/check_ee_pip_audit.py \
+            --requirements ee/requirements.txt \
+            --exceptions ee/pip-audit-exceptions.json \
+            --pip-audit-bin "uvx pip-audit"
+
       - name: Boot Django, load URLconf and temporal registry
         run: |
           .venv/bin/python - <<'EOF'

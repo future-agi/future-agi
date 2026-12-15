@@ -35,6 +35,7 @@ forbidden_modules =
     omega_hub
     omega_rollout
     saml2_auth
+    scripts
     sdk
     simulate
     sockets

@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -145,7 +146,7 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 
 		// Non-blocking connectivity check for local providers.
 		if IsLocalProvider(pcfg) {
-			go connectivityCheck(name, pcfg.BaseURL, pcfg.EffectiveAPIPathPrefix())
+			go connectivityCheck(name, pcfg.BaseURL, pcfg.EffectiveAPIPathPrefix(), pcfg.APIKey)
 		}
 	}
 
@@ -723,7 +724,7 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	// Built the same way the provider builds its own URLs, or a provider that
 	// serves no /v1 would be probed at a path it does not have.
 	modelsURL := config.JoinEndpoint(baseURL, cfg.EffectiveAPIPathPrefix(), "/v1/models")
-	resp, err := client.Get(modelsURL)
+	resp, err := getModels(client, modelsURL, cfg.APIKey)
 	if err != nil {
 		slog.Warn("auto-discover: failed to reach provider",
 			"provider", name, "url", models.RedactCredentials(modelsURL), "error", models.RedactRequestError(err))
@@ -762,12 +763,29 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	return modelIDs
 }
 
+// getModels issues a GET against a provider's models endpoint, sending the
+// configured API key as a bearer token so servers that require auth (for
+// example vLLM started with --api-key) can be discovered and health-checked.
+// An empty key sends no Authorization header. It is a startup probe, not a
+// request's provider call, so it runs under a background context bounded by
+// the client's timeout.
+func getModels(client *http.Client, modelsURL, apiKey string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, modelsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	return client.Do(req)
+}
+
 // connectivityCheck performs a non-blocking health check against a provider.
 // Runs in a goroutine; logs result but never blocks startup.
-func connectivityCheck(name, baseURL, pathPrefix string) {
+func connectivityCheck(name, baseURL, pathPrefix, apiKey string) {
 	client := &http.Client{Timeout: 3 * time.Second}
 	url := config.JoinEndpoint(baseURL, pathPrefix, "/v1/models")
-	resp, err := client.Get(url)
+	resp, err := getModels(client, url, apiKey)
 	if err != nil {
 		slog.Warn("connectivity check: provider unreachable (may start later)",
 			"provider", name, "url", models.RedactCredentials(url), "error", models.RedactRequestError(err))

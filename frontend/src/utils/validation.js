@@ -2,8 +2,7 @@ import { z } from "zod";
 
 export const HtmlPromptValidationSchema = z
   .string({
-    message: "This field is required",
-    invalid_type_error: "This field is required",
+    error: "This field is required",
   })
   .transform((str) =>
     str
@@ -32,8 +31,7 @@ export const getNumberValidation = (
 
   let schema = z
     .number({
-      invalid_type_error: message,
-      required_error: message,
+      error: message,
     })
     .or(
       z

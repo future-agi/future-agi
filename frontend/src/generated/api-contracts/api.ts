@@ -1295,6 +1295,8 @@ import type {
   ObserveMediaCollectorRequestApi,
   ObserveMediaCollectorResponseApi,
   ObserveMediaUrlResponseApi,
+  OmegaDeploymentObserveRequestApi,
+  OmegaDeploymentObserveResponseApi,
   OmegaHubInternalCheckerClaimCreateBody,
   OmegaHubInternalCheckerJobsContextCreateBody,
   OmegaHubInternalCheckerJobsHeartbeatCreateBody,
@@ -124962,6 +124964,136 @@ export const observeMediaUrl = async (
     ...options,
     method: "GET",
   });
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse200 = {
+  data: OmegaDeploymentObserveResponseApi;
+  status: 200;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponseSuccess =
+  tracerOmegaDeploymentsObserveCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerOmegaDeploymentsObserveCreateResponseError = (
+  | tracerOmegaDeploymentsObserveCreateResponse400
+  | tracerOmegaDeploymentsObserveCreateResponse403
+  | tracerOmegaDeploymentsObserveCreateResponse404
+  | tracerOmegaDeploymentsObserveCreateResponse409
+  | tracerOmegaDeploymentsObserveCreateResponse500
+  | tracerOmegaDeploymentsObserveCreateResponse503
+  | tracerOmegaDeploymentsObserveCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerOmegaDeploymentsObserveCreateResponse =
+  | tracerOmegaDeploymentsObserveCreateResponseSuccess
+  | tracerOmegaDeploymentsObserveCreateResponseError;
+
+export const getTracerOmegaDeploymentsObserveCreateUrl = (
+  deploymentId: string,
+) => {
+  return `/tracer/omega/deployments/${deploymentId}/observe/`;
+};
+
+/**
+ * Get or create the Observe project and default monitors for one workspace deployment.
+ */
+export const tracerOmegaDeploymentsObserveCreate = async (
+  deploymentId: string,
+  omegaDeploymentObserveRequestApi: OmegaDeploymentObserveRequestApi,
+  options?: RequestInit,
+): Promise<tracerOmegaDeploymentsObserveCreateResponse> => {
+  return apiMutator<tracerOmegaDeploymentsObserveCreateResponse>(
+    getTracerOmegaDeploymentsObserveCreateUrl(deploymentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(omegaDeploymentObserveRequestApi),
+    },
+  );
+};
+
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponseSuccess =
+  tracerOmegaDeploymentsRunEventsOutcomesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponseError =
+  tracerOmegaDeploymentsRunEventsOutcomesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type tracerOmegaDeploymentsRunEventsOutcomesListResponse =
+  | tracerOmegaDeploymentsRunEventsOutcomesListResponseSuccess
+  | tracerOmegaDeploymentsRunEventsOutcomesListResponseError;
+
+export const getTracerOmegaDeploymentsRunEventsOutcomesListUrl = (
+  deploymentId: string,
+) => {
+  return `/tracer/omega/deployments/${deploymentId}/run-events/outcomes/`;
+};
+
+/**
+ * Webhook delivery outcome of each run notice of one linked deployment.
+ */
+export const tracerOmegaDeploymentsRunEventsOutcomesList = async (
+  deploymentId: string,
+  options?: RequestInit,
+): Promise<tracerOmegaDeploymentsRunEventsOutcomesListResponse> => {
+  return apiMutator<tracerOmegaDeploymentsRunEventsOutcomesListResponse>(
+    getTracerOmegaDeploymentsRunEventsOutcomesListUrl(deploymentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type tracerProjectVersionListResponse200 = {

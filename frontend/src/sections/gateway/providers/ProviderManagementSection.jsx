@@ -236,6 +236,30 @@ export default function ProviderManagementSection() {
     return <Navigate to={paths.dashboard.gateway.accounts} replace />;
   }
 
+  // MUI's MenuList moves keyboard focus by cloning its direct child with
+  // autoFocus and tabIndex. GatewayAdminOnly does not pass those on, so the
+  // item is the menu's direct child whenever it can be used, and the tooltip
+  // wrapper is only added for a Member or Viewer, when it is disabled anyway.
+  const reloadItem = (
+    <MenuItem
+      component="button"
+      type="button"
+      onClick={() => {
+        setMoreAnchorEl(null);
+        handleReload();
+      }}
+      disabled={!canEdit || !gatewayId || reload.isPending}
+      sx={{ width: "100%" }}
+    >
+      <ListItemIcon>
+        <FaIcon name="reload" />
+      </ListItemIcon>
+      <ListItemText>
+        {reload.isPending ? "Reloading..." : "Reload config"}
+      </ListItemText>
+    </MenuItem>
+  );
+
   return (
     <GatewayPageFrame
       adminNotice
@@ -292,25 +316,13 @@ export default function ProviderManagementSection() {
             anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
             transformOrigin={{ vertical: "top", horizontal: "right" }}
           >
-            <GatewayAdminOnly allowed={canEdit} display="block">
-              <MenuItem
-                component="button"
-                type="button"
-                onClick={() => {
-                  setMoreAnchorEl(null);
-                  handleReload();
-                }}
-                disabled={!canEdit || !gatewayId || reload.isPending}
-                sx={{ width: "100%" }}
-              >
-                <ListItemIcon>
-                  <FaIcon name="reload" />
-                </ListItemIcon>
-                <ListItemText>
-                  {reload.isPending ? "Reloading..." : "Reload config"}
-                </ListItemText>
-              </MenuItem>
-            </GatewayAdminOnly>
+            {canEdit ? (
+              reloadItem
+            ) : (
+              <GatewayAdminOnly allowed={false} display="block">
+                {reloadItem}
+              </GatewayAdminOnly>
+            )}
           </Menu>
         </>
       }
