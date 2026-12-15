@@ -1962,26 +1962,30 @@ def _account_deletion_error(
             .filter(mailbox=mailbox)
             .exclude(pk=target.pk)
         )
-        target_invites = pending.alias(
-            mailbox=Lower(Collate("target_email", "C"))
-        ).filter(
-            Q(accepted_by_id=target.pk)
-            | (
-                Q(accepted_by__isnull=True)
-                & (
-                    Q(target_email=target.email)
-                    | (Q(mailbox=mailbox) & ~Exists(siblings))
+        target_levels: list[int] = list(
+            pending.alias(mailbox=Lower(Collate("target_email", "C")))
+            .filter(
+                Q(accepted_by_id=target.pk)
+                | (
+                    Q(accepted_by__isnull=True)
+                    & (
+                        Q(target_email=target.email)
+                        | (Q(mailbox=mailbox) & ~Exists(siblings))
+                    )
                 )
             )
+            .order_by("pk")
+            .values_list("level", flat=True)
         )
     else:
-        target_invites = pending.filter(
-            Q(accepted_by_id=target.pk)
-            | Q(accepted_by__isnull=True, target_email=target.email)
+        target_levels = list(
+            pending.filter(
+                Q(accepted_by_id=target.pk)
+                | Q(accepted_by__isnull=True, target_email=target.email)
+            )
+            .order_by("pk")
+            .values_list("level", flat=True)
         )
-    target_levels: list[int] = list(
-        target_invites.order_by("pk").values_list("level", flat=True)
-    )
     # Rank and organization scope are decided from the same locked history,
     # including rows that can be restored in place.
     actor_membership = Q(user=actor, organization=organization, deleted=False)
