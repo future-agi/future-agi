@@ -948,7 +948,9 @@ def apply_retention_change(
 
     grace_at = now + timedelta(days=SHORTENING_GRACE_DAYS)
 
-    with transaction.atomic():
+    from ee.usage.signals import suppress_gateway_retention_push
+
+    with suppress_gateway_retention_push(), transaction.atomic():
         existing = {
             row.data_type: row
             for row in OrganizationRetentionPolicy.objects.select_for_update().filter(
@@ -1156,8 +1158,11 @@ def clamp_org_retention_policies_to_plan(
         )
 
     max_days = _max_allowed_days(plan_cfg)
+    from ee.usage.signals import suppress_gateway_retention_push
+
     changed = 0
-    with transaction.atomic():
+    gw_mode_clamped = False
+    with suppress_gateway_retention_push(), transaction.atomic():
         rows = list(
             OrganizationRetentionPolicy.objects.select_for_update().filter(
                 organization_id=org_id,
@@ -1180,6 +1185,7 @@ def clamp_org_retention_policies_to_plan(
             ):
                 row.gateway_log_storage_mode = GatewayLogStorageModeChoices.OFF
                 dirty = True
+                gw_mode_clamped = True
             if dirty:
                 row.save()
                 changed += 1
@@ -1191,6 +1197,18 @@ def clamp_org_retention_policies_to_plan(
             Entitlements.invalidate_cache(org_id)
         except Exception:  # noqa: BLE001 - best-effort cache invalidation
             logger.warning("retention_clamp_cache_invalidation_failed", org_id=org_id)
+        if gw_mode_clamped:
+            try:
+                from agentcc.services import config_push
+
+                push_fn = getattr(config_push, "push_active_org_config", None)
+                if push_fn is not None:
+                    push_fn(org_id)
+            except Exception:  # noqa: BLE001 - best-effort gateway config push
+                logger.warning(
+                    "retention_clamp_gateway_config_push_failed",
+                    org_id=org_id,
+                )
         logger.info(
             "retention_policies_clamped_to_plan",
             org_id=org_id,

@@ -2339,10 +2339,40 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            from collections.abc import Mapping
             from typing import Any
 
             from tracer.ee_boundary import NOT_BILLED, check_usage
+            from tracer.utils.gateway_zdr import (
+                filter_gateway_otel_spans,
+                is_gateway_log_storage_off,
+                is_gateway_otel_span,
+            )
             from tracer.utils.usage_emit import emit_span_ingestion_usage
+
+            if isinstance(data_arr, list):
+                data_arr, dropped_zdr = filter_gateway_otel_spans(
+                    data_arr, organization_id
+                )
+                if dropped_zdr:
+                    logger.info(
+                        "gateway_otel_spans_dropped_zdr",
+                        org_id=str(organization_id),
+                        dropped_count=dropped_zdr,
+                    )
+                    if not data_arr:
+                        return self._gm.success_response({"ids": []}, status=201)
+            elif (
+                isinstance(data_arr, Mapping)
+                and is_gateway_otel_span(data_arr)
+                and is_gateway_log_storage_off(organization_id)
+            ):
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=1,
+                )
+                return self._gm.success_response({"ids": []}, status=201)
 
             raw_spans: Any = data_arr
             span_count = len(raw_spans) if isinstance(raw_spans, list) else 1
