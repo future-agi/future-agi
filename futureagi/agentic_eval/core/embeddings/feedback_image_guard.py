@@ -363,9 +363,9 @@ def process_feedback_examples_safely(
     if not has_own_storage_image:
         return embedding_manager.process_examples(
             dpp_examples,
-            inputs,
-            feedback_col_name,
-            corrected_label_col_name,
+            inputs=inputs,
+            feedback_col_name=feedback_col_name,
+            corrected_label_col_name=corrected_label_col_name,
         )
 
     from tfc.utils.storage import upload_image_to_s3

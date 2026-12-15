@@ -13,7 +13,7 @@ from tfc.middleware.workspace_context import (
     get_current_user,
     get_current_workspace,
 )
-from tfc.utils.base_viewset import workspace_read_allowed
+from tfc.utils.base_viewset import withholds_workspace_rows, workspace_read_allowed
 
 _UNSET = object()
 
@@ -130,10 +130,21 @@ def _resolve_scope(request=None):
     organization = get_current_organization()
     workspace = get_current_workspace()
     caller = SimpleNamespace(user=user, organization=organization, workspace=workspace)
-    if not _context_caller_authorized(user, organization, workspace):
+    if workspace is None and withholds_workspace_rows():
         return caller, organization, workspace, False
-    allowed = workspace_read_allowed(caller, organization)
-    return caller, organization, workspace, allowed
+    if user is not None:
+        if not _context_caller_authorized(user, organization, workspace):
+            return caller, organization, workspace, False
+        allowed = workspace_read_allowed(caller, organization)
+        return caller, organization, workspace, allowed
+    if (
+        workspace is not None
+        and organization is not None
+        and getattr(workspace, "organization_id", None)
+        != getattr(organization, "pk", None)
+    ):
+        return caller, organization, workspace, False
+    return caller, organization, workspace, True
 
 
 def request_workspace_filter(request=None, field_name="workspace"):
@@ -146,6 +157,8 @@ def request_workspace_filter(request=None, field_name="workspace"):
     if not allowed:
         return Q(pk__in=[])
     if workspace is None:
+        if organization is None:
+            return Q()
         return Q(**{_org_lookup_for(field_name): organization})
     return workspace_filter(workspace, field_name=field_name)
 
@@ -156,6 +169,8 @@ def request_workspace_or_org_filter(request=None, field_name="workspace"):
     if not allowed:
         return Q(pk__in=[])
     if workspace is None:
+        if organization is None:
+            return Q()
         return Q(**{_org_lookup_for(field_name): organization})
     return workspace_filter(workspace, field_name=field_name) | Q(
         **{f"{field_name}__isnull": True}
