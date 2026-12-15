@@ -2340,10 +2340,12 @@ class LLM:
         Raises:
             ValueError: If audio input is invalid or transcription fails.
         """
-        try:
-            logger.info("Starting audio transcription")
-            audio_bytes = self._process_audio_input(audio_input)
+        logger.info("Starting audio transcription")
+        # Audio read / validation / download failures must surface as errors
+        # rather than being masked as stand-in text for the evaluator to grade.
+        audio_bytes = self._process_audio_input(audio_input)
 
+        try:
             # Try Groq transcription first
             try:
                 logger.info("Attempting Groq transcription")

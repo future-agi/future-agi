@@ -67,7 +67,7 @@ from accounts.services.webauthn_service import (
     verify_authentication,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.client_ip import get_client_ip
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -91,6 +91,13 @@ class TOTPRateThrottle(UserRateThrottle):
         # Anonymous requests are keyed on the client address: the connection's
         # own, or the client's behind a proxy listed in AUTH_TRUSTED_PROXY_CIDRS.
         return get_client_ip(request)[0]
+
+    def get_cache_key(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            _, routable = get_client_ip(request)
+            if not trusted_proxies_configured() and not routable:
+                return None
+        return super().get_cache_key(request, view)
 
 
 class TwoFactorStatusView(APIView):

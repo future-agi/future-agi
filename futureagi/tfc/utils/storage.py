@@ -1549,6 +1549,8 @@ def audio_bytes_from_url_or_base64(
     min_duration_seconds: float | None = 1.0,
     pad_silence: bool = True,
     timeout: int = 60,
+    *,
+    organization_id: str | None = None,
 ):
     """
     Opens an audio file from a URL, a base64-encoded string, or a dict payload,
@@ -1571,6 +1573,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
         elif isinstance(audio_input, str):
             s = audio_input.strip()
@@ -1580,6 +1583,7 @@ def audio_bytes_from_url_or_base64(
                     min_duration_seconds=min_duration_seconds,
                     pad_silence=pad_silence,
                     timeout=timeout,
+                    organization_id=organization_id,
                 )
             elif s.startswith("data:"):
                 try:
@@ -1628,7 +1632,32 @@ def audio_bytes_from_url_or_base64(
     return audio_bytes
 
 
-def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
+def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None:
+    """Refuse reading an own-bucket object key unless it resolves to ``organization_id``."""
+    parts = [part for part in object_key.strip("/").split("/") if part]
+    org_str = str(organization_id)
+    if len(parts) < 2:
+        raise PermissionError("Storage object key does not identify an organization.")
+    if parts[1] == org_str:
+        return
+    if parts[0] == "call-recordings":
+        try:
+            from tracer.models.project import Project
+
+            if Project.no_workspace_objects.filter(
+                id=parts[1], organization_id=org_str
+            ).exists():
+                return
+        except Exception:
+            pass
+    raise PermissionError(
+        "Storage object does not belong to the caller's organization."
+    )
+
+
+def _read_own_storage_object(
+    file_url: str, bucket_name: str, *, organization_id: str | None = None
+) -> bytes:
     """Read a verified first-party object without making an HTTP request.
 
     Internal object-store hostnames correctly fail the generic SSRF guard.
@@ -1643,6 +1672,8 @@ def _read_own_storage_object(file_url: str, bucket_name: str) -> bytes:
     object_key = extract_object_key(file_url, bucket_name)
     if not object_key:
         raise ValueError("Storage URL does not contain an object key")
+    if organization_id is not None:
+        _verify_own_storage_key_owner(object_key, organization_id)
 
     response = get_storage_client().get_object(bucket_name, object_key)
     chunks = []
@@ -1672,9 +1703,12 @@ def _audio_bytes_from_url(
     min_duration_seconds: float | None,
     pad_silence: bool,
     timeout: int,
+    organization_id: str | None = None,
 ) -> bytes:
     if is_own_storage_url(audio_url, UPLOAD_BUCKET_NAME):
-        return _read_own_storage_object(audio_url, UPLOAD_BUCKET_NAME)
+        return _read_own_storage_object(
+            audio_url, UPLOAD_BUCKET_NAME, organization_id=organization_id
+        )
     return download_audio_from_url(
         audio_url=audio_url,
         min_duration_seconds=min_duration_seconds,

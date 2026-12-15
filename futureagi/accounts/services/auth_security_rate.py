@@ -362,12 +362,29 @@ class Reservation:
                 cache.set(key, items, self.window)
 
 
-def _peer_budget_applies():
+def _peer_is_routable(peer: str | None) -> bool:
+    """Whether ``peer`` is a routable client address (handles IPv4, IPv6, and IPv6 /64)."""
+    if not peer:
+        return False
+    import ipaddress
+
+    from tfc.utils.client_ip import _is_routable
+
+    try:
+        addr = ipaddress.ip_network(str(peer).strip(), strict=False).network_address
+    except ValueError:
+        return False
+    addr = getattr(addr, "ipv4_mapped", None) or addr
+    return bool(_is_routable(addr))
+
+
+def _peer_budget_applies(peer: str | None = None):
     """Whether the budget shared by every identity from one peer applies.
 
-    Only with AUTH_TRUSTED_PROXY_CIDRS set: without it get_auth_peer returns
-    the connection address, which behind a proxy is one address for every
-    client. The first skip in a process is logged.
+    With AUTH_TRUSTED_PROXY_CIDRS set, always True. Without it, a directly
+    connected client with a routable address still spends the per-address
+    budget, while a private/proxy-like connection address skips it so clients
+    behind an unlisted proxy never share one budget.
     """
     if trusted_proxies_configured():
         return True
@@ -380,7 +397,7 @@ def _peer_budget_applies():
             setting="AUTH_TRUSTED_PROXY_CIDRS",
             reason="setting_unset",
         )
-    return False
+    return _peer_is_routable(peer)
 
 
 def _peer_prefix(peer):
@@ -401,7 +418,8 @@ def _store_key(key):
 
 
 def _reserve(request, route):
-    prefix = _peer_prefix(get_auth_peer(request))
+    peer = get_auth_peer(request)
+    prefix = _peer_prefix(peer)
     # One peer key per route group; the pair key names the route and identity.
     keys: tuple[str, ...] = (
         f"{prefix}:{_GROUPS[route]}",
@@ -416,7 +434,7 @@ def _reserve(request, route):
         max(1, int(_option("AUTH_SECURITY_IP_LIMIT", default))),
         pair,
     )
-    if not _peer_budget_applies():
+    if not _peer_budget_applies(peer):
         # Keep only the peer and identity budget.
         keys, limits = keys[1:], limits[1:]
     backend = _backend()
