@@ -113,6 +113,8 @@ func TestR7OrgTPMAcrossReplicas(t *testing.T) {
 	mk := func(org, key string) *models.RequestContext {
 		rc := r7RC(org, key, "m-chat")
 		rc.Metadata["org_rate_limit_tpm"] = "1000"
+		maxTok := 500
+		rc.Request.MaxTokens = &maxTok
 		return rc
 	}
 	rc1 := mk("org-a", "k1")

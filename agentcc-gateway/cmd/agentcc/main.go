@@ -448,7 +448,10 @@ func main() {
 	} else {
 		rateLimiter = localLimiter
 	}
-	plugins = append(plugins, ratelimitplugin.New(cfg.RateLimiting, keyStore, rateLimiter))
+	rlPlugin := ratelimitplugin.New(cfg.RateLimiting, keyStore, rateLimiter)
+	rlPlugin.SetTenantStore(tenantStore)
+	rlPlugin.SetOperatorProviderLimits(cfg.Providers)
+	plugins = append(plugins, rlPlugin)
 
 	// Create model metadata database (shared between plugins and server).
 	var sharedModelDB atomic.Pointer[modeldb.ModelDB]
@@ -460,6 +463,8 @@ func main() {
 	}
 	slog.Info("model database initialized", "source", modeldb.SourceBundled, "models", sharedModelDB.Load().Count())
 	modelDBGetter := func() *modeldb.ModelDB { return sharedModelDB.Load() }
+	rlPlugin.SetModelDB(modelDBGetter)
+	rlPlugin.LogStartup()
 
 	// Create model validation plugin (priority 150: after auth, before cache).
 	if cfg.ModelDatabase.IsValidationEnabled() {
@@ -608,6 +613,7 @@ func main() {
 	var metricsRegistry *metrics.Registry
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
+		rlPlugin.SetMetrics(metricsRegistry)
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
 			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)

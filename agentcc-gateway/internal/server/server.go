@@ -39,6 +39,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/otel"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
@@ -77,6 +78,7 @@ type Server struct {
 	keyHandlers          *KeyHandlers
 	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
 	metricsRegistry      *metrics.Registry
+	rateLimiter          *ratelimitplugin.Plugin
 	batchProcessor       *batch.Processor
 	delegated            *auth.EnvelopeVerifier
 	clusterMgr           *cluster.Manager
@@ -486,6 +488,30 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handlers.mixedBillingChains = cfg.Managed.MixedBillingChains
 	handlers.videoIPACL = cfg.IPACL
 	s.handlers = handlers
+
+	if engine != nil {
+		if rl, ok := engine.Plugin("ratelimit").(*ratelimitplugin.Plugin); ok && rl != nil {
+			if tenantStore != nil {
+				rl.SetTenantStore(tenantStore)
+			}
+			if modelDBPtr != nil {
+				rl.SetModelDB(func() *modeldb.ModelDB { return modelDBPtr.Load() })
+			}
+			if metricsRegistry != nil {
+				rl.SetMetrics(metricsRegistry)
+			}
+			if cfg != nil && len(cfg.Providers) > 0 {
+				rl.SetOperatorProviderLimits(cfg.Providers)
+			}
+			handlers.rateLimiter = rl
+			s.rateLimiter = rl
+			s.OnConfigReload(func(next *config.Config) {
+				if next != nil {
+					rl.SetOperatorProviderLimits(next.Providers)
+				}
+			})
+		}
+	}
 
 	// The model shutdown calendar and the provider hosts it is looked up by.
 	if cal, err := catalogdata.Deprecations(); err != nil {
@@ -920,6 +946,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 		adminRouter.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/ratelimits/usage", s.adminOrgRateLimitUsage)
 		runGuards := newAdminRunGuardHandlers(orgHandlers, redisClient, cfg.Redis.Prefix)
 		adminRouter.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))
@@ -1429,8 +1456,6 @@ func (s *Server) closeSteps() []closeStep {
 		}},
 	}
 }
-
-
 
 // Health/ready handlers.
 

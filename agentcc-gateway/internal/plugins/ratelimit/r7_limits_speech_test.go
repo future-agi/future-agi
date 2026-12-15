@@ -125,7 +125,7 @@ func newR7SpeechGateway(t *testing.T, rl *tenant.RateLimitConfig, nKeys int, opt
 // chat sends one chat completion with key; its answer reports 2000 tokens.
 func (g *r7SpeechGateway) chat(key string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
-		strings.NewReader(`{"model":"`+r7Model+`","messages":[{"role":"user","content":"Say hello."}]}`))
+		strings.NewReader(`{"model":"`+r7Model+`","max_tokens":500,"messages":[{"role":"user","content":"Say hello."}]}`))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
