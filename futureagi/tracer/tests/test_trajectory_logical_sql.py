@@ -844,7 +844,7 @@ def test_inline_only_scope_keeps_dev_sql_in_every_state(state):
         # the gate could not see instead of matching its preview.
         dev = "positionUTF8(toString(input), toString(%(col_1)s)) > 0"
         assert where == trajectory_sql.inline_scope_guard_sql(
-            trajectory_sql.INPUT_SIDE, dev
+            trajectory_sql.INPUT_SIDE, dev, project_sql="project_id = %(project_id)s"
         )
         assert where.startswith(f"((({dev}) + throwIf(")
         assert "trajectory_items" not in where
@@ -868,7 +868,10 @@ def test_inline_scope_guard_tells_replica_lag_from_content_that_is_gone():
     compacted row meets exactly one of the two markers."""
     side = trajectory_sql.INPUT_SIDE
     window = int(trajectory_sql.FRESH_MISSING_WINDOW.total_seconds())
-    compacted = f"(NOT {trajectory_sql.side_is_inline_sql(side, 's')})"
+    compacted = (
+        "((s.project_id = %(project_id)s) AND NOT "
+        f"{trajectory_sql.side_is_inline_sql(side, 's')})"
+    )
     lagging = (
         "ifNull(toUInt8(isValidJSON(s.payload_envelope) "
         "AND JSONType(s.payload_envelope) = 'Object' "
@@ -880,7 +883,9 @@ def test_inline_scope_guard_tells_replica_lag_from_content_that_is_gone():
     nyv = trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE
     unavailable = trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE
 
-    guard = trajectory_sql.inline_scope_guard_sql(side, "s.input = %(q)s", "s")
+    guard = trajectory_sql.inline_scope_guard_sql(
+        side, "s.input = %(q)s", "s", project_sql="s.project_id = %(project_id)s"
+    )
 
     assert guard == (
         "(((s.input = %(q)s)"
@@ -896,10 +901,13 @@ def test_inline_scope_guard_tells_replica_lag_from_content_that_is_gone():
     assert rewrite_v1_sql_to_v2(guard) == guard
     # The value form (session first/last messages) tells the two apart the
     # same way, and its value is the stored column.
+    # It is computed only on rows the statement has already filtered (an
+    # aggregate's or a projection's argument), so it needs no project scope.
     text = trajectory_sql.inline_scope_guard_text_sql(side, "s")
+    row = f"(NOT {trajectory_sql.side_is_inline_sql(side, 's')})"
     assert text == (
-        f"if((throwIf({compacted} AND {lagging}, '{nyv}')"
-        f" + throwIf({compacted} AND NOT {lagging}, '{unavailable}')) = 0,"
+        f"if((throwIf({row} AND {lagging}, '{nyv}')"
+        f" + throwIf({row} AND NOT {lagging}, '{unavailable}')) = 0,"
         " s.input, '')"
     )
     assert rewrite_v1_sql_to_v2(text) == text
@@ -930,7 +938,9 @@ def test_filter_builder_gates_on_its_own_project_ids(monkeypatch):
             query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
         )
         where, _params = builder.translate([_filter("output", "equals", "x")])
-    assert where.startswith("(((output = %(col_1)s) + throwIf((NOT ")
+    assert where.startswith(
+        "(((output = %(col_1)s) + throwIf(((project_id IN %(project_ids)s) AND NOT "
+    )
     assert "trajectory_items" not in where
     assert asked == [frozenset({PROJECT_ID, "22222222-2222-4222-8222-222222222222"})]
 
@@ -1372,6 +1382,41 @@ def test_system_metric_content_filter_keeps_the_dev_sql_when_not_ready(column):
     for op in ("is_null", "is_not_null"):
         ready = _translate(READY, _system_filter(column, op, None))
         assert ready == _translate(NOT_READY, _system_filter(column, op, None))
+
+
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize("column", ["input", "output"])
+def test_system_metric_content_filter_in_an_inline_scope_is_guarded(state, column):
+    """In a scope the gate found without items the input/output system-metric
+    filter keeps the dev predicate under the inline-scope guard, as the column
+    filter does: a compacted row the gate could not see fails the statement
+    instead of matching its preview. The v1 compiler keeps its dev SQL there,
+    as for its column filter."""
+    item = _system_filter(column, "contains", "abc")
+    dev, dev_params = _translate(NOT_READY, item)
+    with trajectory_sql.pinned_compacted_scope(False):
+        where, params = _translate(state, item)
+        assert _translate_v1(state, item) == _translate_v1(NOT_READY, item)
+    assert where == trajectory_sql.inline_scope_guard_sql(
+        trajectory_sql.CONTENT_SIDES[column],
+        dev,
+        project_sql="project_id = %(project_id)s",
+    )
+    assert params == dev_params
+    assert "trajectory_items" not in where
+    # Trace-list mode guards the span rows inside the trace subquery.
+    with pinned_read_state(state), trajectory_sql.pinned_compacted_scope(False):
+        trace_where, _params = ClickHouseFilterBuilderV2(
+            project_id=PROJECT_ID,
+            query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_TRACE,
+        ).translate([item])
+    assert trace_where.startswith("trace_id IN (SELECT trace_id FROM ")
+    assert trace_where.endswith(f"AND {where})")
+    # Emptiness predicates stay on the stored column.
+    for op in ("is_null", "is_not_null"):
+        empty = _system_filter(column, op, None)
+        with trajectory_sql.pinned_compacted_scope(False):
+            assert _translate(state, empty) == _translate(NOT_READY, empty)
 
 
 @pytest.mark.parametrize("column", ["input", "output"])

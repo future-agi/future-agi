@@ -382,6 +382,49 @@ func TestEmitStorageBatchZeroAmountClaimNotFirst(t *testing.T) {
 	}
 }
 
+// TestEmitStorageBatchFeedsIngestByteCounter: each written record adds its
+// billed amount once to its org's monthly ingest byte counter for the month
+// it was accepted, as the request-time paths do, including a later chunk
+// whose event_id was already claimed; a zero-amount record adds nothing.
+func TestEmitStorageBatchFeedsIngestByteCounter(t *testing.T) {
+	u, _, mr := newTestEmitter(t)
+	const otherOrg = "00000000-0000-4000-8000-0000000000b2"
+	prevMonth := goldenAt.AddDate(0, -1, 0)
+	zero := goldenProps(BasisRawShadow, false)
+	zero.RawBytes = 0
+	recs := []StorageUsageRecord{
+		{OrgID: goldenOrg, DedupKey: "c1", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: testClaim()},
+		{OrgID: goldenOrg, DedupKey: "c1", AcceptedAt: goldenAt, Properties: goldenProps(BasisDedupedStorage, true), Claim: testClaim()},
+		{OrgID: goldenOrg, DedupKey: "c2", AcceptedAt: goldenAt, Properties: goldenProps(BasisRawShadow, true)},
+		{OrgID: goldenOrg, DedupKey: "c3", AcceptedAt: goldenAt, Properties: zero, Claim: testClaim()},
+		{OrgID: goldenOrg, DedupKey: "c4", AcceptedAt: prevMonth, Properties: goldenProps(BasisRawFallback, false)},
+		{OrgID: otherOrg, DedupKey: "c5", AcceptedAt: goldenAt, Properties: goldenProps(BasisRaw, true)},
+	}
+	res := u.EmitStorageBatch(context.Background(), recs)
+	if !res[0].FirstBilled || res[1].FirstBilled {
+		t.Fatalf("claims: %+v", res)
+	}
+	want := map[string]string{
+		ObserveIngestKey(goldenOrg, goldenAt):  "18000", // 4000 + 4000 + 10000
+		ObserveIngestKey(goldenOrg, prevMonth): "10000",
+		ObserveIngestKey(otherOrg, goldenAt):   "10000",
+	}
+	for key, n := range want {
+		got, err := mr.Get(key)
+		if err != nil || got != n {
+			t.Fatalf("counter %s = %q (%v), want %s", key, got, err, n)
+		}
+		if ttl := mr.TTL(key); ttl != observeIngestCounterTTL {
+			t.Fatalf("counter %s ttl %s, want %s", key, ttl, observeIngestCounterTTL)
+		}
+	}
+	// A later job adds only its own records.
+	u.EmitStorageBatch(context.Background(), recs[2:3])
+	if got, _ := mr.Get(ObserveIngestKey(goldenOrg, goldenAt)); got != "28000" {
+		t.Fatalf("counter after a second job = %s, want 28000", got)
+	}
+}
+
 // TestEmitStorageBatchWriteFailureReported: when Redis is down no record is
 // reported written, so the caller records none of their items.
 func TestEmitStorageBatchWriteFailureReported(t *testing.T) {
