@@ -526,13 +526,13 @@ def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     return token_data
 
 
-def refresh_access_token(connector) -> dict:
+def refresh_access_token(connector, *, before_save=None) -> dict:
     """Validate a live generation before HTTP and CAS before saving rotation."""
     with registration_operation(connector, match_registration=True) as current:
-        return _refresh_access_token(current)
+        return _refresh_access_token(current, before_save=before_save)
 
 
-def _refresh_access_token(connector) -> dict:
+def _refresh_access_token(connector, *, before_save=None) -> dict:
     """No retries after a conflict: a provider may have consumed the old token."""
     metadata = connector.oauth_server_metadata
     if not metadata or not metadata.get("token_endpoint"):
@@ -576,6 +576,9 @@ def _refresh_access_token(connector) -> dict:
     else:
         connector.oauth_token_expires_at = None
 
+    if before_save is not None:
+        before_save()
+
     connector.last_error = ""
     saved = save_registration(
         connector,
@@ -601,7 +604,7 @@ def _token_needs_refresh(connector) -> bool:
     return bool(timezone.now() >= expires_at - timedelta(seconds=60))
 
 
-def get_valid_access_token(connector) -> str:
+def get_valid_access_token(connector, *, before_save=None) -> str:
     """Get a valid access token, refreshing if expired.
 
     Returns the plaintext access token string.
@@ -646,7 +649,7 @@ def get_valid_access_token(connector) -> str:
                 before_access = fresh.oauth_access_token
                 before_refresh = fresh.oauth_refresh_token
                 try:
-                    refresh_access_token(fresh)
+                    refresh_access_token(fresh, before_save=before_save)
                 except ConnectorChanged:
                     lost = True
                 except FalconCredentialError:
