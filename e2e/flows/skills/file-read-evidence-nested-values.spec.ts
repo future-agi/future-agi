@@ -14,11 +14,16 @@ import { POLL } from '../../lib/state-probe';
 // attributes. The span's own keys are held by adapter.go validFileReadValue. The
 // Observe reads take the namespace out again on read
 // (futureagi/tracer/utils/skill_files_read.py stored_file_attributes), so the
-// ClickHouse rows are what show the collector's work.
+// ClickHouse rows are what show the collector's work. A span event keeps only the
+// allowlisted scalar event keys (event_attribute_keys in
+// fi-collector/pkg/normalization/profiles_data.go, kept by detailAttributes in
+// details.go), so an event's fi and fi.skill values are never stored and its
+// kept text rides under one of those keys.
 const ORDINAL = 'fi.skill.files_read.ordinal';
 const UNMANAGED = 'fi.skill.files_read.unmanaged_count';
 const DROPPED = 'fi.skill.files_read.dropped_count';
 const PATH = 'fi.skill.files_read.path'; // neither an ordinal nor a count: never stored
+const EVENT_KEPT = 'fi.capture.missing_reason'; // an allowlisted event key: the only one an event here keeps
 const MAX_ENTRIES = 32; // ordinals in one list (validJSONFileReadValue)
 const MAX_ORDINAL = 999_999;
 const MAX_COUNT = 2_147_483_647; // math.MaxInt32
@@ -122,7 +127,7 @@ function cases(marker: string, kept: string, at: string): { limit: SeedTrace; pa
   const fiMap = { skill: { load: kept }, trace: kept };
   const evalMap = { [ORDINAL]: ords, [UNMANAGED]: MAX_COUNT, [DROPPED]: 0, fi: { load: kept },
     'fi.skill': goJson({ layer: kept }), eval_attributes: nestedEvalKept(3), normal: kept };
-  const eventKept = { fi: { skill: { load: kept } }, 'fi.skill': goJson({ event: kept }), normal: kept };
+  const eventKept = { [EVENT_KEPT]: kept };
   const evalText = { fi: { load: kept }, [DROPPED]: MAX_COUNT, [ORDINAL]: ords, [UNMANAGED]: MAX_COUNT, normal: kept };
   const twoLayers = { [ORDINAL]: ords, normal: kept };
   const atDepth = `${kept} ${escapedChar('0041', MAX_UNESCAPES)}`;
@@ -130,7 +135,8 @@ function cases(marker: string, kept: string, at: string): { limit: SeedTrace; pa
 
   const limit: Case[] = [{
     // Maps, and an event: 32 ordinals up to 999999 and counts up to MaxInt32 stay at an eval_attributes
-    // root; nested entries under fi, fi.skill and eval_attributes three deep go.
+    // root; nested entries under fi, fi.skill and eval_attributes three deep go. The event keeps only
+    // its allowlisted key, so its fi, fi.skill and other values go whole.
     name: 'file-evidence.maps-at-limit',
     attributes: {
       [ORDINAL]: ints(ords), [UNMANAGED]: int(MAX_COUNT), [DROPPED]: int(0), [PATH]: str(marker),
@@ -147,6 +153,7 @@ function cases(marker: string, kept: string, at: string): { limit: SeedTrace; pa
     events: [{ name: 'file-evidence.read', timeUnixNano: at, attributes: pairs({
       fi: map({ skill: map({ files_read: entry(), load: str(kept) }) }),
       'fi.skill': str(skillText({ event: kept })), [PATH]: str(marker), normal: str(kept),
+      [EVENT_KEPT]: str(kept),
     }) }],
     stored: {
       string: { 'fi.skill': goJson({ note: kept }) },
@@ -281,7 +288,7 @@ test('SKILLS-E2E-157: nested skill file-read evidence keeps only bounded ordinal
       'read every span, with its eval attributes, from the span detail the drawer opens',
     ],
     backendChecks: [
-      'CH spans (FINAL): fi, fi.skill and eval_attributes (and eval_attributes inside it, three deep) keep every other value and lose each nested file-read entry, in maps, in JSON text read through two layers, and in event attributes; resource fi.skill is stored without it',
+      'CH spans (FINAL): fi, fi.skill and eval_attributes (and eval_attributes inside it, three deep) keep every other value and lose each nested file-read entry, in maps and in JSON text read through two layers; resource fi.skill is stored without the nested file-read entry; a span event keeps only its allowlisted scalar key, so its fi and fi.skill values are not stored',
       'CH spans: an eval_attributes root keeps 32 ordinals up to 999999 and counts up to 2147483647; 33 ordinals, ordinal 1000000, counts 2147483648 and -1, holder text three JSON layers deep and holder lists naming the namespace are dropped',
       'CH spans: holder text whose escapes resolve within 16 layers, or that is 1 MiB long, is stored as sent; 17 layers, or 1 MiB plus one character, is dropped',
       'the reported-text marker is in no CH spans row and no detail response, while the kept text beside it is in both',
