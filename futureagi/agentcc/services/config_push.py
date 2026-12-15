@@ -40,7 +40,9 @@ from agentcc.guardrail_config_validation import (
     colliding_check_names,
 )
 from agentcc.guardrail_settings import (
+    DESTINATION_FINGERPRINT_KEY,
     ambiguous_check_names,
+    destination_fingerprint_matches,
     normalize_saved_guardrail_settings,
     same_destination,
 )
@@ -368,16 +370,24 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # the check's destination fields must equal the policy's own stored
         # config for this check, or the sentinel is dropped unfilled.
         stored = stored_map.get(pid, {}).get(check_name)
-        destination_matches = same_destination(cfg, stored)
+        destination_matches = same_destination(
+            cfg, stored
+        ) and destination_fingerprint_matches(cfg, check_secrets)
         dropped = False
         for key, value in list(cfg.items()):
             if value == ENCRYPTED_SENTINEL:
-                if destination_matches and key in check_secrets:
+                if (
+                    destination_matches
+                    and key != DESTINATION_FINGERPRINT_KEY
+                    and key in check_secrets
+                ):
                     cfg[key] = check_secrets[key]
                 else:
                     # No usable stored value: remove the sentinel.
                     del cfg[key]
-                    dropped = dropped or bool(check_secrets)
+                    dropped = dropped or any(
+                        k != DESTINATION_FINGERPRINT_KEY for k in check_secrets
+                    )
         if dropped and not destination_matches:
             logger.warning(
                 "guardrail_credential_destination_mismatch",

@@ -1776,11 +1776,17 @@ class TestWorkspaceMembersAddAPI:
 class TestWorkspaceMembersRemoveAPI:
     """Tests for DELETE /accounts/workspaces/<workspace_id>/members/<member_id>/ endpoint."""
 
-    def test_remove_member_as_owner(self, auth_client, workspace, member_user):
-        """Owner can remove members from workspace."""
-        # Ensure member is in workspace
+    def test_remove_member_as_owner(
+        self, auth_client, workspace, second_workspace, member_user
+    ):
+        """Owner can remove members from a workspace when another workspace remains."""
         WorkspaceMembership.no_workspace_objects.get_or_create(
             workspace=workspace,
+            user=member_user,
+            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            workspace=second_workspace,
             user=member_user,
             defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
         )
@@ -1791,11 +1797,17 @@ class TestWorkspaceMembersRemoveAPI:
         assert response.status_code == status.HTTP_200_OK
         assert "removed" in response.json()["result"]["message"].lower()
 
-    def test_remove_member_as_admin(self, admin_client, workspace, member_user):
-        """Admin can remove members from workspace."""
-        # Ensure member is in workspace
+    def test_remove_member_as_admin(
+        self, admin_client, workspace, second_workspace, member_user
+    ):
+        """Admin can remove members from a workspace when another workspace remains."""
         WorkspaceMembership.no_workspace_objects.get_or_create(
             workspace=workspace,
+            user=member_user,
+            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            workspace=second_workspace,
             user=member_user,
             defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
         )

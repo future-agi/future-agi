@@ -1,3 +1,5 @@
+from functools import partial
+
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
@@ -257,6 +259,14 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
         ("Metadata", {"fields": ("id",)}),
     )
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            for field_name in ("user", "organization"):
+                if field_name not in fields:
+                    fields.append(field_name)
+        return fields
+
     def get_queryset(self, request):
         return (
             super()
@@ -348,6 +358,18 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             ]
             if changed:
                 obj.save(update_fields=[*changed, "updated_at"])
+
+    def delete_queryset(self, request, queryset):
+        from accounts.key_cache import publish_key_revocation
+
+        with transaction.atomic():
+            pairs = list(queryset.values_list("api_key", "secret_key"))
+            super().delete_queryset(request, queryset)
+            for api_key, secret_key in pairs:
+                if api_key and secret_key:
+                    transaction.on_commit(
+                        partial(publish_key_revocation, api_key, secret_key)
+                    )
 
     def response_change(self, request, obj):
         # A save refused above leaves only its error message: no "changed

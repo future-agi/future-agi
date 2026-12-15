@@ -3405,16 +3405,27 @@ class TestWorkspaceAdminScope:
         "ws_level", [Level.WORKSPACE_MEMBER, Level.WORKSPACE_ADMIN]
     )
     def test_org_admin_can_still_remove_through_workspace_member_delete(
-        self, role_ws_admin, org_admin_client, organization, workspace, target, ws_level
+        self,
+        role_ws_admin,
+        org_admin_client,
+        organization,
+        workspace,
+        second_workspace,
+        target,
+        ws_level,
     ):
-        # The target's only workspace; for a Workspace Admin target,
-        # role_ws_admin is the other admin there.
+        # The target has a second workspace; for a Workspace Admin target,
+        # role_ws_admin is the other admin in ``workspace``.
         self._ws_row_with_role(target, workspace, organization, ws_level)
+        self._ws_row_with_role(
+            target, second_workspace, organization, Level.WORKSPACE_VIEWER
+        )
 
         resp = org_admin_client.delete(_ws_member_delete_url(workspace.id, target.id))
 
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         assert self._ws_row(target, workspace).is_active is False
+        assert self._ws_row(target, second_workspace).is_active is True
 
     def test_ws_admin_cannot_remove_themselves_through_workspace_member_delete(
         self,
