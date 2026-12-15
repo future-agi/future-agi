@@ -6,15 +6,25 @@ Supports dynamic concurrency based on CPU/memory usage via WorkerTuner.
 """
 
 import asyncio
+import dataclasses
+import logging
 import os
+import typing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Optional
 
-from temporalio.worker import ResourceBasedSlotConfig, Worker, WorkerTuner
+from temporalio.worker import (
+    ResourceBasedSlotConfig,
+    UnsandboxedWorkflowRunner,
+    Worker,
+    WorkerConfig,
+    WorkerTuner,
+)
 
 from tfc.temporal import TEMPORAL_HOST, TEMPORAL_NAMESPACE, get_queue_name
 from tfc.temporal.common.client import get_client
+from tfc.temporal.common.media_tool_interceptor import MediaToolActivityInterceptor
 from tfc.temporal.common.registry import (
     get_activities_for_queue,
     get_workflows_for_queue,
@@ -23,6 +33,73 @@ from tfc.temporal.common.sentry_interceptor import (
     SentryInterceptor,
     configure_sentry_for_temporal,
 )
+
+
+def prewarm_workflow_input_types(workflows: list) -> int:
+    """Eagerly resolve workflow handler and dataclass type hints before polling.
+
+    Resolving ``typing.get_type_hints`` and nested dataclass annotations at
+    worker startup prevents first-activation payload decoding from stalling
+    inside Temporal's 2-second workflow deadlock detector.
+    """
+    visited: set[type] = set()
+    resolved_count = 0
+
+    def _resolve_dataclass(cls: object) -> None:
+        nonlocal resolved_count
+        if not isinstance(cls, type) or cls in visited:
+            return
+        if not dataclasses.is_dataclass(cls):
+            return
+        visited.add(cls)
+        try:
+            hints = typing.get_type_hints(cls)
+        except Exception as exc:  # noqa: BLE001 - best-effort startup warmup
+            logging.getLogger(__name__).debug(
+                "Skipping workflow type-hint prewarm for %r: %s", cls, exc
+            )
+            return
+        resolved_count += 1
+        for hint in hints.values():
+            _walk_type(hint)
+
+    def _walk_type(tp: object) -> None:
+        if isinstance(tp, type):
+            _resolve_dataclass(tp)
+            return
+        origin = typing.get_origin(tp)
+        if isinstance(origin, type):
+            _resolve_dataclass(origin)
+        for arg in typing.get_args(tp):
+            _walk_type(arg)
+
+    for wf_cls in workflows:
+        for attr_name in dir(wf_cls):
+            attr = getattr(wf_cls, attr_name, None)
+            if not callable(attr):
+                continue
+            if not any(
+                hasattr(attr, marker)
+                for marker in (
+                    "__temporal_workflow_run",
+                    "__temporal_signal_definition",
+                    "__temporal_query_definition",
+                    "__temporal_update_definition",
+                )
+            ):
+                continue
+            try:
+                hints = typing.get_type_hints(attr)
+            except Exception as exc:  # noqa: BLE001 - best-effort startup warmup
+                logging.getLogger(__name__).debug(
+                    "Skipping workflow type-hint prewarm for %r: %s", attr, exc
+                )
+                continue
+            resolved_count += 1
+            for hint in hints.values():
+                _walk_type(hint)
+
+    return resolved_count
 
 
 async def run_worker(
@@ -150,17 +227,20 @@ async def run_worker(
         note="Also set as default executor for sync_to_async",
     )
 
+    prewarm_workflow_input_types(workflows)
+
     # Base worker configuration
-    worker_kwargs = {
+    worker_kwargs: WorkerConfig = {
         "client": client,
         "task_queue": task_queue,
         "workflows": workflows,
         "activities": activities,
+        "workflow_runner": UnsandboxedWorkflowRunner(),
         # Dedicated thread pool for sync activities - prevents thread starvation
         "activity_executor": activity_executor,
         # Heartbeat throttling - prevents too frequent heartbeat calls
         "max_heartbeat_throttle_interval": timedelta(seconds=5),
-        "interceptors": [SentryInterceptor()],
+        "interceptors": [MediaToolActivityInterceptor(), SentryInterceptor()],
     }
 
     if graceful_shutdown_timeout:

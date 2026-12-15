@@ -1,8 +1,9 @@
-import { Box, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useRef, useEffect } from "react";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
+import { evalColumnStatusTitle } from "./evalColumnStatusTitle";
 
 export const CustomDevelopDetailColumn = (props) => {
   const { displayName, showColumnMenu, col, hideMenu, eGridHeader, api } =
@@ -39,6 +40,41 @@ export const CustomDevelopDetailColumn = (props) => {
         />
       );
     } else if (col.originType === "evaluation") {
+      const colStatus = (col?.status || "").toLowerCase();
+      if (colStatus === "failed" || colStatus === "error") {
+        const title = evalColumnStatusTitle("Failed", col?.metadata);
+        return (
+          <Tooltip title={title} arrow>
+            <Box sx={{ display: "flex" }}>
+              <Iconify
+                icon="solar:danger-circle-linear"
+                aria-label={title}
+                sx={{ color: "error.main" }}
+              />
+            </Box>
+          </Tooltip>
+        );
+      }
+      if (
+        colStatus === "partialcompleted" ||
+        colStatus === "partial_completed"
+      ) {
+        const title = evalColumnStatusTitle(
+          "Partially completed",
+          col?.metadata,
+        );
+        return (
+          <Tooltip title={title} arrow>
+            <Box sx={{ display: "flex" }}>
+              <Iconify
+                icon="solar:danger-triangle-linear"
+                aria-label={title}
+                sx={{ color: "warning.main" }}
+              />
+            </Box>
+          </Tooltip>
+        );
+      }
       return (
         <Iconify
           icon="material-symbols:check-circle-outline"
@@ -62,11 +98,11 @@ export const CustomDevelopDetailColumn = (props) => {
     } else if (col.originType === "extracted_entities") {
       return <Iconify icon="material-symbols:chip-extraction" sx={iconStyle} />;
     } else if (col.originType === "extracted_json") {
-      return <Iconify icon="mdi:code-json" sx={iconStyle} />;
+      return <Iconify icon="solar:code-square-linear" sx={iconStyle} />;
     } else if (col.originType === "python_code") {
-      return <Iconify icon="mdi:code" sx={iconStyle} />;
+      return <Iconify icon="solar:code-linear" sx={iconStyle} />;
     } else if (col.originType === "classification") {
-      return <Iconify icon="mingcute:classify-2-line" sx={iconStyle} />;
+      return <Iconify icon="solar:tag-linear" sx={iconStyle} />;
     } else if (col.originType === "api_call") {
       return <Iconify icon="hugeicons:api" sx={iconStyle} />;
     } else if (col.originType === "conditional") {
@@ -148,7 +184,7 @@ export const CustomDevelopDetailColumn = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={500} fontSize="13px" color={"text.secondary"}>
+        <Typography fontWeight={500} fontSize="12px" color={"text.secondary"}>
           {displayName}
         </Typography>
       </Box>

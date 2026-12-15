@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: monte-carlo
+version: 1.0.0
+name: Monte Carlo
+description: "Data observability from Monte Carlo: alerts, asset investigation, lineage and coverage gaps."
+vendor:
+  name: Monte Carlo
+  domains: [getmontecarlo.com]
+eeCategory: data
+group: other
+categories: [data, monitoring]
+tags: [data-observability, monitoring]
+docsUrl: https://docs.getmontecarlo.com/docs/mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.getmontecarlo.com/docs/mcp-server
+    fetchedAt: 2026-11-21

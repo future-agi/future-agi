@@ -33,6 +33,13 @@ def validate_jev_mapping(template_like, *, output, choice_scores, multi_choice, 
         _reject("JEV_EVAL_TYPE_UNSUPPORTED", "eval_type_id")
     if multi_choice or config.get("multi_choice"):
         _reject("JEV_MULTI_CHOICE_UNSUPPORTED", "multi_choice")
+    if config.get("ground_truth_blocks"):
+        _reject(
+            "JEV_FEW_SHOT_UNSUPPORTED",
+            "ground_truth_blocks",
+            "Ground truth is not supported with Jev models. Disable ground truth "
+            "or choose another evaluator model.",
+        )
     if config.get("few_shot_examples") or config.get("ground_truth_few_shot"):
         _reject("JEV_FEW_SHOT_UNSUPPORTED", "few_shot_examples")
     # agent_mode only drives AgentEvaluator. An LLM-judge template keeps the
@@ -108,6 +115,29 @@ def validate_jev_mapping(template_like, *, output, choice_scores, multi_choice, 
         question_type = "choice"
     if not question_type or raw.get("question_type", question_type) != question_type:
         _reject("JEV_MAPPING_INVALID", "jev_mapping.question_type")
+    from evaluations.decision_models import get_decision_model
+
+    decision = get_decision_model(config.get("model"))
+    if decision and decision.unavailable_reason:
+        _reject("DECISION_MODEL_UNAVAILABLE", "model", decision.unavailable_reason)
+    if decision and question_type not in decision.question_types:
+        _reject(
+            "DECISION_OUTPUT_UNSUPPORTED",
+            "output",
+            "The selected decision model does not support this output type.",
+        )
+    choice_count = len(choice_scores) if isinstance(choice_scores, dict) else 0
+    if (
+        decision
+        and question_type == "choice"
+        and (decision.min_choices, decision.max_choices) != (1, 255)
+        and not decision.min_choices <= choice_count <= decision.max_choices
+    ):
+        _reject(
+            "DECISION_CHOICES_UNSUPPORTED",
+            "choice_scores",
+            f"The selected decision model requires {decision.min_choices} to {decision.max_choices} choices.",
+        )
     for name, keys in [
         ("pass", {"criteria_true", "criteria_false", "threshold_source"}),
         ("choice", {"labels", "descriptions"}),

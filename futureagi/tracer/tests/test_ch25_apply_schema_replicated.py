@@ -348,6 +348,10 @@ class TestGoldenOutputForShippedFiles:
                 "tracer_eval_logger_v2",
                 "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/tracer_eval_logger_v2', '{replica}', _version, is_deleted)",
             ),
+            (
+                "trajectory_items",
+                "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/trajectory_items', '{replica}', persisted_at)",
+            ),
         ],
     )
     def test_engine_substr_matches(self, table, expected_engine_substr):
@@ -402,9 +406,7 @@ class TestAttrValueBloomIndexFile:
             "arrayMap(x -> lower(x), mapValues(attrs_string))" in s for s in adds
         )
         # number values are indexed raw — number filters never case-fold
-        assert any(
-            "mapValues(attrs_number)" in s and "arrayMap" not in s for s in adds
-        )
+        assert any("mapValues(attrs_number)" in s and "arrayMap" not in s for s in adds)
         for s in adds:
             assert "IF NOT EXISTS" in s
             assert "TYPE bloom_filter(0.01)" in s
@@ -546,6 +548,59 @@ class TestAttrValueNgramIndexFile:
         ).read_text()
         assert "MATERIALIZE INDEX idx_attrs_str_ngram" in raw
         assert "DEPLOY STEP" in raw
+
+    def test_every_statement_survives_replicated_rewrite(self, statements):
+        for stmt in statements:
+            assert _extract_table_name(stmt) == "spans"
+            out = _rewrite(stmt)
+            assert "ON CLUSTER 'default'" in out
+
+
+class TestEnvironmentReleaseDefaultExprAndIndexesFile:
+    """039_environment_release_default_expr_and_indexes.sql — metadata-only
+    DEFAULT expressions and skip indexes for environment/release on spans."""
+
+    @pytest.fixture()
+    def statements(self):
+        import pathlib
+
+        here = pathlib.Path(__file__).resolve().parents[1]
+        f = (
+            here
+            / "services"
+            / "clickhouse"
+            / "v2"
+            / "schema"
+            / "039_environment_release_default_expr_and_indexes.sql"
+        )
+        assert f.exists(), f"{f.name} missing from v2 schema dir"
+        return split_statements(f.read_text())
+
+    def test_declares_default_expressions_and_skip_indexes_without_mutations(
+        self, statements
+    ):
+        assert len(statements) == 4
+        assert (
+            "ADD COLUMN IF NOT EXISTS environment LowCardinality(String)"
+            in statements[0]
+        )
+        assert (
+            "ADD COLUMN IF NOT EXISTS release LowCardinality(String)" in statements[0]
+        )
+        assert (
+            "MODIFY COLUMN environment LowCardinality(String) DEFAULT multiIf("
+            in statements[1]
+        )
+        assert (
+            "MODIFY COLUMN release LowCardinality(String) DEFAULT multiIf("
+            in statements[1]
+        )
+        assert "ADD INDEX IF NOT EXISTS idx_environment environment" in statements[2]
+        assert "TYPE set(64) GRANULARITY 1" in statements[2]
+        assert "ADD INDEX IF NOT EXISTS idx_release release" in statements[3]
+        assert "TYPE bloom_filter(0.01) GRANULARITY 1" in statements[3]
+        assert not any("MATERIALIZE INDEX" in s for s in statements)
+        assert not any("UPDATE " in s.upper() for s in statements)
 
     def test_every_statement_survives_replicated_rewrite(self, statements):
         for stmt in statements:

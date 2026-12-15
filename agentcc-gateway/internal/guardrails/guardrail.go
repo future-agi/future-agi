@@ -2,6 +2,8 @@ package guardrails
 
 import (
 	"context"
+	"fmt"
+	"math"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -26,22 +28,133 @@ const (
 	ActionWarn
 	// ActionLog records the result without affecting the request.
 	ActionLog
+	// ActionMask is an organization's check that rewrote the request it read
+	// (its type's Masked variant) and lets it through, as ActionLog does.
+	// Only the action "mask" on a check whose type can rewrite (Masker)
+	// takes it; parseAction never returns it.
+	ActionMask
 )
+
+// TrajectoryContext is the request-scoped correlation snapshot available to
+// stateful guardrails. It intentionally contains identity/correlation data only;
+// policy, risk, and accumulated trajectory state belong in separate layers.
+//
+// Every field is a plain string copied out of the RequestContext, so the
+// snapshot stays valid after the request ends and the RequestContext goes back
+// to its pool. A guardrail that needs these values later must keep this
+// snapshot, never the RequestContext itself.
+//
+// Most fields are asserted by the caller and none of them is authenticated:
+// they say which activity belongs together, not who may do what. An empty
+// field means the request did not carry that identifier.
+type TrajectoryContext struct {
+	// RequestID is the gateway's ID for this one request.
+	RequestID string
+	// TraceID is the caller's x-agentcc-trace-id header, or one the gateway
+	// generated. Routes that do not read it leave it empty.
+	TraceID string
+	// SessionID is the caller's x-agentcc-session-id header, or the
+	// session_id in the body's metadata.
+	SessionID string
+	// UserID is the body's user field, or the API key's owner.
+	UserID string
+	// ConversationID is the caller's conversation or chat thread: metadata
+	// key gen_ai.conversation.id, falling back to conversation_id. It is
+	// narrower than SessionID, which can span unrelated tasks. The gateway
+	// never derives it from SessionID or A2AContextID.
+	ConversationID string
+	// A2ATaskID and A2AContextID are the A2A task and its context: metadata
+	// keys a2a_task_id and a2a_context_id, which the gateway's A2A server
+	// sets. On other routes a caller's metadata can carry the same keys.
+	A2ATaskID    string
+	A2AContextID string
+	// AgentID is the caller's agent: metadata key gen_ai.agent.id, falling
+	// back to agent_id.
+	AgentID string
+}
+
+// TrajectoryContextFromContext returns the normalized correlation context for a
+// guardrail invocation, or nil when ctx carries no RequestContext. The
+// pipeline attaches one for plugins' ProcessRequest and ProcessResponse
+// calls; guardrails that the engine runs asynchronously get nil.
+//
+// Call it at the start of Check, on Check's own goroutine, and keep the
+// result: a check that times out goes on running after the request may have
+// ended. AgentID is correlation-only metadata and must never be treated as an
+// authorization identity.
+func TrajectoryContextFromContext(ctx context.Context) *TrajectoryContext {
+	rc := models.GetRequestContext(ctx)
+	if rc == nil {
+		return nil
+	}
+
+	return &TrajectoryContext{
+		RequestID:      rc.RequestID,
+		TraceID:        rc.TraceID,
+		SessionID:      rc.SessionID,
+		UserID:         rc.UserID,
+		ConversationID: firstNonEmpty(rc.Metadata["gen_ai.conversation.id"], rc.Metadata["conversation_id"]),
+		A2ATaskID:      rc.Metadata["a2a_task_id"],
+		A2AContextID:   rc.Metadata["a2a_context_id"],
+		AgentID:        firstNonEmpty(rc.Metadata["gen_ai.agent.id"], rc.Metadata["agent_id"]),
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
 
 // CheckInput is the input to a guardrail check.
 type CheckInput struct {
-	Request  *models.ChatCompletionRequest
-	Response *models.ChatCompletionResponse // nil for pre-stage
-	Metadata map[string]string
+	Request *models.ChatCompletionRequest
+	// InspectionRequest, when set, holds a complete read-only inspection
+	// projection of a native pass-through request (such as Gemini structured
+	// parts, generationConfig, safetySettings, and non-standard roles) scanned
+	// alongside Request by secret detection without replacing pass-through
+	// remediation or tool views.
+	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
+	Response          *models.ChatCompletionResponse // nil for pre-stage
+	Metadata          map[string]string
+
+	// CallerMetadataKeys names the Metadata entries the caller sent as its own
+	// dimensions (models.RequestContext.CustomMetadataKeys). Every other entry
+	// was written by the gateway. A check that sends metadata out of the
+	// gateway, such as a webhook, sends only these and a few named identifiers.
+	CallerMetadataKeys []string
+
+	// Refusals are the model's refusals left out of Response for a shape
+	// check (answerInputFor), as text: a shape check's rules that judge
+	// what the text says (input-validation's deny_patterns) read them as
+	// content. Empty for every other check.
+	Refusals []string
+
+	// InspectionOnly marks a projection that must not be mutated for wire remediation.
+	InspectionOnly bool
 }
 
 // CheckResult is the output of a guardrail check.
 type CheckResult struct {
-	Pass    bool                   // true = safe, false = triggered
-	Score   float64                // 0.0 = safe, 1.0 = max violation
-	Action  Action                 // what action to take if triggered
-	Message string                 // human-readable explanation
-	Details map[string]interface{} // guardrail-specific metadata
+	// Err marks an execution failure, not a scored content decision. Engines
+	// apply fail_open before threshold evaluation, and realtime blocking policies
+	// refuse it regardless of score threshold; implementations must set it for
+	// transport, parsing, or evaluation errors.
+	Err error `json:"-"`
+	// FailureAdmitted records an unavailable check admitted by explicit policy.
+	FailureAdmitted bool `json:"-"`
+	InputRewritten  bool `json:"-"` // a remediator actually changed checked content
+	// RealtimeErr marks a verdict envelope that realtime checks refuse as
+	// unavailable. Chat checks keep the decoded verdict and ignore it.
+	RealtimeErr error                  `json:"-"`
+	Pass        bool                   // true = safe, false = triggered
+	Score       float64                // 0.0 = safe, 1.0 = max violation
+	Action      Action                 // what action to take if triggered
+	Message     string                 // human-readable explanation
+	Details     map[string]interface{} // guardrail-specific metadata
 }
 
 // Guardrail is the interface that all guardrail implementations must satisfy.
@@ -54,30 +167,97 @@ type Guardrail interface {
 	Check(ctx context.Context, input *CheckInput) *CheckResult
 }
 
+// RequestRewriter is a check that can rewrite the request it reads, as
+// pii-detection does with a remediation other than block (mask, redact or
+// hash). RewritesRequest says whether this one does.
+type RequestRewriter interface {
+	RewritesRequest() bool
+}
+
+// rewritesRequest says whether g can rewrite the request it reads.
+func rewritesRequest(g Guardrail) bool {
+	r, ok := g.(RequestRewriter)
+	return ok && r.RewritesRequest()
+}
+
+// Masker is a check type that can rewrite the request it reads, whatever one
+// check of it is configured to do (pii-detection). Masked is the check that
+// rewrites it: itself when it already does (a remediation of mask, redact
+// or hash), else a copy that masks each match as "***". An organization's
+// check of such a type may take the action "mask" (actionMask); a check of
+// any other type cannot.
+type Masker interface {
+	Masked() Guardrail
+}
+
+// CanMask says whether g's type can rewrite the request it reads (Masker),
+// so that an organization's check of it may take the action "mask".
+func CanMask(g Guardrail) bool {
+	_, ok := g.(Masker)
+	return ok
+}
+
 // TriggeredGuardrail records a guardrail that was triggered during execution.
 type TriggeredGuardrail struct {
-	Name      string  `json:"name"`
-	Score     float64 `json:"score"`
-	Threshold float64 `json:"threshold"`
-	Action    Action  `json:"action"`
-	Message   string  `json:"message"`
+	Name        string  `json:"name"`
+	Score       float64 `json:"score"`
+	Threshold   float64 `json:"threshold"`
+	Action      Action  `json:"action"`
+	Message     string  `json:"message"`
+	PolicyID    string  `json:"policy_id,omitempty"`
+	PolicyName  string  `json:"policy_name,omitempty"`
+	PolicyScope string  `json:"policy_scope,omitempty"`
+	Mode        string  `json:"mode,omitempty"`
+	Outcome     string  `json:"outcome,omitempty"`
+	WouldAction string  `json:"would_action,omitempty"`
 }
 
 // PipelineResult is the aggregate result of running all guardrails in a stage.
 type PipelineResult struct {
-	Blocked   bool
-	Warnings  []string
-	Triggered []TriggeredGuardrail
+	// Unavailable marks a blocking execution failure, never a content verdict.
+	Unavailable    bool
+	UnavailableErr error
+	Blocked        bool
+	Warnings       []string
+	Triggered      []TriggeredGuardrail
+	// Unapplied names the rule that rewrites the request and did not
+	// finish, so its rewrite was not applied: the block is its refusal
+	// (remediation_unavailable), and its Triggered entry says why.
+	Unapplied string
 }
 
 // shouldTrigger applies the configured threshold to score-based guardrails.
-// Guardrails that return Pass=false without a score still trigger as hard failures.
+// Execution failures trigger regardless of score. Pass=false without a score is a hard rejection.
 func shouldTrigger(result *CheckResult, threshold float64) bool {
 	if result == nil {
 		return false
+	}
+	if result.Err != nil {
+		return true
 	}
 	if result.Score > threshold {
 		return true
 	}
 	return !result.Pass && result.Score <= 0
+}
+
+// checkResultError validates the execution envelope without reinterpreting a
+// legitimate rejecting result as an outage (which fail_open would then let through).
+func checkResultError(cr *CheckResult) error {
+	if cr == nil {
+		return fmt.Errorf("guardrail returned no result")
+	}
+	if cr.Err != nil {
+		return cr.Err
+	}
+	if math.IsNaN(cr.Score) || math.IsInf(cr.Score, 0) || cr.Score < 0 || cr.Score > 1 {
+		return fmt.Errorf("guardrail returned invalid score: %v", cr.Score)
+	}
+	return nil
+}
+
+// RequestTextChecker is implemented by checks that inspect only request
+// messages. Realtime post-stage text is passed to them as a request message.
+type RequestTextChecker interface {
+	ChecksRequestTextOnly()
 }

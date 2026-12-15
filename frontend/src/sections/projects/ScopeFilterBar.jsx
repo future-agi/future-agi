@@ -113,10 +113,10 @@ export default function ScopeFilterBar({
           startIcon={
             filters.length ? (
               <Badge variant="dot" color="error" overlap="circular">
-                <Iconify icon="mdi:filter-outline" width={16} />
+                <Iconify icon="solar:filter-linear" width={16} />
               </Badge>
             ) : (
-              <Iconify icon="mdi:filter-outline" width={16} />
+              <Iconify icon="solar:filter-linear" width={16} />
             )
           }
           onClick={() => setPanelAnchor(filterButtonRef.current)}
@@ -137,7 +137,7 @@ export default function ScopeFilterBar({
             inputProps={{ "aria-label": "Search users", maxLength: 200 }}
             sx={{
               width: 200,
-              "& .MuiInputBase-root": { height: 28, fontSize: 13 },
+              "& .MuiInputBase-root": { height: 28, fontSize: 12 },
             }}
           />
         )}

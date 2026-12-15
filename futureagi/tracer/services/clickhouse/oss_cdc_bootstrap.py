@@ -112,8 +112,8 @@ _NATIVE_FILES = {
     "end_users": "017_end_users.sql",
     "trace_sessions": "018_trace_sessions.sql",
 }
-# Final native column overrides/additions from 002/005/013/014/015. Inspection
-# data only: deliberately not an ALTER interpreter or a native apply path.
+# Final native column overrides/additions from 002/005/013/014/015/028/039.
+# Inspection data only: deliberately not an ALTER interpreter or a native apply path.
 _SPAN_COLUMNS = {
     "attributes_extra": "String DEFAULT '{}'",
     "trace_name": "String MATERIALIZED ifNull(dictGetOrDefault('trace_dict', 'name', toUUID(trace_id), ''), '')",
@@ -126,6 +126,55 @@ _SPAN_COLUMNS = {
     "temperature": "Nullable(Float64) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.temperature'), attrs_number['gen_ai.request.temperature'], NULL)",
     "top_p": "Nullable(Float64) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.top_p'), attrs_number['gen_ai.request.top_p'], NULL)",
     "max_tokens": "Nullable(Int32) MATERIALIZED if(mapContains(attrs_number, 'gen_ai.request.max_tokens'), toInt32(attrs_number['gen_ai.request.max_tokens']), NULL)",
+    "environment": (
+        "LowCardinality(String) DEFAULT multiIf("
+        "mapContains(attrs_string, 'langfuse.environment') AND (trimBoth(attrs_string['langfuse.environment']) != ''), trimBoth(attrs_string['langfuse.environment']), "
+        "mapContains(attrs_string, 'deployment.environment.name') AND (trimBoth(attrs_string['deployment.environment.name']) != ''), trimBoth(attrs_string['deployment.environment.name']), "
+        "mapContains(attrs_string, 'deployment.environment') AND (trimBoth(attrs_string['deployment.environment']) != ''), trimBoth(attrs_string['deployment.environment']), "
+        "mapContains(attrs_string, 'environment') AND (trimBoth(attrs_string['environment']) != ''), trimBoth(attrs_string['environment']), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'langfuse.environment.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'langfuse.environment.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'langfuse.environment.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'langfuse.environment.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'deployment.environment.name.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'deployment.environment.name.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'deployment.environment.name.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'deployment.environment.name.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'deployment.environment.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'deployment.environment.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'deployment.environment.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'deployment.environment.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'environment.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'environment.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'environment.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'environment.:`Date`')), ''), "
+        "'default')"
+    ),
+    "release": (
+        "LowCardinality(String) DEFAULT multiIf("
+        "mapContains(attrs_string, 'langfuse.release') AND (trimBoth(attrs_string['langfuse.release']) != ''), trimBoth(attrs_string['langfuse.release']), "
+        "mapContains(attrs_string, 'release') AND (trimBoth(attrs_string['release']) != ''), trimBoth(attrs_string['release']), "
+        "mapContains(attrs_string, 'service.version') AND (trimBoth(attrs_string['service.version']) != ''), trimBoth(attrs_string['service.version']), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'langfuse.release.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'langfuse.release.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'langfuse.release.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'langfuse.release.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'release.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'release.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'release.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'release.:`Date`')), ''), "
+        "trimBoth(ifNull(getSubcolumn(resource_attrs, 'service.version.:`String`'), '')) != '', trimBoth(ifNull(getSubcolumn(resource_attrs, 'service.version.:`String`'), '')), "
+        "ifNull(toString(getSubcolumn(resource_attrs, 'service.version.:`Date`')), '') != '', ifNull(toString(getSubcolumn(resource_attrs, 'service.version.:`Date`')), ''), "
+        "'')"
+    ),
+}
+# The 028 constant-default spelling of environment and release. A spans table
+# bootstrapped before 039 keeps it: the native bootstrap never ALTERs a
+# retained table and 039 runs only through apply_schema. Readers fall back to
+# the OTEL attributes for 'default' / '', so inspection accepts either shape.
+_SPAN_COLUMNS_028 = {
+    "environment": "LowCardinality(String) DEFAULT 'default'",
+    "release": "LowCardinality(String) DEFAULT ''",
+}
+# The six pointer columns 040_trajectory_items.sql adds to spans. The OSS
+# bootstrap never creates them, but an operator may apply 040 by hand, so
+# inspection accepts spans with none of them or with all six exactly as 040
+# declares them. Any partial or different set is still refused.
+_TRAJECTORY_SPAN_COLUMNS = {
+    "input_item_hashes": "Array(String) DEFAULT []",
+    "output_item_hashes": "Array(String) DEFAULT []",
+    "tool_def_hashes": "Array(String) DEFAULT []",
+    "item_scope_id": "String DEFAULT ''",
+    "payload_encoding": "LowCardinality(String) DEFAULT 'inline'",
+    "payload_envelope": "String DEFAULT ''",
 }
 _LEDGER_DDL = """
 CREATE TABLE IF NOT EXISTS schema_versions (
@@ -393,6 +442,18 @@ def _check_table(
         expected.update(
             {key: _column(_tokens(value)) for key, value in _SPAN_COLUMNS.items()}
         )
+        present = set(_TRAJECTORY_SPAN_COLUMNS) & set(columns)
+        if present and present != set(_TRAJECTORY_SPAN_COLUMNS):
+            raise BootstrapError(
+                f"{name}: partial 040 trajectory columns {sorted(present)}"
+            )
+        if present:
+            expected.update(
+                {
+                    key: _column(_tokens(value))
+                    for key, value in _TRAJECTORY_SPAN_COLUMNS.items()
+                }
+            )
     if name == "trace_session" and not native and not source_owned:
         expected.update(
             {
@@ -420,6 +481,13 @@ def _check_table(
                 ][name, key]
                 if actual[key] == (_tokens(data_type), kind, _tokens(expression)):
                     continue  # exact server spelling, not arbitrary expression equivalence
+            if (
+                native
+                and name == "spans"
+                and key in _SPAN_COLUMNS_028
+                and actual[key] == _column(_tokens(_SPAN_COLUMNS_028[key]))
+            ):
+                continue  # retained pre-039 layout, exact 028 spelling only
             if native and name == "spans" and key == "trace_name":
                 # Only this complete native expression has a qualified equivalent.
                 # database comes from the explicit target/currentDatabase check,
@@ -462,8 +530,8 @@ def _source_definitions(
 ) -> dict[str, str]:
     """Inspection-only profile from independent PG metadata, never executed.
 
-    PeerDB owns all source columns and the ID-keyed transport layout. Only the
-    fixed derived eval columns are optional before their named migration. Keep
+    PeerDB owns all source columns and the ID-keyed transport layout. Only packaged
+    additions are optional on the destination before their named migration. Keep
     the application's required column names without copying its old, lossy types.
     """
     required_tables = set(landing_tables(include_usage_schema=include_usage_schema))
@@ -482,6 +550,18 @@ def _source_definitions(
         }
         if required - columns.keys():
             raise BootstrapError(f"{name}: missing application source columns")
+        # Unlike derived fields, source-owned ADDs must reproduce the inspected PG type.
+        for migration_name, cols in upgrade.MIGRATIONS.items():
+            if migration_name in (
+                upgrade.MIGRATION_NAME,
+                "cdc_002_usage_eval_fields.sql",
+            ):
+                continue
+            for (target, column), (expected_type, _, _) in cols.items():
+                if target == name and columns[column] != expected_type:
+                    raise BootstrapError(
+                        f"{name}.{column}: expected PostgreSQL mapping {expected_type}"
+                    )
         fields = [f"`{column}` {data_type}" for column, data_type in table.columns]
         fields.extend(
             f"`{column}` {data_type} {kind} {expression}"
@@ -868,7 +948,7 @@ def bootstrap_cdc(
     """One serialized apply, no retries/cleanup. Any failure stops subsequent DDL.
 
     With inspect_source, PeerDB-created tables are prerequisites, never CREATE or
-    ALTER targets except for the four derived eval columns when usage is selected.
+    ALTER targets except for the packaged agent fields and optional derived eval fields.
     No cdc001 is applied or recorded. Without inspect_source the separately
     qualified canonical path is retained.
 
@@ -902,7 +982,7 @@ def bootstrap_cdc(
     )
     if set(middle.missing) & set(landing):
         raise BootstrapError("landing CREATE did not establish its postcondition")
-    # Inspect both before any ADD, so an incompatible later upgrade cannot
+    # Inspect every migration before any ADD, so an incompatible later upgrade cannot
     # leave a newly applied earlier one behind. Do not replay native migrations.
     states = [
         upgrade.inspect_upgrade(client, migration_name=name)

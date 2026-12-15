@@ -9,6 +9,7 @@ import React, {
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import PropTypes from "prop-types";
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -27,7 +28,9 @@ import {
   formatCost,
   formatTokenCount,
 } from "src/sections/projects/LLMTracing/formatters";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
+import remarkGfm from "remark-gfm";
+import { format } from "date-fns";
 import {
   JsonView,
   allExpanded,
@@ -40,13 +43,38 @@ import { enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import ContextTraceCaptureAction from 'src/sections/skills/contexts/ContextTraceCaptureAction';
+import {
+  contextHintFrom,
+  physicalCaptureRef,
+} from 'src/sections/skills/contexts/physical-capture-ref';
+import { Link as RouterLink } from "react-router-dom";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import {
+  ERROR_TYPE_DETAIL,
+  EVIDENCE,
+  RAN_AFTER_LOADING,
+  askedFor,
+  askedForVersion,
+  versionName,
+  viaName,
+  ownName,
+} from "src/sections/skills/runtime/runtimeCopy";
+import { buildSkillTraceLink } from "src/sections/skills/utils/traces";
+import {
+  OBSERVE_SKILL_COPY,
+  ranAfterLoading,
+  ranAfterLoadingChip,
+  skillLoadIdentity,
+  skillVersionHref,
+} from "src/sections/projects/LLMTracing/skillFilters";
 import SmartPreview from "./SmartPreview";
 import { isOpenAIMessages } from "./ChatMessageView";
 import useSearchHighlight from "./useSearchHighlight";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
 import { normalizeTags } from "./tagUtils";
 import TagChip from "./TagChip";
-import TagInput from "./TagInput";
+import ProjectTagInput from "./ProjectTagInput";
 import EvalsTabView, { collectAllEvalsFromEntry } from "./EvalsTabView";
 import EvalRollupBreakdown from "./EvalRollupSection/EvalRollupBreakdown";
 import { openFixWithFalcon } from "src/sections/falcon-ai/helpers/openFixWithFalcon";
@@ -59,6 +87,7 @@ import {
 } from "src/components/multimodal/extractMediaSrc";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import SingleImageViewerProvider from "src/sections/develop-detail/Common/SingleImageViewer/SingleImageViewerProvider";
+import { resolveSpanUsageMetrics } from "./traceUsageTotals";
 
 /* ── helpers ──────────────────────────────────────────── */
 
@@ -68,6 +97,16 @@ function getSpan(entry) {
 
 function chipValue(v, fallback = "-") {
   return v != null && v !== "" && v !== 0 ? String(v) : fallback;
+}
+
+function compactSpanId(id) {
+  if (!id) return "";
+  const s = String(id);
+  if (s.includes("::")) {
+    const [left, right] = s.split("::");
+    return `${left.slice(0, 8)}::${right.slice(0, 8)}`;
+  }
+  return s.length > 20 ? `${s.slice(0, 14)}…` : s;
 }
 
 function copyText(text) {
@@ -279,9 +318,34 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
               {jsonPretty}
             </SyntaxHighlighter>
           ) : (
-            /* Plain text / Markdown */
-            <Box sx={{ "& p": { m: 0 }, "& pre": { whiteSpace: "pre-wrap" } }}>
-              <Markdown>{textContent}</Markdown>
+            /* Plain text / Markdown (GFM table support) */
+            <Box
+              sx={{
+                whiteSpace: "normal",
+                "& p": { m: 0, mb: 0.75, whiteSpace: "pre-wrap" },
+                "& p:last-child": { mb: 0 },
+                "& pre": { whiteSpace: "pre-wrap", m: 0, my: 0.75 },
+                "& table": {
+                  borderCollapse: "collapse",
+                  width: "100%",
+                  my: 0.75,
+                  display: "block",
+                  overflowX: "auto",
+                },
+                "& th, & td": {
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
+                  px: 1,
+                  py: 0.5,
+                  textAlign: "left",
+                },
+                "& th": {
+                  fontWeight: 600,
+                  color: "text.secondary",
+                },
+              }}
+            >
+              <Markdown remarkPlugins={[remarkGfm]}>{textContent}</Markdown>
             </Box>
           )}
         </Box>
@@ -346,9 +410,11 @@ const JsonPreviewBlock = ({
     ) {
       data.metadata = span.metadata;
     }
-    // If nothing above, show the full span
+    // If nothing above, show the captured span without synthetic annotations
     if (Object.keys(data).length === 0) {
-      return span || {};
+      if (!span) return {};
+      const { error_feed: _errorFeed, ...capturedSpan } = span;
+      return capturedSpan;
     }
     return data;
   }, [span, input, output, attributes]);
@@ -504,7 +570,7 @@ JsonPreviewBlock.propTypes = {
 
 /* ── LogViewTable — flat log view (root span only) ── */
 
-import { getTypeConfig } from "./spanTypeConfig";
+import { getSpanTypeConfig } from "./spanTypeConfig";
 
 function flattenSpansChronological(entries) {
   const result = [];
@@ -551,7 +617,7 @@ const LogViewRow = ({
 }) => {
   const { span, depth, entry } = item;
   const type = (span.observation_type || "unknown").toLowerCase();
-  const cfg = getTypeConfig(type);
+  const cfg = getSpanTypeConfig(type, span.name);
   const name = span.name || "unnamed";
   const latency = span.latency_ms ?? span.latency ?? 0;
   const startTime = span.start_time;
@@ -889,6 +955,9 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      {flatList.some(({ entry }) => entry.annotation_unavailable) && (
+        <Alert severity="warning">Annotations couldn&apos;t be loaded</Alert>
+      )}
       {/* Toolbar: Search | Markdown/JSON | Align | Expand | Copy */}
       <Stack
         direction="row"
@@ -1164,7 +1233,13 @@ LogViewTable.propTypes = {
 
 /* ── InlineTagsRow — always-visible tag chips with add/remove ── */
 
-const InlineTagsRow = ({ tags = [], traceId, spanId, readOnly = false }) => {
+const InlineTagsRow = ({
+  tags = [],
+  traceId,
+  spanId,
+  projectId,
+  readOnly = false,
+}) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
 
@@ -1235,7 +1310,8 @@ const InlineTagsRow = ({ tags = [], traceId, spanId, readOnly = false }) => {
                 setIsAdding(false);
             }}
           >
-            <TagInput
+            <ProjectTagInput
+              projectId={projectId}
               onAdd={(newTag) => {
                 persist([...normalized, newTag]);
                 setIsAdding(false);
@@ -1263,6 +1339,7 @@ InlineTagsRow.propTypes = {
   tags: PropTypes.array,
   traceId: PropTypes.string,
   spanId: PropTypes.string,
+  projectId: PropTypes.string,
   readOnly: PropTypes.bool,
 };
 
@@ -1674,11 +1751,260 @@ EventCard.propTypes = { event: PropTypes.object };
 
 /* ── SpanDetailPane ───────────────────────────────────── */
 
+// ── Skill traces (SKILL-TRACES §7.2, UX-04, UX-13) ──────────────────────
+// Read from the selected span's own attributes, with no extra request.
+
+const SKILL_CARD = OBSERVE_SKILL_COPY.card;
+
+function SkillCardRow({ label, children }) {
+  return (
+    <Stack direction="row" spacing={1} sx={{ minWidth: 0 }}>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ width: 112, flexShrink: 0 }}
+      >
+        {label}
+      </Typography>
+      <Box
+        sx={{
+          minWidth: 0,
+          typography: "caption",
+          color: "text.primary",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {children}
+      </Box>
+    </Stack>
+  );
+}
+
+SkillCardRow.propTypes = {
+  label: PropTypes.string.isRequired,
+  children: PropTypes.node,
+};
+
+const yesNo = (value) =>
+  value === null || value === undefined
+    ? null
+    : value
+      ? SKILL_CARD.yes
+      : SKILL_CARD.no;
+
+export function SkillSpanSection({ span, projectId, beforeFirstLoad }) {
+  const enabled = useSkillTracesEnabled();
+  const identity = useMemo(() => skillLoadIdentity(span), [span]);
+  const ran = useMemo(
+    () => (identity ? { refs: [], truncated: false } : ranAfterLoading(span)),
+    [identity, span],
+  );
+  if (!enabled || !span) return null;
+
+  if (identity) {
+    const asked =
+      identity.requestedLabel != null
+        ? askedFor(identity.requestedLabel)
+        : identity.requestedVersion != null
+          ? askedForVersion(identity.requestedVersion)
+          : null;
+    const versionHref = skillVersionHref(identity.skillId, identity.version);
+    const tracesHref =
+      !identity.failed && identity.versionId && projectId
+        ? buildSkillTraceLink({ projectId, versionId: identity.versionId })
+        : null;
+    const copyDigest = async () => {
+      try {
+        await navigator.clipboard.writeText(identity.digest);
+        enqueueSnackbar(SKILL_CARD.digestCopied, { variant: "success" });
+      } catch {
+        /* clipboard unavailable: the digest stays selectable */
+      }
+    };
+    return (
+      <Box
+        role="region"
+        aria-label={identity.failed ? SKILL_CARD.failedTitle : SKILL_CARD.title}
+        data-skill-load-card={identity.failed ? "failed" : "loaded"}
+        sx={{
+          mb: 1.5,
+          p: 1.5,
+          border: "1px solid",
+          borderColor: identity.failed ? "error.main" : "divider",
+          borderRadius: "6px",
+          bgcolor: "background.paper",
+        }}
+      >
+        <Typography
+          variant="caption"
+          sx={{
+            display: "block",
+            fontWeight: 600,
+            mb: 1,
+            color: identity.failed ? "error.main" : "text.primary",
+          }}
+        >
+          {identity.failed ? SKILL_CARD.failedTitle : SKILL_CARD.title}
+        </Typography>
+        <Stack spacing={0.5}>
+          <SkillCardRow
+            label={identity.failed ? SKILL_CARD.nameAsReported : SKILL_CARD.name}
+          >
+            {identity.name || OBSERVE_SKILL_COPY.unknownSkill}
+          </SkillCardRow>
+          {!identity.failed && identity.version != null && (
+            <SkillCardRow label={SKILL_CARD.version}>
+              {versionName(identity.version)}
+            </SkillCardRow>
+          )}
+          {!identity.failed && identity.digest && (
+            <SkillCardRow label={SKILL_CARD.digest}>
+              <Stack direction="row" spacing={0.5} alignItems="center">
+                <Box component="span" sx={{ fontFamily: "monospace" }}>
+                  {identity.digest}
+                </Box>
+                <IconButton
+                  size="small"
+                  aria-label={SKILL_CARD.copyDigest}
+                  onClick={copyDigest}
+                >
+                  <Iconify icon="solar:copy-linear" width={12} />
+                </IconButton>
+              </Stack>
+            </SkillCardRow>
+          )}
+          {asked && <SkillCardRow label={SKILL_CARD.askedFor}>{asked}</SkillCardRow>}
+          {identity.via && <SkillCardRow label={SKILL_CARD.via}>{viaName(identity.via)}</SkillCardRow>}
+          {!identity.failed && identity.evidence && (
+            <SkillCardRow label={SKILL_CARD.evidence}>
+              {ownName(EVIDENCE, identity.evidence, identity.evidence)}
+            </SkillCardRow>
+          )}
+          {!identity.failed && yesNo(identity.cached) && (
+            <SkillCardRow label={SKILL_CARD.cached}>{yesNo(identity.cached)}</SkillCardRow>
+          )}
+          {!identity.failed && identity.rootFile !== null && (
+            <SkillCardRow label={SKILL_CARD.rootFile}>
+              {identity.rootFile ? SKILL_CARD.rootFileYes : SKILL_CARD.rootFileNo}
+            </SkillCardRow>
+          )}
+          {!identity.failed && identity.files != null && (
+            <SkillCardRow label={SKILL_CARD.files}>{identity.files}</SkillCardRow>
+          )}
+          {!identity.failed && identity.bytes != null && (
+            <SkillCardRow label={SKILL_CARD.bytes}>{identity.bytes}</SkillCardRow>
+          )}
+          {identity.failed && (
+            <SkillCardRow label={SKILL_CARD.errorType}>
+              {ownName(ERROR_TYPE_DETAIL, identity.errorType, ERROR_TYPE_DETAIL.other)}
+            </SkillCardRow>
+          )}
+          {identity.failed && (
+            <Typography variant="caption" color="text.secondary">
+              {OBSERVE_SKILL_COPY.matchedByReportedName}
+            </Typography>
+          )}
+        </Stack>
+        {(versionHref || tracesHref) && (
+          <Stack direction="row" spacing={2} sx={{ mt: 1, flexWrap: "wrap" }} useFlexGap>
+            {versionHref && (
+              <Typography
+                variant="caption"
+                component={RouterLink}
+                to={versionHref}
+                sx={{ color: "primary.main" }}
+              >
+                {OBSERVE_SKILL_COPY.openSkillVersion}
+              </Typography>
+            )}
+            {tracesHref && (
+              <Typography
+                variant="caption"
+                component={RouterLink}
+                to={tracesHref}
+                sx={{ color: "primary.main" }}
+              >
+                {OBSERVE_SKILL_COPY.allTracesThatLoaded}
+              </Typography>
+            )}
+          </Stack>
+        )}
+      </Box>
+    );
+  }
+
+  if (!ran.refs.length && !beforeFirstLoad) return null;
+  return (
+    <Box
+      role="region"
+      aria-label={RAN_AFTER_LOADING}
+      sx={{ mb: 1.5, display: "flex", flexDirection: "column", gap: 0.5 }}
+    >
+      {ran.refs.length > 0 && (
+        <>
+          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+            {RAN_AFTER_LOADING}
+          </Typography>
+          <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap" }}>
+            {ran.refs.map((ref) => (
+              <Chip
+                key={ref.ref}
+                size="small"
+                label={ranAfterLoadingChip(ref)}
+                sx={{ bgcolor: "background.neutral" }}
+              />
+            ))}
+          </Stack>
+          {ran.truncated && (
+            <Typography variant="caption" color="text.secondary">
+              {SKILL_CARD.ranAfterLoadingTruncated}
+            </Typography>
+          )}
+        </>
+      )}
+      {!ran.refs.length && beforeFirstLoad && (
+        <Stack direction="row" spacing={0.5} alignItems="center">
+          <Box
+            component="span"
+            aria-hidden
+            sx={{
+              width: 16,
+              height: 16,
+              borderRadius: "50%",
+              border: "1px solid",
+              borderColor: "divider",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              typography: "caption",
+              color: "text.secondary",
+            }}
+          >
+            ?
+          </Box>
+          <Typography variant="caption" color="text.secondary">
+            {OBSERVE_SKILL_COPY.beforeFirstLoad(beforeFirstLoad)}
+          </Typography>
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
+SkillSpanSection.propTypes = {
+  span: PropTypes.object,
+  projectId: PropTypes.string,
+  // Name of the first skill loaded in the trace, when this span started
+  // before it (from the trace's skills read); null otherwise.
+  beforeFirstLoad: PropTypes.string,
+};
+
 const SpanDetailPane = ({
   entry,
   allSpans,
   traceStartTime,
   isRootSpan,
+  traceSummary = null,
   traceTags,
   projectId,
   onClose,
@@ -1687,6 +2013,7 @@ const SpanDetailPane = ({
   initialEvalFocus = false,
   drawerOpen = true,
   readOnly = false,
+  skillCoverage = null,
 }) => {
   const [activeTab, setActiveTab] = useState("preview");
   const evalFocusSeededRef = useRef(false);
@@ -1735,6 +2062,11 @@ const SpanDetailPane = ({
   const output = span?.output;
   const spanEvents = span?.span_events || [];
 
+  const resolvedUsage = useMemo(
+    () => resolveSpanUsageMetrics(span, { isRootSpan, traceSummary }),
+    [span, isRootSpan, traceSummary],
+  );
+
   // Build metric chips — show key properties
   const chips = useMemo(() => {
     if (!span) return [];
@@ -1743,10 +2075,7 @@ const SpanDetailPane = ({
     const model = span.model;
     const provider = span.provider;
     const latency = span.latency_ms || span.latency;
-    const totalTokens = span.total_tokens;
-    const promptTokens = span.prompt_tokens;
-    const completionTokens = span.completion_tokens;
-    const cost = span.cost;
+    const { totalTokens, promptTokens, completionTokens, cost } = resolvedUsage;
     const status = span.status;
 
     // Only include chips that have values (skip empty ones)
@@ -1757,7 +2086,13 @@ const SpanDetailPane = ({
       status && { label: "Status", value: status },
       startTime && {
         label: "Start time",
-        value: new Date(startTime).toLocaleString(),
+        value: (() => {
+          try {
+            return format(new Date(startTime), "MMM d, HH:mm:ss");
+          } catch {
+            return String(startTime);
+          }
+        })(),
       },
       latency != null && {
         label: "Duration",
@@ -1781,7 +2116,7 @@ const SpanDetailPane = ({
       },
     ];
     return all.filter(Boolean);
-  }, [span]);
+  }, [span, resolvedUsage]);
 
   const hasLogView = allSpans?.length > 0;
   const TAB_CONFIG = useMemo(() => {
@@ -1813,6 +2148,8 @@ const SpanDetailPane = ({
 
   if (!span) return null;
 
+  const captureRef = !readOnly ? physicalCaptureRef(projectId, span) : null;
+
   return (
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
       {/* ── Span Header ────────────────────────────── */}
@@ -1829,23 +2166,35 @@ const SpanDetailPane = ({
           direction="row"
           justifyContent="space-between"
           alignItems="flex-start"
+          flexWrap="wrap"
+          columnGap={1.5}
+          rowGap={1}
         >
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Stack direction="row" alignItems="center" spacing={0.5}>
+          <Box sx={{ flex: "1 1 180px", minWidth: 0, overflow: "hidden" }}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.5}
+              sx={{ minWidth: 0 }}
+            >
               <Typography
                 variant="body1"
                 noWrap
+                title={span.name || "unnamed"}
                 sx={{
                   fontSize: 13,
                   fontWeight: 500,
                   fontFamily: "'IBM Plex Sans', sans-serif",
+                  minWidth: 0,
                 }}
               >
                 {span.name || "unnamed"}
               </Typography>
               <IconButton
                 size="small"
+                aria-label="Copy span name"
                 onClick={() => copyText(span.name || "")}
+                sx={{ flexShrink: 0 }}
               >
                 <Iconify
                   icon="solar:copy-linear"
@@ -1854,18 +2203,31 @@ const SpanDetailPane = ({
                 />
               </IconButton>
             </Stack>
-            <Stack direction="row" alignItems="center" spacing={0.25}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.25}
+              sx={{ minWidth: 0 }}
+            >
               <Typography
                 variant="caption"
+                noWrap
+                title={span.id || undefined}
                 sx={{
                   fontFamily: "monospace",
                   color: "text.secondary",
                   fontSize: 12,
+                  minWidth: 0,
                 }}
               >
-                {span.id}
+                {compactSpanId(span.id)}
               </Typography>
-              <IconButton size="small" onClick={() => copyText(span.id || "")}>
+              <IconButton
+                size="small"
+                aria-label="Copy span ID"
+                onClick={() => copyText(span.id || "")}
+                sx={{ flexShrink: 0 }}
+              >
                 <Iconify
                   icon="solar:copy-linear"
                   width={12}
@@ -1875,23 +2237,46 @@ const SpanDetailPane = ({
             </Stack>
           </Box>
 
-          {/* Actions button */}
-          {onAction && (
-            <Button
-              size="small"
-              variant="outlined"
-              endIcon={
-                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
-              }
-              onClick={(e) => onAction("_open", e.currentTarget)}
+          {(captureRef || onAction) && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              useFlexGap
               sx={{
-                borderColor: "divider",
-                color: "text.primary",
-                "&:hover": { borderColor: "border.hover" },
+                flexShrink: 0,
+                flexWrap: "wrap",
+                maxWidth: "100%",
+                "& > *": { flexShrink: 0 },
               }}
             >
-              Actions
-            </Button>
+              {/* J2: carry the exact observed identity; shared/read-only traces cannot capture. */}
+              {captureRef && (
+                <ContextTraceCaptureAction
+                  traceRef={captureRef}
+                  contextHint={contextHintFrom(span)}
+                />
+              )}
+              {/* Actions button */}
+              {onAction && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  endIcon={
+                    <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                  }
+                  onClick={(e) => onAction("_open", e.currentTarget)}
+                  sx={{
+                    flexShrink: 0,
+                    borderColor: "divider",
+                    color: "text.primary",
+                    "&:hover": { borderColor: "border.hover" },
+                  }}
+                >
+                  Actions
+                </Button>
+              )}
+            </Stack>
           )}
         </Stack>
 
@@ -1907,6 +2292,7 @@ const SpanDetailPane = ({
           tags={span?.tags || []}
           traceId={span?.trace}
           spanId={span?.id}
+          projectId={projectId}
           readOnly={readOnly}
         />
       </Box>
@@ -2075,6 +2461,15 @@ const SpanDetailPane = ({
               />
             </Stack>
 
+            <SkillSpanSection
+              span={span}
+              projectId={projectId}
+              beforeFirstLoad={
+                skillCoverage?.spanIdsBeforeFirstLoad?.includes?.(span?.id)
+                  ? skillCoverage.firstSkillName || null
+                  : null
+              }
+            />
             <Box ref={previewContentRef}>
               <SmartPreview
                 span={span}
@@ -2087,6 +2482,7 @@ const SpanDetailPane = ({
                 AttributesCard={AttributesCard}
                 JsonPreviewBlock={JsonPreviewBlock}
                 drawerOpen={drawerOpen}
+                displayUsage={resolvedUsage}
               />
             </Box>
           </Box>
@@ -2746,6 +3142,7 @@ SpanDetailPane.propTypes = {
   allSpans: PropTypes.array,
   traceStartTime: PropTypes.any,
   isRootSpan: PropTypes.bool,
+  traceSummary: PropTypes.object,
   traceTags: PropTypes.array,
   projectId: PropTypes.string,
   onClose: PropTypes.func.isRequired,
@@ -2754,6 +3151,12 @@ SpanDetailPane.propTypes = {
   initialEvalFocus: PropTypes.bool,
   drawerOpen: PropTypes.bool,
   readOnly: PropTypes.bool,
+  // From the trace's skills read (SKILL-TRACES §6.6 endpoint 7): the ids of
+  // spans that started before the first load, and that skill's name.
+  skillCoverage: PropTypes.shape({
+    spanIdsBeforeFirstLoad: PropTypes.array,
+    firstSkillName: PropTypes.string,
+  }),
 };
 
 export default React.memo(SpanDetailPane);

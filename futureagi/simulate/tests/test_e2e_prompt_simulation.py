@@ -19,7 +19,8 @@ from unittest.mock import MagicMock, patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase, TransactionTestCase
 from rest_framework import status
-from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.test import APIRequestFactory
+from rest_framework.test import force_authenticate as _drf_force_authenticate
 
 from accounts.models import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -41,9 +42,31 @@ from simulate.views.prompt_simulation import (
     PromptSimulationScenariosView,
 )
 from tfc.constants.roles import OrganizationRoles
-from tfc.middleware.workspace_context import clear_workspace_context, set_workspace_context
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 
 User = get_user_model()
+
+
+def force_authenticate(request, user=None, token=None):
+    _drf_force_authenticate(request, user=user, token=token)
+    if user is not None:
+        org = getattr(user, "organization", None)
+        if org is not None and not hasattr(request, "organization"):
+            request.organization = org
+        if not hasattr(request, "workspace"):
+            from accounts.models.workspace import Workspace
+
+            ws = (
+                Workspace.no_workspace_objects.filter(
+                    organization=org, is_default=True, is_active=True
+                ).first()
+                if org is not None
+                else None
+            )
+            request.workspace = ws
 
 
 class E2EPromptSimulationTestCase(TestCase):
@@ -73,11 +96,13 @@ class E2EPromptSimulationTestCase(TestCase):
             is_default=True,
             created_by=self.user,
         )
-        self.organization_membership = OrganizationMembership.no_workspace_objects.create(
-            user=self.user,
-            organization=self.org,
-            role=OrganizationRoles.OWNER,
-            is_active=True,
+        self.organization_membership = (
+            OrganizationMembership.no_workspace_objects.create(
+                user=self.user,
+                organization=self.org,
+                role=OrganizationRoles.OWNER,
+                is_active=True,
+            )
         )
         WorkspaceMembership.no_workspace_objects.create(
             workspace=self.workspace,
@@ -208,6 +233,8 @@ class E2EPromptSimulationTestCase(TestCase):
         print("=" * 60)
 
         request = self.factory.get("/simulate/prompt-simulations/scenarios/")
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationScenariosView.as_view()
         response = view(request)
@@ -255,6 +282,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
@@ -385,6 +414,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{simulation.id}/"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationDetailView.as_view()
         response = view(
@@ -425,6 +456,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
@@ -717,6 +750,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
@@ -1353,6 +1388,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             "/simulate/prompt-simulations/scenarios/?search=Scenario 2"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationScenariosView.as_view()
         response = view(request)
@@ -1368,6 +1405,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             "/simulate/prompt-simulations/scenarios/?limit=1&page=1"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationScenariosView.as_view()
         response = view(request)

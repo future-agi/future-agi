@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "exabeam"
+version: "1.0.0"
+name: "Exabeam Security Operations"
+description: "AI SIEM and UEBA platform detecting insider threats, lateral movement, and anomalous sessions."
+vendor:
+  name: "Exabeam"
+  domains:
+    - "exabeam.com"
+    - "exabeam.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "siem"
+  - "ueba"
+  - "security"
+tags:
+  - "exabeam"
+  - "ueba"
+  - "threat-detection"
+  - "soc"
+docsUrl: "https://developers.exabeam.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.exabeam.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

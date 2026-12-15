@@ -115,6 +115,61 @@ class InterruptionDiagnosticsTests(unittest.TestCase):
         number = start + next(index for index, line in enumerate(lines) if check in line)
         return Path(inspect.getsourcefile(function)).name+':'+str(number)
 
+    def test_bounded_dispatch_names_the_attempt_refused_for_budget(self):
+        driver = self.driver
+        driver.output = self.root / 'bounded'
+        for name in ('assemble', 'install_and_boot', 'seed', 'prefetch_target'):
+            setattr(driver, name, mock.Mock())
+        driver.deadline = m.time.monotonic() + 60
+        driver.cleanup = mock.Mock()
+        driver._collect_diagnostics = mock.Mock()
+        env = {'GITHUB_ACTIONS': 'true', 'RUNNER_ARCH': 'X64'}
+        with mock.patch.object(m, 'RestoreMilestone', return_value=driver), \
+                mock.patch.object(m.sys, 'platform', 'linux'), \
+                mock.patch.dict(m.os.environ, env), \
+                mock.patch.object(Path, 'home', return_value=self.root):
+            code = p.qualify([
+                '--through', 'interruption_restore', '--out', str(driver.output),
+            ])
+        self.assertEqual(code, 2)
+        failure = json.loads((driver.output / 'failure.json').read_bytes())['failure']
+        self.assertEqual(failure['detail'], 'interruption_job_budget_insufficient')
+        self.assertEqual(failure['interruption_boundary'], 'backup_sealed')
+        diagnostics = json.loads((driver.output / 'diagnostics.json').read_bytes())
+        self.assertEqual(diagnostics['interruption_boundary'], 'backup_sealed')
+        driver.fresh_process_objects.assert_not_called()
+
+    def test_later_attempt_is_exported_before_its_summary_row_exists(self):
+        driver = self.driver
+        driver.recover = lambda: None
+        child = driver.child_process
+
+        def recover_or_refuse(operation, **kwargs):
+            if not kwargs.get('killed') and driver.output.name == (
+                'interruption-target_started'
+            ):
+                p.need(False, 'fresh recovery process failed')
+            return child(operation, **kwargs)
+
+        driver.child_process = recover_or_refuse
+        driver.executed_cases = cases = p.ExecutedCases()
+        with self.assertRaisesRegex(p.RehearsalError, 'fresh recovery process failed'):
+            cases.check(
+                'interruption_restore', 'updater_process_terminated',
+                driver.interruption_restore,
+            )
+        summary = json.loads((self.output / 'interruption-summary.json').read_bytes())
+        self.assertEqual(
+            [row['boundary'] for row in summary['boundaries']],
+            ['backup_sealed', 'env_selected'],
+        )
+        with self.assertRaises(p.ManualRelease) as outer:
+            cases.complete()
+        failure = p.failure_diagnostics(outer.exception, driver)
+        p.retain_diagnostics(self.output, driver, failure=failure)
+        exported = json.loads((self.output / 'diagnostics.json').read_bytes())
+        self.assertEqual(exported['failure']['interruption_boundary'], 'target_started')
+
     def test_deadline_cause_crosses_real_recovery_fork_at_actual_boundary(self):
         boundary = 'target_started'
         self.fail_recovery(boundary, 'deadline')
@@ -200,6 +255,52 @@ class InterruptionDiagnosticsTests(unittest.TestCase):
             location='processes.py:123', detail=PRIVATE)]))
         self.assertEqual(row['causes'], [dict(exception_type='ManualRelease', reason='suite_timed_out',
             location='processes.py:123')])
+
+    def test_helper_exit_code_stderr_class_and_state_cross_the_real_recovery_fork(self):
+        from deploy.update.processes import ProcessError
+        driver = self.driver
+        def recover():
+            if driver.output.name != 'interruption-extract_intent':
+                return
+            try:
+                raise ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, returncode=2,
+                                   stderr_class='unexpected_eof', helper_state='running')
+            except ProcessError as cause:
+                raise GuardRefused(ReasonCode.RECOVERY_REQUIRED) from cause
+        driver.recover = recover
+        row = self.run_failed()[-1]
+        self.assertEqual(row['boundary'], 'extract_intent')
+        self.assertEqual(row['collection_status'], 'collected')
+        self.assertEqual([row['causes'][0][k] for k in ('exception_type', 'reason')],
+                         ['GuardRefused', 'recovery_required'])
+        cause = row['causes'][-1]
+        keys = ('exception_type', 'reason', 'exit_code', 'stderr_class', 'helper_state')
+        self.assertEqual({k: cause[k] for k in keys},
+                         dict(exception_type='ProcessError', reason='process_failed', exit_code=2,
+                              stderr_class='unexpected_eof', helper_state='running'))
+
+    def test_helper_fields_are_closed_values_and_anything_else_is_filtered(self):
+        base = dict(exception_type='ProcessError', reason='process_failed', location='processes.py:285')
+        row = self.projection(dict(causes=[dict(base, exit_code=-15, stderr_class='tar_error', helper_state='exited')]))
+        self.assertEqual(row['collection_status'], 'collected')
+        self.assertEqual(row['causes'], [dict(base, exit_code=-15, stderr_class='tar_error', helper_state='exited')])
+        for field, value in (('exit_code', '2'), ('exit_code', 2.0), ('exit_code', True), ('exit_code', 100000),
+                             ('stderr_class', PRIVATE), ('stderr_class', ['tar_error']),
+                             ('helper_state', PRIVATE), ('helper_state', None)):
+            with self.subTest(field=field, value=value):
+                row = self.projection(dict(causes=[dict(base, **{field: value})]))
+                self.assertEqual(row['collection_status'], 'filtered')
+                self.assertEqual(row['causes'], [base])
+                self.assertNotIn(PRIVATE, json.dumps(row))
+
+    def test_process_fields_are_only_taken_from_process_errors(self):
+        from deploy.update.processes import ProcessError
+        self.assertEqual(m.interruption_process_fields(ProcessError(ReasonCode.PROCESS_FAILED)), {})
+        self.assertEqual(m.interruption_process_fields(ProcessError(ReasonCode.PROCESS_FAILED, returncode=0,
+            stderr_class='none')), dict(exit_code=0, stderr_class='none'))
+        lookalike = RuntimeError(PRIVATE)
+        lookalike.returncode, lookalike.stderr_class = 2, PRIVATE
+        self.assertEqual(m.interruption_process_fields(lookalike), {})
 
     def test_malformed_shapes_nonregular_files_and_io_errors_are_bounded(self):
         for document in (None, [], {}, {'causes': []}, {'causes': {}}, {'causes': [None]},

@@ -8,9 +8,13 @@ import UserMessage from "./UserMessage";
 import AssistantMessage from "./AssistantMessage";
 import QuickActions from "./QuickActions";
 
-export default function MessageList({ onQuickAction, onFeedback }) {
-  const messages = useFalconStore((s) => s.messages);
-  const isStreaming = useFalconStore((s) => s.isStreaming);
+export default function MessageList({
+  onQuickAction,
+  onFeedback,
+  store: useChatStore = useFalconStore,
+}) {
+  const messages = useChatStore((s) => s.messages);
+  const isStreaming = useChatStore((s) => s.isStreaming);
   const scrollRef = useRef(null);
   const isNearBottomRef = useRef(true);
 
@@ -86,7 +90,7 @@ export default function MessageList({ onQuickAction, onFeedback }) {
             mb: 4,
             textAlign: "center",
             color: "text.disabled",
-            fontSize: 13,
+            fontSize: 12,
             maxWidth: 360,
             lineHeight: 1.6,
           }}
@@ -129,4 +133,5 @@ export default function MessageList({ onQuickAction, onFeedback }) {
 MessageList.propTypes = {
   onQuickAction: PropTypes.func,
   onFeedback: PropTypes.func,
+  store: PropTypes.func,
 };

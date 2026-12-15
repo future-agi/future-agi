@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.delinea.com/online-help/secret-server/api-scripting/rest-api-power-shell/index.htm",
+    "sha256": "aa3c7d9c5a8e0d4de17d81169cf793b50345a9c631cb8eab7d2c5e2dc0dec3e3"
+  },
+  "tools": [
+    {
+      "name": "list_delinea_secrets",
+      "title": "List Delinea Secret Server delinea secrets",
+      "description": "Retrieve a paginated list of delinea secrets from Delinea Secret Server.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delinea secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delinea_secret",
+      "title": "Get Delinea Secret Server delinea secret",
+      "description": "Fetch full details for one Delinea Secret Server delinea secret by delinea_secret_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/secrets/{delinea_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delinea_secret_id": {
+            "type": "string",
+            "description": "Delinea Secret Server delinea secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "delinea_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_delinea_secrets",
+      "title": "Search Delinea Secret Server delinea secrets",
+      "description": "Search and filter Delinea Secret Server delinea secrets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/secrets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for delinea secrets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_delinea_secret",
+      "title": "Create Delinea Secret Server delinea secret",
+      "description": "Create a new delinea secret record in Delinea Secret Server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Secret record title"
+          },
+          "secret_template_id": {
+            "type": "integer",
+            "description": "Template ID"
+          },
+          "folder_id": {
+            "type": "integer",
+            "description": "Vault folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "name",
+          "secret_template_id",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_delinea_secret",
+      "title": "Update Delinea Secret Server delinea secret",
+      "description": "Update fields on an existing Delinea Secret Server delinea secret.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/secrets/{delinea_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delinea_secret_id": {
+            "type": "string",
+            "description": "Delinea Secret Server delinea secret identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret record title"
+          },
+          "secret_template_id": {
+            "type": "integer",
+            "description": "Template ID"
+          },
+          "folder_id": {
+            "type": "integer",
+            "description": "Vault folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "delinea_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_delinea_folders",
+      "title": "List Delinea Secret Server delinea folders",
+      "description": "Retrieve a paginated list of delinea folders from Delinea Secret Server.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delinea folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delinea_folder",
+      "title": "Get Delinea Secret Server delinea folder",
+      "description": "Fetch full details for one Delinea Secret Server delinea folder by delinea_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/folders/{delinea_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delinea_folder_id": {
+            "type": "string",
+            "description": "Delinea Secret Server delinea folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "delinea_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_delinea_folder",
+      "title": "Create Delinea Secret Server delinea folder",
+      "description": "Create a new delinea folder record in Delinea Secret Server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_name": {
+            "type": "string",
+            "description": "Vault folder name"
+          },
+          "parent_folder_id": {
+            "type": "integer",
+            "description": "Parent folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "folder_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_delinea_folder",
+      "title": "Delete Delinea Secret Server delinea folder",
+      "description": "Permanently delete a delinea folder from Delinea Secret Server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/folders/{delinea_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delinea_folder_id": {
+            "type": "string",
+            "description": "Delinea Secret Server delinea folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "delinea_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_delinea_rpc_policies",
+      "title": "List Delinea Secret Server delinea rpc policies",
+      "description": "Retrieve a paginated list of delinea rpc policies from Delinea Secret Server.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/secret-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delinea rpc policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delinea_rpc_policy",
+      "title": "Get Delinea Secret Server delinea rpc policy",
+      "description": "Fetch full details for one Delinea Secret Server delinea rpc policy by delinea_rpc_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/secret-policies/{delinea_rpc_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "delinea_rpc_policy_id": {
+            "type": "string",
+            "description": "Delinea Secret Server delinea rpc policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "delinea_rpc_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_delinea_rpc_policy",
+      "title": "Create Delinea Secret Server delinea rpc policy",
+      "description": "Create a new delinea rpc policy record in Delinea Secret Server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/secret-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "policy_name": {
+            "type": "string",
+            "description": "Secret policy title"
+          },
+          "auto_change_enabled": {
+            "type": "boolean",
+            "description": "Enable auto rotation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "policy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_delinea_rpc_policy",
+      "title": "Update Delinea Secret Server delinea rpc policy",
+      "description": "Update fields on an existing Delinea Secret Server delinea rpc policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/secret-policies/{delinea_rpc_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "delinea_rpc_policy_id": {
+            "type": "string",
+            "description": "Delinea Secret Server delinea rpc policy identifier"
+          },
+          "policy_name": {
+            "type": "string",
+            "description": "Secret policy title"
+          },
+          "auto_change_enabled": {
+            "type": "boolean",
+            "description": "Enable auto rotation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "delinea_rpc_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_delinea_discovery_sources",
+      "title": "List Delinea Secret Server delinea discovery sources",
+      "description": "Retrieve a paginated list of delinea discovery sources from Delinea Secret Server.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/discovery/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active sources"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delinea discovery sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delinea_discovery_source",
+      "title": "Get Delinea Secret Server delinea discovery source",
+      "description": "Fetch full details for one Delinea Secret Server delinea discovery source by delinea_discovery_source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/discovery/sources/{delinea_discovery_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active sources"
+          },
+          "delinea_discovery_source_id": {
+            "type": "string",
+            "description": "Delinea Secret Server delinea discovery source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "delinea_discovery_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_delinea_discovery_sources",
+      "title": "Search Delinea Secret Server delinea discovery sources",
+      "description": "Search and filter Delinea Secret Server delinea discovery sources by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/discovery/sources/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active sources"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for delinea discovery sources"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "checkout_delinea_secret",
+      "title": "Check Out Delinea Secret",
+      "description": "Acquire exclusive checkout lock on a Delinea Secret Server entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/secrets/{secret_id}/check-out"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret_id": {
+            "type": "string",
+            "description": "Secret identifier"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Audit comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "secret_id",
+          "comment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_delinea_heartbeat",
+      "title": "Run Delinea Heartbeat Check",
+      "description": "Verify target credential validity via remote heartbeat test.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/secrets/{secret_id}/heartbeat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret_id": {
+            "type": "string",
+            "description": "Secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.delinea.app",
+        "required": [
+          "secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

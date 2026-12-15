@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "atlar"
+version: "1.0.0"
+name: "Atlar"
+description: "Modern European treasury platform connecting directly to global banks via SWIFT, EBICS, and APIs."
+vendor:
+  name: "Atlar"
+  domains:
+    - "atlar.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "treasury"
+  - "payments"
+  - "europe"
+tags:
+  - "atlar"
+  - "ebics"
+  - "swift"
+  - "iso20022"
+  - "sepa"
+docsUrl: "https://docs.atlar.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.atlar.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

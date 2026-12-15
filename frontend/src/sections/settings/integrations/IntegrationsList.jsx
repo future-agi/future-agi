@@ -1,34 +1,74 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Alert, Box, Button, Chip, Grid, Typography, useTheme } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  Grid,
+  Typography,
+  useTheme,
+} from "@mui/material";
 import ErrorState from "src/components/error-state";
 import PageHeader from "src/components/page-header";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import { LoadingScreen } from "src/components/loading-screen";
-import { integrationKeys, useIntegrationConnections, useStartSlackInstall } from "src/api/integrations";
+import {
+  integrationKeys,
+  useIntegrationConnections,
+  useCancelGitHubInstallRequest,
+  useCompleteGitHubInstall,
+  useGitHubConnection,
+  useGitHubInstallRequest,
+  useStartGitHubInstall,
+  useStartSlackInstall,
+} from "src/api/integrations";
 import IntegrationCard from "./IntegrationCard";
+import StatusBadge from "./StatusBadge";
 import PlatformLogo from "./PlatformLogo";
 import AddIntegrationWizard from "./AddIntegrationWizard";
-import { PLATFORMS } from "./constants";
+import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
 import { useAuthContext } from "src/auth/hooks";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  PERMISSIONS,
+  ROLES,
+  RolePermission,
+} from "src/utils/rolePermissionMapping";
+import { safeInAppPath } from "src/utils/safeInAppPath";
+import { fToNow } from "src/utils/format-time";
 import { getErrorMessage } from "./utils";
+import { reportInstallOutcome } from "./useGitHubInstallWindow";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
+const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
 
 export default function IntegrationsList() {
-  const { role } = useAuthContext();
+  const { role, user } = useAuthContext();
   const theme = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data, isLoading, isError } = useIntegrationConnections();
-  const { mutate: startSlackInstall, isPending: connectingSlack } = useStartSlackInstall();
-  const autoStartedSlack = useRef(false);
-  const [slackError, setSlackError] = useState("");
-  const [slackNotice, setSlackNotice] = useState("");
+  const { mutate: startSlackInstall, isPending: connectingSlack } =
+    useStartSlackInstall();
+  const { mutate: startGitHubInstall, isPending: connectingGitHub } =
+    useStartGitHubInstall();
+  const { mutate: completeGitHubInstall, isPending: finishingGitHub } =
+    useCompleteGitHubInstall();
+  const { data: githubRequest } = useGitHubInstallRequest();
+  const { mutate: cancelGitHubRequest, isPending: cancelingGitHubRequest } =
+    useCancelGitHubInstallRequest();
+  const githubRequested = Boolean(githubRequest?.requested);
+  const { data: githubConnection } = useGitHubConnection();
+  const githubConnected = githubConnection?.status === "active";
+  const githubSettled = githubConnected || githubRequested;
+  const settled = (platformId) => platformId === "github" && githubSettled;
+  const wasGitHubRequested = useRef(false);
+  const completingGitHub = useRef(false);
+  const autoStartedInstall = useRef(false);
+  const [installMessage, setInstallMessage] = useState(null);
   // null = wizard closed, "" = wizard open (no platform), "langfuse" = wizard open with platform
   const [selectedPlatform, setSelectedPlatform] = useState(null);
 
@@ -36,51 +76,163 @@ export default function IntegrationsList() {
   const connections = Array.isArray(data) ? data : [];
 
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    if (params.get("slack") === "connected") {
-      queryClient.invalidateQueries({ queryKey: integrationKeys.connections() });
-      const returnTo = sessionStorage.getItem(SLACK_RETURN_TO_KEY);
-      sessionStorage.removeItem(SLACK_RETURN_TO_KEY);
-      if (returnTo?.startsWith("/") && !returnTo.startsWith("//")) {
-        navigate(`${returnTo}${returnTo.includes("?") ? "&" : "?"}resume_alert=1`, { replace: true });
-      } else {
-        setSlackNotice("Slack workspace connected successfully.");
-      }
-    } else if (params.get("slack") === "error") {
-      setSlackError("Could not connect Slack. Please try again.");
+    if (wasGitHubRequested.current && !githubRequested) {
+      queryClient.invalidateQueries({
+        queryKey: integrationKeys.connections(),
+      });
     }
-  }, [location.search, navigate, queryClient]);
-
-  const connectSlack = useCallback(() => {
-    setSlackError("");
-    const params = new URLSearchParams(location.search);
-    const returnTo = params.get("return_to");
-    if (returnTo?.startsWith("/") && !returnTo.startsWith("//")) {
-      sessionStorage.setItem(SLACK_RETURN_TO_KEY, returnTo);
-    }
-    startSlackInstall(undefined, {
-      onSuccess: (response) => {
-        const authorizationUrl = response.data?.result?.authorization_url;
-        if (!authorizationUrl) {
-          setSlackError("Could not start Slack authorization. Please try again.");
-          return;
-        }
-        window.location.assign(authorizationUrl);
-      },
-      onError: (error) => setSlackError(getErrorMessage(error, "Could not connect Slack.")),
-    });
-  }, [location.search, startSlackInstall]);
+    wasGitHubRequested.current = githubRequested;
+  }, [githubRequested, queryClient]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    if (params.get("platform") === "slack" && !params.has("slack") && !isLoading && !autoStartedSlack.current) {
-      autoStartedSlack.current = true;
-      connectSlack();
+    if (params.get("slack") === "connected") {
+      queryClient.invalidateQueries({
+        queryKey: integrationKeys.connections(),
+      });
+      const returnTo = safeInAppPath(
+        sessionStorage.getItem(SLACK_RETURN_TO_KEY),
+      );
+      sessionStorage.removeItem(SLACK_RETURN_TO_KEY);
+      if (returnTo) {
+        navigate(
+          `${returnTo}${returnTo.includes("?") ? "&" : "?"}resume_alert=1`,
+          { replace: true },
+        );
+      } else {
+        setInstallMessage({
+          severity: "success",
+          text: INSTALL_FLOWS.slack.connected,
+        });
+      }
+    } else if (params.get("slack") === "error") {
+      setInstallMessage({
+        severity: "error",
+        text: "Could not connect Slack. Please try again.",
+      });
     }
-  }, [connectSlack, isLoading, location.search]);
+    const githubOutcome = params.get("github");
+    const finishGitHub = (outcome) => {
+      queryClient.invalidateQueries({
+        queryKey: integrationKeys.connections(),
+      });
+      if (reportInstallOutcome({ outcome })) {
+        setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
+        return;
+      }
+      const returnTo = safeInAppPath(
+        sessionStorage.getItem(GITHUB_RETURN_TO_KEY),
+      );
+      sessionStorage.removeItem(GITHUB_RETURN_TO_KEY);
+      if (returnTo) {
+        navigate(
+          `${returnTo}${returnTo.includes("?") ? "&" : "?"}github=${outcome}`,
+          { replace: true },
+        );
+      } else {
+        setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
+      }
+    };
+    if (githubOutcome === "complete" && !completingGitHub.current) {
+      // GitHub sent the browser back with the install's state; the install is
+      // finished here, as the signed-in user, so the parameters never bind
+      // anything on their own.
+      completingGitHub.current = true;
+      const handoff = Object.fromEntries(
+        ["state", "setup_action", "code", "installation_id"]
+          .filter((key) => params.get(key))
+          .map((key) => [key, params.get(key)]),
+      );
+      navigate(location.pathname, { replace: true });
+      completeGitHubInstall(handoff, {
+        onSuccess: (response) => finishGitHub(response.data?.result?.outcome),
+        onError: (error) => {
+          const text = getErrorMessage(
+            error,
+            "Could not connect GitHub. Please try again.",
+          );
+          reportInstallOutcome({ outcome: "error", message: text });
+          setInstallMessage({ severity: "error", text });
+        },
+        onSettled: () => {
+          completingGitHub.current = false;
+        },
+      });
+    } else if (GITHUB_INSTALL_OUTCOMES[githubOutcome]) {
+      finishGitHub(githubOutcome);
+    } else if (githubOutcome === "error") {
+      const text = "Could not connect GitHub. Please try again.";
+      reportInstallOutcome({ outcome: "error", message: text });
+      setInstallMessage({ severity: "error", text });
+    }
+  }, [
+    location.search,
+    location.pathname,
+    navigate,
+    queryClient,
+    completeGitHubInstall,
+  ]);
+
+  const startInstall = useCallback(
+    (platformId) => {
+      const flow = INSTALL_FLOWS[platformId];
+      setInstallMessage(null);
+      const returnTo = safeInAppPath(
+        new URLSearchParams(location.search).get("return_to"),
+      );
+      if (returnTo) {
+        sessionStorage.setItem(
+          platformId === "github" ? GITHUB_RETURN_TO_KEY : SLACK_RETURN_TO_KEY,
+          returnTo,
+        );
+      }
+      const start =
+        platformId === "github" ? startGitHubInstall : startSlackInstall;
+      start(undefined, {
+        onSuccess: (response) => {
+          const installUrl = response.data?.result?.[flow.urlField];
+          if (!installUrl) {
+            setInstallMessage({
+              severity: "error",
+              text: `Could not start ${flow.label} authorization. Please try again.`,
+            });
+            return;
+          }
+          window.location.assign(installUrl);
+        },
+        onError: (error) =>
+          setInstallMessage({
+            severity: "error",
+            text: getErrorMessage(error, `Could not connect ${flow.label}.`),
+          }),
+      });
+    },
+    [location.search, startGitHubInstall, startSlackInstall],
+  );
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const platformId = params.get("platform");
+    if (
+      INSTALL_FLOWS[platformId] &&
+      !params.has(platformId) &&
+      !isLoading &&
+      !autoStartedInstall.current
+    ) {
+      autoStartedInstall.current = true;
+      if (!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]) {
+        setInstallMessage({
+          severity: "info",
+          text: `You don't have permission to connect ${INSTALL_FLOWS[platformId].label}.`,
+        });
+        return;
+      }
+      startInstall(platformId);
+    }
+  }, [startInstall, isLoading, location.search, role]);
 
   const selectPlatform = (platformId) => {
-    if (platformId === "slack") connectSlack();
+    if (INSTALL_FLOWS[platformId]) startInstall(platformId);
     else setSelectedPlatform(platformId);
   };
 
@@ -100,9 +252,22 @@ export default function IntegrationsList() {
 
   return (
     <Box>
-      {slackError && <Alert severity="error" sx={{ mb: 2 }}>{slackError}</Alert>}
-      {slackNotice && <Alert severity="success" sx={{ mb: 2 }}>{slackNotice}</Alert>}
-      {connectingSlack && <Alert severity="info" sx={{ mb: 2 }}>Starting Slack authorization…</Alert>}
+      {installMessage && (
+        <Alert severity={installMessage.severity} sx={{ mb: 2 }}>
+          {installMessage.text}
+        </Alert>
+      )}
+      {finishingGitHub ? (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Connecting GitHub… You&apos;ll be taken back when it&apos;s done.
+        </Alert>
+      ) : (
+        (connectingSlack || connectingGitHub) && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Starting {connectingGitHub ? "GitHub" : "Slack"} authorization…
+          </Alert>
+        )
+      )}
       {/* Header */}
       <PageHeader
         title="Integrations"
@@ -204,7 +369,7 @@ export default function IntegrationsList() {
             <Section
               variant="panel"
               sx={{ opacity: platform.available ? 1 : 0.5 }}
-              disabled={!platform.available}
+              disabled={!platform.available || settled(platform.id)}
               onClick={() => selectPlatform(platform.id)}
             >
               <Box display="flex" alignItems="center" gap={theme.spacing(1.5)}>
@@ -231,12 +396,38 @@ export default function IntegrationsList() {
                         variant="outlined"
                       />
                     )}
+                    {platform.id === "github" && githubConnected && (
+                      <StatusBadge status="active" />
+                    )}
+                    {platform.id === "github" &&
+                      !githubConnected &&
+                      githubRequested && <StatusBadge status="requested" />}
                   </Box>
                   <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-                    {platform.description}
+                    {platform.id === "github" && githubRequested
+                      ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(githubRequest.requested_at)}.`
+                      : platform.description}
                   </Typography>
+                  {platform.id === "github" &&
+                    githubRequested &&
+                    [ROLES.OWNER, ROLES.ADMIN].includes(
+                      user?.organization_role,
+                    ) && (
+                      <Button
+                        variant="text"
+                        size="small"
+                        disabled={cancelingGitHubRequest}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          cancelGitHubRequest();
+                        }}
+                        sx={{ mt: 0.5, ml: -1 }}
+                      >
+                        Cancel request
+                      </Button>
+                    )}
                 </Box>
-                {platform.available && (
+                {platform.available && !settled(platform.id) && (
                   <Iconify
                     icon="solar:alt-arrow-right-linear"
                     width={16}
@@ -255,7 +446,10 @@ export default function IntegrationsList() {
         open={wizardOpen}
         onClose={() => setSelectedPlatform(null)}
         initialPlatform={selectedPlatform || undefined}
-        onSelectSlack={() => { setSelectedPlatform(null); connectSlack(); }}
+        onSelectInstall={(platformId) => {
+          setSelectedPlatform(null);
+          startInstall(platformId);
+        }}
       />
     </Box>
   );

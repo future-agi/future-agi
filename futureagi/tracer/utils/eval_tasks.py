@@ -322,6 +322,8 @@ def _bridge_retired_dispatcher(eval_task: EvalTask) -> bool:
     Always return ``True`` so callers stop before the retired engine.  A
     transient workflow-start failure is deliberately fail-closed: leave the
     task untouched for retry instead of falling back to the retired picker.
+    A PENDING task with no ``start_time`` has never been activated, so it is
+    skipped rather than started from a stale schedule.
     """
     if eval_task.status not in (EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING):
         logger.info(
@@ -331,7 +333,15 @@ def _bridge_retired_dispatcher(eval_task: EvalTask) -> bool:
         )
         return True
 
+    if eval_task.status == EvalTaskStatus.PENDING and eval_task.start_time is None:
+        logger.info(
+            "legacy_eval_dispatch_skipped_unstarted_task",
+            eval_task_id=str(eval_task.id),
+        )
+        return True
+
     from temporalio.exceptions import WorkflowAlreadyStartedError
+
     from tfc.temporal.eval_tasks.client import start_eval_task_workflow_sync
 
     try:
@@ -741,7 +751,7 @@ def process_eval_task(eval_task_id: str):
     except Exception as e:
         logger.exception(f"{e}")
         eval_task.status = EvalTaskStatus.FAILED
-        eval_task.save()
+        eval_task.save(update_fields=["status", "updated_at"])
 
 
 @temporal_activity(max_retries=0, time_limit=3600, queue="tasks_s")

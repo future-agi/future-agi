@@ -75,7 +75,7 @@ const PromtLeftSidebar = ({
         { name: titleName.name, id: titleName.id },
         ...prev,
       ]);
-      navigate(`/dashboard/prompt/add/${data?.data?.result?.rootTemplate}`);
+      navigate(`/dashboard/prompt/add/${data?.data?.result?.root_template}`);
     },
   });
 
@@ -251,7 +251,7 @@ const PromtLeftSidebar = ({
               </ListItemIcon>
               <ListItemText
                 primaryTypographyProps={{
-                  fontSize: 13,
+                  fontSize: 12,
                   fontWeight: index === currentIndex ? 500 : 400,
                   width: "83%",
                 }}
@@ -263,7 +263,7 @@ const PromtLeftSidebar = ({
             <ListItem>
               <ListItemText
                 primaryTypographyProps={{
-                  fontSize: 13,
+                  fontSize: 12,
                   fontWeight: "fontWeightRegular",
                   width: "83%",
                   color: "text.disabled",

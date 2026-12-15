@@ -1,5 +1,5 @@
 /* eslint-disable no-restricted-syntax -- ds: data colours (avatar palette) */
-import { Avatar, Box, Button, Chip, Typography } from "@mui/material";
+import { Avatar, Box, Button, Chip, Link, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { enqueueSnackbar } from "notistack";
@@ -8,6 +8,7 @@ import { formatDistanceToNow } from "date-fns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
@@ -16,6 +17,7 @@ import {
   removeStorage,
 } from "src/hooks/use-local-storage";
 import { useNavigate } from "react-router";
+import { Link as RouterLink } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -27,6 +29,7 @@ import {
 } from "../hooks/useEvalsList";
 import BulkActionsBar from "./BulkActionsBar";
 import BulkDeleteDialog from "./BulkDeleteDialog";
+import AddGroupDrawer from "../Groups/AddGroupDrawer";
 import DisplayOptionsPopover, {
   DEFAULT_COLUMN_ORDER,
 } from "./DisplayOptionsPopover";
@@ -34,6 +37,7 @@ import { ObjectFilterPanel } from "src/components/filter";
 import EvalTypeBadge from "./EvalTypeBadge";
 import VolumeBarChart from "src/sections/project/VolumeBarChart";
 import ErrorRateSparkline from "./ErrorRateSparkline";
+import ListLoadError from "src/sections/common/ux/ListLoadError";
 import { EVAL_TAGS, TAG_LOOKUP } from "../constant";
 
 // ── TagsCell ──
@@ -222,25 +226,6 @@ const STATIC_FILTER_FIELDS = [
 
 // ── Helpers ──
 
-const AVATAR_COLORS = [
-  "#7857FC",
-  "#FF6B6B",
-  "#5BE49B",
-  "#FFB547",
-  "#36B5FF",
-  "#FF85C0",
-  "#00BFA6",
-  "#8C9EFF",
-];
-
-function getAvatarColor(name) {
-  let hash = 0;
-  for (let i = 0; i < (name || "").length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-}
-
 function getInitials(name) {
   if (!name) return "?";
   const parts = name.trim().split(/\s+/);
@@ -251,8 +236,63 @@ function getInitials(name) {
 const COLUMN_VISIBILITY_STORAGE_KEY = "evals-list-column-visibility";
 const COLUMN_ORDER_STORAGE_KEY = "evals-list-column-order";
 
+const EVAL_NAME_ACRONYMS = {
+  ai: "AI",
+  api: "API",
+  bleu: "BLEU",
+  codebleu: "CodeBLEU",
+  csv: "CSV",
+  faq: "FAQ",
+  gleu: "GLEU",
+  html: "HTML",
+  http: "HTTP",
+  id: "ID",
+  json: "JSON",
+  llm: "LLM",
+  map: "MAP",
+  mcc: "MCC",
+  mrr: "MRR",
+  ndcg: "NDCG",
+  ner: "NER",
+  nli: "NLI",
+  pdf: "PDF",
+  pii: "PII",
+  qa: "QA",
+  rag: "RAG",
+  rouge: "ROUGE",
+  sql: "SQL",
+  url: "URL",
+  wer: "WER",
+  xml: "XML",
+  yaml: "YAML",
+};
+
+export const formatEvalDisplayName = (name, displayName, owner) => {
+  if (displayName && String(displayName).trim()) {
+    return String(displayName).trim();
+  }
+  const raw = String(name || "");
+  if (owner !== "system" || !raw.includes("_")) {
+    return raw;
+  }
+  return raw
+    .split("_")
+    .filter(Boolean)
+    .map((part) => {
+      const low = part.toLowerCase();
+      if (EVAL_NAME_ACRONYMS[low]) return EVAL_NAME_ACRONYMS[low];
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    })
+    .join(" ");
+};
+
 const normalizeEvalListItem = (item) => {
   const templateType = item.template_type ?? item.templateType;
+  const displayName = formatEvalDisplayName(
+    item.name,
+    item.display_name ?? item.displayName,
+    item.owner,
+  );
   const evalType = item.eval_type ?? item.evalType;
   const outputType = item.output_type ?? item.outputType;
   const createdByName = item.created_by_name ?? item.createdByName;
@@ -266,6 +306,8 @@ const normalizeEvalListItem = (item) => {
 
   return {
     ...item,
+    display_name: displayName,
+    displayName,
     template_type: templateType,
     templateType,
     eval_type: evalType,
@@ -299,12 +341,13 @@ const mergeColumnOrder = (stored) => {
   return [...valid, ...missing];
 };
 
-// Sort field map — frontend column id → backend sort key
+// Sort field map — frontend column id → backend sort key. Created By sorts
+// by the creator name the column shows (created_by_name).
 
 const SORT_FIELD_MAP = {
   name: "name",
   lastUpdated: "updated_at",
-  createdByName: "created_at",
+  createdByName: "created_by_name",
 };
 
 // ── Component ──
@@ -320,7 +363,7 @@ const EvalsListView = () => {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [sorting, setSorting] = useState([{ id: "lastUpdated", desc: true }]);
-  const [rowSelection, setRowSelection] = useState({});
+  const [selectedIds, setSelectedIds] = useState([]);
   const [filters, setFilters] = useState(null);
   const [filterAnchorEl, setFilterAnchorEl] = useState(null);
   const [displayAnchorEl, setDisplayAnchorEl] = useState(null);
@@ -331,6 +374,8 @@ const EvalsListView = () => {
     mergeColumnOrder(getStorage(COLUMN_ORDER_STORAGE_KEY)),
   );
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteTargets, setDeleteTargets] = useState([]);
+  const [addGroupOpen, setAddGroupOpen] = useState(false);
 
   const debouncedSearch = useDebounce(searchQuery.trim(), 500);
 
@@ -411,7 +456,7 @@ const EvalsListView = () => {
   const sortOrder = sorting[0]?.desc ? "desc" : "asc";
 
   // Data fetching
-  const { data, isLoading } = useEvalsList({
+  const { data, isLoading, isError, error, refetch } = useEvalsList({
     page,
     pageSize,
     search: debouncedSearch || filterSearch || null,
@@ -424,7 +469,8 @@ const EvalsListView = () => {
   const bulkDelete = useBulkDeleteEvals();
 
   const items = useMemo(
-    () => (data?.items || []).map(normalizeEvalListItem),
+    () =>
+      (Array.isArray(data?.items) ? data.items : []).map(normalizeEvalListItem),
     [data?.items],
   );
   const total = data?.total || 0;
@@ -437,7 +483,8 @@ const EvalsListView = () => {
         endpoints.develop.eval.getEvalNames,
         {},
       );
-      return resp?.result || resp || [];
+      const raw = resp?.result ?? resp;
+      return Array.isArray(raw) ? raw : [];
     },
     staleTime: 60 * 1000,
   });
@@ -460,8 +507,8 @@ const EvalsListView = () => {
   }, [items]);
 
   const filterFields = useMemo(() => {
-    const evalNames = (allEvalNames || [])
-      .map((e) => e.name)
+    const evalNames = (Array.isArray(allEvalNames) ? allEvalNames : [])
+      .map((e) => e?.name)
       .filter(Boolean)
       .sort();
     const creators = [...creatorsRef.current].sort();
@@ -499,13 +546,21 @@ const EvalsListView = () => {
     !chartsLoading &&
     (chartsTransportError || (Boolean(chartsRead) && !chartsRenderable));
 
-  // Selected rows
-  const selectedItems = useMemo(() => {
-    return Object.keys(rowSelection)
-      .filter((key) => rowSelection[key])
-      .map((key) => items[parseInt(key, 10)])
-      .filter(Boolean);
-  }, [rowSelection, items]);
+  // The controlled table contract uses these same stable record IDs.
+  const rowSelection = useMemo(
+    () => Object.fromEntries(selectedIds.map((id) => [id, true])),
+    [selectedIds],
+  );
+
+  const handleRowSelectionChange = useCallback((_selection, selected) => {
+    setSelectedIds(selected.map((item) => item.id));
+  }, []);
+
+  // Only visible, explicitly selected identities participate in bulk actions.
+  const selectedItems = useMemo(
+    () => items.filter((item) => selectedIds.includes(item.id)),
+    [items, selectedIds],
+  );
 
   // Column definitions — TanStack format
   const columns = useMemo(
@@ -516,7 +571,7 @@ const EvalsListView = () => {
         header: "Evaluation Name",
         meta: { flex: 1.5 },
         minSize: 200,
-        cell: ({ getValue }) => {
+        cell: ({ getValue, row, tabIndex }) => {
           const name = getValue();
           return (
             <CustomTooltip
@@ -524,12 +579,32 @@ const EvalsListView = () => {
               type="black"
               show
               arrow
-              title={name || ""}
+              title={
+                row.original?.displayName && row.original.displayName !== name
+                  ? `${row.original.displayName} (${name})`
+                  : row.original?.displayName || name || ""
+              }
               placement="top"
             >
-              <Typography variant="s1" noWrap>
-                {name}
-              </Typography>
+              <Link
+                component={RouterLink}
+                to={`/dashboard/evaluations/${row.original.id}`}
+                tabIndex={tabIndex}
+                variant="s1"
+                color="inherit"
+                underline="hover"
+                noWrap
+                onClick={(event) => event.stopPropagation()}
+                sx={{
+                  "&:focus-visible": {
+                    outline: (theme) =>
+                      `2px solid ${theme.palette.border.focus}`,
+                    outlineOffset: "-2px",
+                  },
+                }}
+              >
+                {row.original?.displayName || name}
+              </Link>
             </CustomTooltip>
           );
         },
@@ -793,14 +868,25 @@ const EvalsListView = () => {
   }, [panelFilters]);
 
   const handleCancelSelection = useCallback(() => {
-    setRowSelection({});
+    setSelectedIds([]);
   }, []);
 
   const handleDeleteConfirm = useCallback(async () => {
+    // Preserve the existing refresh protection: require a new confirmation if
+    // any target disappeared, rather than silently deleting a smaller set.
+    if (
+      deleteTargets.some(
+        (target) => !items.some((item) => item.id === target.id),
+      )
+    ) {
+      setDeleteDialogOpen(false);
+      handleCancelSelection();
+      return;
+    }
     // System-owned evals cannot be deleted — filter them out and warn
     // the user if any were in the selection.
-    const systemItems = selectedItems.filter((item) => item.owner === "system");
-    const deletable = selectedItems.filter((item) => item.owner !== "system");
+    const systemItems = deleteTargets.filter((item) => item.owner === "system");
+    const deletable = deleteTargets.filter((item) => item.owner !== "system");
 
     if (systemItems.length > 0) {
       enqueueSnackbar(
@@ -825,7 +911,7 @@ const EvalsListView = () => {
     await bulkDelete.mutateAsync(ids);
     setDeleteDialogOpen(false);
     handleCancelSelection();
-  }, [selectedItems, bulkDelete, handleCancelSelection]);
+  }, [deleteTargets, items, bulkDelete, handleCancelSelection]);
   return (
     <Box
       sx={{
@@ -838,81 +924,98 @@ const EvalsListView = () => {
       }}
     >
       {/* Top Controls */}
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 1.5,
-        }}
-      >
-        {/* Left: search + filters */}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <FormSearchField
-            size="small"
-            placeholder="Search"
-            sx={{
-              minWidth: "250px",
-              "& .MuiOutlinedInput-root": { height: "30px" },
-            }}
-            searchQuery={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(0);
-            }}
-          />
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Iconify icon="solar:filter-linear" width={16} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-            onClick={(e) => setFilterAnchorEl(e.currentTarget)}
-            sx={{
-              borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
-              color: activeFilterCount > 0 ? "primary.main" : "text.secondary",
-            }}
-          >
-            Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-          </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Iconify icon="solar:list-check-bold" width={16} />}
-            onClick={(e) => setDisplayAnchorEl(e.currentTarget)}
-            sx={{
-              borderColor:
-                hiddenColumns.length > 0 ? "primary.main" : "divider",
-              color:
-                hiddenColumns.length > 0 ? "primary.main" : "text.secondary",
-            }}
-          >
-            Columns
-          </Button>
-        </Box>
-
+      <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
+        <FormSearchField
+          size="small"
+          placeholder="Search"
+          sx={{
+            minWidth: "250px",
+            "& .MuiOutlinedInput-root": { height: "30px" },
+          }}
+          searchQuery={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setPage(0);
+          }}
+        />
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          onClick={(e) => setFilterAnchorEl(e.currentTarget)}
+          sx={{
+            borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
+            color: activeFilterCount > 0 ? "primary.main" : "text.secondary",
+          }}
+        >
+          Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<Iconify icon="solar:list-check-bold" width={16} />}
+          onClick={(e) => setDisplayAnchorEl(e.currentTarget)}
+          sx={{
+            borderColor:
+              hiddenColumns.length > 0 ? "primary.main" : "divider",
+            color:
+              hiddenColumns.length > 0 ? "primary.main" : "text.secondary",
+          }}
+        >
+          Columns
+        </Button>
+        <Box sx={{ flex: 1 }} />
         {/* Right: bulk actions or create button */}
-        <Box>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           {selectedItems.length > 0 ? (
-            <BulkActionsBar
-              selectedCount={selectedItems.length}
-              onDelete={() => setDeleteDialogOpen(true)}
-              onCancel={handleCancelSelection}
-              canEditEvals={canEditEvals}
-            />
+            <>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={!canEditEvals}
+                onClick={() => setAddGroupOpen(true)}
+                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              >
+                Add group
+              </Button>
+              <BulkActionsBar
+                selectedCount={selectedItems.length}
+                onDelete={() => {
+                  setDeleteTargets(selectedItems.map((item) => ({ ...item })));
+                  setDeleteDialogOpen(true);
+                }}
+                onCancel={handleCancelSelection}
+                canEditEvals={canEditEvals}
+              />
+            </>
           ) : (
-            <Button
-              variant="contained"
-              color="primary"
-              startIcon={<Iconify icon="solar:add-linear" width={20} />}
-              onClick={() => navigate("/dashboard/evaluations/create")}
-              disabled={!canEditEvals}
-              sx={{ typography: "body2" }}
-            >
-              Create evals
-            </Button>
+            <>
+              <Button
+                variant="outlined"
+                color="primary"
+                size="small"
+                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                onClick={() => setAddGroupOpen(true)}
+                disabled={!canEditEvals}
+                sx={{ typography: "body2" }}
+              >
+                Add group
+              </Button>
+              <Button
+                variant="contained"
+                color="primary"
+                startIcon={<Iconify icon="solar:add-linear" width={20} />}
+                onClick={() => navigate("/dashboard/evaluations/create")}
+                disabled={!canEditEvals}
+                sx={{ typography: "body2" }}
+              >
+                Create evals
+              </Button>
+            </>
           )}
         </Box>
-      </Box>
+      </ListToolbar>
 
       {/* Quick tag filters */}
       <Box
@@ -934,7 +1037,9 @@ const EvalsListView = () => {
               label={tag.label}
               size="small"
               variant={isActive ? "filled" : "outlined"}
-              color={isActive ? "primary" : "default"}
+              color="default"
+              data-selected={isActive ? "true" : "false"}
+              aria-pressed={isActive}
               onClick={() => {
                 if (isActive) {
                   const toRemove = new Set(tagValues);
@@ -964,7 +1069,14 @@ const EvalsListView = () => {
                 }
                 setPage(0);
               }}
-              sx={{ cursor: "pointer" }}
+              sx={{
+                cursor: "pointer",
+                ...(isActive && {
+                  color: "text.primary",
+                  bgcolor: "action.selected",
+                  borderColor: "text.secondary",
+                }),
+              }}
             />
           );
         })}
@@ -1043,35 +1155,53 @@ const EvalsListView = () => {
         </Box>
       )}
 
-      {/* Table */}
-      <DataTable
-        columns={orderedColumns}
-        data={items}
-        isLoading={isLoading}
-        rowCount={total}
-        sorting={sorting}
-        onSortingChange={setSorting}
-        rowSelection={rowSelection}
-        onRowSelectionChange={setRowSelection}
-        columnVisibility={columnVisibility}
-        onColumnVisibilityChange={handleColumnVisibilityChange}
-        onRowClick={(row) => navigate(`/dashboard/evaluations/${row.id}`)}
-        getRowId={(row) => row.id}
-        enableSelection
-        emptyMessage="No evaluations found"
-      />
+      {/* A failed read is not an empty list. */}
+      {isError && !items.length ? (
+        <ListLoadError
+          thing="evaluations"
+          error={error}
+          onRetry={() => refetch()}
+        />
+      ) : (
+        <>
+          {/* Table */}
+          <DataTable
+            columns={orderedColumns}
+            data={items}
+            isLoading={isLoading}
+            rowCount={total}
+            sorting={sorting}
+            onSortingChange={setSorting}
+            rowSelection={rowSelection}
+            selectionScope={[
+              page,
+              pageSize,
+              searchQuery,
+              debouncedSearch,
+              filters,
+            ]}
+            onRowSelectionChange={handleRowSelectionChange}
+            columnVisibility={columnVisibility}
+            onColumnVisibilityChange={handleColumnVisibilityChange}
+            onRowClick={(row) => navigate(`/dashboard/evaluations/${row.id}`)}
+            getRowId={(row) => row.id}
+            enableSelection
+            emptyMessage="No evaluations found"
+          />
 
-      {/* Pagination */}
-      <DataTablePagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        onPageChange={setPage}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(0);
-        }}
-      />
+          {/* Pagination */}
+          <DataTablePagination
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(0);
+            }}
+          />
+        </>
+      )}
 
       {/* Filter panel */}
       <ObjectFilterPanel
@@ -1087,7 +1217,10 @@ const EvalsListView = () => {
             setPage(0);
             return;
           }
-          // Shared: split owner values into system scope + user names
+          // Shared: split owner values into system scope + user names.
+          // System with people keeps every owner and sends "System" as a
+          // creator name: the server shows and filters system evals as
+          // "System", so the list returns System rows and the people's rows.
           const normalizeOwner = (vals, isNeg, target) => {
             const hasSystem = vals.some((v) => v.toLowerCase() === "system");
             const userNames = vals.filter((v) => v.toLowerCase() !== "system");
@@ -1097,7 +1230,11 @@ const EvalsListView = () => {
             } else {
               if (hasSystem && !userNames.length) target.owner = "system";
               else if (!hasSystem && userNames.length) target.owner = "user";
-              if (userNames.length) target.created_by = userNames;
+              if (hasSystem && userNames.length) {
+                target.created_by = ["System", ...userNames];
+              } else if (userNames.length) {
+                target.created_by = userNames;
+              }
             }
           };
           if (Array.isArray(result)) {
@@ -1161,11 +1298,21 @@ const EvalsListView = () => {
       {/* Delete confirmation */}
       <BulkDeleteDialog
         open={deleteDialogOpen}
-        count={selectedItems.length}
+        count={deleteTargets.length}
         onConfirm={handleDeleteConfirm}
         onCancel={() => setDeleteDialogOpen(false)}
-        isLoading={bulkDelete.isLoading}
+        isLoading={bulkDelete.isPending}
       />
+
+      {/* Add-a-group drawer */}
+      {addGroupOpen && (
+        <AddGroupDrawer
+          open={addGroupOpen}
+          onClose={() => setAddGroupOpen(false)}
+          initialMembers={selectedItems}
+          navigateOnCreate
+        />
+      )}
     </Box>
   );
 };

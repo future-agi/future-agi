@@ -35,15 +35,16 @@ import { useFeatureLocked, CAPABILITY } from "src/hooks/useCapabilities";
 import { useCreateEval } from "src/sections/evals/hooks/useCreateEval";
 import { useUpdateEval } from "src/sections/evals/hooks/useEvalDetail";
 import { useCreateCompositeEval } from "src/sections/evals/hooks/useCompositeEval";
-import ModelSelector, {
-  FAGI_MODEL_VALUES,
-} from "src/sections/evals/components/ModelSelector";
+import { FAGI_MODEL_VALUES } from "src/sections/evals/components/ModelSelector";
 import InstructionEditor from "src/sections/evals/components/InstructionEditor";
 import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import LLMPromptEditor from "src/sections/evals/components/LLMPromptEditor";
 import CodeEvalEditor from "src/sections/evals/components/CodeEvalEditor";
 import OutputTypeConfig from "src/sections/evals/components/OutputTypeConfig";
 import FewShotExamples from "src/sections/evals/components/FewShotExamples";
+import JevOutputConfig from "src/sections/evals/components/JevOutputConfig";
+import { hasExtraJevMessages } from "src/sections/evals/utils/jevMapping";
+import useDecisionBinding from "./useDecisionBinding";
 import CompositeDetailPanel from "src/sections/evals/components/CompositeDetailPanel";
 import TestPlayground from "src/sections/evals/components/TestPlayground";
 import { useCompositeChildrenUnionKeys } from "src/sections/evals/hooks/useCompositeChildrenKeys";
@@ -55,6 +56,7 @@ import { buildCompositeChildConfigs } from "src/sections/evals/Helpers/composite
 import {
   contextOptionsForRowType,
   extractCodeEvaluateParams,
+  sendableContextOptions,
 } from "./evalPickerConfigUtils";
 import { useParams } from "react-router";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -106,6 +108,10 @@ const MODE_TABS = [
   { value: "composite", label: "Composite" },
 ];
 
+// The new eval's name is reused as the binding name when it is added to
+// the current context, and the binding name is capped at 50 characters.
+const EVAL_NAME_MAX_LENGTH = 50;
+
 const SOURCE_LABELS = {
   dataset: "Dataset",
   tracing: "Tracing",
@@ -127,6 +133,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     filterForm: localFilterForm,
     requireInputs,
     hideCompositeCreate,
+    defaultContextOptions,
   } = useEvalPickerContext();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so we never flash
@@ -154,6 +161,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const [outputType, setOutputType] = useState("pass_fail");
   const [passThreshold, setPassThreshold] = useState(0.5);
   const [choiceScores, setChoiceScores] = useState({});
+  const [decisionMapping, setDecisionMapping] = useState({});
+  const [agentMode, setAgentMode] = useState("agent");
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState([]);
   const [fewShotExamples, setFewShotExamples] = useState([]);
@@ -162,7 +171,11 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const [datasetColumns, setDatasetColumns] = useState([]);
   const [datasetJsonSchemas, setDatasetJsonSchemas] = useState({});
   const [contextOptions, setContextOptions] = useState(
-    () => contextOptionsForRowType(sourceRowType) || ["variables_only"],
+    () =>
+      (Array.isArray(defaultContextOptions) && defaultContextOptions.length
+        ? [...defaultContextOptions]
+        : null) ||
+      contextOptionsForRowType(sourceRowType) || ["variables_only"],
   );
 
   const evalTypeDefaulted = useRef(false);
@@ -236,7 +249,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
 
   // Draft management
   const [draftId, setDraftId] = useState(null);
-  const updateDraft = useUpdateEval(draftId);
+  const updateDraft = useUpdateEval(draftId, { isDraft: true });
+  const publishDraft = useUpdateEval(draftId, { isDraft: false });
   const draftCreating = useRef(false);
 
   // Test state
@@ -307,6 +321,36 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What gets saved: a host default never reaches an eval that cannot read it.
+  const sentContextOptions = useMemo(
+    () =>
+      sendableContextOptions(
+        contextOptions,
+        defaultContextOptions,
+        evalType,
+        model,
+      ),
+    [contextOptions, defaultContextOptions, evalType, model],
+  );
+  const decision = useDecisionBinding({
+    model,
+    evalType,
+    outputType,
+    choiceScores,
+    mapping: decisionMapping,
+    messages: evalType === "llm" ? messages : [],
+    isComposite: mode === "composite",
+    config: {
+      few_shot_examples: fewShotExamples,
+      ...(evalType === "agent"
+        ? {
+            agent_mode: agentMode,
+            data_injection: dataInjectionFromContextOptions(sentContextOptions),
+          }
+        : {}),
+    },
+  });
+
   // Auto-save to draft
   const buildPayload = useCallback(
     () => ({
@@ -325,12 +369,15 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
           ? fewShotExamples.map((ds) => ({ id: ds.id, name: ds.name }))
           : undefined,
       template_format: templateFormat,
+      ...(decision.active ? decision.payload : {}),
+      mode: evalType === "agent" ? agentMode : undefined,
       data_injection:
         evalType === "agent"
-          ? dataInjectionFromContextOptions(contextOptions)
+          ? dataInjectionFromContextOptions(sentContextOptions)
           : undefined,
     }),
     [
+      sentContextOptions,
       evalType,
       instructions,
       code,
@@ -342,14 +389,17 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       messages,
       fewShotExamples,
       templateFormat,
-      contextOptions,
+      agentMode,
+      decision.active,
+      decision.payload,
     ],
   );
 
   const autoSaveTimer = useRef(null);
   const skipFirst = useRef(true);
   useEffect(() => {
-    if (!draftId) return;
+    // Do not autosave a half-authored rubric or incompatible typed setup.
+    if (!draftId || decision.blockedReason) return;
     if (skipFirst.current) {
       skipFirst.current = false;
       return;
@@ -361,10 +411,14 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     return () => {
       if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     };
-  }, [draftId, buildPayload]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draftId, buildPayload, decision.blockedReason]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Test
   const handleTestEvaluation = useCallback(async () => {
+    if (decision.blockedReason) {
+      enqueueSnackbar(decision.blockedReason, { variant: "error" });
+      return;
+    }
     if (fagiLocked && evalType !== "code" && !model) {
       enqueueSnackbar("Please select a model.", { variant: "error" });
       setOpenModelMenuSignal((n) => n + 1);
@@ -393,6 +447,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     updateDraft,
     handleTestResult,
     enqueueSnackbar,
+    decision.blockedReason,
   ]);
 
   const hasDataInjection = useMemo(
@@ -423,6 +478,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         "Name cannot start or end with hyphens (-) or underscores (_)";
     } else if (/_-|-_/.test(name)) {
       next.name = "Name cannot contain consecutive separators (_- or -_)";
+    } else if (name.trim().length > EVAL_NAME_MAX_LENGTH) {
+      next.name = `Name must be ${EVAL_NAME_MAX_LENGTH} characters or fewer`;
     }
 
     // Instructions / code rules
@@ -523,6 +580,10 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
 
   // Save & Add
   const handleSaveAndAdd = useCallback(async () => {
+    if (decision.blockedReason) {
+      enqueueSnackbar(decision.blockedReason, { variant: "error" });
+      return;
+    }
     if (agentEvalLocked && evalType === "agent") {
       enqueueSnackbar(
         "Agent evaluations aren't enabled for this workspace. Use LLM-as-a-Judge or Code evaluations instead.",
@@ -562,7 +623,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     }
     setIsSaving(true);
     try {
-      await updateDraft.mutateAsync({
+      await publishDraft.mutateAsync({
         name: name.trim(),
         ...buildPayload(),
         description: description || null,
@@ -585,9 +646,16 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         evalType,
         outputType,
         instructions,
+        ...(decision.active
+          ? {
+              ...decision.payload,
+              config: { model, ...decision.payload },
+              agent_mode: "quick",
+            }
+          : {}),
         data_injection:
           evalType === "agent"
-            ? dataInjectionFromContextOptions(contextOptions)
+            ? dataInjectionFromContextOptions(sentContextOptions)
             : undefined,
       });
     } catch (error) {
@@ -598,6 +666,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       setIsSaving(false);
     }
   }, [
+    sentContextOptions,
     validate,
     requireInputs,
     draftId,
@@ -605,20 +674,22 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     description,
     tags,
     buildPayload,
-    updateDraft,
+    publishDraft,
     onSave,
     model,
     sourceMapping,
     evalType,
     outputType,
     instructions,
-    contextOptions,
     enqueueSnackbar,
     agentEvalLocked,
     fagiLocked,
     source,
     onFiltersChange,
     localFilterForm,
+    decision.active,
+    decision.payload,
+    decision.blockedReason,
   ]);
 
   // Save & Add — composite branch. Composite templates are created via
@@ -710,13 +781,15 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
 
   const canSave = isComposite
     ? !!name.trim() && selectedChildren.length > 0
-    : name.trim() &&
+    : !decision.blockedReason &&
+      name.trim() &&
       (evalType === "code"
         ? code.trim()
         : instructions.trim() && !needsTemplateVariable) &&
       (source === "composite" || sourceReady || hasDataInjection);
 
   const getDisabledReason = () => {
+    if (!isComposite && decision.blockedReason) return decision.blockedReason;
     if (!name.trim()) return "Name is required";
     if (isComposite) {
       if (selectedChildren.length === 0) {
@@ -867,6 +940,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     size="small"
                     placeholder="e.g. hallucination_detector"
                     value={name}
+                    inputProps={{ maxLength: EVAL_NAME_MAX_LENGTH }}
                     error={!!errors.name}
                     helperText={
                       errors.name ||
@@ -975,6 +1049,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                 <>
                   <InstructionEditor
                     openModelMenuSignal={openModelMenuSignal}
+                    outputType={outputType}
+                    choiceCount={Object.keys(choiceScores || {}).length}
                     value={instructions}
                     onChange={handleInstructionsChange}
                     model={model}
@@ -984,6 +1060,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     datasetColumns={datasetColumns}
                     datasetJsonSchemas={datasetJsonSchemas}
                     mappedVariables={sourceMapping}
+                    mode={agentMode}
+                    onModeChange={setAgentMode}
                     activeContextOptions={contextOptions}
                     onActiveContextOptionsChange={setContextOptions}
                   />
@@ -998,15 +1076,12 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
               {/* LLM type */}
               {!isComposite && evalType === "llm" && (
                 <>
-                  <ModelSelector
+                  <LLMPromptEditor
                     model={model}
                     onModelChange={setModel}
-                    showMode={false}
-                    showPlus={false}
                     openModelMenuSignal={openModelMenuSignal}
-                  />
-                  <LLMPromptEditor
-                    openModelMenuSignal={openModelMenuSignal}
+                    outputType={outputType}
+                    choiceCount={Object.keys(choiceScores || {}).length}
                     messages={messages}
                     onMessagesChange={(msgs) => {
                       setMessages(msgs);
@@ -1019,6 +1094,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     datasetJsonSchemas={datasetJsonSchemas}
                   />
                   <FewShotExamples
+                    isJevModel={decision.active}
+                    modelLabel={decision.label}
                     selectedDatasets={fewShotExamples}
                     onChange={setFewShotExamples}
                   />
@@ -1091,6 +1168,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                 ) : (
                   <>
                     <OutputTypeConfig
+                      isJevModel={decision.active}
+                      modelLabel={decision.label}
                       outputType={outputType}
                       onOutputTypeChange={handleOutputTypeChange}
                       choiceScores={choiceScores}
@@ -1110,6 +1189,31 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     )}
                   </>
                 ))}
+
+              {decision.active && (
+                <>
+                  <JevOutputConfig
+                    outputType={outputType}
+                    choiceScores={choiceScores}
+                    mapping={decisionMapping}
+                    onChange={setDecisionMapping}
+                    errors={decision.errors}
+                    locked={decision.locked}
+                    modelLabel={decision.label}
+                    hasExtraMessages={hasExtraJevMessages(
+                      evalType === "llm" ? messages : [],
+                    )}
+                  />
+                  {hasDataInjection && (
+                    <Button
+                      size="small"
+                      onClick={() => setContextOptions(["variables_only"])}
+                    >
+                      Use only mapped variables
+                    </Button>
+                  )}
+                </>
+              )}
 
               {/* Description — CompositeDetailPanel already has its own */}
               {!isComposite && (
@@ -1150,7 +1254,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                 <Typography
                   variant="body2"
                   fontWeight={600}
-                  sx={{ fontSize: "13px" }}
+                  sx={{ fontSize: "12px" }}
                 >
                   {`${SOURCE_LABELS[source] || "Preview"} — ${isComposite ? "Composite Test" : "Variable Mapping"}`}
                 </Typography>
@@ -1199,13 +1303,14 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     ref={sourceRef}
                     templateId={draftId}
                     variables={isComposite ? compositeUnionKeys : variables}
-                    model={model}
+                    model={evalType === "code" ? "" : model}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     initialDatasetId={sourceId}
                     onReadyChange={handleSourceReadyChange}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                     sourceColumns={
                       source === "workbench" ? sourceColumns : null
                     }
@@ -1215,6 +1320,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   <TracingTestMode
                     ref={sourceRef}
                     templateId={draftId}
+                    model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
@@ -1224,6 +1330,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     initialRowType={sourceRowType}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                     localFilters={localApiFilters}
                     allowCustomFieldPath
                   />
@@ -1232,6 +1339,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   <TracingTestMode
                     ref={sourceRef}
                     templateId={draftId}
+                    model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
@@ -1240,6 +1348,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     onRowTypeChange={handleSourceRowTypeChange}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                   />
                 )}
                 {(source === "simulation" ||
@@ -1248,6 +1357,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   <SimulationTestMode
                     ref={sourceRef}
                     templateId={draftId}
+                    model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
@@ -1256,6 +1366,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     initialRunTestId={testId}
                     initialExecutionId={executionId}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                   />
                 )}
                 {/* Fallback: no source context (standalone composite create page) */}
