@@ -72,11 +72,19 @@ jobs:
       - name: Check connector catalog sync parity
         run: |
           python3 -I scripts/test_sync_connector_catalog.py
-          python3 scripts/sync-connector-catalog.py --check
+          python3 scripts/sync-connector-catalog.py --check --require-present
 
       - name: Download gateway deps
         working-directory: agentcc-gateway
         run: go mod download
+
+      # The duplicate-app and REST spec hygiene checks run here, not in the
+      # runtime loader, so a catalog finding never stops the gateway loading
+      # its catalog. The committed catalog still holds known findings; the
+      # ceilings fail any new one. Lower them as the data is cleaned up.
+      - name: Audit the connector catalog
+        working-directory: agentcc-gateway
+        run: go run ./cmd/agentcc-catalog audit --strict --max-duplicates 118 --max-rest-spec-issues 8044
 
       - name: Check generated Go formatting
         working-directory: agentcc-gateway
