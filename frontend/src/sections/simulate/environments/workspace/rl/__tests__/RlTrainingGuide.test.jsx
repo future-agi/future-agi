@@ -41,7 +41,7 @@ const ACCESS = {
     testTasks: 4,
     envName: "airline",
     modelEnvName: "airline",
-    baseUrl: "https://x/simulate/api/rl/v1",
+    baseUrl: "https://rl.example.test",
     rewardVersion: "futureagi.reward.v1",
   },
   trainerKey: null,
@@ -114,6 +114,12 @@ describe("RlTrainingGuide", () => {
       screen.getByRole("button", { name: "Lock versions" }),
     );
     expect(screen.getByRole("dialog")).toHaveTextContent("Train 12 · Test 4.");
+  });
+
+  it("shows the RL address rl-access sends as the endpoint", () => {
+    renderGuide();
+
+    expect(screen.getByText("https://rl.example.test")).toBeInTheDocument();
   });
 
   it("shows a viewer no unlock or key controls", () => {

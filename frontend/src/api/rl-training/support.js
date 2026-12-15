@@ -16,9 +16,9 @@ export const supportFromApi = (data = {}) => {
   return {
     outsideAgent: wayFromApi(data.outside_agent),
     hostedAgent: wayFromApi(data.hosted_agent),
-    // Absent reads as available; off sends the reason the guide's held-out step shows.
+    // Off sends the reason the guide's held-out step shows; absent is unknown, not on.
     heldOut: {
-      available: data.held_out?.available ?? true,
+      available: data.held_out?.available ?? null,
       reasonCode: data.held_out?.reason_code ?? null,
       reason: data.held_out?.reason ?? null,
     },

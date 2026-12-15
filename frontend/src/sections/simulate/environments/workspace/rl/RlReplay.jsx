@@ -46,7 +46,7 @@ function StepText({ step }) {
       <Box
         sx={{
           ...MONO,
-          color: step.ok ? "text.tertiary" : "status.danger.fg",
+          color: step.ok === false ? "status.danger.fg" : "text.tertiary",
         }}
       >
         {`→ ${toolOutput(step.output)}`}

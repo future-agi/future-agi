@@ -16,6 +16,8 @@ export const rlAvailable = (env) =>
 export const snippetValues = (lock) => ({
   envName: lock?.envName || "<env_name>",
   modelEnvName: lock?.modelEnvName || lock?.envName || "<env_name>",
+  // The address the backend serves the RL API on (a separate host where one is set).
+  baseUrl: lock?.baseUrl || "<base_url>",
   apiKey: "<api key>",
   secretKey: "<secret key>",
 });
@@ -24,7 +26,6 @@ export const snippetValues = (lock) => ({
 // the code they describe, one argument per line, placeholders quoted so each still runs.
 // The RL API on this site's host (app, dev, us, eu or local), so the snippets and the
 // Endpoint fact agree.
-export const RL_API_BASE = `${HOST_API}/simulate/api/rl/v1`;
 
 export const SNIPPETS = {
   install: () =>
@@ -113,9 +114,9 @@ export const SNIPPETS = {
       ")",
     ].join("\n"),
   // The JSON body spans lines inside its single quotes, which the shell keeps as typed.
-  heldOut: ({ modelEnvName, apiKey, secretKey }) =>
+  heldOut: ({ baseUrl, modelEnvName, apiKey, secretKey }) =>
     [
-      `curl -X POST "${RL_API_BASE}/evaluations" \\`,
+      `curl -X POST "${baseUrl}/evaluations" \\`,
       `  -H "X-API-Key: ${apiKey}:${secretKey}" \\`,
       '  -H "Content-Type: application/json" \\',
       "  -d '{",
@@ -130,7 +131,7 @@ export const SNIPPETS = {
       "    }",
       "  }'",
       "",
-      `curl "${RL_API_BASE}/evaluations/<evaluation_id>" \\`,
+      `curl "${baseUrl}/evaluations/<evaluation_id>" \\`,
       `  -H "X-API-Key: ${apiKey}:${secretKey}"`,
     ].join("\n"),
 };

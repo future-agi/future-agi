@@ -96,7 +96,7 @@ export const replayItemFromApi = (item) => {
       tool: item.tool ?? "",
       // Before #9036: arguments {} and output a string.
       arguments: item.arguments ?? {},
-      ok: item.ok !== false,
+      ok: item.ok ?? null,
       output: item.output ?? null,
     };
   }

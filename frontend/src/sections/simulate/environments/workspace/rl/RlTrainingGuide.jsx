@@ -30,7 +30,6 @@ import LockConfirm from "../overview/LockConfirm";
 import UnlockConfirm from "../overview/UnlockConfirm";
 import { LOCK_COPY, lockPair } from "../overview/overview.constants";
 import {
-  RL_API_BASE,
   RL_COPY,
   RL_HELP_COPY,
   RUN_WAYS,
@@ -141,10 +140,12 @@ export default function RlTrainingGuide({
       lock.testTasks,
       lock.rewardVersion,
     );
-  const heldOutOff = support.isError
-    ? RL_COPY.steps.heldOut.unknown
-    : support.data?.heldOut.available === false &&
-      (support.data.heldOut.reason || RL_COPY.steps.heldOut.off);
+  const heldOut = support.data?.heldOut;
+  const heldOutOff =
+    support.isError || (heldOut && heldOut.available == null)
+      ? RL_COPY.steps.heldOut.unknown
+      : heldOut?.available === false &&
+        (heldOut.reason || RL_COPY.steps.heldOut.off);
   const failed = (error) =>
     enqueueSnackbar(errorMessage(error), { variant: "error" });
 
@@ -238,7 +239,7 @@ export default function RlTrainingGuide({
   ];
 
   const facts = [
-    [RL_COPY.facts.endpoint, loading ? null : RL_API_BASE, true],
+    [RL_COPY.facts.endpoint, loading ? null : lock?.baseUrl || "—", true],
     [RL_COPY.facts.toolFormat, RL_COPY.facts.toolFormatValue],
   ];
 
