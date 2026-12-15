@@ -93,6 +93,19 @@ class MCPToolCallView(APIView):
         try:
             check_rate_limit(str(organization.id), tier)
         except RateLimitExceededError as e:
+            try:
+                throttled_session = get_or_create_session(connection, session_id)
+                record_usage(
+                    session=throttled_session,
+                    tool_name=tool_name,
+                    tool_group=tool.group,
+                    params=params,
+                    status="rate_limited",
+                    error_msg=str(e),
+                    latency_ms=0,
+                )
+            except Exception:
+                logger.warning("mcp_rate_limit_usage_record_failed", exc_info=True)
             return Response(
                 build_error_envelope(
                     str(e),

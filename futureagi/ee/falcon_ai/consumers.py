@@ -1576,7 +1576,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     {
                         "type": "error",
                         "data": {
-                            "error": f"Agent error: {str(e)}",
+                            "error": (
+                                "An internal error occurred while processing your request. "
+                                "Please try again."
+                            ),
                             "conversation_id": conversation_id,
                         },
                     }
