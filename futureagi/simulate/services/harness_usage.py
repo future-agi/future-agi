@@ -56,6 +56,9 @@ _TERMINAL_JOB_STATES = frozenset(
         HostedHarnessJob.State.CANCELED,
     }
 )
+_ACTIVE_JOB_STATES = tuple(
+    state for state in HostedHarnessJob.State.values if state not in _TERMINAL_JOB_STATES
+)
 _SETTLED_EXECUTION_STATUSES = frozenset(
     {
         TestExecution.ExecutionStatus.COMPLETED,
@@ -862,20 +865,27 @@ def _active_in_flight_runs_for_action(
     *,
     exclude_job_id: Any = None,
 ) -> int:
-    """Count non-terminal hosted harness runs already admitted for *organization_id*
-    on the given call rail (``voice_call`` or ``text_call``)."""
+    """Count non-terminal hosted harness call runs already admitted for *organization_id*
+    on the given call rail (``voice_call`` or ``text_call``) in one index-friendly query."""
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
-    qs = HostedHarnessJob.no_workspace_objects.filter(
-        organization_id=organization_id,
-    ).exclude(state__in=_TERMINAL_JOB_STATES)
+    qs = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            organization_id=organization_id,
+            state__in=_ACTIVE_JOB_STATES,
+            environment_id__isnull=False,
+        )
+        .select_related("environment")
+        .only("id", "stage_outputs", "environment_id", "environment__stage_outputs")
+    )
     if exclude_job_id is not None:
         qs = qs.exclude(id=exclude_job_id)
     count = 0
-    for active in qs.only("id", "payload"):
+    for active in qs:
+        target = active.environment if active.environment_id else active
         active_action = (
             "voice_call"
-            if _resolve_scenario_modality(active, {}) == "voice"
+            if _resolve_scenario_modality(target, {}) == "voice"
             else "text_call"
         )
         if active_action == action:

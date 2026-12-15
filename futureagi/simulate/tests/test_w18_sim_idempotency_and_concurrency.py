@@ -384,3 +384,58 @@ class TestConcurrentUsageAdmission:
             )
             with transaction.atomic():
                 admit_harness_call_run(env, as_harness_error=True)
+
+    def test_voice_child_run_counts_against_voice_rail_not_text_rail(self):
+        """A child voice run has empty stage_outputs; its modality comes from its
+        environment so concurrent voice starts reserve on voice_call (not text_call)."""
+        org, ws, env = self._make_ready_environment()
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            stage_outputs=[{"kind": "contract", "data": {"modality": "voice"}}]
+        )
+        env.refresh_from_db()
+
+        # Active child run has empty stage_outputs (as created by create_selected_harness_run).
+        HostedHarnessJob.no_workspace_objects.create(
+            run_id=uuid.uuid4(),
+            seed=1,
+            scenario_count=1,
+            max_artifact_bytes=1024 * 1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
+            organization=org,
+            workspace=ws,
+            environment=env,
+            run_test=env.run_test,
+            state=HostedHarnessJob.State.RUNNING,
+            idempotency_key=f"voice-active-{uuid.uuid4().hex}",
+            stage_outputs=[],
+            payload={"agent": {"connector": "http"}, "metadata": {"modality": "voice"}},
+        )
+
+        seen_calls: list[tuple[str, float]] = []
+
+        def fake_check_action(org_id: str, action: str, *, amount: float = 0) -> dict:
+            needed = amount if amount else 1.0
+            seen_calls.append((action, needed))
+            if needed <= 1.0:
+                return {"allowed": True, "dimension": "voice_sim_minutes"}
+            return {
+                "allowed": False,
+                "error_code": "FREE_TIER_LIMIT",
+                "reason": "voice usage limit reached",
+                "dimension": "voice_sim_minutes",
+            }
+
+        with (
+            patch("simulate.services.harness_usage.is_oss", return_value=False),
+            patch("simulate.services.harness_usage._per_call_amount", return_value=1.0),
+            patch(
+                "simulate.services.harness_usage.check_harness_action",
+                side_effect=fake_check_action,
+            ),
+        ):
+            with pytest.raises(HostedHarnessError) as exc_info:
+                with transaction.atomic():
+                    admit_harness_call_run(env, as_harness_error=True)
+            assert exc_info.value.code == "usage_limit"
+            assert exc_info.value.status_code == 402
+            assert seen_calls == [("voice_call", 2.0)]

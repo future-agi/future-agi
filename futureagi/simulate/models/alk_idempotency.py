@@ -17,6 +17,7 @@ class ALKSimulateIdempotency(models.Model):
         Organization,
         on_delete=models.CASCADE,
         related_name="alk_simulate_idempotency_records",
+        db_index=False,
     )
     endpoint = models.CharField(max_length=32)
     idempotency_key = models.CharField(max_length=255)
@@ -26,6 +27,9 @@ class ALKSimulateIdempotency(models.Model):
 
     class Meta:
         db_table = "simulate_alk_idempotency"
+        indexes = [
+            models.Index(fields=["created_at"], name="idx_sim_alk_idemp_created_at"),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["organization", "endpoint", "idempotency_key"],

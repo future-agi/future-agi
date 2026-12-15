@@ -892,15 +892,17 @@ def provision_alk_sim_run_test(
             if norm_key is not None:
                 from simulate.models.alk_idempotency import ALKSimulateIdempotency
 
-                ALKSimulateIdempotency.objects.create(
+                ALKSimulateIdempotency.objects.update_or_create(
                     organization=organization,
                     endpoint="provision",
                     idempotency_key=norm_key,
-                    request_fingerprint=fingerprint or "",
-                    response_payload={
-                        "run_test_id": str(run_test.id),
-                        "scenario_ids": [str(s.id) for s in scenarios],
-                        "agent_definition_id": str(agent_definition.id),
+                    defaults={
+                        "request_fingerprint": fingerprint or "",
+                        "response_payload": {
+                            "run_test_id": str(run_test.id),
+                            "scenario_ids": [str(s.id) for s in scenarios],
+                            "agent_definition_id": str(agent_definition.id),
+                        },
                     },
                 )
             return run_test, scenarios, agent_definition
@@ -926,15 +928,17 @@ def provision_alk_sim_run_test(
         if norm_key is not None:
             from simulate.models.alk_idempotency import ALKSimulateIdempotency
 
-            ALKSimulateIdempotency.objects.create(
+            ALKSimulateIdempotency.objects.update_or_create(
                 organization=organization,
                 endpoint="provision",
                 idempotency_key=norm_key,
-                request_fingerprint=fingerprint or "",
-                response_payload={
-                    "run_test_id": str(run_test.id),
-                    "scenario_ids": [str(s.id) for s in scenarios],
-                    "agent_definition_id": str(agent_definition.id),
+                defaults={
+                    "request_fingerprint": fingerprint or "",
+                    "response_payload": {
+                        "run_test_id": str(run_test.id),
+                        "scenario_ids": [str(s.id) for s in scenarios],
+                        "agent_definition_id": str(agent_definition.id),
+                    },
                 },
             )
 
@@ -1481,14 +1485,16 @@ def create_alk_sim_test_execution(
         if norm_key is not None:
             from simulate.models.alk_idempotency import ALKSimulateIdempotency
 
-            ALKSimulateIdempotency.objects.create(
+            ALKSimulateIdempotency.objects.update_or_create(
                 organization_id=run_test.organization_id,
                 endpoint="start",
                 idempotency_key=norm_key,
-                request_fingerprint=fingerprint or "",
-                response_payload={
-                    "test_execution_id": str(test_execution.id),
-                    "run_test_id": str(run_test.id),
+                defaults={
+                    "request_fingerprint": fingerprint or "",
+                    "response_payload": {
+                        "test_execution_id": str(test_execution.id),
+                        "run_test_id": str(run_test.id),
+                    },
                 },
             )
     # A repository rerun creates a new execution while the user may still be

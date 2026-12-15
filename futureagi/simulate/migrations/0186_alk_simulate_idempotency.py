@@ -31,6 +31,7 @@ class Migration(migrations.Migration):
                 (
                     "organization",
                     models.ForeignKey(
+                        db_index=False,
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="alk_simulate_idempotency_records",
                         to="accounts.organization",
@@ -39,6 +40,12 @@ class Migration(migrations.Migration):
             ],
             options={
                 "db_table": "simulate_alk_idempotency",
+                "indexes": [
+                    models.Index(
+                        fields=["created_at"],
+                        name="idx_sim_alk_idemp_created_at",
+                    ),
+                ],
                 "constraints": [
                     models.UniqueConstraint(
                         fields=("organization", "endpoint", "idempotency_key"),
