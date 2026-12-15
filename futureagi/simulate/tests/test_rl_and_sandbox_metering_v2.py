@@ -65,6 +65,11 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill():
     with (
         patch("simulate.services.harness_usage.is_oss", return_value=False),
         patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+        # The stub job has no authored modality; the job is a text environment.
+        patch(
+            "simulate.services.harness_usage._expected_harness_call_action",
+            return_value="text_call",
+        ),
     ):
         harness_usage.emit_harness_usage(attempt, {"records": [rec]})
 
