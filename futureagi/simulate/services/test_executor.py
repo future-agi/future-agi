@@ -49,6 +49,17 @@ from tracer.models.observability_provider import ProviderChoices
 
 logger = structlog.get_logger(__name__)
 
+_TEST_EXECUTION_CREATE_ERROR = "Failed to create test execution record."
+_TEST_EXECUTION_FAILED_ERROR = "Failed to execute test."
+_SCENARIO_EXECUTION_FAILED_ERROR = "Scenario execution failed."
+_CALL_EXECUTION_CREATE_ERROR = "Failed to create call execution record."
+_CALL_EXECUTION_FAILED_ERROR = "Call execution failed."
+_TEST_STATUS_RETRIEVAL_ERROR = "Error retrieving test status."
+_TEST_CANCEL_FAILED_ERROR = "Failed to cancel test."
+_CALL_BALANCE_CHECK_ERROR = "Error checking balance."
+_CALL_PREREQUISITES_ERROR = "Error validating prerequisites."
+_OUTBOUND_PREREQUISITES_ERROR = "Error validating outbound prerequisites."
+
 # The billing consumer de-duplicates usage events on event_id (stored as a
 # UUID); uuid5 keeps a text call's charge id stable across repeated charging.
 _TEXT_CALL_EVENT_NAMESPACE = UUID("8f3b2c1e-6a4d-4c7b-9e2f-1d5a7b3c9e60")
@@ -810,9 +821,13 @@ class TestExecutor:
                             )
                         except Exception as save_error:
                             logger.error(
-                                f"Error marking call as failed: {str(save_error)}"
+                                "call_mark_failed_error",
+                                call_id=str(call.id),
+                                error_type=type(save_error).__name__,
+                                exception_traceback=sanitized_exception_traceback(
+                                    save_error
+                                ),
                             )
-                            traceback.print_exc()
                 if call.status in [
                     CallExecution.CallStatus.ANALYZING,
                     CallExecution.CallStatus.COMPLETED,
@@ -1036,10 +1051,15 @@ class TestExecutor:
                     execution_metadata=exec_meta,
                 )
             except Exception as e:
-                logger.error(f"Error creating TestExecution record: {str(e)}")
+                logger.error(
+                    "test_execution_create_failed",
+                    run_test_id=str(run_test_id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
                 return {
                     "success": False,
-                    "error": f"Failed to create test execution record: {str(e)}",
+                    "error": _TEST_EXECUTION_CREATE_ERROR,
                     "run_test_id": run_test_id,
                 }
 
@@ -1097,8 +1117,12 @@ class TestExecutor:
                         )
 
                 except Exception as e:
-                    traceback.print_exc()
-                    logger.error(f"Error parsing scenario {scenario_id}: {str(e)}")
+                    logger.error(
+                        "scenario_parse_failed",
+                        scenario_id=str(scenario_id),
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
+                    )
 
             # # Shuffle and limit to max 5 calls
             # random.shuffle(all_calls_with_scenario)
@@ -1130,8 +1154,12 @@ class TestExecutor:
                     test_execution["scenarios"].append(scenario_result)
                     total_calls += scenario_result.get("total_calls", 0)
                 except Exception as e:
-                    traceback.print_exc()
-                    logger.error(f"Error executing scenario {scenario_id}: {str(e)}")
+                    logger.error(
+                        "scenario_execution_failed",
+                        scenario_id=str(scenario_id),
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
+                    )
                     scenario_obj = scenario_objects.get(scenario_id, {})
                     scenario_name = (
                         getattr(scenario_obj, "name", "Unknown")
@@ -1142,7 +1170,7 @@ class TestExecutor:
                         "scenario_id": str(scenario_id),
                         "scenario_name": scenario_name,
                         "status": "failed",
-                        "error": str(e),
+                        "error": _SCENARIO_EXECUTION_FAILED_ERROR,
                         "total_calls": 0,
                         "completed_calls": 0,
                         "failed_calls": 0,
@@ -1156,8 +1184,12 @@ class TestExecutor:
                 test_execution_record.total_calls = total_calls
                 test_execution_record.save()
             except Exception as e:
-                traceback.print_exc()
-                logger.error(f"Error updating TestExecution record: {str(e)}")
+                logger.error(
+                    "test_execution_update_failed",
+                    execution_id=str(test_execution_record.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
             test_execution["total_calls"] = total_calls
 
@@ -1189,11 +1221,15 @@ class TestExecutor:
                 "run_test_id": run_test_id,
             }
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error executing test {run_test_id}: {str(e)}")
+            logger.error(
+                "test_execution_failed",
+                run_test_id=str(run_test_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return {
                 "success": False,
-                "error": f"Failed to execute test: {str(e)}",
+                "error": _TEST_EXECUTION_FAILED_ERROR,
                 "run_test_id": run_test_id,
             }
 
@@ -1225,8 +1261,12 @@ class TestExecutor:
             return True
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error validating test readiness: {str(e)}")
+            logger.error(
+                "test_readiness_validation_failed",
+                run_test_id=str(getattr(run_test, "id", "")),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return False
 
     def _execute_scenario_with_calls(
@@ -1288,13 +1328,17 @@ class TestExecutor:
             return scenario_result
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error executing scenario {scenario.id}: {str(e)}")
+            logger.error(
+                "scenario_with_calls_execution_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return {
                 "scenario_id": str(scenario.id),
                 "scenario_name": scenario.name,
                 "status": "failed",
-                "error": str(e),
+                "error": _SCENARIO_EXECUTION_FAILED_ERROR,
                 "total_calls": len(calls_to_make) if "calls_to_make" in locals() else 0,
                 "completed_calls": 0,
                 "failed_calls": (
@@ -1313,7 +1357,12 @@ class TestExecutor:
             return [str(row.id) for row in rows]
 
         except Exception as e:
-            logger.error(f"Error parsing dataset scenario {scenario.id}: {str(e)}")
+            logger.error(
+                "dataset_scenario_parse_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return []
 
     def _get_row_data_and_generate_prompt(
@@ -1359,7 +1408,12 @@ class TestExecutor:
             }
 
         except Exception as e:
-            logger.error(f"Error getting row data for row {row_id}: {str(e)}")
+            logger.error(
+                "row_data_prompt_generation_failed",
+                row_id=str(row_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return {
                 "row_data": {},
                 "dynamic_prompt": base_prompt,
@@ -2361,7 +2415,11 @@ class TestExecutor:
             return dynamic_prompt
 
         except Exception as e:
-            logger.error(f"Error generating dynamic prompt: {str(e)}")
+            logger.error(
+                "dynamic_prompt_generation_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return prompt_template  # Return original template if substitution fails
 
     def _parse_script_scenario(self, scenario: Scenarios) -> list[dict[str, Any]]:
@@ -2407,8 +2465,12 @@ class TestExecutor:
                             calls.append(call_data)
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error parsing script scenario {scenario.id}: {str(e)}")
+            logger.error(
+                "script_scenario_parse_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             calls = []
 
         return calls
@@ -2443,8 +2505,12 @@ class TestExecutor:
                 calls = []
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error parsing graph scenario {scenario.id}: {str(e)}")
+            logger.error(
+                "graph_scenario_parse_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             calls = []
 
         return calls
@@ -2470,8 +2536,11 @@ class TestExecutor:
                     calls.append(call_data)
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error converting graph to calls: {str(e)}")
+            logger.error(
+                "graph_to_calls_conversion_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
 
         return calls
 
@@ -2525,8 +2594,12 @@ class TestExecutor:
             return False, 0, 0, result.reason or "Usage limit exceeded"
 
         except Exception as e:
-            logger.error(f"Error checking call balance: {str(e)}")
-            return False, 0, 0, f"Error checking balance: {str(e)}"
+            logger.error(
+                "call_balance_check_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            return False, 0, 0, _CALL_BALANCE_CHECK_ERROR
 
     def _validate_call_prerequisites(
         self, run_test: RunTest, scenario: Scenarios, call_data: dict[str, Any]
@@ -2583,8 +2656,12 @@ class TestExecutor:
             return True, ""
 
         except Exception as e:
-            logger.error(f"Error validating call prerequisites: {str(e)}")
-            return False, f"Error validating prerequisites: {str(e)}"
+            logger.error(
+                "call_prerequisites_validation_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            return False, _CALL_PREREQUISITES_ERROR
 
     def _validate_outbound_call_prerequisites(
         self, run_test: RunTest
@@ -2635,8 +2712,12 @@ class TestExecutor:
             return True, None
 
         except Exception as e:
-            logger.error(f"Error validating outbound call prerequisites: {str(e)}")
-            return False, f"Error validating outbound prerequisites: {str(e)}"
+            logger.error(
+                "outbound_call_prerequisites_validation_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            return False, _OUTBOUND_PREREQUISITES_ERROR
 
     def _execute_call(
         self,
@@ -2863,8 +2944,12 @@ class TestExecutor:
                     agent_version=selected_version,
                 )
             except Exception as e:
-                traceback.print_exc()
-                logger.error(f"Error creating CallExecution record: {str(e)}")
+                logger.error(
+                    "call_execution_create_failed",
+                    scenario_id=str(scenario.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
                 return {
                     "phone_number": call_execution_phone_number,
                     "metadata": call_data.get("metadata", {}),
@@ -2874,7 +2959,7 @@ class TestExecutor:
                     "end_time": None,
                     "duration": None,
                     "success": False,
-                    "error": f"Failed to create call execution record: {str(e)}",
+                    "error": _CALL_EXECUTION_CREATE_ERROR,
                 }
 
             # For TEXT simulations (prompt-based), skip Vapi call creation
@@ -3130,13 +3215,16 @@ class TestExecutor:
                 # This is then picked up in test_monitor's create_call_execution temporal activity. It is scheduled to run every minute.
 
             except Exception as e:
-                logger.error(f"Failed to create call: {str(e)}")
-                traceback.print_exc()
+                logger.error(
+                    "call_queue_create_failed",
+                    call_execution_id=str(call_execution.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
                 # Update call execution status to failed
                 call_execution.status = CallExecution.CallStatus.FAILED
-                error_msg = f"{str(e)}"
-                call_execution.ended_reason = error_msg[:10000]
+                call_execution.ended_reason = _CALL_EXECUTION_FAILED_ERROR
                 call_execution.ended_at = timezone.now()
                 call_execution.save()
 
@@ -3149,7 +3237,7 @@ class TestExecutor:
                     "end_time": None,
                     "duration": None,
                     "success": False,
-                    "error": f"{str(e)}",
+                    "error": _CALL_EXECUTION_FAILED_ERROR,
                 }
 
             # Step 8: Update CallExecution record
@@ -3164,8 +3252,12 @@ class TestExecutor:
 
             return call_result
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error executing call: {str(e)}")
+            logger.error(
+                "call_execution_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
 
             # Initialize call_result if it doesn't exist
             if "call_result" not in locals():
@@ -3183,11 +3275,11 @@ class TestExecutor:
                     "end_time": None,
                     "duration": None,
                     "success": False,
-                    "error": str(e),
+                    "error": _CALL_EXECUTION_FAILED_ERROR,
                 }
             else:
                 call_result["status"] = "failed"
-                call_result["error"] = str(e)
+                call_result["error"] = _CALL_EXECUTION_FAILED_ERROR
                 call_result["success"] = False
 
             return call_result
@@ -3255,11 +3347,16 @@ class TestExecutor:
                         "error": "Test execution not found in database",
                     }
             except Exception as e:
-                logger.error(f"Error getting test status from database: {str(e)}")
+                logger.error(
+                    "test_status_retrieval_failed",
+                    run_test_id=str(run_test_id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
                 return {
                     "run_test_id": run_test_id,
                     "status": "error",
-                    "error": f"Error retrieving test status: {str(e)}",
+                    "error": _TEST_STATUS_RETRIEVAL_ERROR,
                 }
 
     def get_all_active_tests(self) -> dict[str, dict[str, Any]]:
@@ -3404,9 +3501,11 @@ class TestExecutor:
 
                 except Exception as e:
                     logger.error(
-                        f"Error cancelling call execution {call_execution.id}: {str(e)}"
+                        "call_execution_cancel_failed",
+                        call_execution_id=str(call_execution.id),
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
                     )
-                    traceback.print_exc()
                     failed_cancellations += 1
 
             return {
@@ -3420,11 +3519,16 @@ class TestExecutor:
             }
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error cancelling test: {str(e)}")
+            logger.error(
+                "test_cancel_failed",
+                run_test_id=str(run_test_id),
+                test_execution_id=str(test_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return {
                 "success": False,
-                "error": f"Failed to cancel test: {str(e)}",
+                "error": _TEST_CANCEL_FAILED_ERROR,
                 "run_test_id": run_test_id,
                 "test_execution_id": test_execution_id,
             }

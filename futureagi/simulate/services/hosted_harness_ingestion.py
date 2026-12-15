@@ -7,6 +7,7 @@ import math
 import re
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, BinaryIO, cast
@@ -295,6 +296,8 @@ def _normalized_artifact_content_type(
         return supplied
     if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE":
         return "audio/wav"
+    if header.startswith(b"OggS") and b"OpusHead" in header[:64]:
+        return "audio/opus"
     if header.startswith(b"\x1a\x45\xdf\xa3"):
         return "video/webm" if kind == "recording_video" else "audio/webm"
     if len(header) >= 12 and header[4:8] == b"ftyp":
@@ -759,6 +762,7 @@ def ingest_artifact(
                 artifact = HostedHarnessArtifact.no_workspace_objects.get(
                     job=job, sha256=digest
                 )
+                _attach_late_media_artifact(locked, job, artifact)
                 return artifact, False
             # The first budget check is only an early rejection. Other scenario uploads can finish
             # while this artifact is being streamed to object storage, so repeat the decision while
@@ -770,6 +774,7 @@ def ingest_artifact(
             locked.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             job.uploaded_artifact_bytes += size
             job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
+            _attach_late_media_artifact(locked, job, artifact)
             return artifact, True
     except HostedHarnessError as exc:
         if exc.code == "artifact_budget_exceeded":
@@ -1280,6 +1285,70 @@ def _assert_receipt_artifacts(job: HostedHarnessJob, body: dict[str, Any]) -> No
         )
 
 
+_LATE_MEDIA_ARTIFACT_KINDS = frozenset(
+    {
+        "transcript",
+        "recording_combined",
+        "recording_stereo",
+        "recording_customer",
+        "recording_assistant",
+    }
+)
+
+
+def _attach_late_media_artifact(
+    attempt: HostedHarnessAttempt,
+    job: HostedHarnessJob,
+    artifact: HostedHarnessArtifact,
+) -> None:
+    """Attach a media artifact acknowledged after its scenario's receipt was projected."""
+    if artifact.kind not in _LATE_MEDIA_ARTIFACT_KINDS or not artifact.scenario_key:
+        return
+    scenario_key = artifact.scenario_key
+    execution = (
+        HostedHarnessExecution.no_workspace_objects.select_related(
+            "call_execution", "job"
+        )
+        .filter(job=job, execution_key=scenario_key)
+        .first()
+    )
+    if execution is not None:
+        allocation: Any = execution
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=job, execution=execution, attempt=attempt
+        ).first()
+    else:
+        registration = (
+            HostedHarnessScenario.no_workspace_objects.select_related(
+                "call_execution", "job"
+            )
+            .filter(job=job, scenario_key=scenario_key)
+            .first()
+        )
+        if registration is None:
+            return
+        allocation = registration
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=job, scenario=registration, execution__isnull=True, attempt=attempt
+        ).first()
+    if receipt is None or allocation.call_execution is None:
+        return
+    artifact_id = f"sha256:{artifact.sha256}"
+    existing_ids = list(
+        (allocation.call_execution.call_metadata or {}).get(
+            "hosted_harness_recovered_artifact_ids"
+        )
+        or []
+    )
+    merged_ids = (
+        existing_ids if artifact_id in existing_ids else [*existing_ids, artifact_id]
+    )
+    if _receipt_needs_recovered_media(allocation, merged_ids):
+        _apply_receipt_to_call(
+            allocation, receipt.body, recovered_artifact_ids=merged_ids
+        )
+
+
 def _merge_recovered_call_artifacts(artifacts, recovered):
     """Fill missing media kinds only when the attempt spool is unambiguous."""
     result = list(artifacts)
@@ -1439,6 +1508,8 @@ def _apply_receipt_to_call(
         "error_message",
         "updated_at",
     ]
+    tool_calls_projected = False
+    tool_trace_lookup = _ToolTraceLookup()
     if call_data:
         artifact_ids = list(call_data.get("recording_artifacts") or [])
         transcript_id = call_data.get("transcript_artifact")
@@ -1557,6 +1628,7 @@ def _apply_receipt_to_call(
             base_time,
             str(call.id),
             attempt_id=body.get("attempt_id"),
+            lookup=tool_trace_lookup,
         )
         if tool_trace is not None and tool_calls is not None:
             if all(artifact.id != tool_trace.id for artifact in artifacts):
@@ -1571,6 +1643,7 @@ def _apply_receipt_to_call(
             provider_data["livekit"] = livekit_data
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
+            tool_calls_projected = True
         _ingest_hosted_visual_artifacts(artifacts, metadata)
         record_harness_target(metadata, call, job=job)
         if (
@@ -1593,6 +1666,27 @@ def _apply_receipt_to_call(
                     "receipt_status": body.get("status"),
                 },
             )
+    stored_provider_data = getattr(call, "provider_call_data", None)
+    if (
+        not tool_calls_projected
+        # A trace that could not be read, or older siblings left unscanned, is
+        # not a receipt without tool calls: keep what is stored.
+        and tool_trace_lookup.conclusive
+        and isinstance(stored_provider_data, dict)
+        and isinstance(stored_provider_data.get("livekit"), dict)
+        and "tool_calls" in stored_provider_data["livekit"]
+    ):
+        # The receipt is the only source of tool calls: a redelivery without a
+        # trace must not keep ones projected from an earlier attempt.
+        provider_data = dict(stored_provider_data)
+        livekit_data = dict(provider_data["livekit"])
+        del livekit_data["tool_calls"]
+        if livekit_data:
+            provider_data["livekit"] = livekit_data
+        else:
+            del provider_data["livekit"]
+        call.provider_call_data = provider_data
+        update_fields.append("provider_call_data")
     call.call_metadata = metadata
     call.surface_measurement_status = extract_surface_measurement_status(metadata)
     update_fields.append("surface_measurement_status")
@@ -2815,6 +2909,13 @@ def parse_hosted_tool_trace_rows(
 MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS = 16
 
 
+@dataclass
+class _ToolTraceLookup:
+    """Whether a tool-trace lookup that found no trace read every candidate."""
+
+    conclusive: bool = True
+
+
 def manifest_tool_trace_artifact(
     job: HostedHarnessJob,
     scenario_key: str,
@@ -2880,6 +2981,7 @@ def _select_and_read_hosted_tool_trace(
     call_execution_id: str,
     *,
     attempt_id: object = None,
+    lookup: _ToolTraceLookup | None = None,
 ) -> tuple[HostedHarnessArtifact | None, list[dict[str, Any]] | None]:
     manifest_present = False
     if attempt_id is not None:
@@ -2924,12 +3026,16 @@ def _select_and_read_hosted_tool_trace(
     if manifest_present:
         return None, [] if rerun_start is not None else None
 
+    scanned = 0
     for artifact in artifacts.filter(size__gt=0).order_by("-created_at", "-id")[
         :MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS
     ]:
+        scanned += 1
         try:
             rows = parse_hosted_tool_trace_rows(artifact)
         except (HostedHarnessError, S3Error):
+            if lookup is not None:
+                lookup.conclusive = False
             continue
         filtered = filter_tool_calls_for_call(
             rows, call_execution_id, require_identified=True
@@ -2941,6 +3047,9 @@ def _select_and_read_hosted_tool_trace(
             ]
             return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
 
+    if lookup is not None and scanned >= MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS:
+        # Older sibling traces were never read; one of them may hold this call.
+        lookup.conclusive = False
     return None, [] if rerun_start is not None else None
 
 

@@ -106,10 +106,18 @@ def landing(state, user):
 
 def execute(context, tool, params=None, *, use_async=False):
     agent = SimpleNamespace(tool_context=context)
-    method = AgentLoop.__dict__["_execute_tool"]
+    db_method = AgentLoop.__dict__["_execute_db_tool"]
     if use_async:
+        for name in (
+            "_execute_db_tool",
+            "_prepare_non_db_tool_context",
+            "_run_non_db_tool",
+        ):
+            bound = AgentLoop.__dict__[name].__get__(agent, SimpleNamespace)
+            setattr(agent, name, bound)
+        method = AgentLoop.__dict__["_execute_tool"]
         return async_to_sync(method)(agent, tool, params or {})
-    return method.func(agent, tool, params or {})
+    return db_method.func(agent, tool, params or {})
 
 
 def membership_rows(state):
