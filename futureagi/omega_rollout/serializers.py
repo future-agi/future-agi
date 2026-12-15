@@ -5,7 +5,7 @@ from rest_framework import serializers
 from accounts.serializers.contracts import AccountsErrorResponseSerializer
 from omega_rollout import products as p
 
-PRODUCT_FIELD = {"choices": list(p.HOSTED_PRODUCTS)}
+PRODUCT_CHOICES = list(p.HOSTED_PRODUCTS)
 ERROR_RESPONSES = dict.fromkeys(
     (400, 401, 403, 404, 409, 503), AccountsErrorResponseSerializer
 )
@@ -50,8 +50,8 @@ class WaitlistDecisionSerializer(ReasonSerializer):
 
 
 class ProductStateSerializer(serializers.Serializer):
-    product = serializers.ChoiceField(**PRODUCT_FIELD)
-    label = serializers.CharField()
+    product = serializers.ChoiceField(choices=PRODUCT_CHOICES)
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     stage = serializers.ChoiceField(choices=list(p.STAGES))
     percentage = serializers.IntegerField()
     paused = serializers.BooleanField()
@@ -79,13 +79,13 @@ class AccessEntrySerializer(serializers.Serializer):
 
 
 class AccessListSerializer(serializers.Serializer):
-    product = serializers.ChoiceField(**PRODUCT_FIELD)
+    product = serializers.ChoiceField(choices=PRODUCT_CHOICES)
     entries = AccessEntrySerializer(many=True)
 
 
 class WaitlistEntrySerializer(serializers.Serializer):
     id = serializers.UUIDField()
-    product = serializers.ChoiceField(**PRODUCT_FIELD)
+    product = serializers.ChoiceField(choices=PRODUCT_CHOICES)
     organization_id = serializers.UUIDField()
     organization_name = serializers.CharField(allow_blank=True)
     requested_by = serializers.CharField(allow_blank=True)
@@ -119,22 +119,22 @@ class AuditListSerializer(serializers.Serializer):
 
 
 class AdminQuerySerializer(serializers.Serializer):
-    product = serializers.ChoiceField(required=False, **PRODUCT_FIELD)
+    product = serializers.ChoiceField(choices=PRODUCT_CHOICES, required=False)
     status = serializers.ChoiceField(
         choices=["requested", "invited", "declined"], required=False
     )
 
 
 class EarlyAccessRequestSerializer(serializers.Serializer):
-    product = serializers.ChoiceField(**PRODUCT_FIELD)
+    product = serializers.ChoiceField(choices=PRODUCT_CHOICES)
     note = serializers.CharField(
         max_length=1000, required=False, allow_blank=True, default=""
     )
 
 
 class EarlyAccessProductSerializer(serializers.Serializer):
-    product = serializers.ChoiceField(**PRODUCT_FIELD)
-    label = serializers.CharField()
+    product = serializers.ChoiceField(choices=PRODUCT_CHOICES)
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     admitted = serializers.BooleanField()
     state = serializers.CharField(allow_null=True)
     request_status = serializers.CharField(allow_null=True)
