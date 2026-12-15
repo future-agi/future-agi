@@ -345,6 +345,8 @@ class InvestigationReferenceTests(unittest.TestCase):
             for name, fields in v67.items():
                 for row in rows[name]:
                     self.assertEqual(set(row), set(fields.values()))
+            # v1.67.0 sweeps open issues with any other origin and rewrites their state.
+            self.assertEqual({row['status_origin'] for row in rows['Group']}, {'manual'})
             for row in rows['Member']:
                 occ_at, occ_src, _ = expected_occ[row['id']]
                 self.assertEqual((row['occurred_at'], row['occurrence_time_source']), (occ_at, occ_src))
