@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from unittest.mock import patch
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIClient
-from rest_framework.views import APIView
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -43,24 +40,6 @@ def no_managed_activation(monkeypatch):
     monkeypatch.setattr("ee.licensing.activation_client._activate", lambda: None)
 
 
-class _NoWorkspaceAPIClient(APIClient):
-    def __init__(self, organization):
-        super().__init__()
-        self._organization = organization
-
-    def generic(self, *args, **kwargs):
-        orig_initial = APIView.initial
-        org = self._organization
-
-        def _bind_no_workspace(view_self, request, *a, **kw):
-            request.organization = org
-            request.workspace = None
-            return orig_initial(view_self, request, *a, **kw)
-
-        with patch.object(APIView, "initial", _bind_no_workspace):
-            return super().generic(*args, **kwargs)
-
-
 def _client_without_workspace(organization, *, org_role, org_level):
     account = User.objects.create_user(
         email=f"ws-scope-{uuid.uuid4().hex[:8]}@futureagi.com",
@@ -74,10 +53,25 @@ def _client_without_workspace(organization, *, org_role, org_level):
         organization=organization,
         defaults={"role": org_role, "level": org_level, "is_active": True},
     )
+    from rest_framework.views import APIView
+
+    from conftest import WorkspaceAwareAPIClient
+
     clear_workspace_context()
-    client = _NoWorkspaceAPIClient(organization)
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=account)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(organization.id))
+    orig_initial = APIView.initial
+
+    def _bind_org_without_workspace(view_self, request, *args, **kwargs):
+        if request.META.get("HTTP_X_ORGANIZATION_ID") == str(
+            organization.id
+        ) and not request.META.get("HTTP_X_WORKSPACE_ID"):
+            request.organization = organization
+            request.workspace = None
+        return orig_initial(view_self, request, *args, **kwargs)
+
+    APIView.initial = _bind_org_without_workspace
     return client
 
 

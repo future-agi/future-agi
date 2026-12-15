@@ -14,10 +14,7 @@ from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueAnnotator,
 )
-from model_hub.models.choices import (
-    AnnotationQueueStatusChoices,
-    AnnotatorRole,
-)
+from model_hub.models.choices import AnnotationQueueStatusChoices, AnnotatorRole
 from model_hub.views.annotation_queues import AnnotationQueueViewSet
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles

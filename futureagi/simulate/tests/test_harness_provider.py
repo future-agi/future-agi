@@ -223,7 +223,7 @@ def test_authoring_cannot_be_ready_without_registered_durable_snapshot(user, wor
     ],
 )
 def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
-    auth_client, user, workspace, saved_budget, effective_budget
+    user, workspace, auth_client, saved_budget, effective_budget
 ):
     environment_payload = _v1_payload(scenario_count=2)
     environment_payload["artifacts"]["max_artifact_bytes"] = saved_budget

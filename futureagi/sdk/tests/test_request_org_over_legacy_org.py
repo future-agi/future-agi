@@ -93,12 +93,12 @@ def usage_events(monkeypatch):
     pytest.importorskip("ee.usage.services.emitter")
     emitted = []
     monkeypatch.setattr(
-        "ee.usage.services.config.BillingConfig.get_eval_per_run_fee",
-        lambda self: 0.0,
-    )
-    monkeypatch.setattr(
-        "ee.usage.services.config.BillingConfig.calculate_ai_credits",
-        lambda self, cost: 1.0,
+        "ee.usage.services.config.BillingConfig.get",
+        lambda *args, **kwargs: SimpleNamespace(
+            get_eval_per_run_fee=lambda: 0.0,
+            calculate_ai_credits=lambda cost: 1.0,
+            get_entitlement_default=lambda *a, **kw: None,
+        ),
     )
     monkeypatch.setattr(
         "ee.usage.services.emitter.emit",

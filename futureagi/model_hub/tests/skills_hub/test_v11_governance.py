@@ -27,6 +27,7 @@ from model_hub.services.skills_hub.v11.governance import (
 )
 from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
 from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 pytestmark = pytest.mark.django_db
 
@@ -62,10 +63,17 @@ def change(principal, skill, **kwargs):
 def roles(user, organization, workspace, *, org=3, ws=3):
     OrganizationMembership.no_workspace_objects.filter(
         user=user, organization=organization
-    ).update(role=Level.to_org_string(org), level=org)
+    ).update(level=org)
     WorkspaceMembership.no_workspace_objects.filter(
         user=user, workspace=workspace
-    ).update(role=Level.to_ws_role(ws), level=ws)
+    ).update(
+        level=ws,
+        role=(
+            OrganizationRoles.WORKSPACE_ADMIN
+            if ws >= Level.WORKSPACE_ADMIN
+            else OrganizationRoles.WORKSPACE_MEMBER
+        ),
+    )
 
 
 def test_admin_first_assignment_and_explicit_null(principal, protected):
@@ -115,7 +123,6 @@ def test_other_workspace_admin_and_inactive_membership_do_not_authorize(
         user=user,
         workspace=hub_other_workspace,
         organization_membership=membership,
-        role=Level.to_ws_role(8),
         level=8,
         is_active=True,
     )
@@ -123,7 +130,7 @@ def test_other_workspace_admin_and_inactive_membership_do_not_authorize(
         change(principal, protected)
     WorkspaceMembership.no_workspace_objects.filter(
         user=user, workspace=workspace
-    ).update(role=Level.to_ws_role(8), level=8, is_active=False)
+    ).update(level=8, is_active=False)
     with pytest.raises(SkillsHubError):
         change(principal, protected)
     membership.is_active = False

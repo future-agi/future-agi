@@ -90,21 +90,20 @@ def test_download_without_bound_workspace_stays_in_own_organization(
     own_dataset = make_reviews_dataset(organization, workspace, "only-A")
     second_org, _second_user, second_workspace = make_second_member()
     other_dataset = make_reviews_dataset(second_org, second_workspace, "only-B")
+    from unittest.mock import patch as _patch
+
+    from rest_framework.views import APIView
+
     client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    orig_initial = APIView.initial
 
-    from unittest.mock import patch
-
-    from model_hub.views.develop_dataset import DownloadDatasetView
-
-    original_initial = DownloadDatasetView.initial
-
-    def _bind_org_without_workspace(view_self, request, *args, **kwargs):
+    def _bind_org_no_ws(view_self, request, *args, **kwargs):
         request.organization = organization
         request.workspace = None
-        return original_initial(view_self, request, *args, **kwargs)
+        return orig_initial(view_self, request, *args, **kwargs)
 
-    with patch.object(DownloadDatasetView, "initial", _bind_org_without_workspace):
+    with _patch.object(APIView, "initial", _bind_org_no_ws):
         own_response = download(client, own_dataset)
         other_response = download(client, other_dataset)
 

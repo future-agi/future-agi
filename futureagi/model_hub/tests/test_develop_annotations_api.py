@@ -285,18 +285,18 @@ class TestAnnotationsLabelsViewSet:
             role=OrganizationRoles.OWNER,
             level=Level.OWNER,
         )
+        from unittest.mock import patch as _patch
+
         from model_hub.views.develop_annotations import AnnotationsLabelsViewSet
 
-        original_initial = AnnotationsLabelsViewSet.initial
+        orig_initial = AnnotationsLabelsViewSet.initial
 
-        def _bind_org_without_workspace(view_self, request, *args, **kwargs):
+        def _bind_org_no_ws(view_self, request, *args, **kwargs):
             request.organization = annotation_label.organization
             request.workspace = None
-            return original_initial(view_self, request, *args, **kwargs)
+            return orig_initial(view_self, request, *args, **kwargs)
 
-        with patch.object(
-            AnnotationsLabelsViewSet, "initial", _bind_org_without_workspace
-        ):
+        with _patch.object(AnnotationsLabelsViewSet, "initial", _bind_org_no_ws):
             response = api_client.get(url, {mode: "true"})
         assert response.status_code == 200
         assert {row["id"] for row in response.json()["results"]} == expected

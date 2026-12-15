@@ -10,7 +10,6 @@ from django.utils import timezone
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
-from conftest import WorkspaceAwareAPIClient
 from tracer.models.project import Project
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
@@ -45,6 +44,8 @@ def sampling_client():
         model_type="GenerativeLLM",
         trace_type="observe",
     )
+    from conftest import WorkspaceAwareAPIClient
+
     client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
     client.set_workspace(ws)

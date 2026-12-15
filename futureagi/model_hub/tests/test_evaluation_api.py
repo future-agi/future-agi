@@ -82,9 +82,10 @@ def auth_client(user, workspace):
     client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
     client.set_workspace(workspace)
-    set_workspace_context(workspace=workspace, organization=user.organization)
-    yield client
-    client.stop_workspace_injection()
+    set_workspace_context(
+        workspace=workspace, organization=user.organization, user=user
+    )
+    return client
 
 
 @pytest.fixture
