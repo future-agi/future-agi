@@ -125,13 +125,10 @@ func genaiUpstreamStreamError(raw []byte) *models.APIError {
 func redactGenAIRelayedEvent(ev streaming.Event) streaming.Event {
 	data := bytes.TrimSpace(ev.Data())
 	if len(data) == 0 {
-		if genaiCarriesError(bytes.TrimSpace(ev.Raw)) {
-			return streaming.RedactErrorEvent(ev)
-		}
-		return streaming.RedactEvent(ev)
+		return streaming.RedactErrorEvent(ev)
 	}
 	if !json.Valid(data) {
-		return streaming.RedactEvent(ev)
+		return streaming.RedactErrorEvent(ev)
 	}
 	if genaiCarriesError(data) {
 		return streaming.RedactErrorEvent(ev)

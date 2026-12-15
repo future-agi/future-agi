@@ -141,10 +141,12 @@ class SubmitTraceFindingTool(BaseTool):
                         project=trace.project,
                     )
                 except TraceErrorAnalysis.DoesNotExist:
-                    return ToolResult.error(
-                        f"Analysis `{params.analysis_id}` was not found for trace `{params.trace_id}`.",
-                        error_code="VALIDATION_ERROR",
-                    )
+                    if scope_key in getattr(context, "trace_analysis_ids", {}):
+                        return ToolResult.error(
+                            f"Analysis `{params.analysis_id}` was not found for trace `{params.trace_id}`.",
+                            error_code="VALIDATION_ERROR",
+                        )
+                    analysis = None
             else:
                 run_analysis_id = getattr(context, "trace_analysis_ids", {}).get(
                     scope_key

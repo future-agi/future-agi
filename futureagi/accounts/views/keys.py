@@ -206,11 +206,21 @@ class SecretKeyAPIViewSet(ViewSet):
         try:
             search = request.query_params.get("search", None)
             # Support both 'current_page_index' (frontend) and 'page_number' (legacy)
-            page_number = int(
-                request.query_params.get("current_page_index")
-                or request.query_params.get("page_number", 0)
-            )
-            page_size = int(request.query_params.get("page_size", 20))
+            raw_page_number = request.query_params.get("current_page_index")
+            if raw_page_number is None or raw_page_number == "":
+                raw_page_number = request.query_params.get("page_number", 0)
+            raw_page_size = request.query_params.get("page_size", 20)
+            try:
+                page_number = int(raw_page_number)
+                page_size = int(raw_page_size)
+            except (TypeError, ValueError):
+                return self._gm.bad_request(
+                    "page_number and page_size must be valid integers."
+                )
+            if page_number < 0 or page_size < 1:
+                return self._gm.bad_request(
+                    "page_number must be >= 0 and page_size must be >= 1."
+                )
 
             # Sorting parameters from frontend
             sort_field = request.query_params.get("sort_field", "created_at")

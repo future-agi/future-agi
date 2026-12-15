@@ -90,6 +90,19 @@ def store_chat_messages(
         workspace = Workspace.objects.get(id=workspace_id)
         call_execution = CallExecution.objects.get(id=call_execution_id)
 
+        if chat_ended and call_execution.status == CallExecution.CallStatus.COMPLETED:
+            # This store already ended the chat (it is what sets COMPLETED):
+            # this is the same chat-end store run again (a dispatch that timed
+            # out after it was queued falls back to a synchronous run).
+            # Storing its messages again would bill them again under a new
+            # watermark.
+            logger.info(
+                "chat_end_store_repeated",
+                call_execution_id=str(call_execution_id),
+                status=call_execution.status,
+            )
+            return True
+
         # Convert dicts to ChatMessage objects if needed (Temporal serialization)
         input_messages = [
             ChatMessage(**msg) if isinstance(msg, dict) else msg
