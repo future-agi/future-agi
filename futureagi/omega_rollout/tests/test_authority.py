@@ -48,11 +48,18 @@ ADMIN_ROUTES = [
 
 
 def system_key_read_by(person):
-    """The org's `system` key exactly as any member reads it from the keys page."""
+    """The org's `system` key exactly as an organization admin reads it from the keys page."""
     response = client_for(person).get("/accounts/keys/")
     assert response.status_code == 200, response.content
     data = response.json()["data"]
     return data["api_key"], data["secret_key"]
+
+
+def member_cannot_read_the_system_key(person):
+    """The keys page shows the org's `system` key to organization admins only
+    (accounts.views.keys.CanReadOrganizationKey); a member who still holds the pair gets no more."""
+    response = client_for(person).get("/accounts/keys/")
+    assert response.status_code == 403, response.content
 
 
 def orgless_operator():
@@ -103,7 +110,9 @@ class TestApiKeysAreNotPeople:
             client_for(member).post(kill, {"reason": "x"}, format="json").status_code
             == 403
         )
-        api_key, secret_key = system_key_read_by(member)
+        member_cannot_read_the_system_key(member)
+        # The pair as an admin of org S reads it (the operator owns S): a key is still not a person.
+        api_key, secret_key = system_key_read_by(tenants.operator)
         response = key_client(api_key, secret_key).post(
             kill, {"reason": "x"}, format="json"
         )
@@ -156,9 +165,8 @@ class TestApiKeysAreNotPeople:
             .status_code
             == 403
         )
-        keys = key_client(
-            *system_key_read_by(tenants.member_b)
-        )  # signs in as B's owner
+        member_cannot_read_the_system_key(tenants.member_b)
+        keys = key_client(*system_key_read_by(tenants.b))  # signs in as B's owner
         for response in (
             keys.post(early, {"product": p.HUB}, format="json"),
             keys.get(early),
