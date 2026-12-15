@@ -48,8 +48,8 @@ func (r *RateLimiter) ReadCounters(ctx context.Context, queries []CounterQuery) 
 		w := q.effectiveWindowSeconds()
 		wStart := nowSec - (nowSec % w)
 		redisKeys = append(redisKeys,
-			r.prefix+q.Key+":"+strconv.FormatInt(wStart, 10),
-			r.prefix+q.Key+":"+strconv.FormatInt(wStart-w, 10),
+			counterWindowKey(r.prefix, q.Key, w, wStart),
+			counterWindowKey(r.prefix, q.Key, w, wStart-w),
 		)
 	}
 
@@ -83,9 +83,19 @@ func (r *RateLimiter) ReadCounters(ctx context.Context, queries []CounterQuery) 
 	return out, nil
 }
 
+var leaseCountMultiScript = redis.NewScript(`
+local t   = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local out = {}
+for i = 1, #KEYS do
+    out[i] = redis.call('ZCOUNT', KEYS[i], '(' .. now, '+inf')
+end
+return out
+`)
+
 // ReadLeases returns the number of active (non-expired) leases for each key in
-// one Redis pipeline round trip, falling back to the local limiter when Redis
-// is unavailable.
+// one Redis round trip using Redis TIME, falling back to the local limiter
+// when Redis is unavailable.
 func (r *RateLimiter) ReadLeases(ctx context.Context, keys []string) ([]int64, error) {
 	if len(keys) == 0 {
 		return nil, nil
@@ -94,22 +104,19 @@ func (r *RateLimiter) ReadLeases(ctx context.Context, keys []string) ([]int64, e
 		return r.localReadLeases(ctx, keys)
 	}
 
-	nowStr := "(" + strconv.FormatInt(time.Now().UnixMilli(), 10)
-	counts := make([]int64, len(keys))
+	full := make([]string, len(keys))
+	for i, k := range keys {
+		full[i] = r.prefix + k
+	}
+	var counts []int64
 	readCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	err := r.client.Do(func(rdb redis.UniversalClient) error {
-		pipe := rdb.Pipeline()
-		cmds := make([]*redis.IntCmd, len(keys))
-		for i, k := range keys {
-			cmds[i] = pipe.ZCount(readCtx, r.prefix+k, nowStr, "+inf")
-		}
-		if _, err := pipe.Exec(readCtx); err != nil {
+		res, err := leaseCountMultiScript.Run(readCtx, rdb, full).Int64Slice()
+		if err != nil {
 			return err
 		}
-		for i, cmd := range cmds {
-			counts[i] = cmd.Val()
-		}
+		counts = res
 		return nil
 	})
 	if err != nil {

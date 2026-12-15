@@ -157,13 +157,13 @@ func TestR7OrgTPMReservesThenRefundsAFailedCall(t *testing.T) {
 	ctx := context.Background()
 	mk := func() *models.RequestContext {
 		rc := r7RC("org-a", "k1", "m-chat")
-		rc.Metadata["org_rate_limit_tpm"] = "600"
+		rc.Metadata["org_rate_limit_tpm"] = "100"
 		max := 500
 		rc.Request.MaxTokens = &max
 		return rc
 	}
 	rc1 := mk()
-	r7Allowed(t, "first call (estimate ~508 fits under 600)", p.ProcessRequest(ctx, rc1))
+	r7Allowed(t, "first call (nothing counted yet)", p.ProcessRequest(ctx, rc1))
 	r7Refused(t, "concurrent call while the first holds its estimate", p.ProcessRequest(ctx, mk()), "global_tpm")
 	rc1.AddError(&models.APIError{Status: 502, Code: "upstream_error", Message: "boom"})
 	p.ProcessResponse(ctx, rc1)
@@ -177,7 +177,7 @@ func TestR7OrgTPMStreamWithoutUsageKeepsEstimate(t *testing.T) {
 	ctx := context.Background()
 	mk := func() *models.RequestContext {
 		rc := r7RC("org-a", "k1", "m-chat")
-		rc.Metadata["org_rate_limit_tpm"] = "600"
+		rc.Metadata["org_rate_limit_tpm"] = "100"
 		rc.IsStream = true
 		max := 500
 		rc.Request.MaxTokens = &max

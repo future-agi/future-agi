@@ -32,6 +32,10 @@ type LimitCheck struct {
 	// WindowSeconds is the sliding-window size in seconds. Values <= 0 default
 	// to RPMWindowSeconds (60); set RPSWindowSeconds (1) for RPS limits.
 	WindowSeconds int64
+	// Strict enforces total + Cost <= Limit on admission (used for strict TPM
+	// once callers bound output token estimates). When false (default), AllowN
+	// preserves legacy total >= Limit admission.
+	Strict bool
 
 	// Remaining is what is left under Limit once the request is counted (or,
 	// for the check that refused, before it), never below 0.
@@ -76,12 +80,13 @@ type MultiLimiter interface {
 
 // multiWindowScript evaluates heterogeneous sliding windows (for example 60s
 // RPM/TPM and 1s RPS) in one atomic Lua script. A request is admitted only when
-// every counter satisfies strict admission (total < limit and total + cost <= limit);
-// only then is each counter incremented.
+// every counter fits under its limit (strict: total + cost <= limit when
+// strict == 1; legacy: total < limit when strict == 0); only then is each
+// counter incremented.
 //
 // KEYS[2i-1], KEYS[2i] = counter i's current and previous window keys
 // ARGV[1]              = now in unix milliseconds
-// ARGV[3i-1], ARGV[3i], ARGV[3i+1] = counter i's window_ms, limit, and cost
+// ARGV[4i-2], ARGV[4i-1], ARGV[4i], ARGV[4i+1] = counter i's window_ms, limit, cost, strict (0/1)
 //
 // Returns {0, i, total_i} when counter i refused, else
 // {1, 0, total_1 + cost_1, ..., total_n + cost_n}.
@@ -91,14 +96,15 @@ local n      = #KEYS / 2
 
 local totals = {}
 for i = 1, n do
-    local w_ms   = tonumber(ARGV[3*i - 1])
-    local limit  = tonumber(ARGV[3*i])
-    local cost   = tonumber(ARGV[3*i + 1])
+    local w_ms   = tonumber(ARGV[4*i - 2])
+    local limit  = tonumber(ARGV[4*i - 1])
+    local cost   = tonumber(ARGV[4*i])
+    local strict = tonumber(ARGV[4*i + 1])
     local weight = (w_ms - (now_ms % w_ms)) / w_ms
     local curr   = tonumber(redis.call('GET', KEYS[2*i - 1]) or "0")
     local prev   = tonumber(redis.call('GET', KEYS[2*i]) or "0")
     local total  = math.floor(prev * weight) + curr
-    if total >= limit or (cost > 0 and total + cost > limit) then
+    if total >= limit or (strict == 1 and cost > 0 and total + cost > limit) then
         return {0, i, total}
     end
     totals[i] = total
@@ -108,8 +114,8 @@ end
 -- estimate): the request's settle adds its usage to this key.
 local out = {1, 0}
 for i = 1, n do
-    local w_ms = tonumber(ARGV[3*i - 1])
-    local cost = tonumber(ARGV[3*i + 1])
+    local w_ms = tonumber(ARGV[4*i - 2])
+    local cost = tonumber(ARGV[4*i])
     local key  = KEYS[2*i - 1]
     redis.call('INCRBY', key, cost)
     if redis.call('TTL', key) < 0 then
@@ -138,6 +144,17 @@ end
 return 1
 `)
 
+// counterWindowKey formats a Redis sliding-window counter key. Non-60s windows
+// (such as 1s RPS) include ":w<sec>:" so they can never collide with 60s
+// RPM/TPM keys at a minute boundary while 60s keys remain compatible with Allow
+// and Settle.
+func counterWindowKey(prefix, key string, windowSec, windowStart int64) string {
+	if windowSec == RPMWindowSeconds {
+		return prefix + key + ":" + strconv.FormatInt(windowStart, 10)
+	}
+	return prefix + key + ":w" + strconv.FormatInt(windowSec, 10) + ":" + strconv.FormatInt(windowStart, 10)
+}
+
 func resetSecondsFor(nowMs, windowSec int64) int {
 	wMs := windowSec * 1000
 	remMs := wMs - (nowMs % wMs)
@@ -163,16 +180,20 @@ func (r *RateLimiter) AllowN(checks []LimitCheck) LimitDecision {
 	minuteWindowStart := nowSec - (nowSec % windowSeconds)
 
 	keys := make([]string, 0, 2*len(checks))
-	args := make([]interface{}, 0, 1+3*len(checks))
+	args := make([]interface{}, 0, 1+4*len(checks))
 	args = append(args, nowMs)
 	for _, c := range checks {
 		w := c.EffectiveWindowSeconds()
 		wStart := nowSec - (nowSec % w)
 		keys = append(keys,
-			r.prefix+c.Key+":"+strconv.FormatInt(wStart, 10),
-			r.prefix+c.Key+":"+strconv.FormatInt(wStart-w, 10),
+			counterWindowKey(r.prefix, c.Key, w, wStart),
+			counterWindowKey(r.prefix, c.Key, w, wStart-w),
 		)
-		args = append(args, w*1000, c.Limit, c.Cost)
+		strictFlag := 0
+		if c.Strict {
+			strictFlag = 1
+		}
+		args = append(args, w*1000, c.Limit, c.Cost, strictFlag)
 	}
 
 	var result []int64

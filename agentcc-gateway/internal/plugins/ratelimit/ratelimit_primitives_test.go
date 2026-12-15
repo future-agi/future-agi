@@ -16,16 +16,17 @@ func TestLocalAllowNStrictTPMAndMixedWindows(t *testing.T) {
 	rpsKey := redisstate.OrgScopeKey("org-local", "rps")
 	rpmKey := redisstate.OrgScopeKey("org-local", "rpm")
 
-	// Oversized single request is rejected immediately under strict TPM.
-	if d := rl.AllowN([]redisstate.LimitCheck{{Key: tpmKey, Limit: 1000, Cost: 1001}}); d.Allowed {
-		t.Fatalf("oversized single request admitted: %+v", d)
+	// Oversized single request is rejected immediately when Strict is set,
+	// while legacy Strict:false allows an empty window to admit once.
+	if d := rl.AllowN([]redisstate.LimitCheck{{Key: tpmKey, Limit: 1000, Cost: 1001, Strict: true}}); d.Allowed {
+		t.Fatalf("oversized single request admitted under Strict:true: %+v", d)
 	}
 
 	// Reserve 600 + 400 (exact ceiling) across mixed 60s and 1s windows.
 	c1 := []redisstate.LimitCheck{
 		{Key: rpmKey, Limit: 10, Cost: 1, WindowSeconds: redisstate.RPMWindowSeconds},
 		{Key: rpsKey, Limit: 2, Cost: 1, WindowSeconds: redisstate.RPSWindowSeconds},
-		{Key: tpmKey, Limit: 1000, Cost: 600, WindowSeconds: redisstate.RPMWindowSeconds},
+		{Key: tpmKey, Limit: 1000, Cost: 600, WindowSeconds: redisstate.RPMWindowSeconds, Strict: true},
 	}
 	if d := rl.AllowN(c1); !d.Allowed || c1[2].Remaining != 400 || c1[1].ResetSeconds != 1 {
 		t.Fatalf("first call: d=%+v checks=%+v", d, c1)
@@ -35,7 +36,7 @@ func TestLocalAllowNStrictTPMAndMixedWindows(t *testing.T) {
 	c2 := []redisstate.LimitCheck{
 		{Key: rpmKey, Limit: 10, Cost: 1, WindowSeconds: redisstate.RPMWindowSeconds},
 		{Key: rpsKey, Limit: 2, Cost: 1, WindowSeconds: redisstate.RPSWindowSeconds},
-		{Key: tpmKey, Limit: 1000, Cost: 401, WindowSeconds: redisstate.RPMWindowSeconds},
+		{Key: tpmKey, Limit: 1000, Cost: 401, WindowSeconds: redisstate.RPMWindowSeconds, Strict: true},
 	}
 	if d := rl.AllowN(c2); d.Allowed || d.Refused != 2 {
 		t.Fatalf("401 over 600/1000: d=%+v, want refused at TPM check", d)
@@ -121,13 +122,26 @@ func TestLocalAcquireNAtomicRenewAndPodKillTTL(t *testing.T) {
 }
 
 func TestStrictTPMRejectsSingleOversizedRequest(t *testing.T) {
-	p := r7Plugin()
-	defer p.Stop()
+	rl := NewRateLimiter()
+	defer rl.Stop()
 
-	rc := r7RC("org-strict", "k1", "m-chat")
-	rc.Metadata["org_rate_limit_tpm"] = "100"
-	maxOut := 500
-	rc.Request.MaxTokens = &maxOut
-
-	r7Refused(t, "single call exceeding TPM ceiling", p.ProcessRequest(context.Background(), rc), "global_tpm")
+	key := redisstate.OrgScopeKey("org-strict", "tpm")
+	if d := rl.AllowN([]redisstate.LimitCheck{{Key: key, Limit: 100, Cost: 500, Strict: true}}); d.Allowed || d.Refused != 0 {
+		t.Fatalf("Strict:true oversized check = %+v, want refused", d)
+	}
+	// Default Strict:false preserves legacy empty-window admission.
+	if d := rl.AllowN([]redisstate.LimitCheck{{Key: key, Limit: 100, Cost: 500}}); !d.Allowed {
+		t.Fatalf("Strict:false legacy check = %+v, want allowed", d)
+	}
+	// Same key with 60s vs 1s window durations must stay isolated in local windows.
+	shared := redisstate.OrgScopeKey("org-win-iso", "shared")
+	if d := rl.AllowN([]redisstate.LimitCheck{
+		{Key: shared, Limit: 10, Cost: 1, WindowSeconds: redisstate.RPMWindowSeconds},
+		{Key: shared, Limit: 1, Cost: 1, WindowSeconds: redisstate.RPSWindowSeconds},
+	}); !d.Allowed {
+		t.Fatalf("first mixed-window same-key call refused: %+v", d)
+	}
+	if d := rl.AllowN([]redisstate.LimitCheck{{Key: shared, Limit: 10, Cost: 1, WindowSeconds: redisstate.RPMWindowSeconds}}); !d.Allowed {
+		t.Fatalf("60s window unexpectedly blocked by 1s window on same key: %+v", d)
+	}
 }

@@ -3,6 +3,7 @@ package ratelimit
 import (
 	"context"
 	"math"
+	"strconv"
 	"sync"
 	"time"
 
@@ -112,14 +113,22 @@ func (r *RateLimiter) window(key string, now time.Time) (w *windowState, resetSe
 	return r.windowFor(key, windowDuration, now)
 }
 
+func localWindowKey(key string, dur time.Duration) string {
+	if dur <= 0 || dur == windowDuration {
+		return key
+	}
+	return key + ":w" + strconv.FormatInt(int64(dur/time.Second), 10)
+}
+
 func (r *RateLimiter) windowFor(key string, dur time.Duration, now time.Time) (w *windowState, resetSeconds int) {
 	if dur <= 0 {
 		dur = windowDuration
 	}
-	w, ok := r.windows[key]
+	mapKey := localWindowKey(key, dur)
+	w, ok := r.windows[mapKey]
 	if !ok {
 		w = &windowState{windowStart: now, duration: dur}
-		r.windows[key] = w
+		r.windows[mapKey] = w
 	}
 
 	elapsed := now.Sub(w.windowStart)
@@ -211,7 +220,7 @@ func (r *RateLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDec
 		dur := time.Duration(checks[i].EffectiveWindowSeconds()) * time.Second
 		w, reset := r.windowFor(checks[i].Key, dur, now)
 		checks[i].ResetSeconds = reset
-		if w.count >= checks[i].Limit || (checks[i].Cost > 0 && w.count+checks[i].Cost > checks[i].Limit) {
+		if w.count >= checks[i].Limit || (checks[i].Strict && checks[i].Cost > 0 && w.count+checks[i].Cost > checks[i].Limit) {
 			rem := checks[i].Limit - w.count
 			if rem < 0 {
 				rem = 0
@@ -221,7 +230,8 @@ func (r *RateLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDec
 		}
 	}
 	for i := range checks {
-		w := r.windows[checks[i].Key]
+		dur := time.Duration(checks[i].EffectiveWindowSeconds()) * time.Second
+		w := r.windows[localWindowKey(checks[i].Key, dur)]
 		w.count += checks[i].Cost
 		checks[i].Remaining = checks[i].Limit - w.count
 		if checks[i].Remaining < 0 {
@@ -244,16 +254,13 @@ func (r *RateLimiter) ReadCounters(_ context.Context, queries []redisstate.Count
 	defer r.mu.Unlock()
 
 	for i, q := range queries {
-		w, ok := r.windows[q.Key]
-		if !ok {
-			continue
-		}
-		dur := w.duration
+		dur := windowDuration
 		if q.WindowSeconds > 0 {
 			dur = time.Duration(q.WindowSeconds) * time.Second
 		}
-		if dur <= 0 {
-			dur = windowDuration
+		w, ok := r.windows[localWindowKey(q.Key, dur)]
+		if !ok {
+			continue
 		}
 		if now.Sub(w.windowStart) < dur {
 			out[i] = w.count
