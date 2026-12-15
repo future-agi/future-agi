@@ -196,6 +196,84 @@ def lock_account_and_membership(organization, target_user, *, no_key=False):
     )
 
 
+def lock_account_membership_and_seats(
+    organization,
+    target_user,
+    *,
+    workspace_ids=None,
+    no_key=False,
+):
+    """Lock ``target_user``'s account row, organization membership, and
+    workspace seats in canonical primary-key order inside a transaction.
+
+    Canonical multi-seat lock hierarchy shared with ``lock_member_role_rows``:
+    ``User (pk) -> OrganizationInvite (pk) -> OrganizationMembership (pk) ->
+    WorkspaceMembership (pk)``.
+
+    Returns ``(org_membership, workspace_seats)``.
+    """
+    from accounts.models.workspace import WorkspaceMembership
+
+    org_membership = lock_account_and_membership(
+        organization, target_user, no_key=no_key
+    )
+    seats_qs = WorkspaceMembership._base_manager.select_for_update(of=("self",)).filter(
+        user=target_user,
+        workspace__organization=organization,
+    )
+    if workspace_ids is not None:
+        seats_qs = seats_qs.filter(workspace_id__in=list(workspace_ids))
+    workspace_seats = list(seats_qs.order_by("pk"))
+    return org_membership, workspace_seats
+
+
+def lock_accounts_memberships_and_seats(
+    organization,
+    target_users,
+    *,
+    workspace_ids=None,
+    no_key=False,
+):
+    """Batch-lock multiple users' account rows, organization memberships, and
+    workspace seats in strict canonical primary-key order inside a transaction.
+
+    Acquires all rows of each table in PK order before moving to the next table:
+    ``ALL User (pk) -> ALL OrganizationMembership (pk) -> ALL WorkspaceMembership (pk)``.
+    This prevents AB-BA deadlocks when concurrent batch writers touch the same
+    set of users in different caller-supplied orders.
+
+    Returns ``(org_memberships_by_user_id, workspace_seats)``.
+    """
+    from accounts.models.workspace import WorkspaceMembership
+
+    user_ids = sorted({u.pk for u in target_users if u is not None})
+    if not user_ids:
+        return {}, []
+
+    list(
+        User.objects.select_for_update(no_key=True)
+        .filter(pk__in=user_ids)
+        .order_by("pk")
+    )
+    org_memberships = list(
+        OrganizationMembership.no_workspace_objects.select_for_update(no_key=no_key)
+        .filter(user_id__in=user_ids, organization=organization)
+        .order_by("pk")
+    )
+    org_memberships_by_user_id: dict[object, OrganizationMembership] = {}
+    for mem in org_memberships:
+        org_memberships_by_user_id.setdefault(mem.user_id, mem)
+
+    seats_qs = WorkspaceMembership._base_manager.select_for_update(of=("self",)).filter(
+        user_id__in=user_ids,
+        workspace__organization=organization,
+    )
+    if workspace_ids is not None:
+        seats_qs = seats_qs.filter(workspace_id__in=list(workspace_ids))
+    workspace_seats = list(seats_qs.order_by("pk"))
+    return org_memberships_by_user_id, workspace_seats
+
+
 def lock_account_and_owner_memberships(organization, target_user):
     """Lock ``target_user``'s account row, then the organization's active
     Owner memberships and the target's membership.

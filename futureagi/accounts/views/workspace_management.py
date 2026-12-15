@@ -94,6 +94,7 @@ from accounts.utils import (
     generate_password,
     invite_resend_skip_event,
     lock_account_and_membership,
+    lock_accounts_memberships_and_seats,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
     removed_membership_refusal,
@@ -491,6 +492,9 @@ class WorkspaceInviteAPIView(APIView):
             if not workspaces.exists():
                 return self._gm.bad_request("No valid workspaces found for invitation")
 
+            workspaces = workspaces.order_by("pk")
+            target_workspace_ids = list(workspaces.values_list("id", flat=True))
+
             # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN for all target workspaces
             org_role = resolve_org_role(user, organization)
             has_org_permission = org_role and org_role in [
@@ -703,15 +707,17 @@ class WorkspaceInviteAPIView(APIView):
             pending_emails: list[tuple[str, str, dict, list[str]]] = []
 
             with transaction.atomic():
+                # Batch-lock ALL existing target users -> org memberships ->
+                # workspace seats in canonical PK order before iterating so
+                # concurrent multi-user invites cannot deadlock AB-BA.
+                locked_org_mems, _locked_seats = lock_accounts_memberships_and_seats(
+                    organization,
+                    [target for _, target in resolved_batch if target is not None],
+                    workspace_ids=target_workspace_ids,
+                )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
-                        # Activate the org membership of a pending invitee.
-                        # Without this, login returns requires_org_setup=True.
-                        org_mem = OrganizationMembership.all_objects.filter(
-                            user=target_user,
-                            organization=organization,
-                            deleted=False,
-                        ).first()
+                        org_mem = locked_org_mems.get(target_user.pk)
                         if org_mem and not org_mem.is_active:
                             org_mem.is_active = True
                             org_mem.deleted = False
