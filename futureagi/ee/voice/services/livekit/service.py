@@ -855,7 +855,10 @@ class LivekitService(VoiceServiceBlueprint):
         return NormalizedTranscriptData(messages=messages, token_usage=token_usage)
 
     async def extract_and_persist_recordings(
-        self, call_execution_id: str
+        self,
+        call_execution_id: str,
+        *,
+        expected_provider_call_id: str | None = None,
     ) -> RecordingUrls:
         """Extract LiveKit egress recording, split into 4 tracks, persist to S3.
 
@@ -877,6 +880,9 @@ class LivekitService(VoiceServiceBlueprint):
             poll_egress_completion,
             stream_egress_to_s3,
         )
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
         from simulate.models.test_execution import CallExecution
 
         result = RecordingUrls()
@@ -890,6 +896,16 @@ class LivekitService(VoiceServiceBlueprint):
             if call.provider_call_data
             else {}
         )
+        if (
+            expected_provider_call_id is not None
+            and not provider_payload_matches_call_id(
+                PROVIDER_KEY, provider_data, expected_provider_call_id
+            )
+        ):
+            logger.warning(
+                "livekit_recordings_skipped_for_other_call", call_id=call_id_str
+            )
+            return result
         egress_id = provider_data.get("egress_id")
 
         if not egress_id:
@@ -1089,6 +1105,26 @@ class LivekitService(VoiceServiceBlueprint):
             storage=float(costs["storage"]),
             usage_snapshot=usage,
         )
+
+    async def extract_verified_costs(
+        self, call_execution_id: str, expected_provider_call_id: str
+    ) -> CostBreakdown | None:
+        """Costs from the stored LiveKit payload of ``expected_provider_call_id``."""
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
+        from simulate.models.test_execution import CallExecution
+
+        call = await CallExecution.objects.aget(id=call_execution_id)
+        provider_data = (call.provider_call_data or {}).get(PROVIDER_KEY)
+        if not provider_payload_matches_call_id(
+            PROVIDER_KEY, provider_data, expected_provider_call_id
+        ):
+            logger.warning(
+                "livekit_costs_skipped_for_other_call", call_id=str(call_execution_id)
+            )
+            return None
+        return await self.extract_costs(call_execution_id)
 
     async def fetch_and_store_call_data(
         self,
