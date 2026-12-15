@@ -212,6 +212,16 @@ const withoutJevFields = (payload) => {
   );
 };
 
+// Unentitled workspaces clear model to "" so the pill prompts for a provider
+// key; draft/update serializers reject blank model strings, so omit it until picked.
+const omitBlankModel = (payload) => {
+  if (payload.model) return payload;
+  const { model: _unused, ...rest } = payload;
+  return rest;
+};
+const omitBlankNonCodeModel = (payload) =>
+  payload.eval_type === "code" ? payload : omitBlankModel(payload);
+
 const serializeDirtySnapshot = ({
   mode,
   name,
@@ -705,11 +715,14 @@ function EvalCreateForm() {
     const payload = buildUpdatePayload();
     const pending = (async () => {
       try {
+        const draftPayload = omitBlankModel(
+          jevUnrunnable ? withoutJevFields(payload) : payload,
+        );
         const { data } = await axios.post(
           endpoints.develop.eval.createEvalTemplateV2,
           {
             is_draft: true,
-            ...(jevUnrunnable ? withoutJevFields(payload) : payload),
+            ...draftPayload,
           },
         );
         const id = data?.result?.id || null;
@@ -779,7 +792,7 @@ function EvalCreateForm() {
     }
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     autoSaveTimer.current = setTimeout(() => {
-      const payload = buildUpdatePayload();
+      const payload = omitBlankNonCodeModel(buildUpdatePayload());
       updateDraft.mutate(jevUnrunnable ? withoutJevFields(payload) : payload, {
         // A refused autosave used to leave later edits silently unsaved.
         // Say why, once per reason.
@@ -832,7 +845,7 @@ function EvalCreateForm() {
       const tagsToSave = withPendingTag(tags, customTagInput);
       const publishPayload = {
         name: name.trim(),
-        ...buildUpdatePayload(),
+        ...omitBlankNonCodeModel(buildUpdatePayload()),
         description: description || null,
         tags: tagsToSave,
         publish: true,
@@ -976,7 +989,7 @@ function EvalCreateForm() {
             return;
           }
         } else {
-          await updateDraft.mutateAsync(buildUpdatePayload());
+          await updateDraft.mutateAsync(omitBlankNonCodeModel(buildUpdatePayload()));
         }
         testPlaygroundRef.current?.runTest?.(activeId);
       } else {

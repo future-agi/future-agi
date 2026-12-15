@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   publishNewMutateAsync: vi.fn(),
   axiosPut: vi.fn(),
   useFeatureLocked: vi.fn(() => ({ locked: false, isLoading: false })),
+  useFeatureDenied: vi.fn(() => false),
 }));
 
 vi.mock("react-router", async (importActual) => {
@@ -48,7 +49,7 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
 vi.mock("src/hooks/useCapabilities", async (original) => ({
   ...(await original()),
   useFeatureLocked: (...args) => mocks.useFeatureLocked(...args),
-  useFeatureDenied: () => false,
+  useFeatureDenied: (...args) => mocks.useFeatureDenied(...args),
 }));
 vi.mock("src/api/evaluations/decision-models", () => ({
   default: () => ({ data: [] }),
@@ -156,6 +157,7 @@ describe("EvalCreatePage permissions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.useFeatureLocked.mockReturnValue({ locked: false, isLoading: false });
+    mocks.useFeatureDenied.mockReturnValue(false);
     mocks.axiosPost.mockResolvedValue({ data: {} });
     mocks.axiosGet.mockResolvedValue({ data: {} });
   });
@@ -517,5 +519,44 @@ describe("Unit: EvalCreatePage save before the draft exists", () => {
         "/dashboard/evaluations/new-1",
       ),
     );
+  });
+});
+
+
+describe("Unit: EvalCreatePage lazy draft when Turing models are denied", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.useAuthContext.mockReturnValue({ role: "Owner" });
+    mocks.useParams.mockReturnValue({});
+    mocks.useFeatureLocked.mockImplementation((feature) => ({
+      locked: feature === "turing_models",
+      isLoading: false,
+    }));
+    mocks.useFeatureDenied.mockImplementation((feature) => feature === "turing_models");
+    mocks.axiosGet.mockResolvedValue({ data: {} });
+    mocks.axiosPost.mockResolvedValue({ data: { result: { id: "draft-byok" } } });
+  });
+
+  it("omits blank model when creating the lazy draft after first edit", async () => {
+    const user = userEvent.setup();
+    render(<EvalCreatePage />);
+
+    await user.type(
+      screen.getByPlaceholderText("Eg: Hallucination detector"),
+      "BYOK eval",
+    );
+
+    await waitFor(
+      () => {
+        expect(mocks.axiosPost).toHaveBeenCalledWith(
+          "/evals/",
+          expect.not.objectContaining({ model: "" }),
+        );
+      },
+      { timeout: 3000 },
+    );
+    expect(mocks.axiosPost.mock.calls[0][1]).toMatchObject({
+      is_draft: true,
+    });
   });
 });
