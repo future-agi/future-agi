@@ -150,6 +150,62 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
         serving_block = match.group("body")
         self.assertIn('CODE_EXECUTOR_API_TOKEN: ""', serving_block)
 
+    def test_standalone_sandbox_clears_env_before_dropping_to_sandbox_uid(self):
+        conf = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        match = re.search(
+            r"^\[program:sandbox\]\n(?P<body>.*?)(?=^\[|\Z)",
+            conf,
+            re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        sandbox_section = match.group("body")
+        self.assertNotIn("user=sandbox", sandbox_section)
+        self.assertIn("/usr/bin/env -i ", sandbox_section)
+        self.assertIn(
+            "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups --",
+            sandbox_section,
+        )
+
+    def test_standalone_start_persists_integration_encryption_key(self):
+        import tempfile
+
+        start_script = ROOT / "deploy/standalone/bin/start"
+        with tempfile.TemporaryDirectory() as tmp:
+            key_file = Path(tmp) / ".integration-encryption-key"
+            cmd = (
+                f'source "{start_script}" && '
+                f'resolve_standalone_integration_encryption_key "{key_file}" && '
+                'printf "%s" "$INTEGRATION_ENCRYPTION_KEY"'
+            )
+            env = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
+            first = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            ).stdout
+            second = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            ).stdout
+            self.assertTrue(first)
+            self.assertEqual(first, second)
+            self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
+
+            explicit = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**env, "INTEGRATION_ENCRYPTION_KEY": "explicit-operator-key"},
+            ).stdout
+            self.assertEqual(explicit, "explicit-operator-key")
+            self.assertEqual(key_file.read_text().strip(), first)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -111920,6 +111920,114 @@
                 }
             ]
         },
+        "/tracer/omega/deployments/{deployment_id}/observe/": {
+            "post": {
+                "operationId": "tracer_omega_deployments_observe_create",
+                "description": "Get or create the Observe project and default monitors for one workspace deployment.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OmegaDeploymentObserveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OmegaDeploymentObserveResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "deployment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/omega/deployments/{deployment_id}/run-events/outcomes/": {
+            "get": {
+                "operationId": "tracer_omega_deployments_run-events_outcomes_list",
+                "description": "Webhook delivery outcome of each run notice of one linked deployment.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "deployment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/project-version/": {
             "get": {
                 "operationId": "tracer_project-version_list",
@@ -132330,6 +132438,25 @@
                 }
             }
         },
+        "CreatedGatewayKeyRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AccountsBulkUserMutationItem": {
             "required": [
                 "user_id"
@@ -132350,6 +132477,12 @@
                     "title": "Error",
                     "type": "string",
                     "minLength": 1
+                },
+                "created_gateway_keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CreatedGatewayKeyRef"
+                    }
                 }
             }
         },
@@ -133535,6 +133668,12 @@
                     "title": "User id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "created_gateway_keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CreatedGatewayKeyRef"
+                    }
                 }
             }
         },
@@ -143189,6 +143328,8 @@
                         "FEATURE_NOT_IN_GRACE",
                         "EE_CODE_UNAVAILABLE",
                         "RESOLVER_UNAVAILABLE",
+                        "PRODUCT_NOT_ADMITTED",
+                        "PRODUCT_PAUSED",
                         "QUOTA_EXCEEDED",
                         "SERVICE_UNAVAILABLE",
                         "NETWORK_REQUIRED",
@@ -287856,6 +287997,193 @@
                 "expires_in": {
                     "title": "Expires in",
                     "type": "integer"
+                }
+            }
+        },
+        "OmegaDeploymentObserveRequest": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,39}$",
+                    "maxLength": 40,
+                    "minLength": 1
+                }
+            }
+        },
+        "OmegaDeploymentObserveAlert": {
+            "required": [
+                "id",
+                "kind",
+                "name",
+                "metricType",
+                "thresholdType",
+                "criticalThreshold",
+                "warningThreshold",
+                "alertFrequencyMinutes",
+                "isMuted"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "errors_spike",
+                        "daily_tokens"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "metricType": {
+                    "title": "Metrictype",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "thresholdType": {
+                    "title": "Thresholdtype",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "criticalThreshold": {
+                    "title": "Criticalthreshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "warningThreshold": {
+                    "title": "Warningthreshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "alertFrequencyMinutes": {
+                    "title": "Alertfrequencyminutes",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "isMuted": {
+                    "title": "Ismuted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "OmegaDeploymentObserveUpgradeCta": {
+            "required": [
+                "text",
+                "plan"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "plan": {
+                    "title": "Plan",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "OmegaDeploymentObserveAlertsDeferred": {
+            "required": [
+                "code",
+                "message",
+                "needed",
+                "limit",
+                "currentUsage",
+                "upgradeCta"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "needed": {
+                    "title": "Needed",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "currentUsage": {
+                    "title": "Currentusage",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "upgradeCta": {
+                    "$ref": "#/definitions/OmegaDeploymentObserveUpgradeCta"
+                }
+            },
+            "x-nullable": true
+        },
+        "OmegaDeploymentObserveResult": {
+            "required": [
+                "projectId",
+                "projectName",
+                "alerts",
+                "alertsDeferred"
+            ],
+            "type": "object",
+            "properties": {
+                "projectId": {
+                    "title": "Projectid",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "projectName": {
+                    "title": "Projectname",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "alerts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OmegaDeploymentObserveAlert"
+                    }
+                },
+                "alertsDeferred": {
+                    "$ref": "#/definitions/OmegaDeploymentObserveAlertsDeferred"
+                }
+            }
+        },
+        "OmegaDeploymentObserveResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/OmegaDeploymentObserveResult"
                 }
             }
         },
