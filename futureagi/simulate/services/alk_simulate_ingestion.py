@@ -3184,11 +3184,16 @@ def _selected_eval_config_ids(call_execution: CallExecution) -> list[str]:
 def _dispatch_evaluations_once(
     call_execution: CallExecution, eval_config_ids: list[str] | None = None
 ) -> bool:
+    from simulate.services.harness_workers import current_reset_token
+
     now = timezone.now()
+    claimed_reset = ""
 
     def _claim(metadata: dict) -> bool:
+        nonlocal claimed_reset
         if metadata.get("eval_started"):
             return False
+        claimed_reset = current_reset_token(call_execution.id)
         metadata["eval_started"] = True
         if eval_config_ids is not None:
             stamp_eval_queued(metadata, eval_config_ids, now=now)
@@ -3203,7 +3208,8 @@ def _dispatch_evaluations_once(
     call_execution.call_metadata = call_metadata
     try:
         _run_simulate_evaluations_task.apply_async(
-            args=(str(call_execution.id), eval_config_ids)
+            args=(str(call_execution.id), eval_config_ids),
+            kwargs={"expected_reset": claimed_reset},
         )
         return True
     except Exception as dispatch_error:
@@ -3218,10 +3224,12 @@ def _dispatch_evaluations_once(
             metadata["eval_dispatch_failed"] = error_text
 
         # Locked too: a CSAT state or stamp written while the broker timed out
-        # must survive this write.
-        call_execution.call_metadata = locked_call_metadata_update(
-            call_execution.id, _release
+        # must survive this write, and a rerun reset must not be overwritten.
+        released = locked_call_metadata_update(
+            call_execution.id, _release, expected_reset=claimed_reset
         )
+        if released is not None:
+            call_execution.call_metadata = released
         return False
 
 
