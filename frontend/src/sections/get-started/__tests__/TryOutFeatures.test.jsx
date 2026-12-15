@@ -1,7 +1,7 @@
 /* eslint-disable react/prop-types */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 
 const mockNavigate = vi.fn();
 const mockConsoleEnabled = vi.fn();
@@ -30,6 +30,25 @@ vi.mock("src/sections/omega/shell/useOmegaProducts", () => ({
 import TryOutFeatures from "../try-out-features/TryOutFeatures";
 import { PRODUCT_STATUS } from "src/sections/omega/shell/rollout";
 
+const BASE_BUTTONS = [
+  "Create dataset",
+  "Choose a dataset",
+  "Try evaluations",
+  "Open AI Gateway",
+];
+const OMEGA_BUTTONS = ["Open Console", "Open Sandboxes", "Open Deployments"];
+const OMEGA_TITLES = ["Omega Console", "Sandboxes", "Deployments"];
+
+// The action buttons only; "Learn more" is a link, not a button.
+const buttonLabels = () =>
+  screen.getAllByRole("button").map((button) => button.textContent);
+
+function cardFor(title) {
+  let node = screen.getByText(title);
+  while (node && !within(node).queryByRole("button")) node = node.parentElement;
+  return node;
+}
+
 describe("TryOutFeatures", () => {
   beforeEach(() => {
     mockNavigate.mockReset();
@@ -48,20 +67,55 @@ describe("TryOutFeatures", () => {
     expect(screen.getByText("Evaluate")).toBeInTheDocument();
     expect(screen.getByText("AI Gateway")).toBeInTheDocument();
 
-    expect(screen.queryByText("Omega Console")).toBeNull();
-    expect(screen.queryByText("Sandboxes")).toBeNull();
-    expect(screen.queryByText("Deployments")).toBeNull();
+    for (const title of OMEGA_TITLES) {
+      expect(screen.queryByText(title)).toBeNull();
+    }
+    expect(buttonLabels()).toEqual(BASE_BUTTONS);
 
     fireEvent.click(screen.getByRole("button", { name: "Create dataset" }));
     expect(mockNavigate).toHaveBeenCalledWith("/dashboard/develop");
-
-    fireEvent.click(screen.getByRole("button", { name: "Start experiment" }));
-    expect(mockNavigate).toHaveBeenCalledWith(
-      "/dashboard/develop?tab=experiments",
-    );
   });
 
-  it("renders only admitted Omega Console, Sandboxes, and Deployments cards when enabled", () => {
+  it("labels the Experiment card's button with where it goes (the dataset list)", () => {
+    mockConsoleEnabled.mockReturnValue(false);
+    mockStatusOf.mockReturnValue(PRODUCT_STATUS.HIDDEN);
+
+    render(<TryOutFeatures />);
+
+    const experiment = cardFor("Experiment");
+    const button = within(experiment).getByRole("button");
+    expect(button).toHaveTextContent("Choose a dataset");
+    expect(
+      within(experiment).getByText(/Experiments run on a dataset/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(button);
+    expect(mockNavigate).toHaveBeenCalledWith("/dashboard/develop");
+    expect(
+      screen.queryByRole("button", { name: /start experiment/i }),
+    ).toBeNull();
+  });
+
+  it("renders all three Omega cards with their real destinations when every product is admitted", () => {
+    mockConsoleEnabled.mockReturnValue(true);
+    mockStatusOf.mockReturnValue(PRODUCT_STATUS.ADMITTED);
+
+    render(<TryOutFeatures />);
+
+    for (const title of OMEGA_TITLES) {
+      expect(screen.getByText(title)).toBeInTheDocument();
+    }
+    expect(buttonLabels()).toEqual([...BASE_BUTTONS, ...OMEGA_BUTTONS]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Console" }));
+    expect(mockNavigate).toHaveBeenLastCalledWith("/dashboard/console");
+    fireEvent.click(screen.getByRole("button", { name: "Open Sandboxes" }));
+    expect(mockNavigate).toHaveBeenLastCalledWith("/dashboard/sandboxes");
+    fireEvent.click(screen.getByRole("button", { name: "Open Deployments" }));
+    expect(mockNavigate).toHaveBeenLastCalledWith("/dashboard/deployments");
+  });
+
+  it("renders only the admitted Omega cards when enabled", () => {
     mockConsoleEnabled.mockReturnValue(true);
     mockStatusOf.mockImplementation((product) =>
       product === "console" || product === "sandboxes"
@@ -74,11 +128,34 @@ describe("TryOutFeatures", () => {
     expect(screen.getByText("Omega Console")).toBeInTheDocument();
     expect(screen.getByText("Sandboxes")).toBeInTheDocument();
     expect(screen.queryByText("Deployments")).toBeNull();
+    expect(buttonLabels()).toEqual([
+      ...BASE_BUTTONS,
+      "Open Console",
+      "Open Sandboxes",
+    ]);
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Open Console" }));
-    expect(mockNavigate).toHaveBeenCalledWith("/dashboard/console");
+  it("shows no actionable Omega card for paused products, even with the master switch on", () => {
+    mockConsoleEnabled.mockReturnValue(true);
+    mockStatusOf.mockReturnValue(PRODUCT_STATUS.PAUSED);
 
-    fireEvent.click(screen.getByRole("button", { name: "Open Sandboxes" }));
-    expect(mockNavigate).toHaveBeenCalledWith("/dashboard/sandboxes");
+    render(<TryOutFeatures />);
+
+    for (const title of OMEGA_TITLES) {
+      expect(screen.queryByText(title)).toBeNull();
+    }
+    expect(buttonLabels()).toEqual(BASE_BUTTONS);
+  });
+
+  it("shows no Omega card when the master switch is off, even if the products are admitted", () => {
+    mockConsoleEnabled.mockReturnValue(false);
+    mockStatusOf.mockReturnValue(PRODUCT_STATUS.ADMITTED);
+
+    render(<TryOutFeatures />);
+
+    for (const title of OMEGA_TITLES) {
+      expect(screen.queryByText(title)).toBeNull();
+    }
+    expect(buttonLabels()).toEqual(BASE_BUTTONS);
   });
 });

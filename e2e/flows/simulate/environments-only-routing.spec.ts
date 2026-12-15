@@ -18,7 +18,7 @@ const TEMPLATE_PAGES = [
 
 // The Simulate menu of an org created after the cutoff, the ordinary actor
 // (frontend/src/layouts/dashboard/config-navigation.jsx, Simulate section).
-const NEW_ORG_MENU = ['Environment', 'Epochs'];
+const NEW_ORG_MENU = ['Environments', 'Epochs'];
 
 // Pages the router does not register for that org (any agent id will do), and a
 // template id link, which no org has.
@@ -104,7 +104,7 @@ test('SIM-E2E-001: Simulate opens on Environments, and an org from after the cut
   }
 
   const menu = page.locator('nav a[href^="/dashboard/simulate/"]');
-  await test.step('ui: the Simulate menu is Environment and Epochs only', async () => {
+  await test.step('ui: the Simulate menu is Environments and Epochs only', async () => {
     await page.goto(ENVIRONMENTS);
     await expect(menu).toHaveText(NEW_ORG_MENU, { timeout: UI_READY });
   }, { timeout: UI_READY });
