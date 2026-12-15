@@ -7,8 +7,14 @@
 // back under the new workspace.
 //
 // Like every other child message, a request counts only when it comes from
-// the frame's own window AND from its expected origin, and only once the
-// frame holds its key (the gate said ready). Nothing is kept in the frame.
+// the frame's own window AND from its expected origin, and this page answers
+// only once the frame holds its key (the gate said ready). The Console asks
+// for the list and the account right after its gate says ready, so an ask
+// can arrive before this page has marked the frame connected: an ask that
+// passes every check then is remembered and answered once the frame is
+// connected (one answer per kind, however many asks came). A switch is an
+// action and is never remembered: one sent before the key is dropped.
+// Nothing is kept in the frame.
 import { useEffect, useRef } from "react";
 
 import { fetchAllWorkspaces } from "src/api/workspaces/list";
@@ -68,9 +74,14 @@ export function useHostWorkspaceMessages({
     switchWorkspace,
   };
   const switching = useRef(false);
+  // Asks that passed every check before the frame was connected, answered
+  // by answerHeld once it is.
+  const held = useRef({ list: false, account: false });
+  const answerHeld = useRef(null);
 
   useEffect(() => {
     if (!expectedOrigin) return undefined;
+    held.current = { list: false, account: false };
     const frameWindow = () =>
       containerRef.current?.querySelector(FRAME_SELECTOR)?.contentWindow ??
       null;
@@ -147,8 +158,13 @@ export function useHostWorkspaceMessages({
       }
     };
 
+    // The Console's Account section: the signed-in person's name and email,
+    // display only. Nobody signed in, nothing to say.
+    const answerAccount = () => {
+      if (latest.current.user) reply(accountMessage(latest.current.user));
+    };
+
     const onMessage = (event) => {
-      if (!latest.current.enabled) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
       if (
@@ -160,21 +176,39 @@ export function useHostWorkspaceMessages({
       if (event.origin !== expectedOrigin) return;
       const target = frameWindow();
       if (!target || event.source !== target) return;
+      const connected = latest.current.enabled;
       if (data.type === ACCOUNT_MESSAGE.request) {
-        // The Console's Account section: the signed-in person's name and
-        // email, display only. Nobody signed in, nothing to say.
-        if (readAccountRequest(data) && latest.current.user)
-          reply(accountMessage(latest.current.user));
+        if (!readAccountRequest(data)) return;
+        if (connected) answerAccount();
+        else held.current.account = true;
         return;
       }
       if (data.type === WORKSPACE_MESSAGE.request) {
-        if (readWorkspacesRequest(data)) answerList();
+        if (!readWorkspacesRequest(data)) return;
+        if (connected) answerList();
+        else held.current.list = true;
         return;
       }
+      if (!connected) return;
       const request = readWorkspaceSwitch(data);
       if (request) performSwitch(request);
     };
+    answerHeld.current = () => {
+      const { list, account } = held.current;
+      held.current = { list: false, account: false };
+      if (account) answerAccount();
+      if (list) answerList();
+    };
     hostWindow.addEventListener("message", onMessage);
-    return () => hostWindow.removeEventListener("message", onMessage);
+    return () => {
+      hostWindow.removeEventListener("message", onMessage);
+      answerHeld.current = null;
+      held.current = { list: false, account: false };
+    };
   }, [containerRef, expectedOrigin, hostWindow]);
+
+  // The frame is connected: answer what it asked for before.
+  useEffect(() => {
+    if (enabled) answerHeld.current?.();
+  }, [enabled]);
 }

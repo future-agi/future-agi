@@ -366,6 +366,7 @@
     <script id="google-tag-manager">(function(){
       var GTM_ID = "%VITE_GTM_ID%";
       if (!GTM_ID || GTM_ID === "%" + "VITE_GTM_ID%") return;
+      if (/^\/auth\/jwt\/(?:login|sso|two-factor)(?:\/|$)/i.test(window.location.pathname)) return;
       if (window.__analyticsAllowedAtLoad !== true ||
           typeof window.__analyticsUrlAllowed !== "function" ||
           window.__analyticsUrlAllowed(window.location.href) !== true) return;

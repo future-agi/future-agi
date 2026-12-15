@@ -8,8 +8,9 @@ import { MADE_REAL } from "../madeReal";
 
 // The dataset palette's New experiment entry and the New experiment kinds
 // menu stay dark while experimentsBasic is OFF and show together when it
-// is ON. XP claims the kinds menu; SRC claims Already running. No madeReal
-// override here, so the switch reads the committed claims.
+// is ON. XP claims the kinds menu; Already running ships shown but stays
+// unclaimed until its walk passes. No madeReal override here, so the switch
+// reads the committed claims.
 const PALETTE_ENTRY = "dataset.newExperiment";
 const KIND_MENU = "exp.new.kindMenu";
 const ALREADY_RUNNING = "exp.new.runningSources";
@@ -44,10 +45,10 @@ describe("palette entry and kinds menu follow experimentsBasic", () => {
     expect(isSurfaceShown(ALREADY_RUNNING)).toBe(true);
   });
 
-  it("claims the kinds menu and Already running under separate owners", () => {
+  it("claims the kinds menu and leaves Already running unclaimed", () => {
     expect(MADE_REAL.XP).toContain(KIND_MENU);
     expect(MADE_REAL.XP).not.toContain(ALREADY_RUNNING);
-    expect(MADE_REAL.SRC).toContain(ALREADY_RUNNING);
+    expect(MADE_REAL.SRC).not.toContain(ALREADY_RUNNING);
   });
 });
 
