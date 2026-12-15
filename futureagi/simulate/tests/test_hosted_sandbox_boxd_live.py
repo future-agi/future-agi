@@ -37,6 +37,7 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderConfigurationError,
     SandboxProviderError,
 )
+from simulate.services.hosted_sandbox import boxd as boxd_module
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
 
 pytestmark = pytest.mark.e2e
@@ -139,6 +140,14 @@ def test_live_files_round_trip_five_mib(sandbox):
     assert owner == "svc-control"
     with pytest.raises(SandboxFileNotFoundError):
         sandbox.fs.download_file("/work/live/absent.bin")
+    # On the machine: the staged copies passed through the machine user's own 0700
+    # directory in its home, and none is left there.
+    staging = boxd_module._run(
+        sandbox._client,
+        sandbox.id,
+        'd="$HOME/.futureagi-staging"; stat -c %a "$d"; ls -A "$d" | wc -l',
+    )
+    assert staging.text.split() == ["700", "0"]
 
 
 def test_live_egress_allows_only_the_listed_hosts(sandbox):

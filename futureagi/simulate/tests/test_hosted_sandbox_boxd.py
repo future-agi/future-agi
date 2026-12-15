@@ -34,7 +34,6 @@ from simulate.services.hosted_sandbox import (
     sandbox_supports_public_ingress,
     validate_sandbox_requirements,
 )
-from simulate.services.hosted_sandbox import boxd as boxd_module
 
 DIGEST = "sha256:" + "ab" * 32
 OTHER_DIGEST = "sha256:" + "cd" * 32
@@ -141,13 +140,23 @@ class _Fs:
     def __init__(self, root: Path):
         self.root = root
         self.writes = []
+        # The mode of each written file's directory when the write came, None if missing.
+        self.parent_modes = []
 
     def local(self, path: str) -> Path:
-        return Path(path)
+        target = Path(path)
+        # The machine's files live under the test's own directory, never elsewhere.
+        assert target.is_relative_to(self.root), f"{path} is outside the fake machine"
+        return target
 
     def write(self, machine_id, path, data, *, mode=None):
         self.writes.append((machine_id, path, mode))
         target = self.local(path)
+        self.parent_modes.append(
+            stat.S_IMODE(target.parent.stat().st_mode)
+            if target.parent.is_dir()
+            else None
+        )
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         if mode is not None:
@@ -166,6 +175,9 @@ class _Machines:
         self.tmp_path = tmp_path
         self.fake_bin = fake_bin
         self.fs = _Fs(tmp_path)
+        # The machine user's home, as $HOME reports it on the machine.
+        self.home = tmp_path / "home"
+        self.home.mkdir()
         self.streams = []
         self.calls = []
         self.status = "running"
@@ -236,7 +248,7 @@ class _Machines:
             "PATH": f"{self.fake_bin}:{os.environ['PATH']}",
             "FAKE_IMAGE": self.image,
             "FAKE_RUNNING": self.running,
-            "HOME": str(self.tmp_path),
+            "HOME": str(self.home),
         }
         done = subprocess.run(
             ["/bin/sh", "-c", stream.command],
@@ -304,7 +316,6 @@ def boxd(settings, monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "boxd", module)
     monkeypatch.setitem(sys.modules, "boxd.errors", _errors)
     monkeypatch.setitem(sys.modules, "boxd.spec", SimpleNamespace(spec=_SpecBuilder))
-    monkeypatch.setattr(boxd_module, "STAGING_DIR", str(tmp_path / "staging"))
     settings.HOSTED_SANDBOX_PROVIDER = "boxd"
     settings.BOXD_API_KEY = "key"
     settings.BOXD_ORG = "acme"
@@ -612,8 +623,61 @@ def test_boxd_files_round_trip_through_the_container(boxd, tmp_path):
     assert sandbox.fs.download_file(str(target)) == body
     assert b"".join(sandbox.fs.download_file_stream(str(target))) == body
     # Every staged copy is gone, and each was the machine user's alone.
-    assert not list((tmp_path / "staging").iterdir())
+    assert not list((boxd.home / ".futureagi-staging").iterdir())
     assert {mode for _, _, mode in boxd.fs.writes} == {0o600}
+
+
+def test_boxd_upload_makes_its_staging_dir_private_before_the_write(boxd):
+    staging = boxd.home / ".futureagi-staging"
+    # A directory the snapshot brought, open to every user of the machine.
+    staging.mkdir(mode=0o755)
+    staging.chmod(0o755)
+    sandbox = _sandbox(boxd)
+
+    sandbox.fs.upload_file(b'{"token": "secret"}', str(boxd.tmp_path / "secrets.json"))
+
+    (written,) = boxd.fs.writes
+    assert Path(written[1]).parent == staging
+    assert boxd.fs.parent_modes == [0o700]
+    assert stat.S_IMODE(staging.stat().st_mode) == 0o700
+
+
+def test_boxd_upload_makes_a_missing_staging_dir_private(boxd):
+    sandbox = _sandbox(boxd)
+
+    sandbox.fs.upload_file(b"data", str(boxd.tmp_path / "out.txt"))
+
+    assert boxd.fs.parent_modes == [0o700]
+
+
+def test_boxd_staging_follows_the_machine_users_home(boxd, tmp_path):
+    boxd.home = tmp_path / "users" / "operator"
+    boxd.home.mkdir(parents=True)
+    staging = f"{boxd.home}/.futureagi-staging/"
+    target = tmp_path / "work" / "job.json"
+    sandbox = _sandbox(boxd)
+
+    sandbox.fs.upload_file(b"body", str(target))
+    assert sandbox.fs.download_file(str(target)) == b"body"
+
+    assert [path for _, path, _ in boxd.fs.writes][0].startswith(staging)
+    assert any(staging in stream.command for stream in boxd.streams)
+    assert not any("/home/boxd" in stream.command for stream in boxd.streams)
+    # The home is asked once per sandbox, not for every file.
+    sandbox.fs.upload_file(b"again", str(target))
+    homes = [s for s in boxd.streams if s.command == 'printf "%s" "$HOME"']
+    assert len(homes) == 1
+
+
+@pytest.mark.parametrize("home", ["", "relative/home", "/home/a\n/home/b"])
+def test_boxd_refuses_a_home_it_cannot_use(boxd, home):
+    boxd.script = lambda stream: (
+        (0, home.encode(), b"") if "$HOME" in stream.command else None
+    )
+
+    with pytest.raises(SandboxProviderError, match="home directory"):
+        _sandbox(boxd).fs.upload_file(b"x", str(boxd.tmp_path / "x"))
+    assert boxd.fs.writes == []
 
 
 def test_boxd_reports_a_missing_file_apart_from_a_missing_sandbox(boxd, tmp_path):
@@ -744,6 +808,28 @@ def test_boxd_session_command_id_is_checked_before_it_reaches_a_shell(boxd):
         _sandbox(boxd).process.get_session_command("alk-harness", "4242:x; rm -rf /")
 
 
+@pytest.mark.parametrize(
+    "command_id",
+    [
+        "-1:abc123",
+        "+42:abc123",
+        "0:abc123",
+        "00:abc123",
+        " 42:abc123",
+        "42 :abc123",
+        "\u0664\u0662:abc123",
+        ":abc123",
+    ],
+)
+def test_boxd_session_command_pid_is_a_positive_process_id(boxd, command_id):
+    process = _sandbox(boxd).process
+
+    with pytest.raises(ValueError, match="invalid boxd command identifier"):
+        process.get_session_command("alk-harness", command_id)
+    with pytest.raises(ValueError, match="invalid boxd command identifier"):
+        process.get_session_command_logs("alk-harness", command_id)
+
+
 def test_boxd_has_no_public_ingress(boxd):
     provider = BoxdSandboxRuntimeProvider()
     sandbox = provider.create(_spec(), timeout=300)
@@ -780,7 +866,7 @@ def test_boxd_a_failed_upload_leaves_no_staged_copy(boxd, tmp_path):
     with pytest.raises(SandboxProviderError, match="writing"):
         sandbox.fs.upload_file(b'{"token": "secret"}', str(blocker / "secrets.json"))
 
-    assert not list((tmp_path / "staging").iterdir())
+    assert not list((boxd.home / ".futureagi-staging").iterdir())
 
 
 def test_boxd_reads_only_regular_files(boxd, tmp_path):

@@ -44,9 +44,9 @@ logger = structlog.get_logger(__name__)
 # Daytona. The machine's own user (boxd) only drives the container; customer processes never
 # see the machine's files.
 CONTAINER = "futureagi-alk"
-# Where files pass through on the machine on their way into or out of the container. The
-# machine user's home is not readable by other users of the machine.
-STAGING_DIR = "/home/boxd/.futureagi-staging"
+# Where files pass through on the machine on their way into or out of the container: this
+# directory in the machine user's home, mode 0700. The home is asked of the machine, not assumed.
+STAGING_DIR_NAME = ".futureagi-staging"
 # Exit codes of the file wrappers below, apart from anything cat or sh can exit with.
 _FILE_MISSING = 66
 _NOT_A_FILE = 67
@@ -216,14 +216,39 @@ def _runtime_running(client: Any, machine_id: str) -> bool:
     return state.exit_code == 0 and state.text.strip() == "true"
 
 
+def _private_dir_command(directory: str) -> str:
+    """Makes ``directory`` if it is missing and sets it to 0700 either way."""
+    quoted = shlex.quote(directory)
+    return f"mkdir -p -m 0700 -- {quoted} && chmod 0700 -- {quoted}"
+
+
 class BoxdFilesystem:
     def __init__(self, client: Any, machine_id: str, os_user: str) -> None:
         self._client = client
         self._machine_id = machine_id
         self._os_user = os_user
+        self._staging: str | None = None
+
+    def _staging_dir(self) -> str:
+        """The staging directory in the machine user's home. The home is read once."""
+        if self._staging is None:
+            result = _run(
+                self._client, self._machine_id, 'printf "%s" "$HOME"', timeout=60
+            )
+            home = result.text
+            if (
+                result.exit_code != 0
+                or not home.startswith("/")
+                or any(char in home for char in "\n\r")
+            ):
+                raise SandboxProviderError(
+                    "the boxd machine user's home directory could not be read"
+                )
+            self._staging = f"{home.rstrip('/')}/{STAGING_DIR_NAME}"
+        return self._staging
 
     def _staging_path(self) -> str:
-        return f"{STAGING_DIR}/{uuid.uuid4().hex}"
+        return f"{self._staging_dir()}/{uuid.uuid4().hex}"
 
     def upload_file(self, data: bytes, path: str) -> None:
         staged = self._staging_path()
@@ -235,6 +260,18 @@ class BoxdFilesystem:
             raise
 
     def _upload_staged(self, staged: str, data: bytes, path: str) -> None:
+        # The staged copy can be a secrets file: its directory is private before it is written.
+        made = _run(
+            self._client,
+            self._machine_id,
+            _private_dir_command(self._staging_dir()),
+            timeout=60,
+        )
+        if made.exit_code != 0:
+            raise SandboxProviderError(
+                "preparing the boxd staging directory failed: "
+                f"{made.error_text.strip()}"
+            )
         _call(
             self._client.machines.fs.write, self._machine_id, staged, data, mode=0o600
         )
@@ -278,7 +315,7 @@ class BoxdFilesystem:
         result = _run(
             self._client,
             self._machine_id,
-            f"mkdir -p -m 0700 {shlex.quote(STAGING_DIR)} && "
+            f"{_private_dir_command(self._staging_dir())} && "
             f"{read} > {quoted}; code=$?; "
             f'[ "$code" -eq 0 ] || rm -f -- {quoted}; exit $code',
             timeout=timeout,
@@ -428,6 +465,9 @@ class BoxdProcess:
     def _command_parts(command_id: str) -> tuple[int, str]:
         pid, separator, token = str(command_id).partition(":")
         if not separator or not token or not re.fullmatch(r"[0-9a-f]+", token):
+            raise ValueError("invalid boxd command identifier")
+        # Only a process id: no sign, no spaces, never 0.
+        if not (pid.isascii() and pid.isdigit()) or int(pid) <= 0:
             raise ValueError("invalid boxd command identifier")
         return int(pid), token
 
