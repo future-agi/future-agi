@@ -445,6 +445,11 @@ class TestOtherMemberSkillPromptFraming:
                 instructions="Inspect span latency percentiles first.",
                 is_builtin=True,
             )
+            Skill.all_objects.filter(pk=builtin_skill.pk).update(
+                organization=None,
+                workspace=None,
+            )
+            builtin_skill.refresh_from_db()
             own_conv = Conversation.no_workspace_objects.create(
                 user=author,
                 organization=organization,

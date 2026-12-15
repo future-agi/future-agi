@@ -39,12 +39,10 @@ CONNECT_URL = "/simulate/agents/connect/"
 CONNECTED_URL = "/simulate/agents/connected/"
 VAPI_QUERY = {"connector": "vapi", "assistant_id": "asst-1"}
 EMPTY_CONNECTED = {"agent_id": None, "agent_name": None, "secret_refs": {}}
-COMMIT = "a" * 40
 PUBLIC_SOURCE = {
     "kind": "github",
     "repository": "acme/support-agent",
     "ref": "main",
-    "commit_sha": COMMIT,
 }
 GITHUB_LOOKUP = "simulate.services.harness_agent_changes.github_repository"
 UPLOADED_FINGERPRINT = "simulate.services.agent_connect.uploaded_fingerprint"
@@ -243,11 +241,8 @@ class TestConnectedAgentViewWorkspaceScope:
         assert isolated.status_code == status.HTTP_200_OK, isolated.content
         assert isolated.json() == EMPTY_CONNECTED
 
-        forbidden = other_client.get(
-            CONNECTED_URL,
-            VAPI_QUERY,
-            HTTP_X_WORKSPACE_ID=str(workspace.id),
-        )
+        forbidden_client = _jwt_client(other_member, organization, workspace)
+        forbidden = forbidden_client.get(CONNECTED_URL, VAPI_QUERY)
         assert forbidden.status_code == status.HTTP_403_FORBIDDEN
 
         # Org Owner without a workspace still resolves the default workspace agent.
