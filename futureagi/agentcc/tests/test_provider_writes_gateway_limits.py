@@ -28,6 +28,7 @@ from agentcc.services.config_push import (
     OrgConfigRejected,
     OrgPayloadUnbuildable,
     _assemble_providers,
+    clear_last_bulk_sync,
     measure_org_payload,
     org_left_out_of_last_bulk,
     push_org_config,
@@ -89,9 +90,9 @@ def dns(provider_dns):
 def no_bulk_record():
     # The record of the last bulk sync is kept in the cache, which outlives
     # one test.
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
     yield
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
 
 
 def _credential(org, credentials=None, **fields):

@@ -166,7 +166,14 @@ _LLM_SUBCLASS_MODULES = (
 
 @pytest.fixture
 def gateway():
-    """Replace the single Protect gateway call and alias lookup only."""
+    """Replace the single Protect gateway call and alias lookup only.
+
+    Patch methods on LLM rather than replacing the LLM class itself so any
+    lazy import of an LLM subclass (for example JevEvaluator via the eval
+    registry during SDK endpoint tests) still inherits from the real class.
+    """
+    from agentic_eval.core.llm.llm import LLM
+
     state = {"content": None, "calls": 0}
     # Import them while LLM is still the real class. A module first imported
     # under the patch below keeps the mock for good: its
@@ -183,10 +190,10 @@ def gateway():
         return _gateway(state["content"])
 
     with (
-        patch("agentic_eval.core.llm.llm.LLM") as llm,
+        patch.object(LLM, "_init_client", return_value=None),
+        patch.object(LLM, "_try_gateway_completion", side_effect=complete),
         patch.object(ProtectHelper, "resolve_alias", return_value="protect_toxicity"),
     ):
-        llm.return_value._try_gateway_completion.side_effect = complete
         yield state
 
 
@@ -505,3 +512,13 @@ def test_sdk_v1_protect_flash_uses_the_runtime_entry(sdk_protect_post):
     assert response.status_code == 200, response.data
     evaluation = response.data["result"][0]["evaluations"][0]
     assert evaluation["output"] == "Failed"
+
+
+def test_gateway_fixture_preserves_llm_class_for_lazy_subclasses(gateway):
+    """Lazy LLM subclasses imported while gateway is active must stay real classes."""
+    from agentic_eval.core.llm.llm import LLM
+    from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
+
+    assert isinstance(LLM, type)
+    assert isinstance(JevEvaluator, type)
+    assert issubclass(JevEvaluator, LLM)
