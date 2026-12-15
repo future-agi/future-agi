@@ -203,7 +203,8 @@ def test_rl_episode_metering_ignores_sandbox_platform_failure_claim_and_enforces
         )
         assert len(emitted) == 1
         assert emitted[0]["record"]["amount"] == 1
-        assert emitted[0]["record"]["failure_domain"] is None
+        # A sandbox-claimed platform failure is recorded as the agent's.
+        assert emitted[0]["record"]["failure_domain"] == "agent"
 
         emitted.clear()
         rl_sessions._emit_episode_usage(

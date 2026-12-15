@@ -186,9 +186,10 @@ def test_provisional_batch_and_native_sim_usd_use_org_plan_aware_v2_rates(
         },
     )
 
-    # Developer: 2 * $0.25 ($0.50) + 100_000 * $0.000002 * 1.2 ($0.24) = $0.7400
+    # Developer: 2 * $0.25 ($0.50) + 100_000 * $0.000002 ($0.20) = $0.7000.
+    # Billing V2 rates model cost at list price (no FA-side markup).
     dev_usd, _ = harness_usage.provisional_sim_usd(dev_job)
-    assert dev_usd == Decimal("0.7400")
+    assert dev_usd == Decimal("0.7000")
 
     # Business: 2 * $0.20 = $0.4000
     biz_usd, _ = harness_usage.provisional_sim_usd(biz_job)
@@ -337,7 +338,7 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
         organization=organization,
         workspace=workspace,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=45,
+        max_credits=Decimal("0.45"),  # $1 simulation credits (V2)
         payload={},
     )
     dev_attempt = HostedHarnessAttempt.no_workspace_objects.create(
@@ -362,7 +363,7 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
         organization=business_org,
         workspace=business_ws,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=45,
+        max_credits=Decimal("0.45"),  # $1 simulation credits (V2)
         payload={},
     )
     biz_attempt = HostedHarnessAttempt.no_workspace_objects.create(
@@ -377,15 +378,15 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
     dev_decision = harness_usage.check_harness_usage(dev_attempt, "voice_call")
     assert dev_decision["allowed"] is False
     assert dev_decision["error_code"] == "RUN_CREDIT_LIMIT"
-    assert dev_decision["current_usage"] == 50.0
+    assert dev_decision["current_usage"] == 0.5
 
     biz_decision = harness_usage.check_harness_usage(biz_attempt, "voice_call")
     assert biz_decision["allowed"] is True
 
-    # Verify Founder's 1.2x RL/Simulate pricing remains intact on text_sim_tokens
+    # Billing V2 keeps any RL/Simulate markup in ee's catalog, not in FA's rate.
     assert harness_usage.dimension_unit_usd(
         "text_sim_tokens", org_id=str(organization.id)
-    ) == Decimal("0.000002") * Decimal("1.2")
+    ) == Decimal("0.000002")
 
 
 @pytest.mark.django_db
@@ -427,5 +428,5 @@ def test_run_cost_and_native_run_budget_forward_org_id(
     spent = native_run_budget._native_spent_credits(
         uuid.uuid4(), {"eval_cost_usd": "0"}, org_id=str(organization.id)
     )
-    assert spent == 40.0
+    assert spent == 0.4  # $0.40 in $1 simulation credits (V2)
     assert native_calls[0][1] == str(organization.id)

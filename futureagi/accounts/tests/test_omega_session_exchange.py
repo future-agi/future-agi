@@ -81,7 +81,15 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
     signer = _ephemeral_signer()
     client = APIClient()
 
-    with patch.object(HostAssertionSigner, "from_environment", return_value=signer):
+    # Product rollout admission is enforced (and tested) in omega_rollout; this
+    # test is about the exchange itself, so the test org is not gated here.
+    with (
+        patch.object(HostAssertionSigner, "from_environment", return_value=signer),
+        patch(
+            "accounts.views.omega_session._rollout_claims_for",
+            return_value=(None, None),
+        ),
+    ):
         # 1. Valid browser token exchanges cleanly
         r_browser = client.post(
             url,
