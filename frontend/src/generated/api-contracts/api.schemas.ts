@@ -66167,6 +66167,9 @@ export const BulkRedeliverRequestApiEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export interface BulkRedeliverRequestApi {
@@ -66372,7 +66375,7 @@ export type SubscriptionInputApiFilters = { [key: string]: string };
 
 export interface SubscriptionInputApi {
   /**
-   * A catalog type or prompt.* / deployment.run.*
+   * A catalog type or prompt.* / deployment.run.* / epoch.*
    * @minLength 1
    * @maxLength 100
    */
@@ -78151,6 +78154,9 @@ export const WebhooksDeliveriesListEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WebhooksEndpointsListParams = {
@@ -78170,6 +78176,10 @@ export const WebhooksEndpointsListEventType = {
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
   "deploymentrun*": "deployment.run.*",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
+  "epoch*": "epoch.*",
 } as const;
 
 export type WebhooksEndpointsListStatus =
@@ -78262,6 +78272,9 @@ export const WebhooksEndpointsDeliveriesListEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WebhooksEventsListParams = {
@@ -78293,6 +78306,9 @@ export const WebhooksEventsListType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WorkspaceConfigPlansListParams = {
