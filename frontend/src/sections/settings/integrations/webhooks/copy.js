@@ -81,6 +81,18 @@ export const EVENT_FAMILIES = [
       },
     ],
   },
+  {
+    id: "epochs",
+    label: "Epochs",
+    events: [
+      {
+        type: "epoch.ready_for_review",
+        label: "An epoch is ready for review",
+      },
+      { type: "epoch.completed", label: "An epoch completes" },
+      { type: "epoch.failed", label: "An epoch fails" },
+    ],
+  },
 ];
 
 export const EVENT_LABELS = Object.fromEntries(

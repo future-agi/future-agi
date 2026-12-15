@@ -168438,6 +168438,9 @@ export const WebhooksDeliveriesListQueryParams = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   event: zod
@@ -168509,6 +168512,9 @@ export const WebhooksDeliveriesRedeliverBulkBody = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   subject: zod
@@ -168594,6 +168600,10 @@ export const WebhooksEndpointsListQueryParams = zod.object({
       "deployment.run.completed",
       "deployment.run.failed",
       "deployment.run.*",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
+      "epoch.*",
     ])
     .optional(),
   status: zod
@@ -168696,7 +168706,7 @@ export const WebhooksEndpointsCreateBody = zod.object({
         .string()
         .min(1)
         .max(webhooksEndpointsCreateBodySubscriptionsItemEventTypeMax)
-        .describe("A catalog type or prompt.* / deployment.run.*"),
+        .describe("A catalog type or prompt.* / deployment.run.* / epoch.*"),
       filters: zod
         .record(zod.string(), zod.string())
         .default(webhooksEndpointsCreateBodySubscriptionsItemFiltersDefault),
@@ -168833,7 +168843,7 @@ export const WebhooksEndpointsPartialUpdateBody = zod.object({
           .string()
           .min(1)
           .max(webhooksEndpointsPartialUpdateBodySubscriptionsItemEventTypeMax)
-          .describe("A catalog type or prompt.* / deployment.run.*"),
+          .describe("A catalog type or prompt.* / deployment.run.* / epoch.*"),
         filters: zod
           .record(zod.string(), zod.string())
           .default(
@@ -169025,6 +169035,9 @@ export const WebhooksEndpointsDeliveriesListQueryParams = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   event: zod
@@ -169353,6 +169366,9 @@ export const WebhooksEventsListQueryParams = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   subject: zod

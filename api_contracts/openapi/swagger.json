@@ -129399,7 +129399,10 @@
                             "prompt.version.created",
                             "prompt.label.changed",
                             "deployment.run.completed",
-                            "deployment.run.failed"
+                            "deployment.run.failed",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed"
                         ]
                     },
                     {
@@ -129652,7 +129655,11 @@
                             "prompt.*",
                             "deployment.run.completed",
                             "deployment.run.failed",
-                            "deployment.run.*"
+                            "deployment.run.*",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed",
+                            "epoch.*"
                         ]
                     },
                     {
@@ -129910,7 +129917,10 @@
                             "prompt.version.created",
                             "prompt.label.changed",
                             "deployment.run.completed",
-                            "deployment.run.failed"
+                            "deployment.run.failed",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed"
                         ]
                     },
                     {
@@ -130313,7 +130323,10 @@
                             "prompt.version.created",
                             "prompt.label.changed",
                             "deployment.run.completed",
-                            "deployment.run.failed"
+                            "deployment.run.failed",
+                            "epoch.completed",
+                            "epoch.ready_for_review",
+                            "epoch.failed"
                         ]
                     },
                     {
@@ -300901,7 +300914,10 @@
                         "prompt.version.created",
                         "prompt.label.changed",
                         "deployment.run.completed",
-                        "deployment.run.failed"
+                        "deployment.run.failed",
+                        "epoch.completed",
+                        "epoch.ready_for_review",
+                        "epoch.failed"
                     ]
                 },
                 "subject": {
@@ -301453,7 +301469,7 @@
             "properties": {
                 "event_type": {
                     "title": "Event type",
-                    "description": "A catalog type or prompt.* / deployment.run.*",
+                    "description": "A catalog type or prompt.* / deployment.run.* / epoch.*",
                     "type": "string",
                     "maxLength": 100,
                     "minLength": 1
