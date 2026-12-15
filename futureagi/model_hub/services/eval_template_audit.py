@@ -91,7 +91,7 @@ def audit_eval_template_change(
         "visible_ui": bool(template.visible_ui),
         "content_sha256": content_now,
     }
-    changes = {}
+    changes: dict[str, object] = {}
     if change == UPDATED:
         changes["content_sha256"] = {"old": content_before, "new": content_now}
         if changed_fields is not None:
