@@ -62,6 +62,9 @@ _ROUTES = {
     "/accounts/login/": "signin",
     "/accounts/token/": "signin",
     "/accounts/token/refresh/": "refresh",
+    "/accounts/2fa/verify/totp/": "2fa-verify",
+    "/accounts/2fa/verify/recovery/": "2fa-verify",
+    "/accounts/2fa/verify/passkey/": "2fa-verify",
     "/accounts/signup/": "signup",
     "/accounts/password-reset-initiate/": "reset",
     "/accounts/aws-marketplace/signup/": "aws-signup",
@@ -73,6 +76,7 @@ _ROUTES = {
 _GROUPS = {
     "signin": "signin",
     "refresh": "signin",
+    "2fa-verify": "signin",
     "signup": "signup",
     "aws-signup": "signup",
     "gcp-signup": "signup",
@@ -86,9 +90,13 @@ _TOKEN_FIELDS = {
     "gcp-verify": "x-gcp-marketplace-token",
 }
 # Routes whose successes give back their reservation.
-_RELEASED_ON_SUCCESS = frozenset({"signin", "refresh", "aws-verify", "gcp-verify"})
+_RELEASED_ON_SUCCESS = frozenset(
+    {"signin", "refresh", "2fa-verify", "aws-verify", "gcp-verify"}
+)
 _BODY_LIMIT = 64 * 1024
 _LOCAL_LOCK = threading.Lock()
+_LOCAL_PEER_FAILURES: dict[str, list[float]] = {}
+_LOCAL_PEER_MAX_KEYS = 4096
 # Set once the skipped peer budget has been logged in this process.
 _PEER_BUDGET_LOGGED = threading.Event()
 _PEER_BUDGET_LOCK = threading.Lock()
@@ -163,6 +171,63 @@ def account_failure_limit():
 
 def record_login_failure(email, client_ip):
     return _count_failure(login_attempt_keys(email, client_ip)[0])
+
+
+def record_peer_signin_failure(client_ip):
+    """Track failed sign-ins from a source across all target addresses.
+
+    Uses process-local bounded timestamps alongside the shared Redis admission
+    window so no extra cache keys pollute the admin blocked-keys inventory.
+    """
+    digest = _digest("peer-failures", client_ip)
+    now = time.monotonic()
+    window = max(1, int(_option("AUTH_SECURITY_WINDOW_SECONDS", 3600)))
+    with _LOCAL_LOCK:
+        cutoff = now - window
+        entries = [t for t in _LOCAL_PEER_FAILURES.get(digest, []) if t > cutoff]
+        entries.append(now)
+        if (
+            digest not in _LOCAL_PEER_FAILURES
+            and len(_LOCAL_PEER_FAILURES) >= _LOCAL_PEER_MAX_KEYS
+        ):
+            _LOCAL_PEER_FAILURES.pop(next(iter(_LOCAL_PEER_FAILURES)))
+        _LOCAL_PEER_FAILURES[digest] = entries
+        return len(entries)
+
+
+def peer_signin_failure_count(client_ip, *, reserved: bool = False) -> int:
+    """Return recent failed sign-in count for this source across addresses."""
+    now_mono = time.monotonic()
+    window = max(1, int(_option("AUTH_SECURITY_WINDOW_SECONDS", 3600)))
+    digest = _digest("peer-failures", client_ip)
+    with _LOCAL_LOCK:
+        cutoff = now_mono - window
+        entries = [t for t in _LOCAL_PEER_FAILURES.get(digest, []) if t > cutoff]
+        if entries:
+            _LOCAL_PEER_FAILURES[digest] = entries
+        else:
+            _LOCAL_PEER_FAILURES.pop(digest, None)
+        local_count = len(entries)
+
+    shared_count = 0
+    if trusted_proxies_configured():
+        peer_key = f"{_peer_prefix(client_ip)}:signin"
+        try:
+            backend = _backend()
+            if backend is not None:
+                now_wall = time.time()
+                raw_count = int(
+                    backend.zcount(_store_key(peer_key), now_wall - window, "+inf")
+                )
+            else:
+                with _LOCAL_LOCK:
+                    bucket = cache.get(peer_key, {})
+                    raw_count = sum(1 for t in bucket.values() if t > now_mono - window)
+            shared_count = max(0, raw_count - (1 if reserved else 0))
+        except Exception:  # noqa: BLE001 - best-effort signal
+            shared_count = 0
+
+    return max(local_count, shared_count)
 
 
 def reserve_account_attempt(email):
@@ -303,12 +368,29 @@ class Reservation:
                 cache.set(key, items, self.window)
 
 
-def _peer_budget_applies():
+def _peer_is_routable(peer: str | None) -> bool:
+    """Whether ``peer`` is a routable client address (handles IPv4, IPv6, and IPv6 /64)."""
+    if not peer:
+        return False
+    import ipaddress
+
+    from tfc.utils.client_ip import _is_routable
+
+    try:
+        addr = ipaddress.ip_network(str(peer).strip(), strict=False).network_address
+    except ValueError:
+        return False
+    addr = getattr(addr, "ipv4_mapped", None) or addr
+    return bool(_is_routable(addr))
+
+
+def _peer_budget_applies(peer: str | None = None):
     """Whether the budget shared by every identity from one peer applies.
 
-    Only with AUTH_TRUSTED_PROXY_CIDRS set: without it get_auth_peer returns
-    the connection address, which behind a proxy is one address for every
-    client. The first skip in a process is logged.
+    With AUTH_TRUSTED_PROXY_CIDRS set, always True. Without it, a directly
+    connected client with a routable address still spends the per-address
+    budget, while a private/proxy-like connection address skips it so clients
+    behind an unlisted proxy never share one budget.
     """
     if trusted_proxies_configured():
         return True
@@ -321,7 +403,7 @@ def _peer_budget_applies():
             setting="AUTH_TRUSTED_PROXY_CIDRS",
             reason="setting_unset",
         )
-    return False
+    return _peer_is_routable(peer)
 
 
 def _peer_prefix(peer):
@@ -342,7 +424,8 @@ def _store_key(key):
 
 
 def _reserve(request, route):
-    prefix = _peer_prefix(get_auth_peer(request))
+    peer = get_auth_peer(request)
+    prefix = _peer_prefix(peer)
     # One peer key per route group; the pair key names the route and identity.
     keys: tuple[str, ...] = (
         f"{prefix}:{_GROUPS[route]}",
@@ -357,7 +440,7 @@ def _reserve(request, route):
         max(1, int(_option("AUTH_SECURITY_IP_LIMIT", default))),
         pair,
     )
-    if not _peer_budget_applies():
+    if not _peer_budget_applies(peer):
         # Keep only the peer and identity budget.
         keys, limits = keys[1:], limits[1:]
     backend = _backend()
@@ -470,6 +553,7 @@ def admit(request, route, get_response):
             429, "AUTH_RATE_LIMITED", "Too many authentication attempts.", wait
         )
     try:
+        request._auth_admission_reserved = True
         response = get_response(request)
     except Exception:
         # Re-raised below: the handler error is preserved.
@@ -482,10 +566,22 @@ def admit(request, route, get_response):
         and isinstance(result, dict)
         and result.get("error_code") == "LOGIN_UNEXPECTED_ERROR"
     )
+    challenge_stage = route == "signin" and (
+        (isinstance(data, dict) and bool(data.get("requires_2fa")))
+        or (isinstance(result, dict) and bool(result.get("requires_2fa")))
+    )
+    pre_auth_validation = bool(
+        getattr(request, "_pre_auth_validation_error", False)
+    ) and route in ("signin", "signup", "aws-signup", "gcp-signup", "2fa-verify")
     if (
         response.status_code >= 500
         or unexpected
-        or (route in _RELEASED_ON_SUCCESS and response.status_code < 400)
+        or pre_auth_validation
+        or (
+            route in _RELEASED_ON_SUCCESS
+            and response.status_code < 400
+            and not challenge_stage
+        )
     ):
         # Every key the request reserved, the peer key as well as the pair key.
         _release(reservation, route)

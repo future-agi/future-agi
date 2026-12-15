@@ -30,8 +30,10 @@ const VolumeBarChart = ({
 
   const hovered = hoveredIdx !== null ? days[hoveredIdx] : null;
 
-  const barColor = theme.palette.text.disabled;
-  const barHoverColor = theme.palette.text.secondary;
+  // text.secondary keeps the bars at least 3:1 against the row in light and
+  // dark mode; text.disabled was too faint to read.
+  const barColor = theme.palette.text.secondary;
+  const barHoverColor = theme.palette.text.primary;
   const lineColor = theme.palette.divider;
 
   return (

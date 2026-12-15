@@ -1,0 +1,677 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.papayaglobal.com",
+    "sha256": "04b5f294d182568e103b816f5329d4fcdaa037c13c62051f2979c9bf1644729e"
+  },
+  "tools": [
+    {
+      "name": "list_papaya_workers",
+      "title": "List Papaya Global papaya workers",
+      "description": "Retrieve a paginated list of papaya workers from Papaya Global.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum papaya workers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_papaya_worker",
+      "title": "Get Papaya Global papaya worker",
+      "description": "Fetch full details for one Papaya Global papaya worker by papaya_worker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workers/{papaya_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "papaya_worker_id": {
+            "type": "string",
+            "description": "Papaya Global papaya worker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "papaya_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_papaya_worker",
+      "title": "Create Papaya Global papaya worker",
+      "description": "Create a new papaya worker record in Papaya Global.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "country_iso": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "worker_type": {
+            "type": "string",
+            "description": "payroll, eor, or contractor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "country_iso",
+          "worker_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_papaya_worker",
+      "title": "Update Papaya Global papaya worker",
+      "description": "Update fields on an existing Papaya Global papaya worker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workers/{papaya_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "papaya_worker_id": {
+            "type": "string",
+            "description": "Papaya Global papaya worker identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "country_iso": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "worker_type": {
+            "type": "string",
+            "description": "payroll, eor, or contractor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "papaya_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_papaya_worker",
+      "title": "Delete Papaya Global papaya worker",
+      "description": "Permanently delete a papaya worker from Papaya Global.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/workers/{papaya_worker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "papaya_worker_id": {
+            "type": "string",
+            "description": "Papaya Global papaya worker identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "papaya_worker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payroll_cycles",
+      "title": "List Papaya Global payroll cycles",
+      "description": "Retrieve a paginated list of payroll cycles from Papaya Global.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payroll/cycles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Country project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payroll cycles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payroll_cycle",
+      "title": "Get Papaya Global payroll cycle",
+      "description": "Fetch full details for one Papaya Global payroll cycle by payroll_cycle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payroll/cycles/{payroll_cycle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Country project ID"
+          },
+          "payroll_cycle_id": {
+            "type": "string",
+            "description": "Papaya Global payroll cycle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "payroll_cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_payroll_cycles",
+      "title": "Search Papaya Global payroll cycles",
+      "description": "Search and filter Papaya Global payroll cycles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payroll/cycles/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Country project ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for payroll cycles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_contractor_invoices",
+      "title": "List Papaya Global contractor invoices",
+      "description": "Retrieve a paginated list of contractor invoices from Papaya Global.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contractors/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum contractor invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_contractor_invoice",
+      "title": "Get Papaya Global contractor invoice",
+      "description": "Fetch full details for one Papaya Global contractor invoice by contractor_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contractors/invoices/{contractor_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contractor_invoice_id": {
+            "type": "string",
+            "description": "Papaya Global contractor invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "contractor_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_contractor_invoice",
+      "title": "Create Papaya Global contractor invoice",
+      "description": "Create a new contractor invoice record in Papaya Global.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contractors/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "description": "Contractor ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Invoice amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "worker_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_contractor_invoice",
+      "title": "Update Papaya Global contractor invoice",
+      "description": "Update fields on an existing Papaya Global contractor invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contractors/invoices/{contractor_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contractor_invoice_id": {
+            "type": "string",
+            "description": "Papaya Global contractor invoice identifier"
+          },
+          "worker_id": {
+            "type": "string",
+            "description": "Contractor ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Invoice amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "contractor_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_papaya_projects",
+      "title": "List Papaya Global papaya projects",
+      "description": "Retrieve a paginated list of papaya projects from Papaya Global.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum papaya projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_papaya_project",
+      "title": "Get Papaya Global papaya project",
+      "description": "Fetch full details for one Papaya Global papaya project by papaya_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{papaya_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "papaya_project_id": {
+            "type": "string",
+            "description": "Papaya Global papaya project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "papaya_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_papaya_project",
+      "title": "Create Papaya Global papaya project",
+      "description": "Create a new papaya project record in Papaya Global.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Country payroll project name"
+          },
+          "country_iso": {
+            "type": "string",
+            "description": "Country ISO"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "name",
+          "country_iso"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_papaya_project",
+      "title": "Update Papaya Global papaya project",
+      "description": "Update fields on an existing Papaya Global papaya project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{papaya_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "papaya_project_id": {
+            "type": "string",
+            "description": "Papaya Global papaya project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Country payroll project name"
+          },
+          "country_iso": {
+            "type": "string",
+            "description": "Country ISO"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "papaya_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_papaya_payroll_report",
+      "title": "Fetch Papaya payroll report",
+      "description": "Download consolidated gross-to-net global payroll report for a cycle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payroll/cycles/{cycle_id}/report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "description": "Payroll cycle ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_contractor_payout",
+      "title": "Approve Papaya contractor invoice",
+      "description": "Approve a global contractor invoice for multi-currency bank payout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contractors/invoices/{invoice_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.papayaglobal.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -111,7 +111,15 @@ function RateCell({
 
 function ResultCell({ row, winner }: { row: CandidateRow; winner: boolean }) {
   if (winner) {
-    return <StatusBadge status="passed" role="success" label="Winner" />;
+    // A crown, as other rankings mark their top pick.
+    return (
+      <StatusBadge
+        status="passed"
+        role="success"
+        label="Winner"
+        icon={<Iconify icon="solar:crown-bold" width={12} />}
+      />
+    );
   }
   if (!row.result) return <Typography sx={quiet}>—</Typography>;
   return (

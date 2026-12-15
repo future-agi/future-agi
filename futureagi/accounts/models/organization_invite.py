@@ -323,6 +323,66 @@ class OrganizationInvite(BaseModel):
             self.accepted_by = user
             self.save(update_fields=["status", "accepted_by"])
 
+            # 5b. Cancel any duplicate pending invite for the same address in
+            # another letter case, clean up ungranted waiting workspace rows,
+            # and record an audit entry for each superseded twin.
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            case_twins = list(
+                type(self)
+                .objects.select_for_update()
+                .filter(
+                    organization=self.organization,
+                    target_email__iexact=self.target_email,
+                    status=InviteStatus.PENDING,
+                )
+                .exclude(pk=self.pk)
+                .order_by("pk")
+            )
+            if case_twins:
+                granted_ws_ids = {ws.id for ws in granted_workspaces}
+                now = timezone.now()
+                WorkspaceMembership._base_manager.filter(
+                    user=user,
+                    workspace__organization=self.organization,
+                    is_active=False,
+                    deleted=False,
+                ).exclude(workspace_id__in=granted_ws_ids).update(
+                    deleted=True,
+                    deleted_at=now,
+                )
+                for twin in case_twins:
+                    twin.status = InviteStatus.CANCELLED
+                    twin.save(update_fields=["status"])
+                    log_audit(
+                        organization=self.organization,
+                        action="invite.cancelled",
+                        scope=AuditScope.ORGANIZATION,
+                        target_id=twin.id,
+                        changes={
+                            "email": twin.target_email,
+                            "superseded_by": str(self.id),
+                        },
+                        actor=user,
+                    )
+
+            # 6. Record audit entry for invite acceptance with the accepting user as actor
+
+            log_audit(
+                organization=self.organization,
+                action=AuditAction.INVITE_ACCEPTED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=user.id,
+                changes={
+                    "invite_id": str(self.id),
+                    "email": user.email,
+                    "level": self.level,
+                    "workspace_access": self.workspace_access,
+                },
+                actor=user,
+            )
+
     def _persist_invited_workspace_preference(self, user, granted_workspaces):
         """Initialize the user's preferred workspace for this organization from
         the workspaces granted by this invitation, preserving unrelated org

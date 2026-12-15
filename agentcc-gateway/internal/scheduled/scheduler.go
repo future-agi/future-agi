@@ -380,7 +380,7 @@ func (s *Scheduler) runExecution(job *ScheduledJob) {
 	// that stopped after it was sent may have completed upstream: neither
 	// is re-queued.
 	terminal := errors.Is(err, ErrNotAuthorized) || errors.Is(err, ErrRefusedByPolicy) ||
-		errors.Is(err, ErrOutcomeUnknown) || isToolRefusal(err)
+		errors.Is(err, ErrOutcomeUnknown) || isToolRefusal(err) || isMetadataRefusal(err)
 	if !terminal && job.Attempts < job.MaxAttempts {
 		job.Status = StatusPending
 		job.ScheduledAt = time.Now().Add(s.retryBackoff * time.Duration(job.Attempts))
@@ -402,6 +402,11 @@ func (s *Scheduler) runExecution(job *ScheduledJob) {
 func isToolRefusal(err error) bool {
 	var apiErr *models.APIError
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && apiErr.IsToolRefusal()
+}
+
+func isMetadataRefusal(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && apiErr.Code == "metadata_required"
 }
 
 // failureAttrs is what a log line records about a failed attempt. An API

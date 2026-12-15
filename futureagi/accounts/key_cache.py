@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from collections.abc import Iterable
 from functools import partial
 from typing import Any
@@ -16,6 +17,8 @@ from redis.retry import Retry
 
 logger = structlog.get_logger(__name__)
 FI_AUTH_REVOKE_CHANNEL = "fi:auth:revoke"
+FI_AUTH_REVOKE_KEY_PREFIX = "fi:auth:revoked:"
+FI_AUTH_REVOKE_TTL_SECONDS = 3600
 
 
 def _revocation_redis_client():
@@ -39,7 +42,11 @@ def _revocation_redis_client():
 
 def publish_key_revocations(pairs: Iterable[tuple[str, str]]) -> int:
     """Evict credential pairs from collector authentication caches over one
-    bounded Redis connection. Best effort; never raises into the caller."""
+    bounded Redis connection. Best effort; never raises into the caller.
+
+    Each pair gets a timestamped ``fi:auth:revoked:<hash>`` marker before its
+    Pub/Sub eviction, so a collector that missed the message still refuses a
+    cached entry filled before the revocation."""
     cache_keys = list(
         dict.fromkeys(
             hashlib.sha256(f"{api_key}:{secret_key}".encode()).hexdigest()
@@ -50,12 +57,23 @@ def publish_key_revocations(pairs: Iterable[tuple[str, str]]) -> int:
     if not cache_keys:
         return 0
     try:
+        revoked_at_ms = str(int(time.time() * 1000))
         with _revocation_redis_client() as conn:
             if len(cache_keys) == 1:
+                conn.set(
+                    f"{FI_AUTH_REVOKE_KEY_PREFIX}{cache_keys[0]}",
+                    revoked_at_ms,
+                    ex=FI_AUTH_REVOKE_TTL_SECONDS,
+                )
                 conn.publish(FI_AUTH_REVOKE_CHANNEL, cache_keys[0])
             else:
                 pipe = conn.pipeline(transaction=False)
                 for cache_key in cache_keys:
+                    pipe.set(
+                        f"{FI_AUTH_REVOKE_KEY_PREFIX}{cache_key}",
+                        revoked_at_ms,
+                        ex=FI_AUTH_REVOKE_TTL_SECONDS,
+                    )
                     pipe.publish(FI_AUTH_REVOKE_CHANNEL, cache_key)
                 pipe.execute()
         return len(cache_keys)

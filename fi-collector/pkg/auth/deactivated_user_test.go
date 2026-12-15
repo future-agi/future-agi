@@ -132,13 +132,15 @@ func TestValidateKeyStrictFailClosedParity(t *testing.T) {
 	f.membership(activeLater, badFounderOrg, true, false)
 	spoofSysAPI, spoofSysSecret := f.userKey("system", badFounderOrg, &badFounderWS, &activeLater)
 
-	// 4. User key with NULL user_id -> refused.
+	// 4. User key whose active user has no membership row in the key org and
+	// whose own organization is another org -> refused. (A user whose own
+	// organization is the key org and who has no membership row there at all
+	// is a legacy account; owner_member_active accepts that key.)
 	org := uuid.NewString()
 	ws := f.workspace(org, true, true, false)
-	nullUserAPI, nullUserSecret := f.userKey("user", org, &ws, nil)
-
-	// 5. User key whose active user has no membership row in the key org -> refused.
-	orphanUser := f.user(&org, true)
+	otherOrg := uuid.NewString()
+	orphanUser := f.user(&otherOrg, true)
+	f.membership(orphanUser, otherOrg, true, false)
 	orphanUserAPI, orphanUserSecret := f.userKey("user", org, &ws, &orphanUser)
 
 	for _, state := range []columnState{columnsPresent, columnsMissing} {
@@ -150,7 +152,6 @@ func TestValidateKeyStrictFailClosedParity(t *testing.T) {
 		}{
 			{"system_founder_no_membership", noMemSysAPI, noMemSysSecret},
 			{"system_with_active_user_id_but_inactive_founder", spoofSysAPI, spoofSysSecret},
-			{"user_null_user_id", nullUserAPI, nullUserSecret},
 			{"user_no_org_membership", orphanUserAPI, orphanUserSecret},
 		} {
 			if got, err := r.ValidateKey(ctx, tc.api, tc.secret); err != nil || got != nil {

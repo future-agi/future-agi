@@ -280,8 +280,22 @@ export function runPromptOverSocket({
   onClose,
   token,
 }) {
-  const accessToken = getCurrentAccessToken(token);
-  const socket = openSocketWithToken(url, accessToken);
+  if (typeof url !== "string" || !url.trim()) {
+    throw new TypeError(
+      "runPromptOverSocket requires a resolved WebSocket URL string",
+    );
+  }
+  let hasTicket = false;
+  try {
+    hasTicket = new URL(url).searchParams.has("ticket");
+  } catch {
+    hasTicket = false;
+  }
+  // Ticket-authenticated URLs carry a single-use ws-ticket and open directly
+  // without a subprotocol offer; direct URLs offer the bearer token and tab id.
+  const socket = hasTicket
+    ? new WebSocket(url)
+    : openSocketWithToken(url, getCurrentAccessToken(token));
 
   socket.onopen = () => {
     socket.send(JSON.stringify(payload));

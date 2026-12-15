@@ -5,21 +5,6 @@
 -- UUIDs because the ClickHouse span schema stores UUID project/org IDs.
 BEGIN;
 
-CREATE TABLE accounts_user (
-    id uuid PRIMARY KEY,
-    organization_id uuid,
-    is_active boolean NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE accounts_organization_membership (
-    id uuid PRIMARY KEY,
-    user_id uuid NOT NULL,
-    organization_id uuid NOT NULL,
-    is_active boolean NOT NULL,
-    deleted boolean NOT NULL
-);
-
 CREATE TABLE accounts_workspace (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL,
@@ -29,6 +14,21 @@ CREATE TABLE accounts_workspace (
 );
 CREATE UNIQUE INDEX unique_default_workspace_per_org
     ON accounts_workspace (organization_id) WHERE is_default AND NOT deleted;
+
+CREATE TABLE accounts_user (
+    id uuid PRIMARY KEY,
+    organization_id uuid,
+    is_active boolean NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE accounts_organization_membership (
+    id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES accounts_user (id),
+    organization_id uuid NOT NULL,
+    is_active boolean NOT NULL,
+    deleted boolean NOT NULL
+);
 
 CREATE TABLE accounts_orgapikey (
     id uuid PRIMARY KEY,
@@ -70,6 +70,9 @@ CREATE TABLE usage_organizationsubscription (
     deleted boolean NOT NULL
 );
 
+INSERT INTO accounts_workspace (id, organization_id, is_default, is_active, deleted)
+VALUES ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', true, true, false);
+
 INSERT INTO accounts_user (id, organization_id, is_active)
 VALUES ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000001', true);
 
@@ -80,9 +83,6 @@ VALUES (
     '00000000-0000-4000-8000-000000000001',
     true, false
 );
-
-INSERT INTO accounts_workspace (id, organization_id, is_default, is_active, deleted)
-VALUES ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', true, true, false);
 
 -- Public local-test credentials only; never use these for a hosted deployment.
 INSERT INTO accounts_orgapikey (id, api_key, secret_key, organization_id, workspace_id, user_id, type, enabled, deleted)

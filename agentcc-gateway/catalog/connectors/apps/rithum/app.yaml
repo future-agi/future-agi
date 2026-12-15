@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "rithum"
+version: "1.0.0"
+name: "Rithum (ChannelAdvisor)"
+description: "Multichannel ecommerce syndication platform syncing catalogs and orders across global marketplaces."
+vendor:
+  name: "Rithum"
+  domains:
+    - "rithum.com"
+    - "channeladvisor.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "multichannel-commerce"
+  - "marketplace-sync"
+  - "ecommerce"
+tags:
+  - "channeladvisor"
+  - "multichannel"
+  - "inventory"
+  - "orders"
+docsUrl: "https://developer.channeladvisor.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.channeladvisor.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

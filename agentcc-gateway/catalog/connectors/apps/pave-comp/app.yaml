@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pave-comp"
+version: "1.0.0"
+name: "Pave"
+description: "Real-time compensation planning, salary bands, equity grants, and offer portals."
+vendor:
+  name: "Troops Pave"
+  domains:
+    - "pave.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "compensation"
+  - "equity"
+  - "benchmarking"
+tags:
+  - "pave"
+  - "comp-bands"
+  - "equity"
+  - "total-rewards"
+docsUrl: "https://docs.pave.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.pave.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

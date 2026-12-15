@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://bitwarden.com/help/public-api/",
+    "sha256": "8f0e02226b09ad1438aef950d90bed29e322b2715b01c25a77c05cf2c145d7aa"
+  },
+  "tools": [
+    {
+      "name": "list_bw_collections",
+      "title": "List Bitwarden Enterprise bw collections",
+      "description": "Retrieve a paginated list of bw collections from Bitwarden Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_collection",
+      "title": "Get Bitwarden Enterprise bw collection",
+      "description": "Fetch full details for one Bitwarden Enterprise bw collection by bw_collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/collections/{bw_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "bw_collection_id": {
+            "type": "string",
+            "description": "Bitwarden Enterprise bw collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "bw_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bw_collection",
+      "title": "Create Bitwarden Enterprise bw collection",
+      "description": "Create a new bw collection record in Bitwarden Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Directory external ID"
+          },
+          "groups": {
+            "type": "array",
+            "description": "Assigned group permissions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "groups"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bw_collection",
+      "title": "Delete Bitwarden Enterprise bw collection",
+      "description": "Permanently delete a bw collection from Bitwarden Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/collections/{bw_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "bw_collection_id": {
+            "type": "string",
+            "description": "Bitwarden Enterprise bw collection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "bw_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bw_org_members",
+      "title": "List Bitwarden Enterprise bw org members",
+      "description": "Retrieve a paginated list of bw org members from Bitwarden Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Filter by invite status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw org members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_org_member",
+      "title": "Get Bitwarden Enterprise bw org member",
+      "description": "Fetch full details for one Bitwarden Enterprise bw org member by bw_org_member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/members/{bw_org_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Filter by invite status"
+          },
+          "bw_org_member_id": {
+            "type": "string",
+            "description": "Bitwarden Enterprise bw org member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "bw_org_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bw_org_members",
+      "title": "Search Bitwarden Enterprise bw org members",
+      "description": "Search and filter Bitwarden Enterprise bw org members by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/members/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Filter by invite status"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bw org members"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bw_org_member",
+      "title": "Create Bitwarden Enterprise bw org member",
+      "description": "Create a new bw org member record in Bitwarden Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Filter by invite status"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email address"
+          },
+          "member_type": {
+            "type": "integer",
+            "description": "Role permission level"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "email",
+          "member_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bw_org_member",
+      "title": "Update Bitwarden Enterprise bw org member",
+      "description": "Update fields on an existing Bitwarden Enterprise bw org member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/members/{bw_org_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Filter by invite status"
+          },
+          "bw_org_member_id": {
+            "type": "string",
+            "description": "Bitwarden Enterprise bw org member identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email address"
+          },
+          "member_type": {
+            "type": "integer",
+            "description": "Role permission level"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "bw_org_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bw_org_groups",
+      "title": "List Bitwarden Enterprise bw org groups",
+      "description": "Retrieve a paginated list of bw org groups from Bitwarden Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "Filter by directory ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw org groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_org_group",
+      "title": "Get Bitwarden Enterprise bw org group",
+      "description": "Fetch full details for one Bitwarden Enterprise bw org group by bw_org_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/groups/{bw_org_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "Filter by directory ID"
+          },
+          "bw_org_group_id": {
+            "type": "string",
+            "description": "Bitwarden Enterprise bw org group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "bw_org_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bw_org_group",
+      "title": "Create Bitwarden Enterprise bw org group",
+      "description": "Create a new bw org group record in Bitwarden Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "Filter by directory ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Group name"
+          },
+          "access_all": {
+            "type": "boolean",
+            "description": "Grant all collections"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bw_org_group",
+      "title": "Delete Bitwarden Enterprise bw org group",
+      "description": "Permanently delete a bw org group from Bitwarden Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/groups/{bw_org_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "Filter by directory ID"
+          },
+          "bw_org_group_id": {
+            "type": "string",
+            "description": "Bitwarden Enterprise bw org group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "bw_org_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bw_org_policies",
+      "title": "List Bitwarden Enterprise bw org policies",
+      "description": "Retrieve a paginated list of bw org policies from Bitwarden Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bw org policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bw_org_policy",
+      "title": "Get Bitwarden Enterprise bw org policy",
+      "description": "Fetch full details for one Bitwarden Enterprise bw org policy by bw_org_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/policies/{bw_org_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled policies"
+          },
+          "bw_org_policy_id": {
+            "type": "string",
+            "description": "Bitwarden Enterprise bw org policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "bw_org_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bw_org_policies",
+      "title": "Search Bitwarden Enterprise bw org policies",
+      "description": "Search and filter Bitwarden Enterprise bw org policies by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/policies/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled policies"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bw org policies"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reinvite_bw_member",
+      "title": "Reinvite Bitwarden Member",
+      "description": "Resend organization onboarding invitation email to a pending member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/members/{member_id}/reinvite"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Organization member UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com",
+        "required": [
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bw_org_events",
+      "title": "Fetch Bitwarden Audit Events",
+      "description": "Retrieve organization security and vault access events.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "description": "Start ISO-8601 timestamp"
+          },
+          "end": {
+            "type": "string",
+            "description": "End ISO-8601 timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitwarden.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
