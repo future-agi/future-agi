@@ -864,11 +864,33 @@ class APIKeyAuthentication(BaseAuthentication):
         if workspace is None:
             raise selection_denied(request, "workspace")
         if not self._user_has_workspace_access(user, workspace):
-            if getattr(request, "auth_scope", None) is not None:
+            if getattr(
+                request, "auth_scope", None
+            ) is not None or self._is_seatless_sub_admin(user, organization):
                 raise selection_denied(request, "workspace")
             # A live workspace with no membership is not a stale tab selection.
             raise PermissionDenied("Access denied to this workspace")
         return workspace
+
+    @staticmethod
+    def _is_seatless_sub_admin(user, organization) -> bool:
+        """Whether ``user`` is below org Admin and holds no active workspace seat in ``organization``."""
+        org_membership = (
+            OrganizationMembership.no_workspace_objects.filter(
+                user=user, organization=organization, is_active=True, deleted=False
+            )
+            .only("level", "role")
+            .first()
+        )
+        if org_membership is None or org_membership.level_or_legacy >= Level.ADMIN:
+            return False
+        return not WorkspaceMembership.no_workspace_objects.filter(
+            user=user,
+            workspace__organization=organization,
+            workspace__is_active=True,
+            workspace__deleted=False,
+            is_active=True,
+        ).exists()
 
     def _key_default_workspace(self, key, user, organization):
         """The system key's workspace, used when nothing is selected.

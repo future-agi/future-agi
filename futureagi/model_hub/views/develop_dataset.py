@@ -18214,3 +18214,6 @@ class KnowledgeBaseRetryIndexingView(APIView):
                 "detail": "Re-indexing started",
             }
         )
+
+
+setattr(ExistingKnowledgeBaseView.post, "_read_query_post", True)
