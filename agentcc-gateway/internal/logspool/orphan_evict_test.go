@@ -12,7 +12,7 @@ import (
 func TestOrphanEvictionFoldsSpendAndClearsLeftovers(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
-	store, rdb := testStore(t, "daily", 100)
+	store, rdb := testStore(t, "daily", 4096)
 
 	const orphanID = "orphan-batch-1"
 	const orgID = "org-orphan"
@@ -31,15 +31,18 @@ func TestOrphanEvictionFoldsSpendAndClearsLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Seed an orphan: age index + meta exist, but batch payload in bKey is gone.
+	// Seed an orphan: age index + meta + bytes counter exist, but batch payload in bKey is gone.
 	if err := rdb.ZAdd(ctx, store.tKey(), redis.Z{Score: 1, Member: orphanID}).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if err := rdb.HSet(ctx, store.sKey(), orphanID, string(metaBytes)).Err(); err != nil {
 		t.Fatal(err)
 	}
+	if err := rdb.Set(ctx, store.bytesKey(), 4000, 0).Err(); err != nil {
+		t.Fatal(err)
+	}
 
-	// Trigger Put with a batch larger than maxBytes (100) so putScript evicts oldest (orphanID).
+	// Trigger Put so total bytes (4000 + len(b)) exceeds maxBytes (4096) and putScript evicts oldest (orphanID).
 	b := batch(t, entry("org-other", "req-new-1", 0.5, now))
 	if _, err := store.Put(ctx, b); err != nil {
 		t.Fatalf("Put: %v", err)
