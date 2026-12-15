@@ -64,7 +64,8 @@ def auth_client(user, workspace):
     client.set_workspace(workspace)
     settings.CURRENT_WORKSPACE = workspace
     settings.ORGANIZATION = user.organization
-    return client
+    yield client
+    client.stop_workspace_injection()
 
 
 @pytest.fixture
