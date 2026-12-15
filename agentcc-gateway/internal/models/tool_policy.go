@@ -68,6 +68,9 @@ func ParseAllowedToolsChoice(raw json.RawMessage) (*AllowedToolsChoice, error) {
 	choice := &AllowedToolsChoice{Mode: value.AllowedTools.Mode}
 	seen := make(map[string]bool)
 	for _, tool := range value.AllowedTools.Tools {
+		if tool.Name != "" && tool.Function.Name != "" && tool.Name != tool.Function.Name {
+			return nil, fmt.Errorf("tool_choice.allowed_tools.tools must name distinct function tools")
+		}
 		name := tool.Function.Name
 		if name == "" {
 			name = tool.Name

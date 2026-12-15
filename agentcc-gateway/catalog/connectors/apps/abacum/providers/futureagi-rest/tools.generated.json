@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.abacum.io/",
+    "sha256": "abae162ea77c2cada904d9353e0ac1edba95ac32501d9770c7a419894663ab9d"
+  },
+  "tools": [
+    {
+      "name": "list_abacum_datasets",
+      "title": "List Abacum abacum datasets",
+      "description": "Retrieve a paginated list of abacum datasets from Abacum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SYNCING"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum abacum datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_abacum_dataset",
+      "title": "Get Abacum abacum dataset",
+      "description": "Fetch full details for one Abacum abacum dataset by abacum_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets/{abacum_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SYNCING"
+          },
+          "abacum_dataset_id": {
+            "type": "string",
+            "description": "Abacum abacum dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "abacum_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_abacum_dataset",
+      "title": "Create Abacum abacum dataset",
+      "description": "Create a new abacum dataset record in Abacum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SYNCING"
+          },
+          "name": {
+            "type": "string",
+            "description": "Financial dataset name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Actuals/CRM/HRIS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "name",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_abacum_dataset",
+      "title": "Delete Abacum abacum dataset",
+      "description": "Permanently delete a abacum dataset from Abacum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/datasets/{abacum_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SYNCING"
+          },
+          "abacum_dataset_id": {
+            "type": "string",
+            "description": "Abacum abacum dataset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "abacum_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_abacum_models",
+      "title": "List Abacum abacum models",
+      "description": "Retrieve a paginated list of abacum models from Abacum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum abacum models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_abacum_model",
+      "title": "Get Abacum abacum model",
+      "description": "Fetch full details for one Abacum abacum model by abacum_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/{abacum_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "abacum_model_id": {
+            "type": "string",
+            "description": "Abacum abacum model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "abacum_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_abacum_model",
+      "title": "Create Abacum abacum model",
+      "description": "Create a new abacum model record in Abacum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "name": {
+            "type": "string",
+            "description": "FP&A model name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "name",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_abacum_model",
+      "title": "Update Abacum abacum model",
+      "description": "Update fields on an existing Abacum abacum model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/models/{abacum_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "abacum_model_id": {
+            "type": "string",
+            "description": "Abacum abacum model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "FP&A model name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "abacum_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_abacum_dimensions",
+      "title": "List Abacum abacum dimensions",
+      "description": "Retrieve a paginated list of abacum dimensions from Abacum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dimensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active dimensions"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum abacum dimensions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_abacum_dimension",
+      "title": "Get Abacum abacum dimension",
+      "description": "Fetch full details for one Abacum abacum dimension by abacum_dimension_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dimensions/{abacum_dimension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active dimensions"
+          },
+          "abacum_dimension_id": {
+            "type": "string",
+            "description": "Abacum abacum dimension identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "abacum_dimension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_abacum_dimension",
+      "title": "Create Abacum abacum dimension",
+      "description": "Create a new abacum dimension record in Abacum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dimensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active dimensions"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dimension name"
+          },
+          "values": {
+            "type": "array",
+            "description": "Dimension member codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "name",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_abacum_dimension",
+      "title": "Delete Abacum abacum dimension",
+      "description": "Permanently delete a abacum dimension from Abacum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/dimensions/{abacum_dimension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active dimensions"
+          },
+          "abacum_dimension_id": {
+            "type": "string",
+            "description": "Abacum abacum dimension identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "abacum_dimension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_abacum_spaces",
+      "title": "List Abacum abacum spaces",
+      "description": "Retrieve a paginated list of abacum spaces from Abacum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "Filter executive spaces"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum abacum spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_abacum_space",
+      "title": "Get Abacum abacum space",
+      "description": "Fetch full details for one Abacum abacum space by abacum_space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/{abacum_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "Filter executive spaces"
+          },
+          "abacum_space_id": {
+            "type": "string",
+            "description": "Abacum abacum space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "abacum_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_abacum_spaces",
+      "title": "Search Abacum abacum spaces",
+      "description": "Search and filter Abacum abacum spaces by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/spaces/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "Filter executive spaces"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for abacum spaces"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_abacum_rows",
+      "title": "Ingest Abacum Dataset Rows",
+      "description": "Append normalized ERP or billing records to an Abacum dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datasets/{dataset_id}/rows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "rows": {
+            "type": "array",
+            "description": "Structured metric rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "dataset_id",
+          "rows"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_abacum_model_vals",
+      "title": "Query Abacum Model Outputs",
+      "description": "Extract monthly forecast and BvA variance values from an Abacum model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/{model_id}/values"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model UUID"
+          },
+          "version": {
+            "type": "string",
+            "description": "Budget or Forecast"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.abacum.io",
+        "required": [
+          "model_id",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

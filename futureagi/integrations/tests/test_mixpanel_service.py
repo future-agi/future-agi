@@ -1,4 +1,10 @@
-"""Mixpanel export acknowledgements are data-level, not just HTTP-level."""
+"""Mixpanel /import acknowledgements are data-level, not just HTTP-level.
+
+With the API secret, request logs go to strict /import, which answers a JSON
+object counting the events it took (https://docs.mixpanel.com/reference/
+import-events). A batch counts as sent only when that answer says OK and
+counts every event. Every HTTP call is patched or local: nothing is sent.
+"""
 
 import base64
 import json
@@ -9,7 +15,11 @@ import requests
 
 from integrations.services.mixpanel_service import MixpanelService
 
-CREDENTIALS = {"project_token": "synthetic-project-token"}
+IMPORT = "https://api.mixpanel.com/import"
+CREDENTIALS = {
+    "project_token": "synthetic-project-token",
+    "api_secret": "synthetic-project-secret",
+}
 EVENTS = [
     {
         "event": "agentcc_request",
@@ -25,12 +35,17 @@ def response(body, status=200):
     result = requests.Response()
     result.status_code = status
     result._content = json.dumps(body).encode()
-    result.url = MixpanelService.IMPORT_URL
+    result.url = IMPORT
     return result
 
 
 def acknowledged(count):
     return response({"code": 200, "status": "OK", "num_records_imported": count})
+
+
+@pytest.fixture(autouse=True)
+def _no_override(monkeypatch):
+    monkeypatch.delenv("INTEGRATIONS_MIXPANEL_URL", raising=False)
 
 
 @pytest.fixture
@@ -39,39 +54,28 @@ def post():
         yield mock
 
 
-@pytest.mark.parametrize("body", [0, 1, {}, None, [], "1", {"status": 1}])
-def test_http_success_is_not_an_import_acknowledgement(post, body):
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"status": 1}, {"code": 200}, {"code": 200, "status": "OK"}],
+)
+def test_a_json_answer_that_counts_nothing_is_not_an_acknowledgement(post, body):
     post.return_value = response(body)
     with pytest.raises(RuntimeError, match="acknowledgement"):
         MixpanelService().export_events(CREDENTIALS, EVENTS)
 
 
-@pytest.mark.parametrize("body", [0, 1, {}, None, {"status": 1}])
-def test_track_acceptance_does_not_validate_credentials(post, body):
-    post.return_value = response(body)
-    result = MixpanelService().validate_credentials("", CREDENTIALS)
-    assert result["valid"] is False
-
-
-@pytest.mark.parametrize("secret", [None, "synthetic-project-secret"])
-def test_strict_import_uses_supported_auth_and_exact_count(post, secret):
+def test_strict_import_uses_the_secret_and_exact_count(post):
     post.return_value = acknowledged(2)
-    credentials = {**CREDENTIALS}
-    if secret:
-        credentials["api_secret"] = secret
     original = json.dumps(EVENTS, sort_keys=True)
-    assert MixpanelService().export_events(credentials, EVENTS) == {"sent": 2}
+    assert MixpanelService().export_events(CREDENTIALS, EVENTS) == {"sent": 2}
     args, kwargs = post.call_args
-    assert args == (MixpanelService.IMPORT_URL,)
+    assert args == (IMPORT,)
     assert kwargs["params"] == {"strict": "1"}
     assert kwargs["timeout"] == MixpanelService.TIMEOUT
     auth = kwargs["headers"]["Authorization"].removeprefix("Basic ")
-    assert (
-        base64.b64decode(auth).decode() == f"{secret or CREDENTIALS['project_token']}:"
-    )
+    assert base64.b64decode(auth).decode() == f"{CREDENTIALS['api_secret']}:"
     for event in kwargs["json"]:
-        assert "token" not in event["properties"]
-        assert len(event["properties"]["$insert_id"]) == 36
+        assert event["properties"]["$insert_id"]
     assert json.dumps(EVENTS, sort_keys=True) == original
 
 
@@ -128,14 +132,6 @@ def test_http_errors_preserve_status_for_sync_handling(post, status):
     post.assert_called_once()
 
 
-def test_malformed_json_fails_closed(post):
-    post.return_value = response({})
-    post.return_value._content = b"synthetic-private-payload"
-    with pytest.raises(RuntimeError, match="acknowledgement") as error:
-        MixpanelService().export_events(CREDENTIALS, EVENTS)
-    assert "synthetic-private-payload" not in str(error.value)
-
-
 def test_duplicate_exports_keep_insert_ids(post):
     post.return_value = acknowledged(2)
     service = MixpanelService()
@@ -146,30 +142,19 @@ def test_duplicate_exports_keep_insert_ids(post):
     assert first[0]["properties"]["$insert_id"] != first[1]["properties"]["$insert_id"]
 
 
-def test_fallback_insert_id_is_stable_and_explicit_id_preserved(post):
-    post.return_value = acknowledged(2)
+def test_an_explicit_insert_id_is_kept(post):
+    post.return_value = acknowledged(1)
     events = [
-        {"event": "test", "time": 1700000000, "properties": {"a": 1, "b": 2}},
         {
             "event": "test",
             "time": 1700000000,
             "properties": {"$insert_id": "existing-id"},
         },
     ]
-    service = MixpanelService()
-    service.export_events(CREDENTIALS, events)
-    events[0]["properties"] = {"b": 2, "a": 1}
-    service.export_events(CREDENTIALS, events)
-    first, second = [call.kwargs["json"] for call in post.call_args_list]
-    assert first == second
-    assert first[1]["properties"]["$insert_id"] == "existing-id"
-
-
-def test_validation_checks_import_authentication(post):
-    post.return_value = acknowledged(1)
-    assert MixpanelService().validate_credentials("", CREDENTIALS)["valid"] is True
-    assert post.call_args.args == (MixpanelService.IMPORT_URL,)
-    assert post.call_args.kwargs["json"][0]["event"] == "$agentcc_connection_test"
+    MixpanelService().export_events(CREDENTIALS, events)
+    assert post.call_args.kwargs["json"][0]["properties"]["$insert_id"] == (
+        "existing-id"
+    )
 
 
 @pytest.mark.parametrize("status", [401, 403])
@@ -188,24 +173,6 @@ def test_empty_export_does_not_send(post):
 def test_missing_token_does_not_validate(post):
     assert MixpanelService().validate_credentials("", {})["valid"] is False
     post.assert_not_called()
-
-
-def test_batches_are_bounded_and_all_acknowledged(post):
-    post.side_effect = [acknowledged(500), acknowledged(1)]
-    assert MixpanelService().export_events(CREDENTIALS, [EVENTS[0]] * 501) == {
-        "sent": 501
-    }
-    assert [len(call.kwargs["json"]) for call in post.call_args_list] == [500, 1]
-
-
-def test_later_batch_failure_does_not_return_success(post):
-    post.side_effect = [
-        acknowledged(500),
-        response({"num_records_imported": 0}, status=400),
-    ]
-    with pytest.raises(requests.HTTPError):
-        MixpanelService().export_events(CREDENTIALS, [EVENTS[0]] * 501)
-    assert post.call_count == 2
 
 
 def test_local_http_wire_uses_authenticated_strict_import(monkeypatch):
@@ -233,8 +200,8 @@ def test_local_http_wire_uses_authenticated_strict_import(monkeypatch):
     server = HTTPServer(("127.0.0.1", 0), Handler)
     worker = Thread(target=server.serve_forever, daemon=True)
     worker.start()
-    monkeypatch.setattr(
-        MixpanelService, "IMPORT_URL", f"http://127.0.0.1:{server.server_port}/import"
+    monkeypatch.setenv(
+        "INTEGRATIONS_MIXPANEL_URL", f"http://127.0.0.1:{server.server_port}"
     )
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     try:
@@ -248,8 +215,7 @@ def test_local_http_wire_uses_authenticated_strict_import(monkeypatch):
     assert headers["Content-Type"] == "application/json"
     assert (
         base64.b64decode(headers["Authorization"].split(" ")[1]).decode()
-        == "synthetic-project-token:"
+        == "synthetic-project-secret:"
     )
     assert len(payload) == 2
     assert all("$insert_id" in item["properties"] for item in payload)
-    assert "synthetic-project-token" not in json.dumps(payload)

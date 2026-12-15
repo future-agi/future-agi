@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "airbyte"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/airbyte/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Airbyte API credential"
+      help: "Credential from your Airbyte developer dashboard."
+      helpUrl: "https://reference.airbyte.com/reference/start"
+  verify:
+    tool: "list_workspaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://reference.airbyte.com/reference/start"
+    format: "openapi-3"
+    sha256: "631a717758a378066569a82f7416b6735920418f21f19c7f0414d33d860810cd"
+    licence: "Vendor API specification at airbyte.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://reference.airbyte.com/reference/start"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

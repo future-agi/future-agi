@@ -13,10 +13,13 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from django.db.models import Q
+from django.db.models import CharField, Count, Q
+from django.db.models.functions import Cast
 
+from model_hub.models.develop_dataset import Dataset, Row
 from simulate.models import (
     AgentDefinition,
+    EvidenceImport,
     EvidenceImportCase,
     HostedHarnessJob,
 )
@@ -26,6 +29,7 @@ from simulate.selectors.agent_fix_issue import (
     member_units,
     requested_issue,
 )
+from simulate.selectors.evidence_import import MAX_IMPORTED_ROWS
 from simulate.services.agent_overview import observe_project
 from simulate.services.agent_setup import agent_summary
 from simulate.services.evidence_import import _gone_from_suite, _stale_drafts
@@ -352,3 +356,57 @@ def imported_observe_sources(
 ) -> dict[str, str]:
     """Status map (``added`` | ``drafted``) for Observe picker badges."""
     return _imported_source_states(environment, project, source_ids)
+
+
+def imported_dataset_rows(
+    environment: HostedHarnessJob, dataset: Dataset
+) -> dict[str, Any]:
+    """Map row ids to ``added`` or ``drafted`` for the dataset picker.
+
+    As in the Observe picker, badges follow source identity, not content.
+    We use the dataset and row id (``_same_source``) without rereading cells.
+    A row stays listed after its cells are edited, even though a later import
+    may accept the edited row as new.
+
+    Only rows the dataset still has are listed: a row deleted since it was
+    imported is not held, so it neither lowers the picker's whole-dataset count
+    nor uses up the left-out budget.
+
+    Return at most ``MAX_IMPORTED_ROWS`` ids in id order, with ``truncated``
+    set when more rows were left out.
+    """
+    limit = MAX_IMPORTED_ROWS
+    added = EvidenceImportCase.Status.ADDED
+    live_rows = (
+        Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
+        .annotate(row_id=Cast("id", CharField()))
+        .values("row_id")
+    )
+    # One entry per row: a row added in one import and drafted in another reads
+    # as added, as _imported_source_states reads an Observe source.
+    rows = (
+        EvidenceImportCase.no_workspace_objects.filter(
+            evidence_import__environment=environment,
+            evidence_import__deleted=False,
+            evidence_import__source_kind=EvidenceImport.SourceKind.DATASET,
+            evidence_import__dataset=dataset,
+            status__in=(added, *_OPEN_REVIEW_STATUSES),
+            duplicate_of__isnull=True,
+            variant=0,
+            source_id__in=live_rows,
+        )
+        .exclude(_stale_drafts(environment))
+        .exclude(_gone_from_suite(environment))
+        .values("source_id")
+        .annotate(adds=Count("pk", filter=Q(status=added)))
+        .order_by("source_id")
+    )
+    found = list(rows[: limit + 1])
+    return {
+        "statuses": {
+            str(row["source_id"]): "added" if row["adds"] else "drafted"
+            for row in found[:limit]
+        },
+        "truncated": len(found) > limit,
+        "limit": limit,
+    }

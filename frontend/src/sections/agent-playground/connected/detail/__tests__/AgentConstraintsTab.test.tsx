@@ -335,6 +335,22 @@ describe("AgentConstraintsTab", () => {
     expect(axiosPut).not.toHaveBeenCalled();
   });
 
+  it("shows the managed banner and disables controls for an agent an environment manages", async () => {
+    serveAgent({ managed_by_environment: true });
+    renderTab();
+
+    const banner = await screen.findByTestId("constraints-readonly-banner");
+    expect(banner).toHaveTextContent(
+      "An environment manages this agent; change it from there.",
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Prompt may change" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Locked" })).toBeDisabled();
+    expect(screen.queryByTestId("constraints-reset-defaults")).toBeNull();
+    expect(axiosPut).not.toHaveBeenCalled();
+  });
+
   it("disables controls when the user lacks update permission", async () => {
     authState.role = "Viewer";
     serveAgent();

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "puzzle-accounting"
+version: "1.0.0"
+name: "Puzzle Accounting"
+description: "Modern general ledger built for startups delivering real-time cash, burn, runway, and accrual books."
+vendor:
+  name: "Puzzle"
+  domains:
+    - "puzzle.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "startups"
+  - "bookkeeping"
+tags:
+  - "puzzle"
+  - "accrual-accounting"
+  - "burn-rate"
+  - "cash"
+docsUrl: "https://docs.puzzle.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.puzzle.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

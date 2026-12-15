@@ -89,8 +89,9 @@ def test_failed_export_can_be_retried_without_losing_or_changing_ids(
 @pytest.mark.django_db(transaction=True)
 def test_first_backfill_retry_retains_original_window(mixpanel_connection):
     connection = mixpanel_connection
+    seed_requests(connection, datetime.now(UTC) - timedelta(hours=23))
+    # After the rows exist: a sync takes only rows ingested before it starts.
     now = datetime.now(UTC)
-    seed_requests(connection, now - timedelta(hours=23))
     with (
         patch("integrations.temporal.activities.datetime", wraps=datetime) as clock,
         patch(

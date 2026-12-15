@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sap-ariba"
+version: "1.0.0"
+name: "SAP Ariba"
+description: "Enterprise procurement and Business Network API for sourcing RFPs, supplier risk, and PO approvals."
+vendor:
+  name: "SAP"
+  domains:
+    - "ariba.com"
+    - "sap.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "procurement"
+  - "sourcing"
+  - "enterprise"
+tags:
+  - "sap-ariba"
+  - "rfp"
+  - "supplier-network"
+  - "s2p"
+docsUrl: "https://developer.sap.com/ariba.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.sap.com/ariba.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

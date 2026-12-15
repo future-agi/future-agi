@@ -6,6 +6,7 @@ to approve an MCP OAuth authorization request (production mode).
 
 import secrets
 import time
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -50,6 +51,31 @@ def _invalid_redirect_uri_response(data):
         build_error_envelope("Invalid redirect_uri", status_code=400),
         status=400,
     )
+
+
+def _consume_approval_request(
+    request_id: str,
+    *,
+    user_id: str,
+) -> dict[str, Any] | None:
+    """Consume a pending approval request atomically via ``cache.delete``.
+
+    ``cache.delete`` performs an atomic delete in both Redis and LocMemCache
+    and returns a truthy result only to the single caller that removed the key,
+    so at most one overlapping approval or denial can act on a request.
+    """
+    approve_key = f"{APPROVE_PREFIX}{request_id}"
+    data = cache.get(approve_key)
+    if not isinstance(data, dict):
+        return None
+    if not cache.delete(approve_key):
+        logger.warning(
+            "oauth_approval_already_consumed",
+            user_id=user_id,
+            client_id=data.get("client_id"),
+        )
+        return None
+    return data
 
 
 class MCPOAuthApproveInfoView(APIView):
@@ -162,7 +188,7 @@ class MCPOAuthApproveView(APIView):
                 status=403,
             )
 
-        data = cache.get(f"{APPROVE_PREFIX}{request_id}")
+        data = _consume_approval_request(request_id, user_id=str(user.id))
         if data is None:
             return Response(
                 build_error_envelope(
@@ -171,9 +197,6 @@ class MCPOAuthApproveView(APIView):
                 ),
                 status=404,
             )
-
-        # Clean up the approval request
-        cache.delete(f"{APPROVE_PREFIX}{request_id}")
 
         redirect_uri = data.get("redirect_uri", "")
         state = data.get("state")
@@ -242,7 +265,9 @@ class MCPOAuthApproveView(APIView):
             str(existing_connection.id) if existing_connection is not None else None
         )
         connection_generation = (
-            ensure_connection_generation(existing_connection.id)
+            ensure_connection_generation(
+                existing_connection.id, connection=existing_connection
+            )
             if existing_connection is not None
             else None
         )
@@ -267,6 +292,7 @@ class MCPOAuthApproveView(APIView):
             user_id=str(user.id),
             organization_id=str(organization.id),
             workspace_id=str(resolved_workspace.id),
+            session_hash=user.get_session_auth_hash(),
             connection_id=connection_id,
             connection_generation=connection_generation,
             api_key_id=api_key_id,

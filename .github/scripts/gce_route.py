@@ -227,7 +227,7 @@ TRUSTED_REPO = "future-agi/future-agi"
 # The most merge commits a group's chain from what has landed on dev can hold:
 # the dev queue's max_entries_to_build (merge-queue/dev.ruleset.json;
 # test_gce_route.py pins it). A longer chain is hosted, unread.
-MAX_GROUP_PRS = 16
+MAX_GROUP_PRS = 32
 # The fork check's REST calls: one comparison of dev with the group's head,
 # then one pull request read per merge commit on the chain.
 FORK_CHECK_CALLS = 1 + MAX_GROUP_PRS
@@ -241,7 +241,7 @@ REPO_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
 # backend-queue-gce.yml's "backend" job calls, and equal to the runner group's
 # selected-workflow pin. A placeholder until adoption: test_gce_route.py fails
 # until the workflow's pin is that SHA and equals this.
-TRUSTED_SHARDS_SHA = "ec118c20b0e3497714a2da372694b2e7d5c3d09d"
+TRUSTED_SHARDS_SHA = "47abf4e7c9bf3901395eb97ff633ccb04b916874"
 # backend-queue-gce.yml calls the trusted shard workflow from its job named
 # "backend", so its checks are "backend / <suite> shard <n>": the very names
 # the hosted shards have inside the merge queue run.
@@ -409,7 +409,7 @@ ACTION_RETRIES_UNCOUNTED = {"listing": 5, "download": 0}
 # The whole routed group's budget, routed_group_call_budget(), stays at or
 # under this (and so does group_call_budget(), a part of it). 50 before
 # route's fork check; that check adds FORK_CHECK_CALLS (17) to route's cap.
-GROUP_CALL_LIMIT = 67
+GROUP_CALL_LIMIT = 83
 # Terminal parity (futureagi/.ci/check_collected_ids.py) after a hosted
 # rerun reads this run's listings as well as the GCE run's: one round
 # (RERUN_SETTLE_PAUSES is empty; a fixed wait before it costs no call), one
@@ -465,6 +465,7 @@ MIN_GROUP_MINUTES = 10
 GROUP_KEY = re.compile(r"[1-9][0-9]{0,19}/[1-9][0-9]{0,3}\Z")
 DB_ARTIFACT = re.compile(r"backend-db-[0-9]+-[0-9]+\Z")
 DB_RECIPE = re.compile(r"[A-Za-z0-9._:-]{1,256}\Z")
+PYTEST_WORKERS = re.compile(r"(0|[1-9]|1[0-4])\Z")
 NUMBER = re.compile(r"[1-9][0-9]{0,19}\Z")
 OUTCOMES = ("success", "failure", "running", "none", "preempted")
 RACE_CANCEL = "cancel-vs-watchdog-start"
@@ -1573,28 +1574,42 @@ def relay(api, env, now=lambda: datetime.now(timezone.utc), sleep=time.sleep, sa
 
 
 def capacity(api, env, say=print):
-    """{go, shards, db_artifact, db_recipe}: the group goes to the pool only if
-    its shard count fits GCE_MAX_CONCURRENT minus one whole group
-    (MIN_GROUP_SHARDS) for every other GCE run that is queued or in progress,
-    read from two run listings (their total_count): no run's jobs are read.
-    Conservative: a run still in its relay, or listed in both, counts too.
+    """{go, shards, db_artifact, db_recipe, pytest_workers}: the group goes to
+    the pool only if its shard count fits GCE_MAX_CONCURRENT minus one whole
+    group (MIN_GROUP_SHARDS) for every other GCE run that is queued or in
+    progress, read from two run listings (their total_count): no run's jobs are
+    read. Conservative: a run still in its relay, or listed in both, counts too.
     Unset or invalid GCE_MAX_CONCURRENT takes nothing."""
-    no = {"go": "false", "shards": "", "db_artifact": "", "db_recipe": ""}
+    no = {"go": "false", "shards": "", "db_artifact": "", "db_recipe": "", "pytest_workers": "0"}
     repo, own = env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"]
     try:
         plan = json.loads(pathlib.Path(env["PLAN"]).read_text())
         shards, db_artifact, db_recipe = plan["shards"], plan["db_artifact"], plan["db_recipe"]
+        plan_workers = plan.get("pytest_workers", "0")
         names = planned(shards)
         if not (
             isinstance(db_artifact, str)
             and isinstance(db_recipe, str)
+            and isinstance(plan_workers, str)
             and (db_artifact == "" or DB_ARTIFACT.fullmatch(db_artifact))
             and (db_recipe == "" or DB_RECIPE.fullmatch(db_recipe))
+            and PYTEST_WORKERS.fullmatch(plan_workers)
         ):
-            raise ValueError("invalid database dump names")
+            raise ValueError("invalid shard plan metadata")
     except (OSError, ValueError, KeyError, TypeError) as err:
         say(f"::warning title=GCE capacity::unreadable shard plan ({type(err).__name__})")
         return no
+    override_workers = (env.get("GCE_PYTEST_WORKERS") or "").strip()
+    if override_workers:
+        if PYTEST_WORKERS.fullmatch(override_workers):
+            pytest_workers = override_workers
+        else:
+            say("::warning title=GCE capacity::invalid GCE_PYTEST_WORKERS; running one process")
+            pytest_workers = "0"
+    else:
+        pytest_workers = plan_workers
+    if pytest_workers == "1":
+        pytest_workers = "0"
     maximum = max_concurrent(env.get("MAX"))
     if maximum is None:
         say("GCE_MAX_CONCURRENT is unset or invalid: the pool takes no group.")
@@ -1633,7 +1648,13 @@ def capacity(api, env, say=print):
     say(f"Pool capacity {maximum}, other GCE runs {others} (counted as {in_use} shards), this group {len(names)}.")
     if len(names) > free:
         return no
-    return {"go": "true", "shards": shards, "db_artifact": db_artifact, "db_recipe": db_recipe}
+    return {
+        "go": "true",
+        "shards": shards,
+        "db_artifact": db_artifact,
+        "db_recipe": db_recipe,
+        "pytest_workers": pytest_workers,
+    }
 
 
 def watchdog_started(jobs):

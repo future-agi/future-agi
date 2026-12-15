@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.exabeam.com/",
+    "sha256": "e57b19c1df7d84f87bcd00f0393dfa857f2e35414dc772cf3a835aa8cbe0ab30"
+  },
+  "tools": [
+    {
+      "name": "list_exabeam_cases",
+      "title": "List Exabeam Security Operations exabeam cases",
+      "description": "Retrieve a paginated list of exabeam cases from Exabeam Security Operations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threat-center/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Filter by case stage"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exabeam cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exabeam_case",
+      "title": "Get Exabeam Security Operations exabeam case",
+      "description": "Fetch full details for one Exabeam Security Operations exabeam case by exabeam_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threat-center/cases/{exabeam_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Filter by case stage"
+          },
+          "exabeam_case_id": {
+            "type": "string",
+            "description": "Exabeam Security Operations exabeam case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "exabeam_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exabeam_case",
+      "title": "Create Exabeam Security Operations exabeam case",
+      "description": "Create a new exabeam case record in Exabeam Security Operations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/threat-center/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Filter by case stage"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Case headline"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Critical/High/Medium/Low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "summary",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exabeam_case",
+      "title": "Update Exabeam Security Operations exabeam case",
+      "description": "Update fields on an existing Exabeam Security Operations exabeam case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/threat-center/cases/{exabeam_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Filter by case stage"
+          },
+          "exabeam_case_id": {
+            "type": "string",
+            "description": "Exabeam Security Operations exabeam case identifier"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Case headline"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Critical/High/Medium/Low"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "exabeam_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exabeam_notables",
+      "title": "List Exabeam Security Operations exabeam notables",
+      "description": "Retrieve a paginated list of exabeam notables from Exabeam Security Operations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threat-center/notable-entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_risk_score": {
+            "type": "integer",
+            "description": "Min UEBA risk score"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exabeam notables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exabeam_notable",
+      "title": "Get Exabeam Security Operations exabeam notable",
+      "description": "Fetch full details for one Exabeam Security Operations exabeam notable by exabeam_notable_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threat-center/notable-entities/{exabeam_notable_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_risk_score": {
+            "type": "integer",
+            "description": "Min UEBA risk score"
+          },
+          "exabeam_notable_id": {
+            "type": "string",
+            "description": "Exabeam Security Operations exabeam notable identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "exabeam_notable_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_exabeam_notables",
+      "title": "Search Exabeam Security Operations exabeam notables",
+      "description": "Search and filter Exabeam Security Operations exabeam notables by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threat-center/notable-entities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_risk_score": {
+            "type": "integer",
+            "description": "Min UEBA risk score"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for exabeam notables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exabeam_context_tables",
+      "title": "List Exabeam Security Operations exabeam context tables",
+      "description": "Retrieve a paginated list of exabeam context tables from Exabeam Security Operations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/context-management/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Filter by source"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exabeam context tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exabeam_context_table",
+      "title": "Get Exabeam Security Operations exabeam context table",
+      "description": "Fetch full details for one Exabeam Security Operations exabeam context table by exabeam_context_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/context-management/tables/{exabeam_context_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Filter by source"
+          },
+          "exabeam_context_table_id": {
+            "type": "string",
+            "description": "Exabeam Security Operations exabeam context table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "exabeam_context_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exabeam_context_table",
+      "title": "Create Exabeam Security Operations exabeam context table",
+      "description": "Create a new exabeam context table record in Exabeam Security Operations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/context-management/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Filter by source"
+          },
+          "name": {
+            "type": "string",
+            "description": "Context table name"
+          },
+          "attributes": {
+            "type": "array",
+            "description": "Column definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "name",
+          "attributes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exabeam_context_table",
+      "title": "Delete Exabeam Security Operations exabeam context table",
+      "description": "Permanently delete a exabeam context table from Exabeam Security Operations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/context-management/tables/{exabeam_context_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Filter by source"
+          },
+          "exabeam_context_table_id": {
+            "type": "string",
+            "description": "Exabeam Security Operations exabeam context table identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "exabeam_context_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exabeam_correlation_rules",
+      "title": "List Exabeam Security Operations exabeam correlation rules",
+      "description": "Retrieve a paginated list of exabeam correlation rules from Exabeam Security Operations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/correlation-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exabeam correlation rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exabeam_correlation_rule",
+      "title": "Get Exabeam Security Operations exabeam correlation rule",
+      "description": "Fetch full details for one Exabeam Security Operations exabeam correlation rule by exabeam_correlation_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/correlation-rules/{exabeam_correlation_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "exabeam_correlation_rule_id": {
+            "type": "string",
+            "description": "Exabeam Security Operations exabeam correlation rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "exabeam_correlation_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exabeam_correlation_rule",
+      "title": "Create Exabeam Security Operations exabeam correlation rule",
+      "description": "Create a new exabeam correlation rule record in Exabeam Security Operations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/correlation-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "name": {
+            "type": "string",
+            "description": "Correlation rule name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Trigger condition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "name",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exabeam_correlation_rule",
+      "title": "Delete Exabeam Security Operations exabeam correlation rule",
+      "description": "Permanently delete a exabeam correlation rule from Exabeam Security Operations.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/correlation-rules/{exabeam_correlation_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "exabeam_correlation_rule_id": {
+            "type": "string",
+            "description": "Exabeam Security Operations exabeam correlation rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "exabeam_correlation_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_exabeam_search",
+      "title": "Run Exabeam Log Search",
+      "description": "Execute a log investigation query against Exabeam New-Scale SIEM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/search/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Exabeam search query"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Start ISO-8601 time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "query",
+          "start_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_exabeam_case",
+      "title": "Close Exabeam SOC Case",
+      "description": "Resolve and close an Exabeam Threat Center investigation case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/threat-center/cases/{case_id}/close"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Case UUID"
+          },
+          "resolution": {
+            "type": "string",
+            "description": "Closure disposition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west.exabeam.cloud",
+        "required": [
+          "case_id",
+          "resolution"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

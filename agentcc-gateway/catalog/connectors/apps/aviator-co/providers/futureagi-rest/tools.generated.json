@@ -1,0 +1,604 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aviator.co/reference/api-reference",
+    "sha256": "afb3c71406472d511a7fe0f80c9ba7f86b8a2f37cb3399b11322824e7ca7d27e"
+  },
+  "tools": [
+    {
+      "name": "list_av_pulls",
+      "title": "List Aviator av pulls",
+      "description": "Retrieve a paginated list of av pulls from Aviator.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pull_request"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum av pulls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_av_pull",
+      "title": "Get Aviator av pull",
+      "description": "Fetch full details for one Aviator av pull by pr_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pull_request/{pr_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "pr_number": {
+            "type": "string",
+            "description": "Aviator av pull identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo",
+          "pr_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_av_pull",
+      "title": "Update Aviator av pull",
+      "description": "Update fields on an existing Aviator av pull.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/pull_request/{pr_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "pr_number": {
+            "type": "string",
+            "description": "Aviator av pull identifier"
+          },
+          "action": {
+            "type": "string",
+            "description": "queue, dequeue, or skip_line"
+          },
+          "skip_line_reason": {
+            "type": "string",
+            "description": "Urgent override reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo",
+          "pr_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_av_releases",
+      "title": "List Aviator av releases",
+      "description": "Retrieve a paginated list of av releases from Aviator.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum av releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_av_release",
+      "title": "Get Aviator av release",
+      "description": "Fetch full details for one Aviator av release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Aviator av release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_av_release",
+      "title": "Create Aviator av release",
+      "description": "Create a new av release record in Aviator.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Release version tag"
+          },
+          "base_branch": {
+            "type": "string",
+            "description": "Source branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo",
+          "version",
+          "base_branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_av_release",
+      "title": "Delete Aviator av release",
+      "description": "Permanently delete a av release from Aviator.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Aviator av release identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_av_stacks",
+      "title": "List Aviator av stacks",
+      "description": "Retrieve a paginated list of av stacks from Aviator.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum av stacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_av_stack",
+      "title": "Get Aviator av stack",
+      "description": "Fetch full details for one Aviator av stack by stack_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "stack_id": {
+            "type": "string",
+            "description": "Aviator av stack identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo",
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_av_quarantines",
+      "title": "List Aviator av quarantines",
+      "description": "Retrieve a paginated list of av quarantines from Aviator.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/testdeck/quarantined-tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum av quarantines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_av_quarantine",
+      "title": "Get Aviator av quarantine",
+      "description": "Fetch full details for one Aviator av quarantine by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/testdeck/quarantined-tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Aviator av quarantine identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_av_quarantine",
+      "title": "Create Aviator av quarantine",
+      "description": "Create a new av quarantine record in Aviator.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/testdeck/quarantined-tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "test_name": {
+            "type": "string",
+            "description": "Flaky test signature"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Quarantine rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo",
+          "test_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_av_quarantine",
+      "title": "Delete Aviator av quarantine",
+      "description": "Permanently delete a av quarantine from Aviator.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/testdeck/quarantined-tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Aviator av quarantine identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "queue_av_pull_request",
+      "title": "Queue PR in Aviator MergeQueue",
+      "description": "Add an approved pull request into the Aviator parallel MergeQueue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/pull_request"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "number": {
+            "type": "integer",
+            "description": "PR number"
+          },
+          "action": {
+            "type": "string",
+            "description": "queue"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo",
+          "number",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_av_repo_queue",
+      "title": "Pause Aviator repository queue",
+      "description": "Freeze automated merges on a repository during an incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repository/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          },
+          "message": {
+            "type": "string",
+            "description": "Incident pause message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_av_queue_state",
+      "title": "Fetch Aviator live queue topology",
+      "description": "Retrieve currently queued, pending CI, and batched PRs for a repository.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repository/queue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aviator.co",
+        "required": [
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
