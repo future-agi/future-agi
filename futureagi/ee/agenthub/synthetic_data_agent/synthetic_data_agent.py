@@ -1127,12 +1127,13 @@ class SyntheticDataAgent:
 
             async def _bounded_chunk(chunk_size: int) -> list[dict[str, Any]]:
                 async with chunk_slots:
-                    return await wrapped_chunk(
+                    chunk_rows: list[dict[str, Any]] = await wrapped_chunk(
                         prompt_name,
                         prompt_instructions,
                         variable_names,
                         chunk_size,
                     )
+                    return chunk_rows
 
             chunk_results = await asyncio.gather(
                 *(_bounded_chunk(chunk_size) for chunk_size in chunk_sizes)
