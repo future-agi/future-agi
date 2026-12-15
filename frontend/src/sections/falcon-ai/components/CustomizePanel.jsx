@@ -1735,15 +1735,13 @@ function ConnectorDetailPanel({
 
       <OAuthSignInError error={signInError} storedError={lastError} />
 
-      {signInNotice &&
-        signInNotice.connectorId === connector.id &&
-        !(signInNotice.reason === "closed" && lastError) && (
-          <OAuthSignInNotice
-            notice={signInNotice}
-            onContinue={onContinueSignIn}
-            onSignInAgain={() => onReauth?.(connector.id)}
-          />
-        )}
+      {signInNotice && signInNotice.connectorId === connector.id && (
+        <OAuthSignInNotice
+          notice={signInNotice}
+          onContinue={onContinueSignIn}
+          onSignInAgain={() => onReauth?.(connector.id)}
+        />
+      )}
 
       {/* Action buttons */}
       <Box sx={{ display: "flex", gap: 1, mb: 3 }}>

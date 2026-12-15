@@ -790,15 +790,13 @@ function ConnectorDetail({
         </Alert>
       )}
 
-      {signInNotice &&
-        signInNotice.connectorId === connector.id &&
-        !(signInNotice.reason === "closed" && connector.last_error) && (
-          <OAuthSignInNotice
-            notice={signInNotice}
-            onContinue={onContinueSignIn}
-            onSignInAgain={reauthing ? undefined : handleReauth}
-          />
-        )}
+      {signInNotice && signInNotice.connectorId === connector.id && (
+        <OAuthSignInNotice
+          notice={signInNotice}
+          onContinue={onContinueSignIn}
+          onSignInAgain={reauthing ? undefined : handleReauth}
+        />
+      )}
 
       <OAuthSignInError
         error={signInError}
