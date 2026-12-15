@@ -42,19 +42,20 @@ def billing_v2_unfunded_orgs():
 
 
 @pytest.fixture(autouse=True)
-def _billing_v2_test_orgs_funded(request, monkeypatch):
-    """Give each test organization the wallet credits a real Cloud org has."""
-    if "billing_v2_unfunded_orgs" in request.fixturenames:
+def _billing_v2_test_orgs_funded(request):
+    """Give each test organization the wallet credits a real Cloud org has.
+
+    Uses its own MonkeyPatch, not the ``monkeypatch`` fixture: an autouse
+    fixture that requests ``monkeypatch`` creates it before the database
+    fixtures, so a test's own monkeypatches would be undone only after the
+    database teardown (a test that points the connection at a proxy would
+    then flush through the closed proxy).
+    """
+    entitlements_v2 = _funding_target(request)
+    if entitlements_v2 is None:
+        yield
         return
-    if Path(str(request.node.path)).resolve().is_relative_to(_EE_CLOUD_DIR):
-        return
-    try:
-        from ee.cloud.billing import entitlements_v2
-    except ImportError:
-        return
-    read_wallet = getattr(entitlements_v2, "get_org_wallet_balances", None)
-    if read_wallet is None:
-        return
+    read_wallet = entitlements_v2.get_org_wallet_balances
 
     def funded_wallet(org):
         wallet = read_wallet(org)
@@ -78,4 +79,24 @@ def _billing_v2_test_orgs_funded(request, monkeypatch):
             "frozen": False,
         }
 
-    monkeypatch.setattr(entitlements_v2, "get_org_wallet_balances", funded_wallet)
+    patcher = pytest.MonkeyPatch()
+    patcher.setattr(entitlements_v2, "get_org_wallet_balances", funded_wallet)
+    try:
+        yield
+    finally:
+        patcher.undo()
+
+
+def _funding_target(request):
+    """The Cloud V2 entitlements module to fund, or None for an unfunded test."""
+    if "billing_v2_unfunded_orgs" in request.fixturenames:
+        return None
+    if Path(str(request.node.path)).resolve().is_relative_to(_EE_CLOUD_DIR):
+        return None
+    try:
+        from ee.cloud.billing import entitlements_v2
+    except ImportError:
+        return None
+    if getattr(entitlements_v2, "get_org_wallet_balances", None) is None:
+        return None
+    return entitlements_v2
