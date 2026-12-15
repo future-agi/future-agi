@@ -1172,6 +1172,13 @@
   resolved "https://registry.yarnpkg.com/@livekit/mutex/-/mutex-1.1.1.tgz#72492b611d55be8130ba2271b7a436d94b1bc6d4"
   integrity sha512-EsshAucklmpuUAfkABPxJNhzj9v2sG7JuzFDL4ML1oJQSV14sqrpTYnsaOudMAw9yOaW53NU3QQTlUQoRs4czw==
 
+"@livekit/protocol@1.44.0":
+  version "1.44.0"
+  resolved "https://registry.yarnpkg.com/@livekit/protocol/-/protocol-1.44.0.tgz#f94a34690dc7dcf1a808f0095f2e480c471747d9"
+  integrity sha512-/vfhDUGcUKO8Q43r6i+5FrDhl5oZjm/X3U4x2Iciqvgn5C8qbj+57YPcWSJ1kyIZm5Cm6AV2nAPjMm3ETD/iyg==
+  dependencies:
+    "@bufbuild/protobuf" "^1.10.0"
+
 "@livekit/protocol@1.56.0":
   version "1.56.0"
   resolved "https://registry.yarnpkg.com/@livekit/protocol/-/protocol-1.56.0.tgz#bb7d0481011368a6f3c83ac551132e40d5234532"
@@ -6643,6 +6650,21 @@ linkify-it@^5.0.2, linkify-it@^5.0.4:
   dependencies:
     uc.micro "^2.0.0"
 
+livekit-client@2.18.1:
+  version "2.18.1"
+  resolved "https://registry.yarnpkg.com/livekit-client/-/livekit-client-2.18.1.tgz#50836f504fcfef7f061c55713660667193b50aa0"
+  integrity sha512-nGjuEEV1mVN01EcAMwGIwG3J1gpBMqwn2V4R6W/8zz9Rah1CaAohIm6AMLG7BdctQpyeh34dfAOLfDodIsWyYA==
+  dependencies:
+    "@livekit/mutex" "1.1.1"
+    "@livekit/protocol" "1.44.0"
+    events "^3.3.0"
+    jose "^6.1.0"
+    loglevel "^1.9.2"
+    sdp-transform "^2.15.0"
+    tslib "2.8.1"
+    typed-emitter "^2.1.0"
+    webrtc-adapter "^9.0.1"
+
 livekit-client@^2.18.1:
   version "2.26.3"
   resolved "https://registry.yarnpkg.com/livekit-client/-/livekit-client-2.26.3.tgz#dc1304f824ae21180a8a9cfd5e1d06cd144928c0"
@@ -10448,7 +10470,7 @@ webpack-virtual-modules@^0.6.2:
   resolved "https://registry.yarnpkg.com/webpack-virtual-modules/-/webpack-virtual-modules-0.6.2.tgz#057faa9065c8acf48f24cb57ac0e77739ab9a7e8"
   integrity sha512-66/V2i5hQanC51vBQKPH4aI8NMAcBW59FVBs+rC7eGHupMyfn34q7rZIE+ETlJ+XTevqfUhVVBgSUNSW2flEUQ==
 
-webrtc-adapter@9.0.6:
+webrtc-adapter@9.0.6, webrtc-adapter@^9.0.1:
   version "9.0.6"
   resolved "https://registry.yarnpkg.com/webrtc-adapter/-/webrtc-adapter-9.0.6.tgz#d89ce0d7b6b8b49f07bdbd1273074006744905a6"
   integrity sha512-CHbl2ZQbxx164IgWRgzJno4hWtM4tFbRam1QfI3Yxhs3w/DvqluVxVWeXs3oL5/fbGkSNLKo0Ty5MgUWceNhog==

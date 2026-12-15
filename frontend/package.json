@@ -165,7 +165,8 @@
     "markdown-it": "^14.3.3",
     "nanoid": "^3.3.18",
     "prismjs": "^1.30.0",
-    "qs": "^6.16.1"
+    "qs": "^6.16.1",
+    "livekit-client": "2.18.1"
   },
   "overrides": {
     "strip-ansi": "6.0.1",
@@ -185,7 +186,8 @@
     "markdown-it": "^14.3.3",
     "nanoid": "^3.3.18",
     "prismjs": "^1.30.0",
-    "qs": "^6.16.1"
+    "qs": "^6.16.1",
+    "livekit-client": "2.18.1"
   },
   "devDependencies": {
     "@sentry/vite-plugin": "^3.5.0",
