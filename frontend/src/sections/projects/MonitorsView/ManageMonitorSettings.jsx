@@ -456,15 +456,23 @@ const ManageMonitorSettings = ({
                   <FormTextFieldV2
                     size="small"
                     label={
-                      selectedMetric?.output_type === "system_metric"
-                        ? "Value"
-                        : "Percentage"
+                      thresholdType === "auto"
+                        ? "Percentage"
+                        : ["choices", "Pass/Fail"].includes(
+                              selectedMetric?.output_type,
+                            )
+                          ? "Fraction (0-1)"
+                          : "Value"
                     }
                     fieldName="thresholdValue"
                     placeholder={
-                      selectedMetric?.output_type === "system_metric"
-                        ? "Enter value"
-                        : "Enter percentage"
+                      thresholdType === "auto"
+                        ? "Enter percentage"
+                        : ["choices", "Pass/Fail"].includes(
+                              selectedMetric?.output_type,
+                            )
+                          ? "Enter fraction, e.g. 0.095 for 9.5%"
+                          : "Enter value"
                     }
                     control={control}
                     sx={{ minWidth: "162px", flex: 1 }}
@@ -560,14 +568,7 @@ const ManageMonitorSettings = ({
                   onClick={handleAddEmail}
                   variant="contained"
                   color="primary"
-                  sx={{
-                    height: "40px",
-                    width: "90px",
-                    "&:disabled": {
-                      color: "common.white",
-                      backgroundColor: "action.hover",
-                    },
-                  }}
+                  sx={{ width: "90px" }}
                   disabled={isAddDisabled}
                 >
                   Add
@@ -604,7 +605,7 @@ const ManageMonitorSettings = ({
                         {email.value}
                       </Typography>
                       <Iconify
-                        icon="mdi:close"
+                        icon="solar:close-linear"
                         onClick={() => remove(index)}
                         sx={{ cursor: "pointer", color: "text.primary" }}
                         width={16}
@@ -643,20 +644,8 @@ const ManageMonitorSettings = ({
             variant="contained"
             color="primary"
             disabled={!isValid}
-            sx={{
-              "&:disabled": {
-                color: "common.white",
-                backgroundColor: "action.hover",
-              },
-            }}
           >
-            <Typography
-              variant="s1"
-              color="background.paper"
-              fontWeight={"fontWeightMedium"}
-            >
-              {updateForm ? "Update" : "Create"} Alert
-            </Typography>
+            {updateForm ? "Update" : "Create"} Alert
           </LoadingButton>
         </Box>
       </form>

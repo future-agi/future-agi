@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "fillout"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fillout/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Fillout API key"
+      help: "API credential from your Fillout developer settings."
+      helpUrl: "https://www.fillout.com/help/fillout-rest-api"
+  verify:
+    tool: "list_fillout_forms"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.fillout.com/help/fillout-rest-api"
+    format: "openapi-3"
+    sha256: "116660d20cc0c83aaf936d1a0233aef1d99d2d9bca49d2dae6c1fc65a5023772"
+    licence: "Vendor API specification at fillout.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.fillout.com/help/fillout-rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

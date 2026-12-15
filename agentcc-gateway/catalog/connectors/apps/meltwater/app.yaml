@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "meltwater"
+version: "1.0.0"
+name: "Meltwater"
+description: "Global media and social intelligence platform tracking news coverage, social mentions, and PR."
+vendor:
+  name: "Meltwater"
+  domains:
+    - "meltwater.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "media-intelligence"
+  - "social-listening"
+  - "pr"
+tags:
+  - "pr"
+  - "media-monitoring"
+  - "social-listening"
+  - "sentiment"
+docsUrl: "https://developer.meltwater.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.meltwater.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

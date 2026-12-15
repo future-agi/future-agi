@@ -14,7 +14,13 @@ Usage:
 """
 
 import re
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
+
+from django.core.exceptions import SuspiciousOperation
+
+from tfc.utils.path_redaction import redact_token_path
+
+from .middleware import recorded_path
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -24,6 +30,20 @@ if TYPE_CHECKING:
 # =============================================================================
 # Django HTTP Span Naming
 # =============================================================================
+
+
+def _recorded_url(request: "HttpRequest", path: str) -> str:
+    """Return the redacted absolute URL for ``path``, falling back to ``path``.
+
+    Falls back to ``path`` when Django cannot derive a host (for example
+    ``DisallowedHost``) so ``http.url`` and ``url.full`` are still overwritten
+    before an early error response exports the span.
+    """
+    try:
+        raw_url: object = request.build_absolute_uri(path)
+    except (SuspiciousOperation, ValueError, AttributeError, TypeError):
+        return path
+    return redact_token_path(raw_url) if isinstance(raw_url, str) else path
 
 
 def django_request_hook(span: "Span", request: "HttpRequest") -> None:
@@ -37,8 +57,16 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         return
 
     try:
-        # Add request path as attribute (useful for filtering)
-        span.set_attribute("http.target", request.path)
+        # Overwrite request path and URL attributes set by OTel's Django
+        # middleware before any middleware can answer early (for example CORS
+        # preflight or schema-readiness 503). A link token in the path is
+        # shown as "[token]".
+        path = redact_token_path(recorded_path(request))
+        url = _recorded_url(request, path)
+        span.set_attribute("http.target", path)
+        span.set_attribute("http.url", url)
+        span.set_attribute("url.path", path)
+        span.set_attribute("url.full", url)
 
         # Add query string if present (masked)
         if request.GET:
@@ -73,7 +101,8 @@ def django_response_hook(
         if view_name:
             # Update span name to be more descriptive
             method = request.method or "HTTP"
-            path = request.path
+            # Before truncating, so no part of a link token is kept.
+            path = redact_token_path(recorded_path(request))
 
             # Truncate long paths
             if len(path) > 50:
@@ -261,10 +290,13 @@ def get_http_client_span_name(method: str, url: str) -> str:
     - "GET api.anthropic.com/v1/messages"
     """
     try:
-        from urllib.parse import urlparse
+        from urllib.parse import urlsplit
 
-        parsed = urlparse(url)
-        host = parsed.netloc or "unknown"
+        from tfc.utils.redaction import redact_http_client_url_for_current_scope
+
+        sanitized = redact_http_client_url_for_current_scope(url)
+        parsed = urlsplit(sanitized)
+        host = parsed.netloc.rpartition("@")[2] or "unknown"
         path = parsed.path or "/"
 
         # Truncate long paths
@@ -272,7 +304,7 @@ def get_http_client_span_name(method: str, url: str) -> str:
             path = path[:37] + "..."
 
         # Remove common prefixes for cleaner names
-        host = host.replace("www.", "")
+        host = host.removeprefix("www.")
 
         return f"{method} {host}{path}"
     except Exception:

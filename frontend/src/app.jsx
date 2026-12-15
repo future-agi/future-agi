@@ -1,17 +1,21 @@
-import React, { useEffect } from "react";
+import React, { Suspense, useEffect } from "react";
 import { useLocation } from "react-router-dom";
-import "src/global.css";
-import { isChunkError } from "src/utils/lazyWithRetry";
+import {
+  clearChunkReloadAttempt,
+  isChunkError,
+  requestChunkReload,
+} from "src/utils/lazyWithRetry";
 
 // ----------------------------------------------------------------------
 
 import Router from "src/routes/sections";
+import DefaultDocumentTitle from "src/layouts/dashboard/DefaultDocumentTitle";
 
 import ThemeProvider from "src/theme";
 
 import { useScrollToTop } from "src/hooks/use-scroll-to-top";
 
-import ProgressBar from "src/components/progress-bar";
+import { releaseBootSplash } from "src/components/loading-screen";
 import { MotionLazy } from "src/components/animate/motion-lazy";
 import { SettingsDrawer, SettingsProvider } from "src/components/settings";
 
@@ -19,7 +23,7 @@ import { AuthProvider } from "src/auth/context/jwt";
 import { WorkspaceProvider } from "src/contexts/WorkspaceContext";
 import { OrganizationProvider } from "src/contexts/OrganizationContext";
 import { LocalizationProvider } from "./locales";
-import { enqueueSnackbar, SnackbarProvider } from "./components/snackbar";
+import { SnackbarProvider } from "./components/snackbar";
 import {
   MutationCache,
   QueryCache,
@@ -27,58 +31,21 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
-import { BrowserAgent } from "@newrelic/browser-agent/loaders/browser-agent";
-import { devTracing, prodTracing } from "./newrelic";
-import {
-  CURRENT_ENVIRONMENT,
-  REACT_QUERY_DEVTOOLS_ENABLED,
-} from "./config-global";
+import { queryDevtoolsVisible } from "./utils/queryDevtools";
 import { ErrorBoundary } from "react-error-boundary";
 import ErrorFallback from "./pages/ErrorFallback";
 import UploadLimitNotification from "./components/rate-limit-modal/RateLimitModal";
 import { WebSocketProvider } from "./components/websocket/use-socket";
-import { RESPONSE_CODES } from "./utils/constants";
 import { registerGlobalCleanup } from "./utils/memory-management";
 import * as Sentry from "@sentry/react";
 import logger from "./utils/logger";
 import { useGoogleReCaptcha } from "react-google-recaptcha-v3";
 import { setRecaptchaExecutor } from "./utils/recaptchaService";
 import { AudioPlaybackProvider } from "./components/custom-audio/context-provider/AudioPlaybackContext";
+import { handleError } from "./utils/queryErrorHandler";
+import ObserveQueryDevtools from "./components/ObserveQueryDevtools";
 
 // ----------------------------------------------------------------------
-const _extractParts = (result) => {
-  if (result == null || result === "") return "";
-  if (typeof result === "string") return result;
-  if (Array.isArray(result)) {
-    return [...new Set(result.map(_extractParts).filter(Boolean))].join(", ");
-  }
-  if (typeof result === "object") {
-    if (result.details && typeof result.details === "object") {
-      return _extractParts(result.details);
-    }
-    return [
-      ...new Set(Object.values(result).map(_extractParts).filter(Boolean)),
-    ].join(", ");
-  }
-  return String(result);
-};
-
-const extractErrorMessage = (result) =>
-  _extractParts(result) || "Something went wrong";
-
-const handleError = (error, variable, context, mutation) => {
-  if (error?.statusCode == RESPONSE_CODES.LIMIT_REACHED) return;
-  if (
-    mutation?.options?.meta?.errorHandled ||
-    variable?.options?.meta?.errorHandled
-  )
-    return;
-  if (error?.result) {
-    enqueueSnackbar(extractErrorMessage(error.result), {
-      variant: "error",
-    });
-  }
-};
 const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: handleError,
@@ -103,43 +70,50 @@ const queryClient = new QueryClient({
   },
 });
 
-// Clear chunk reload flag on successful app load
-sessionStorage.removeItem("chunk_reload_attempted");
+// R3 G0: the React Query Devtools palm-tree bubble sat over content on every
+// screen. It renders only with `?rqdevtools=1` (remembered for the tab;
+// `?rqdevtools=0` turns it off).
+function useRqDevtoolsFlag(search) {
+  const param = new URLSearchParams(search).get("rqdevtools");
+  try {
+    if (param === "1") window.sessionStorage.setItem("fa.rqdevtools", "1");
+    if (param === "0") window.sessionStorage.removeItem("fa.rqdevtools");
+    return window.sessionStorage.getItem("fa.rqdevtools") === "1";
+  } catch {
+    return param === "1";
+  }
+}
 
-// Initialize the BrowserAgent
-if (CURRENT_ENVIRONMENT === "production") new BrowserAgent(prodTracing);
-if (CURRENT_ENVIRONMENT === "dev") new BrowserAgent(devTracing);
+// the capability contract: a prototype build labels every page. The env check is static,
+// so a build without prototype mode emits no label chunk and no label text.
+const PrototypeLabel =
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_PROTOTYPE_MODE === "true"
+    ? React.lazy(() => import("src/components/prototype-label/PrototypeLabel"))
+    : null;
+
+// The TanStack Query devtools button: development builds only, never with the embedded Omega console.
+const SHOW_QUERY_DEVTOOLS = queryDevtoolsVisible(import.meta.env);
 
 export default function App() {
   useScrollToTop();
   const location = useLocation();
+  const showRqDevtools = useRqDevtoolsFlag(location.search);
 
   // Register global memory cleanup
   useEffect(() => {
     return registerGlobalCleanup();
   }, []);
 
+  // First commit: drop the index.html boot splash unless a SplashScreen
+  // (auth or deployment check) took it over.
   useEffect(() => {
-    if (window.Appcues) {
-      window.Appcues.page();
-    }
-  }, [location.pathname]);
-
-  // Clear chunk reload flag on successful mount so future deploys can trigger a reload
-  useEffect(() => {
-    sessionStorage.removeItem("chunk_reload_attempted");
+    releaseBootSplash();
   }, []);
 
   const logError = (error, info) => {
     // Chunk errors after a deploy — silently reload once instead of showing error page
-    if (
-      isChunkError(error) &&
-      !sessionStorage.getItem("chunk_reload_attempted")
-    ) {
-      sessionStorage.setItem("chunk_reload_attempted", "1");
-      window.location.reload();
-      return;
-    }
+    if (isChunkError(error) && requestChunkReload(error)) return;
 
     Sentry.captureException(error, {
       contexts: {
@@ -178,26 +152,26 @@ export default function App() {
                   }}
                 >
                   <ThemeProvider>
+                    {PrototypeLabel && (
+                      <Suspense fallback={null}>
+                        <PrototypeLabel />
+                      </Suspense>
+                    )}
                     <MotionLazy>
                       <SnackbarProvider>
                         <AudioPlaybackProvider>
                           <SettingsDrawer />
-                          <ProgressBar />
                           <ErrorBoundary
                             FallbackComponent={({
                               error,
                               resetErrorBoundary,
                             }) => {
-                              // Chunk errors trigger a silent reload in onError —
-                              // render nothing while the page reloads
-                              if (isChunkError(error)) {
-                                return null;
-                              }
                               return (
                                 <ErrorFallback
                                   error={error}
                                   resetErrorBoundary={() => {
                                     resetErrorBoundary();
+                                    clearChunkReloadAttempt();
                                     window.location.reload();
                                   }}
                                 />
@@ -205,6 +179,7 @@ export default function App() {
                             }}
                             onError={logError}
                           >
+                            <DefaultDocumentTitle />
                             <Router />
                             <UploadLimitNotification />
                           </ErrorBoundary>
@@ -218,7 +193,7 @@ export default function App() {
           </WorkspaceProvider>
         </OrganizationProvider>
       </AuthProvider>
-      {REACT_QUERY_DEVTOOLS_ENABLED && (
+      {SHOW_QUERY_DEVTOOLS && showRqDevtools && (
         <ReactQueryDevtools initialIsOpen={false} />
       )}
     </QueryClientProvider>

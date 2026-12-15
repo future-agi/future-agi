@@ -1,8 +1,15 @@
 import json
 import logging
-from typing import Any, Optional
+import time
+from typing import Any
 
 from integrations.services.base import BaseIntegrationService, register_service
+from integrations.services.cloud_storage_service import (
+    GOOGLE_KEY_NOT_ACCEPTED,
+    GoogleKeyNotAccepted,
+)
+from integrations.services.export_failures import validation_failure
+from model_hub.utils.model_endpoints import signs_in_only_at_googles_own_addresses
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +41,7 @@ class QueueService(BaseIntegrationService):
         self,
         host_url: str,
         credentials: dict,
-        ca_certificate: Optional[str] = None,
+        ca_certificate: str | None = None,
     ) -> dict:
         sub_platform = credentials.get("sub_platform", "")
         if not sub_platform:
@@ -47,9 +54,8 @@ class QueueService(BaseIntegrationService):
                 return self._validate_pubsub(credentials)
             else:
                 return {"valid": False, "error": f"Unknown queue type: {sub_platform}"}
-        except Exception as e:
-            logger.exception("Error validating queue credentials")
-            return {"valid": False, "error": f"Validation failed: {str(e)}"}
+        except Exception as e:  # noqa: BLE001 - external queue validation boundary
+            return validation_failure("message_queue", e, logger)
 
     def _validate_sqs(self, credentials: dict) -> dict:
         queue_url = credentials.get("queue_url", "")
@@ -85,9 +91,7 @@ class QueueService(BaseIntegrationService):
             return {"valid": True, "projects": [], "total_traces": 0}
 
         except ClientError as e:
-            code = e.response["Error"]["Code"]
-            msg = e.response["Error"]["Message"]
-            return {"valid": False, "error": f"SQS error ({code}): {msg}"}
+            return validation_failure("message_queue", e, logger)
         except ImportError:
             return {"valid": False, "error": "boto3 is not installed on the server."}
 
@@ -105,6 +109,8 @@ class QueueService(BaseIntegrationService):
             from google.oauth2 import service_account
 
             info = json.loads(sa_json)
+            if not signs_in_only_at_googles_own_addresses(info):
+                return {"valid": False, "error": GOOGLE_KEY_NOT_ACCEPTED}
             creds = service_account.Credentials.from_service_account_info(info)
             publisher = pubsub_v1.PublisherClient(credentials=creds)
 
@@ -120,18 +126,18 @@ class QueueService(BaseIntegrationService):
             }
         except json.JSONDecodeError:
             return {"valid": False, "error": "Invalid service account JSON."}
-        except Exception as e:
-            return {"valid": False, "error": f"Pub/Sub error: {str(e)}"}
+        except Exception as e:  # noqa: BLE001 - external queue validation boundary
+            return validation_failure("message_queue", e, logger)
 
     def fetch_traces(
         self,
         host_url: str,
         credentials: dict,
-        from_timestamp: Optional[str] = None,
-        to_timestamp: Optional[str] = None,
+        from_timestamp: str | None = None,
+        to_timestamp: str | None = None,
         page: int = 1,
         limit: int = 100,
-        ca_certificate: Optional[str] = None,
+        ca_certificate: str | None = None,
     ) -> dict:
         """Not used — message queue is an export target."""
         return {"traces": [], "has_more": False, "next_page": 1, "total_items": 0}
@@ -141,7 +147,7 @@ class QueueService(BaseIntegrationService):
         host_url: str,
         credentials: dict,
         trace_id: str,
-        ca_certificate: Optional[str] = None,
+        ca_certificate: str | None = None,
     ) -> dict[str, Any]:
         """Not used — message queue is an export target."""
         return {}
@@ -169,6 +175,12 @@ class QueueService(BaseIntegrationService):
         return {"sent": 0, "error": f"Unknown queue type: {sub_platform}"}
 
     def _publish_sqs(self, credentials: dict, logs: list[dict]) -> dict:
+        """Require every acknowledgement; retry only rejected transient entries.
+
+        Delivery remains at-least-once: a transport timeout or a later sync retry
+        can replay accepted messages. Consumers should deduplicate by request_id
+        from the unchanged message body, not the batch-local SQS entry Id.
+        """
         import boto3
 
         client = boto3.client(
@@ -203,8 +215,36 @@ class QueueService(BaseIntegrationService):
                     }
                 )
 
-            resp = client.send_message_batch(QueueUrl=queue_url, Entries=entries)
-            sent += len(resp.get("Successful", []))
+            for attempt in range(4):
+                resp = client.send_message_batch(QueueUrl=queue_url, Entries=entries)
+                successful = resp.get("Successful", [])
+                failed = resp.get("Failed", [])
+                expected_ids = {entry["Id"] for entry in entries}
+                response_ids = [entry.get("Id") for entry in successful + failed]
+                if set(response_ids) != expected_ids or len(response_ids) != len(
+                    expected_ids
+                ):
+                    raise RuntimeError("SQS returned incomplete batch acknowledgements")
+
+                sent += len(successful)
+                if not failed:
+                    break
+
+                # HTTP 200 does not mean every entry was delivered. Never let a
+                # partial batch advance the sync checkpoint, or resend successes
+                # during these entry-level retries.
+                if (
+                    any(entry.get("SenderFault", True) for entry in failed)
+                    or attempt == 3
+                ):
+                    codes = sorted({entry.get("Code", "Unknown") for entry in failed})
+                    raise RuntimeError(
+                        f"SQS batch delivery failed for {len(failed)} entries "
+                        f"({', '.join(codes)})"
+                    )
+                failed_ids = {entry["Id"] for entry in failed}
+                entries = [entry for entry in entries if entry["Id"] in failed_ids]
+                time.sleep(0.25 * (2**attempt))
 
         return {"sent": sent}
 
@@ -213,6 +253,8 @@ class QueueService(BaseIntegrationService):
         from google.oauth2 import service_account
 
         info = json.loads(credentials["service_account_json"])
+        if not signs_in_only_at_googles_own_addresses(info):
+            raise GoogleKeyNotAccepted()
         creds = service_account.Credentials.from_service_account_info(info)
         publisher = pubsub_v1.PublisherClient(credentials=creds)
         topic_path = credentials["topic_path"]

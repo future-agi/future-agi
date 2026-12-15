@@ -17,6 +17,9 @@ unpruned merge: the skip-index setting is on, and the ``is_deleted = 0``
 predicate (which, alongside the setting, arms the ``is_deleted`` minmax-index
 resurrection bug — the 2-arg ReplacingMergeTree drops deleted rows under FINAL
 anyway) is off. A revert of either fails here rather than as a prod OOM.
+
+``get()`` left FINAL entirely (even with the bloom, FINAL's merge cost tracks
+part count) and is pinned in ``test_span_reader_limit_by_dedup.py``.
 """
 
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
@@ -58,37 +61,31 @@ def _assert_final_oom_safe(client, key_predicate):
     assert key_predicate in client.sql
 
 
-def test_get_is_final_oom_safe():
-    client = _RecordingClient()
-    _reader_with(client).get("span-1")
-    _assert_final_oom_safe(client, "id = %(span_id)s")
-
-
 def test_list_by_trace_is_final_oom_safe():
     client = _RecordingClient()
-    _reader_with(client).list_by_trace("trace-1")
+    _reader_with(client).list_by_trace("trace-1", project_id="p1")
     _assert_final_oom_safe(client, "trace_id = %(trace_id)s")
 
 
 def test_first_span_by_type_is_final_oom_safe():
     client = _RecordingClient()
-    _reader_with(client).first_span_by_type("trace-1", "llm")
+    _reader_with(client).first_span_by_type("trace-1", "llm", project_id="p1")
     _assert_final_oom_safe(client, "trace_id = %(trace_id)s")
 
 
 def test_list_by_parent_is_final_oom_safe():
     client = _RecordingClient()
-    _reader_with(client).list_by_parent("parent-1")
+    _reader_with(client).list_by_parent("parent-1", project_id="p1")
     _assert_final_oom_safe(client, "parent_span_id = %(parent)s")
 
 
 def test_list_by_ids_is_final_oom_safe():
     client = _RecordingClient()
-    _reader_with(client).list_by_ids(["s1", "s2"])
+    _reader_with(client).list_by_ids(["s1", "s2"], project_id="p1")
     _assert_final_oom_safe(client, "id IN %(ids)s")
 
 
 def test_list_root_spans_by_trace_ids_is_final_oom_safe():
     client = _RecordingClient()
-    _reader_with(client).list_root_spans_by_trace_ids(["t1", "t2"])
+    _reader_with(client).list_root_spans_by_trace_ids(["t1", "t2"], project_id="p1")
     _assert_final_oom_safe(client, "trace_id IN %(tids)s")

@@ -1,0 +1,706 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.gladly.com/rest/",
+    "sha256": "32c977b9c121f99cae6e29bccabf6a96f024d42c05c8baa4eea5ec47f2265900"
+  },
+  "tools": [
+    {
+      "name": "list_gladly_profiles",
+      "title": "List Gladly gladly profiles",
+      "description": "Retrieve a paginated list of gladly profiles from Gladly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/customer-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gladly profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gladly_profile",
+      "title": "Get Gladly gladly profile",
+      "description": "Fetch full details for one Gladly gladly profile by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/customer-profiles/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Gladly gladly profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gladly_profile",
+      "title": "Create Gladly gladly profile",
+      "description": "Create a new gladly profile record in Gladly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/customer-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          },
+          "emails": {
+            "type": "array",
+            "description": "Customer emails",
+            "items": {
+              "type": "string"
+            }
+          },
+          "phones": {
+            "type": "array",
+            "description": "Customer phone entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gladly_profile",
+      "title": "Update Gladly gladly profile",
+      "description": "Update fields on an existing Gladly gladly profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/customer-profiles/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Gladly gladly profile identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          },
+          "emails": {
+            "type": "array",
+            "description": "Customer emails",
+            "items": {
+              "type": "string"
+            }
+          },
+          "phones": {
+            "type": "array",
+            "description": "Customer phone entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gladly_profile",
+      "title": "Delete Gladly gladly profile",
+      "description": "Permanently delete a gladly profile from Gladly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/customer-profiles/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Gladly gladly profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gladly_conversations",
+      "title": "List Gladly gladly conversations",
+      "description": "Retrieve a paginated list of gladly conversations from Gladly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gladly conversations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gladly_conversation",
+      "title": "Get Gladly gladly conversation",
+      "description": "Fetch full details for one Gladly gladly conversation by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Gladly gladly conversation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gladly_conversation",
+      "title": "Create Gladly gladly conversation",
+      "description": "Create a new gladly conversation record in Gladly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer profile ID"
+          },
+          "inbox_id": {
+            "type": "string",
+            "description": "Routing inbox ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "customer_id",
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gladly_conversation",
+      "title": "Update Gladly gladly conversation",
+      "description": "Update fields on an existing Gladly gladly conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Gladly gladly conversation identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer profile ID"
+          },
+          "inbox_id": {
+            "type": "string",
+            "description": "Routing inbox ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gladly_tasks",
+      "title": "List Gladly gladly tasks",
+      "description": "Retrieve a paginated list of gladly tasks from Gladly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gladly tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gladly_task",
+      "title": "Get Gladly gladly task",
+      "description": "Fetch full details for one Gladly gladly task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Gladly gladly task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gladly_task",
+      "title": "Create Gladly gladly task",
+      "description": "Create a new gladly task record in Gladly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Follow-up task notes"
+          },
+          "due_at": {
+            "type": "string",
+            "description": "Due ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "customer_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gladly_task",
+      "title": "Delete Gladly gladly task",
+      "description": "Permanently delete a gladly task from Gladly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Gladly gladly task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_answer_topics",
+      "title": "List Gladly answer topics",
+      "description": "Retrieve a paginated list of answer topics from Gladly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum answer topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_answer_topic",
+      "title": "Get Gladly answer topic",
+      "description": "Fetch full details for one Gladly answer topic by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Gladly answer topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_answer_topic",
+      "title": "Create Gladly answer topic",
+      "description": "Create a new answer topic record in Gladly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Conversation topic label"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent topic ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_answer_topic",
+      "title": "Update Gladly answer topic",
+      "description": "Update fields on an existing Gladly answer topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Gladly answer topic identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Conversation topic label"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent topic ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_gladly_topic",
+      "title": "Tag Gladly conversation topic",
+      "description": "Apply structured CX reporting topics to a Gladly customer conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{conversation_id}/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation ID"
+          },
+          "topic_ids": {
+            "type": "array",
+            "description": "Topic IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "conversation_id",
+          "topic_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_gladly_timeline",
+      "title": "Fetch Gladly customer timeline",
+      "description": "Retrieve unified cross-channel message and order timeline for a customer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/customers/{customer_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladly.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

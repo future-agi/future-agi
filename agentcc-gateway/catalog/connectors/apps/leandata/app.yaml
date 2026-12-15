@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "leandata"
+version: "1.0.0"
+name: "LeanData"
+description: "Revenue orchestration platform for lead-to-account matching, routing graphs, and SLA tracking."
+vendor:
+  name: "LeanData"
+  domains:
+    - "leandata.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "lead-routing"
+  - "revenue-ops"
+  - "attribution"
+tags:
+  - "routing"
+  - "lead-to-account"
+  - "revops"
+  - "graphs"
+docsUrl: "https://docs.leandata.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.leandata.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

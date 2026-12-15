@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Drawer,
@@ -9,15 +10,27 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import React, { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import React, {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useLocation } from "react-router-dom";
 import BackButton from "src/sections/develop-detail/Common/BackButton";
 import SvgColor from "src/components/svg-color";
 import TracingControls from "src/sections/projects/LLMTracing/TracingControls";
+import AlertDateRangeStrip from "../AlertDateRangeStrip";
 import {
+  alertChartSeriesName,
+  getAlertChartXAxisRange,
   getCompareChartConfig,
   getDefaultDateRange,
   getSimpleLineChartConfig,
 } from "../../common";
+import { staticThresholdBands } from "../../alertThresholdBands";
 import AlertsChart from "../AlertsChart";
 import DuplicateAlert from "../DuplicateALert";
 import { useQuery } from "@tanstack/react-query";
@@ -27,8 +40,13 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAlertStore } from "../../store/useAlertStore";
 import { useAlertSheetView } from "../../store/useAlertSheetView";
 import { AlertTableSkeleton } from "../AlertSkeletons";
-import _ from "lodash";
 import { isAlertMuted } from "../../common";
+import {
+  keepPreviousMonitorGraphData,
+  MONITOR_GRAPH_ERROR_MESSAGE,
+  monitorGraphDisplayState,
+  monitorGraphRequestConfig,
+} from "../../../monitor_graph_read";
 const Issues = lazy(() => import("./Issues"));
 const AlertDetails = lazy(() => import("./AlertDetails"));
 
@@ -41,6 +59,7 @@ export default function AlertsSheetView() {
     handleCloseSheetView,
     handleProjectChange,
     handleStartCreatingAlerts,
+    handleChangeAlertType,
     setCurrentTab,
     setOpenCreateAlerts,
     mainPage,
@@ -54,6 +73,7 @@ export default function AlertsSheetView() {
   } = useAlertSheetView();
   const [dateFilter, setDateFilter] = useState(getDefaultDateRange());
   const [duplicateModal, setDuplicateModal] = useState(false);
+  const retainedGraphDataRef = useRef();
   const { mutate: mutateAlerts, isPending: isMutingAlerts } =
     useMuteAlertsMutation({
       onSuccessCallback: () => {
@@ -63,25 +83,72 @@ export default function AlertsSheetView() {
     });
   const alertIsMuted = isAlertMuted(alertRuleDetails);
   const hasLoadedAlertDetails = Boolean(alertRuleDetails?.id);
+  // The trace link is built from the details response (project, filters,
+  // window), so the button waits for it rather than silently doing nothing.
+  const canViewTrace =
+    hasLoadedAlertDetails && Boolean(alertRuleDetails?.project);
+
+  // The edit/duplicate drawer names its preview chart (legend and y-axis unit)
+  // from the store's alertType, so start it on this alert's own metric.
+  const syncAlertTypeWithRule = () => {
+    if (alertRuleDetails?.metricType) {
+      handleChangeAlertType(alertRuleDetails.metricType);
+    }
+  };
 
   const handleDuplicateAlert = () => {
     setDuplicateModal(false);
+    syncAlertTypeWithRule();
     handleStartCreatingAlerts();
   };
 
-  const { data } = useQuery({
+  const {
+    data: latestGraphData,
+    dataUpdatedAt: graphReadAt,
+    isError: isGraphError,
+    isFetching: isGraphFetching,
+    refetch: refetchGraph,
+  } = useQuery({
     queryKey: ["alert-graph", openSheetView, dateFilter],
-    queryFn: () =>
-      axiosInstance.get(endpoints.project.getAlertGraph(openSheetView), {
-        params: {
-          start_date: dateFilter?.dateFilter[0],
-          end_date: dateFilter?.dateFilter[1],
-        },
-      }),
-    refetchInterval: 10 * 1000,
+    queryFn: ({ signal }) =>
+      axiosInstance.get(
+        endpoints.project.getAlertGraph(openSheetView),
+        monitorGraphRequestConfig({ signal, dateFilter }),
+      ),
+    refetchInterval: (query) =>
+      query.state.status === "error" ? false : 10 * 1000,
     enabled: !!openSheetView,
     select: (data) => data?.data,
+    placeholderData: keepPreviousMonitorGraphData,
+    retry: false,
   });
+
+  useEffect(() => {
+    if (latestGraphData !== undefined) {
+      retainedGraphDataRef.current = latestGraphData;
+    }
+  }, [latestGraphData]);
+
+  const graphState = monitorGraphDisplayState({
+    latestData: latestGraphData,
+    retainedData: retainedGraphDataRef.current,
+    isError: isGraphError,
+  });
+  const data = graphState.data;
+
+  // The time axis runs to the last graph read (within the selected range) and
+  // the last firing, not only to the newest bucket with data. The read time
+  // is rounded up to the whole minute, so a poll that brings the same buckets
+  // within that minute leaves the axis end, and the chart, unchanged.
+  const xAxisRange = useMemo(
+    () =>
+      getAlertChartXAxisRange(data, {
+        dateRange: dateFilter?.dateFilter,
+        lastTriggered: alertRuleDetails?.lastTriggered,
+        readAt: graphReadAt || Date.now(),
+      }),
+    [data, dateFilter, alertRuleDetails?.lastTriggered, graphReadAt],
+  );
 
   const [chartKey] = useState(0);
 
@@ -101,6 +168,10 @@ export default function AlertsSheetView() {
 
     try {
       let chartConfig;
+      const seriesName = alertChartSeriesName({
+        metricType: alertRuleDetails.metricType,
+        earlier: alertRuleDetails.thresholdRule === "earlier",
+      });
 
       if (selectedThresHoldType === "static") {
         const values = data?.result?.map((res) => res?.value) || [];
@@ -110,63 +181,37 @@ export default function AlertsSheetView() {
         min = Math.max(0, Math.floor(min * 0.9));
         max = Math.ceil(max * 1.1);
 
-        const isLessThan = alertRuleDetails?.thresholdOperator === "less_than";
-
-        const thresholds = isLessThan
-          ? [
-              {
-                value: max,
-                y2: alertRuleDetails?.warningThresholdValue,
-                fillColor: "#00A25108",
-                borderColor: "#00A251",
-              },
-              {
-                value: alertRuleDetails?.warningThresholdValue,
-                y2: alertRuleDetails?.criticalThresholdValue,
-                fillColor: "#E9690C08",
-                borderColor: "#F49A54",
-              },
-              {
-                value: alertRuleDetails?.criticalThresholdValue,
-                y2: min,
-                fillColor: "#D92D200D",
-                borderColor: "#D92D20",
-              },
-            ]
-          : [
-              {
-                value: max,
-                y2: alertRuleDetails?.criticalThresholdValue,
-                fillColor: "#D92D200D",
-                borderColor: "#D92D20",
-              },
-              {
-                value: alertRuleDetails?.criticalThresholdValue,
-                y2: alertRuleDetails?.warningThresholdValue,
-                fillColor: "#E9690C08",
-                borderColor: "#F49A54",
-              },
-              {
-                value: alertRuleDetails?.warningThresholdValue,
-                y2: min,
-                fillColor: "#00A25108",
-                borderColor: "#00A251",
-              },
-            ];
+        // A level saved as infinity or not-a-number comes with its words and
+        // no number, and draws no line.
+        const thresholds = staticThresholdBands(theme, {
+          thresholdOperator: alertRuleDetails?.thresholdOperator,
+          critical: {
+            value: alertRuleDetails?.criticalThresholdValue,
+            words: alertRuleDetails?.criticalThresholdLabel,
+          },
+          warning: {
+            value: alertRuleDetails?.warningThresholdValue,
+            words: alertRuleDetails?.warningThresholdLabel,
+          },
+          max,
+          min,
+          dangerAlpha: 0.05,
+        });
 
         chartConfig = getSimpleLineChartConfig(
           data,
           {
-            seriesName: _.startCase(_.toLower(alertRuleDetails.metricType)),
+            seriesName,
+            unitKey: alertRuleDetails.metricType,
             thresholds,
           },
-          { isDark },
+          { isDark, theme },
         );
       } else if (selectedThresHoldType === "percentage_change") {
         chartConfig = getCompareChartConfig(
           data,
-          { seriesName: _.startCase(_.toLower(alertRuleDetails.metricType)) },
-          { isDark },
+          { seriesName, unitKey: alertRuleDetails.metricType },
+          { isDark, theme },
         );
       }
 
@@ -190,7 +235,9 @@ export default function AlertsSheetView() {
     }
   }, [selectedThresHoldType, data, alertRuleDetails, isDark]);
 
-  // Render chart with proper loading states
+  // Render chart with proper loading states. The points sit at their true
+  // instants; the axis labels and the tooltip's time print the browser's
+  // local time, where ApexCharts would print UTC.
   const renderChart = () => {
     return (
       <AlertsChart
@@ -201,14 +248,37 @@ export default function AlertsSheetView() {
           xaxis: {
             type: "datetime",
             convertedCatToNumeric: false, // include this explicitly
+            ...xAxisRange,
             labels: {
-              style: { fontSize: "12px", colors: isDark ? "#a1a1aa" : "#666" },
+              datetimeUTC: false,
+              style: { fontSize: "12px", colors: theme.palette.text.tertiary },
             },
           },
+          tooltip: { ...options.tooltip, x: { format: "dd MMM HH:mm" } },
         }}
       />
     );
   };
+
+  const { pathname } = useLocation();
+  const mountPathnameRef = useRef(pathname);
+  const closeSheetOnLeaveRef = useRef();
+  closeSheetOnLeaveRef.current = () => {
+    if (!openSheetView) return;
+    if (mainPage) {
+      handleProjectChange(null);
+    }
+    handleCloseSheetView();
+    setAlertRuleDetails(null);
+  };
+
+  useEffect(() => {
+    if (pathname !== mountPathnameRef.current) {
+      closeSheetOnLeaveRef.current?.();
+    }
+  }, [pathname]);
+
+  useEffect(() => () => closeSheetOnLeaveRef.current?.(), []);
 
   useEffect(() => {
     if (!alertRuleDetails?.id) return;
@@ -227,12 +297,13 @@ export default function AlertsSheetView() {
     trackEvent(Events.alertEditClicked, {
       [PropertyName.id]: alertRuleDetails.id,
     });
+    syncAlertTypeWithRule();
     setCurrentTab(1);
     setOpenCreateAlerts(true);
   };
 
   const handleViewTraceClick = () => {
-    if (!alertRuleDetails?.id) return;
+    if (!canViewTrace) return;
     trackEvent(Events.alertViewTracesClicked, {
       [PropertyName.id]: alertRuleDetails.id,
     });
@@ -274,6 +345,7 @@ export default function AlertsSheetView() {
             borderRadius: "0 !important",
             padding: theme.spacing(2, 2.5),
             paddingTop: 0,
+            [theme.breakpoints.down("sm")]: { overflowX: "hidden" },
           },
         }}
         ModalProps={{
@@ -294,11 +366,18 @@ export default function AlertsSheetView() {
               direction={"row"}
               justifyContent={"space-between"}
               alignItems={"center"}
+              gap={1}
               sx={{
                 mb: 2,
+                minWidth: 0,
               }}
             >
-              <Stack direction={"row"} gap={1} alignItems={"center"}>
+              <Stack
+                direction={"row"}
+                gap={1}
+                alignItems={"center"}
+                sx={{ minWidth: 0, flex: 1 }}
+              >
                 <BackButton
                   onBack={() => {
                     if (mainPage) {
@@ -312,12 +391,15 @@ export default function AlertsSheetView() {
                   variant="m3"
                   color={"text.primary"}
                   fontWeight={"fontWeightSemiBold"}
+                  title={alertRuleDetails?.name || undefined}
+                  sx={{ minWidth: 0, overflowWrap: "anywhere" }}
                 >
                   {alertRuleDetails?.name}
                 </Typography>
               </Stack>
               <IconButton
                 data-alert-sheet-action="close"
+                sx={{ flexShrink: 0 }}
                 onClick={() => {
                   if (mainPage) {
                     handleProjectChange(null);
@@ -340,6 +422,9 @@ export default function AlertsSheetView() {
               justifyContent={"space-between"}
               sx={{
                 mb: 2,
+                // On a phone the buttons wrap under the date controls.
+                flexWrap: { xs: "wrap", md: "nowrap" },
+                rowGap: { xs: 1.5, md: 0 },
               }}
             >
               <Box
@@ -351,12 +436,19 @@ export default function AlertsSheetView() {
                   },
                 }}
               >
-                <TracingControls
-                  dateFilter={dateFilter}
-                  setDateFilter={setDateFilter}
-                />
+                <AlertDateRangeStrip wrapOnPhone>
+                  <TracingControls
+                    dateFilter={dateFilter}
+                    setDateFilter={setDateFilter}
+                  />
+                </AlertDateRangeStrip>
               </Box>
-              <Stack direction={"row"} alignItems={"center"} gap={1.5}>
+              <Stack
+                direction={"row"}
+                alignItems={"center"}
+                gap={1.5}
+                sx={{ flexWrap: { xs: "wrap", md: "nowrap" } }}
+              >
                 <Button
                   variant="outlined"
                   size="small"
@@ -387,6 +479,7 @@ export default function AlertsSheetView() {
                   size="small"
                   data-alert-sheet-action="view-trace"
                   startIcon={<SvgColor src="/assets/icons/custom/eye.svg" />}
+                  disabled={!canViewTrace}
                   onClick={handleViewTraceClick}
                 >
                   View Trace
@@ -404,7 +497,25 @@ export default function AlertsSheetView() {
               </Stack>
             </Stack>
           </Stack>
-          {renderChart()}
+          {graphState.showError && (
+            <Alert
+              severity="error"
+              sx={{ mb: 2 }}
+              action={
+                <Button
+                  color="inherit"
+                  size="small"
+                  disabled={isGraphFetching}
+                  onClick={() => refetchGraph()}
+                >
+                  {isGraphFetching ? "Retrying…" : "Retry"}
+                </Button>
+              }
+            >
+              {MONITOR_GRAPH_ERROR_MESSAGE}
+            </Alert>
+          )}
+          {graphState.showGraph && renderChart()}
           <Grid
             container
             sx={{
@@ -420,10 +531,16 @@ export default function AlertsSheetView() {
               md={8.5}
               xs={12}
               sx={{
-                borderRight: "1px solid",
+                // Below md the rule details sit under the issues, not beside.
+                borderRight: { xs: "none", md: "1px solid" },
                 borderColor: "divider",
                 minHeight: "400px",
                 overflow: "auto",
+                // The grid owns horizontal scrolling, not the whole panel.
+                [theme.breakpoints.down("sm")]: {
+                  minWidth: 0,
+                  overflow: "visible",
+                },
               }}
             >
               {/* Left side - Table area */}
@@ -437,10 +554,13 @@ export default function AlertsSheetView() {
             <Grid
               item
               md={3.5}
+              xs={12}
               sx={{
                 minHeight: "400px",
                 overflow: "auto",
                 backgroundColor: "background.paper",
+                borderTop: { xs: "1px solid", md: "none" },
+                borderColor: "divider",
               }}
             >
               {/* Right side - Details */}

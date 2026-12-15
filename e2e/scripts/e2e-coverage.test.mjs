@@ -1,13 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  AREA_OF_E2E_DIR,
+  FE_AREA,
   buildPinnedIndex,
   classifyChange,
   classifyPath,
+  createDiffParser,
   decide,
   detectHits,
   detectNewSurface,
+  gitLines,
+  gitText,
   globToRegExp,
   parseArgs,
   parseDiff,
@@ -15,6 +32,7 @@ import {
   renderHuman,
   resolveBase,
 } from "./e2e-coverage.mjs";
+import { flowIdsAndAreas, readFlowSpecTexts } from "./flow-ids.mjs";
 
 const readE2E = (rel) =>
   readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
@@ -24,7 +42,9 @@ const REAL_SPECS = [
   "flows/observe/span-filter-parity.spec.ts",
   "flows/observe/trace-ingestion.spec.ts",
 ].map((file) => ({ file, text: readE2E(file) }));
-const REAL_CATALOG = readE2E("FLOWS.md");
+const REAL_FLOWS = flowIdsAndAreas(
+  readFlowSpecTexts(fileURLToPath(new URL("..", import.meta.url))),
+);
 
 test("globToRegExp handles **, *, and {a,b}", () => {
   assert.ok(
@@ -54,7 +74,6 @@ test("globToRegExp handles nested {a,{b,c}} groups", () => {
 });
 
 const cases = [
-  ["e2e/FLOWS.md", "E0", null],
   ["api_contracts/openapi/swagger.json", "E0", null],
   ["README.md", "E1", null],
   [".github/workflows/e2e-ci.yml", "E2", null],
@@ -79,6 +98,18 @@ const cases = [
   ["frontend/src/sections/projects/Alerts/common.js", "B2", "alerts"],
   ["frontend/src/components/traceDetail/SpanDetailPane.jsx", "B2", "observe"],
   ["frontend/src/sections/tasks/TaskList.jsx", "B2", "tasks"],
+  ["frontend/src/sections/skills/library/SkillsLibraryView.jsx", "B2", "skills"],
+  ["futureagi/model_hub/models/skills_hub.py", "E5", "skills"],
+  ["futureagi/model_hub/selectors/skills_hub.py", "E5", "skills"],
+  ["futureagi/model_hub/serializers/skills_hub.py", "B3", "skills"],
+  ["futureagi/model_hub/services/skills_hub/drafts.py", "E5", "skills"],
+  ["futureagi/model_hub/views/skills_hub.py", "B3", "skills"],
+  ["futureagi/model_hub/views/skills_hub_v11.py", "B3", "skills"],
+  ["futureagi/model_hub/urls_skills_hub.py", "E5", "skills"],
+  ["futureagi/model_hub/urls_skills_hub_v11.py", "E5", "skills"],
+  ["futureagi/model_hub/views/datasets.py", "B3", "datasets"],
+  ["futureagi/model_hub/models/skills_hub_unrelated_name.py", "E5", "datasets"],
+  ["futureagi/model_hub/tests/skills_hub/test_api_core.py", "E3", null],
   ["futureagi/tracer/urls.py", "B3", "observe"],
   ["futureagi/tracer/views/eval_task.py", "B3", "evals"],
   ["futureagi/model_hub/views/annotation_queues.py", "B3", "annotations"],
@@ -194,8 +225,7 @@ test("a serializer rename plus its frontend API module is not tests-only", () =>
       },
     },
     specs: REAL_SPECS,
-    catalog: REAL_CATALOG,
-    flowsDiffAdded: [],
+    flowCatalog: REAL_FLOWS,
     titleType: "fix",
     body: null,
   });
@@ -314,7 +344,7 @@ test("detectHits ignores generated, docs, tooling and tests-only files", () => {
       added: ["      run: curl /tracer/observation-span/list_spans_observe/"],
       removed: [],
     },
-    "e2e/FLOWS.md": {
+    "frontend/src/generated/flows.json": {
       status: "M",
       added: ['- `col-id="trace_name"`'],
       removed: [],
@@ -427,6 +457,35 @@ test("detectNewSurface fires on routes, urls.py, new views, new pages, collector
   assert.equal(signals.length, 6);
 });
 
+test("Skills has its own catalog prefix and uncovered-feature signal", () => {
+  assert.equal(FE_AREA.skills, "skills");
+  assert.equal(AREA_OF_E2E_DIR.skills, "SKILLS");
+  assert.deepEqual(detectNewSurface({
+    "frontend/src/sections/skills/library/SkillsLibraryView.jsx": {
+      status: "M", added: ["new behavior"], removed: [],
+    },
+  }, "feat", ["skills"]), [
+    "feat: PR in area skills, which has no flows",
+  ]);
+});
+
+test("the Insights hub has its own area and a catalog prefix the flow id pattern accepts", () => {
+  assert.equal(FE_AREA["insights-hub"], "insights-hub");
+  assert.equal(AREA_OF_E2E_DIR["insights-hub"], "INSIGHTSHUB");
+  assert.match(`${AREA_OF_E2E_DIR["insights-hub"]}-E2E-001`, /^[A-Z]+-E2E-\d{3}$/);
+  assert.deepEqual(
+    classifyPath("frontend/src/sections/insights-hub/InsightsHubPage.jsx"),
+    { cls: "B2", area: "insights-hub" },
+  );
+  assert.deepEqual(detectNewSurface({
+    "frontend/src/sections/insights-hub/InsightsHubPage.jsx": {
+      status: "M", added: ["new behavior"], removed: [],
+    },
+  }, "feat", ["insights-hub"]), [
+    "feat: PR in area insights-hub, which has no flows",
+  ]);
+});
+
 test("detectNewSurface fires on feat title in an area with no flows", () => {
   const signals = detectNewSurface(
     {
@@ -488,13 +547,35 @@ test("detectNewSurface: a bug fix plus its regression test is not NEW-FLOW", () 
         { status: "A", added: ["it('x', () => {})"], removed: [] },
     },
     specs: [],
-    catalog: "## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: "fix",
     body: null,
   });
   assert.deepEqual(r.newSurfaceSignals, []);
   assert.equal(r.classification, "UNDETERMINED");
+});
+
+test("detectNewSurface: migration in one app is not flagged by serializer in another app", () => {
+  assert.deepEqual(
+    detectNewSurface(
+      {
+        "futureagi/mcp_server/migrations/0006_mcpconnection_oauth_generation.py":
+          {
+            status: "A",
+            added: ["migrations.AddField(model_name='mcpconnection', name='oauth_generation')"],
+            removed: [],
+          },
+        "futureagi/simulate/serializers/agent_fix.py": {
+          status: "M",
+          added: ["proposer_model = serializers.CharField()"],
+          removed: [],
+        },
+      },
+      "fix",
+      [],
+    ),
+    [],
+  );
 });
 
 test("detectNewSurface: editing a paths.js value does not fire the key signal", () => {
@@ -573,7 +654,7 @@ test("parseMarker treats the template's unfilled E2E: line as absent", () => {
 });
 
 const base = {
-  flowsDiffAdded: [],
+  newFlowIds: [],
   changedFlowFiles: {},
   catalogIds: ["OBS-E2E-001", "OBS-E2E-002", "EVAL-E2E-001", "AUTH-E2E-001"],
 };
@@ -637,14 +718,14 @@ test("decide: UPDATE-EXISTING needs updated/covered-by", () => {
     "block",
   );
 });
-test("decide: NEW-FLOW needs a new id visible in FLOWS.md; exempt requires override", () => {
+test("decide: NEW-FLOW needs a new flow id under e2e/flows; exempt requires override", () => {
   assert.equal(
     decide({
       ...base,
       classification: "NEW-FLOW",
       hits: [],
       marker: parseMarker("E2E: new ALERT-E2E-001"),
-      flowsDiffAdded: ["### ALERT-E2E-001 — x"],
+      newFlowIds: ["ALERT-E2E-001"],
     }).verdict,
     "pass",
   );
@@ -692,8 +773,7 @@ test("classifyChange end to end on a docs-only diff", () => {
   const r = classifyChange({
     fileDiffs: { "README.md": { status: "M", added: ["x"], removed: [] } },
     specs: [],
-    catalog: "# E2E Flow Catalog\n## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: "docs",
     body: null,
   });
@@ -706,8 +786,7 @@ test("classifyChange reports no-changes on an empty diff", () => {
   const r = classifyChange({
     fileDiffs: {},
     specs: [],
-    catalog: "# E2E Flow Catalog\n## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: null,
     body: null,
   });
@@ -726,8 +805,7 @@ test("classifyChange still reports generated when every changed file is generate
       },
     },
     specs: [],
-    catalog: "## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: null,
     body: null,
   });
@@ -752,8 +830,7 @@ const promptLibraryChange = (body) =>
   classifyChange({
     fileDiffs: PROMPT_LIBRARY_DIFF,
     specs: REAL_SPECS,
-    catalog: REAL_CATALOG,
-    flowsDiffAdded: [],
+    flowCatalog: REAL_FLOWS,
     titleType: "feat",
     body,
   });
@@ -790,8 +867,7 @@ test("classifyChange: behaviour file in a covered area with no hits and no signa
       },
     },
     specs: [],
-    catalog: "## observe\n### OBS-E2E-001 — x\n",
-    flowsDiffAdded: [],
+    flowCatalog: { areas: ["observe"], ids: ["OBS-E2E-001"] },
     titleType: "fix",
     body: null,
   });
@@ -1016,8 +1092,7 @@ for (const n of [2265, 2182, 1976, 2321, 2358, 2300]) {
     const r = classifyChange({
       fileDiffs,
       specs: fx.specs ?? [],
-      catalog: fx.catalog,
-      flowsDiffAdded: [],
+      flowCatalog: fx.flows,
       titleType: fx.titleType,
       body: null,
     });
@@ -1025,3 +1100,150 @@ for (const n of [2265, 2182, 1976, 2321, 2358, 2300]) {
     assert.deepEqual(r.areas, fx.expected.areas);
   });
 }
+
+test("coverage CLI streams diffs larger than 64 MiB without ENOBUFS and matches surface hits after the 64 MiB mark", (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "e2e-cov-large-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Coverage Fixture",
+    GIT_AUTHOR_EMAIL: "coverage@example.com",
+    GIT_COMMITTER_NAME: "Coverage Fixture",
+    GIT_COMMITTER_EMAIL: "coverage@example.com",
+  };
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { env, encoding: "utf8" }).trim();
+  const write = (rel, content) => {
+    const file = path.join(root, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  };
+  git("init", "-q");
+  mkdirSync(path.join(root, "e2e/scripts"), { recursive: true });
+  copyFileSync(
+    new URL("./e2e-coverage.mjs", import.meta.url),
+    path.join(root, "e2e/scripts/e2e-coverage.mjs"),
+  );
+  copyFileSync(
+    new URL("./flow-ids.mjs", import.meta.url),
+    path.join(root, "e2e/scripts/flow-ids.mjs"),
+  );
+  write(
+    "e2e/flows/observe/large-diff-stream.spec.ts",
+    `test('OBS-E2E-991: streamed hit check', { tag: ['@flow'], annotation: flowAnnotation({ id: 'OBS-E2E-991', area: 'observe' }) }, async ({ page }) => {\n` +
+      `  const EP = "/tracer/large-diff-stream-probe/";\n` +
+      `  await page.goto('/dashboard/observe');\n` +
+      `});\n`,
+  );
+  write(
+    "futureagi/tracer/views/large_diff_probe.py",
+    `def handler():\n    return "/tracer/initial/"\n`,
+  );
+  git("add", ".");
+  git("commit", "-qm", "baseline");
+  const base = git("rev-parse", "HEAD");
+
+  // Emit >66 MiB of unified diff before the surface file so single-shot 64 MiB
+  // execFileSync would fail with ENOBUFS, and include the pinned endpoint in
+  // the E0 file too (which must be ignored) as well as the B3 file sorted after
+  // it (which must be parsed and matched into report.hits).
+  const line = `${"a".repeat(127)}\n`;
+  write(
+    "api_contracts/openapi/swagger.json",
+    '"/tracer/large-diff-stream-probe/"\n' + line.repeat(540_000),
+  );
+  write(
+    "futureagi/tracer/views/large_diff_probe.py",
+    `def handler():\n    return "/tracer/large-diff-stream-probe/"\n`,
+  );
+  git("add", ".");
+  git("commit", "-qm", "large release diff");
+
+  const body = path.join(root, "pr-body.txt");
+  writeFileSync(body, "E2E: covered-by OBS-E2E-991\n");
+  const result = spawnSync(
+    process.execPath,
+    [
+      path.join(root, "e2e/scripts/e2e-coverage.mjs"),
+      "--base",
+      base,
+      "--head",
+      "HEAD",
+      "--title",
+      "fix(observe): large diff hit check",
+      "--body",
+      body,
+      "--json",
+    ],
+    { env, encoding: "utf8" },
+  );
+  assert.equal(result.stderr, "");
+  assert.equal(result.status, 0, result.stdout);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.classification, "UPDATE-EXISTING");
+  assert.equal(report.verdict, "pass");
+  assert.ok(
+    report.files.some((f) => f.path === "api_contracts/openapi/swagger.json"),
+  );
+  assert.ok(
+    report.hits.some(
+      (h) =>
+        h.id === "OBS-E2E-991" &&
+        h.via.startsWith("futureagi/tracer/views/large_diff_probe.py:"),
+    ),
+    `expected surface hit after >64 MiB diff, got ${JSON.stringify(report.hits)}`,
+  );
+  assert.ok(
+    !report.hits.some((h) => h.via.startsWith("api_contracts/")),
+    `non-surface E0 file must not produce hits, got ${JSON.stringify(report.hits)}`,
+  );
+});
+
+test("streaming helpers enforce explicit byte, line, and collected-diff bounds", async (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "e2e-cov-cap-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Coverage Fixture",
+    GIT_AUTHOR_EMAIL: "coverage@example.com",
+    GIT_COMMITTER_NAME: "Coverage Fixture",
+    GIT_COMMITTER_EMAIL: "coverage@example.com",
+  };
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { env, encoding: "utf8" }).trim();
+  git("init", "-q");
+  writeFileSync(path.join(root, "a.txt"), "seed\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  writeFileSync(path.join(root, "a.txt"), `${"x".repeat(200)}\n${"y".repeat(200)}\n`);
+  git("add", ".");
+  git("commit", "-qm", "bigger");
+
+  await assert.rejects(
+    () => gitText(["diff", "HEAD~1", "HEAD"], { cwd: root, maxBytes: 64 }),
+    (err) => err?.code === "EMAXBYTES" && /exceeded 64 bytes/.test(err.message),
+  );
+  await assert.rejects(
+    () => gitLines(["diff", "HEAD~1", "HEAD"], () => {}, { cwd: root, maxBytes: 64 }),
+    (err) => err?.code === "EMAXBYTES" && /exceeded 64 bytes/.test(err.message),
+  );
+  await assert.rejects(
+    () =>
+      gitLines(["diff", "HEAD~1", "HEAD"], () => {}, {
+        cwd: root,
+        maxBytes: 4096,
+        maxLineBytes: 50,
+      }),
+    (err) => err?.code === "EMAXLINEBYTES" && /exceeded 50 bytes/.test(err.message),
+  );
+
+  const parser = createDiffParser("M\tfutureagi/tracer/views/x.py\n", {
+    maxCollectedBytes: 20,
+  });
+  parser.pushLine("diff --git a/futureagi/tracer/views/x.py b/futureagi/tracer/views/x.py");
+  parser.pushLine("@@ -1 +1 @@");
+  assert.throws(
+    () => parser.pushLine(`+${"z".repeat(25)}`),
+    (err) => err?.code === "EMAXCOLLECTEDBYTES" && /exceeded 20 bytes/.test(err.message),
+  );
+});

@@ -1,8 +1,16 @@
 import PropTypes from "prop-types";
-import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import {
+  useState,
+  useMemo,
+  useRef,
+  useEffect,
+  useCallback,
+  useId,
+} from "react";
 import { enqueueSnackbar } from "notistack";
 import {
   Box,
+  Button,
   CircularProgress,
   Divider,
   IconButton,
@@ -14,12 +22,14 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import {
   useAnnotationQueuesList,
   useAddQueueItems,
 } from "src/api/annotation-queues/annotation-queues";
 import CreateQueueDrawer from "../create-queue-drawer";
 import { canViewerAddItemsToQueue } from "../constants";
+import { formatAddItemError } from "../items/add-items-results";
 
 const PAGE_SIZE = 8;
 
@@ -33,7 +43,9 @@ AddToQueueDialog.propTypes = {
   sourceIds: PropTypes.array,
   onSuccess: PropTypes.func,
   itemName: PropTypes.string,
-  // Phase 3 — filter-mode selection
+  // Filter mode resolves the matching set server-side. Manual CH-native adds
+  // also pass projectId so the existing resolver stays tenant-scoped and can
+  // reject ambiguous bare span IDs.
   selectionMode: PropTypes.oneOf(["manual", "filter"]),
   filter: PropTypes.array,
   projectId: PropTypes.string,
@@ -46,6 +58,8 @@ AddToQueueDialog.propTypes = {
   // true, the resolver excludes VAPI simulator calls so the queue receives
   // the same set the grid shows.
   removeSimulationCalls: PropTypes.bool,
+  requireConfirmation: PropTypes.bool,
+  maxItems: PropTypes.number,
 };
 
 export default function AddToQueueDialog({
@@ -60,13 +74,17 @@ export default function AddToQueueDialog({
   projectId = null,
   isVoiceCall = false,
   removeSimulationCalls = false,
+  requireConfirmation = false,
+  maxItems,
 }) {
   const open = Boolean(anchorEl);
   const [searchQuery, setSearchQuery] = useState("");
   const [focusIndex, setFocusIndex] = useState(0);
   const [page, setPage] = useState(0);
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState(null);
   const searchRef = useRef(null);
+  const titleId = `add-to-queue-title-${useId().replace(/:/g, "")}`;
 
   const { data: queuesData, isLoading: queuesLoading } =
     useAnnotationQueuesList(
@@ -112,10 +130,29 @@ export default function AddToQueueDialog({
       const errors = Array.isArray(result?.errors) ? result.errors : [];
       const label = itemName || "Item";
       const plural = (n, s = "s") => (n === 1 ? "" : s);
+      if (result?.incompleteScan) {
+        const details = [
+          `${added} ${label.toLowerCase()}${plural(added)} added to ${queue.name}`,
+        ];
+        if (duplicates) details.push(`${duplicates} already in queue`);
+        if (errors.length) details.push(errors[0]);
+        enqueueSnackbar(
+          `${details.join(" · ")}. The scan didn't finish. Narrow the time range or refine your filters and try again.`,
+          { variant: "warning" },
+        );
+        return;
+      }
+      if (result?.limited) {
+        enqueueSnackbar(
+          `Reached the limit of ${maxItems.toLocaleString()} matching items. Narrow your filters to check for more.`,
+          { variant: "info" },
+        );
+      }
+      const firstError = formatAddItemError(errors[0]);
       if (added === 0 && duplicates === 0 && errors.length > 0) {
         // Backend returned 200 but resolution failed — surface the
         // real reason instead of pretending the add succeeded.
-        enqueueSnackbar(`Couldn't add to ${queue.name}: ${errors[0]}`, {
+        enqueueSnackbar(`Couldn't add to ${queue.name}: ${firstError}`, {
           variant: "error",
         });
       } else if (added === 0 && duplicates > 0) {
@@ -129,7 +166,7 @@ export default function AddToQueueDialog({
       } else if (added > 0 && (duplicates > 0 || errors.length > 0)) {
         const details = [];
         if (duplicates > 0) details.push(`${duplicates} already in queue`);
-        if (errors.length > 0) details.push(errors[0]);
+        if (errors.length > 0 && firstError) details.push(firstError);
         enqueueSnackbar(
           `${added} ${label.toLowerCase()}${plural(added)} added to ${queue.name} · ${details.join(" · ")}`,
           { variant: "info" },
@@ -152,12 +189,16 @@ export default function AddToQueueDialog({
         );
       }
     },
-    [itemName],
+    [itemName, maxItems],
   );
 
   const handleSelect = useCallback(
-    (queue) => {
+    (queue, confirmed = false) => {
       if (isPending) return;
+      if (requireConfirmation && !confirmed) {
+        setConfirmation(queue);
+        return;
+      }
       const isFilterMode = selectionMode === "filter";
       if (!isFilterMode && sourceIds.length === 0) return;
 
@@ -180,18 +221,24 @@ export default function AddToQueueDialog({
               source_type: sourceType,
               source_id: id,
             })),
+            ...(projectId ? { project_id: projectId } : {}),
           };
 
+      if (maxItems) mutationArgs.maxItems = maxItems;
       addItems(mutationArgs, {
         onSuccess: (data) => {
+          setConfirmation(null);
           showAddResult(queue, data);
-          onSuccess?.();
+          // Keep the selection and exclusions available while the user refines it.
+          if (!data?.data?.result?.incompleteScan) onSuccess?.();
           onClose();
         },
       });
     },
     [
       isPending,
+      requireConfirmation,
+      maxItems,
       sourceIds,
       sourceType,
       selectionMode,
@@ -230,44 +277,89 @@ export default function AddToQueueDialog({
     [pagedQueues, focusIndex, handleSelect],
   );
 
+  const count =
+    selectionMode === "filter"
+      ? `up to ${(maxItems || 1000).toLocaleString()}`
+      : sourceIds.length.toLocaleString();
+
   return (
     <>
+      <ConfirmDialog
+        open={Boolean(confirmation)}
+        title={`Add ${count} items to ${confirmation?.name || "queue"}?`}
+        content={
+          selectionMode === "filter"
+            ? "Uses the current filters and exclusions. Existing queue items are skipped; narrow filters to add more."
+            : "Existing queue items are skipped."
+        }
+        closeDisabled={isPending}
+        onClose={() => {
+          if (!isPending) setConfirmation(null);
+        }}
+        action={
+          <Button
+            variant="contained"
+            disabled={isPending}
+            onClick={() => handleSelect(confirmation, true)}
+          >
+            Confirm add
+          </Button>
+        }
+      />
       <Popover
-        open={open}
+        open={open && !confirmation}
         anchorEl={anchorEl}
         onClose={onClose}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
         slotProps={{
           paper: {
+            role: "dialog",
+            "aria-labelledby": titleId,
             sx: {
-              width: 280,
+              width: 320,
+              maxWidth: "calc(100vw - 32px)",
               mt: 0.5,
               borderRadius: "6px",
-              boxShadow: "1px 1px 12px 10px rgba(0,0,0,0.04)",
-              border: 1,
-              borderColor: "divider",
             },
           },
         }}
       >
-        <Box sx={{ p: 1 }} onKeyDown={handleKeyDown}>
-          {/* Header */}
+        {/* Header: a title and a close button. It sits outside the list's
+            key handler so Enter on Close closes instead of adding. */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 1,
+            pl: 1.5,
+            pr: 0.5,
+            pt: 0.5,
+          }}
+        >
           <Typography
-            variant="caption"
+            id={titleId}
+            component="h2"
             sx={{
-              px: 0.5,
-              py: 0.25,
-              fontSize: 11,
-              color: "text.secondary",
-              textTransform: "uppercase",
+              fontSize: 13,
+              fontWeight: 600,
+              color: "text.primary",
+              textTransform: "none",
               letterSpacing: 0,
-              display: "block",
             }}
           >
             Annotation Queues
           </Typography>
-
+          <IconButton
+            size="small"
+            aria-label="Close annotation queues"
+            onClick={onClose}
+          >
+            <Iconify icon="mingcute:close-line" width={16} />
+          </IconButton>
+        </Box>
+        <Box sx={{ p: 1, pt: 0 }} onKeyDown={handleKeyDown}>
           {/* Search */}
           <TextField
             inputRef={searchRef}
@@ -281,13 +373,13 @@ export default function AddToQueueDialog({
               startAdornment: (
                 <InputAdornment position="start">
                   <Iconify
-                    icon="eva:search-fill"
+                    icon="solar:magnifier-linear"
                     width={16}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
               ),
-              sx: { fontSize: 13, height: 32 },
+              sx: { fontSize: 12, height: 32 },
             }}
           />
 
@@ -300,7 +392,7 @@ export default function AddToQueueDialog({
             <Typography
               variant="body2"
               color="text.secondary"
-              sx={{ py: 2, textAlign: "center", fontSize: 13 }}
+              sx={{ py: 2, textAlign: "center", fontSize: 12 }}
             >
               {searchQuery ? "No queues match" : "No queues found"}
             </Typography>
@@ -314,11 +406,9 @@ export default function AddToQueueDialog({
                   onClick={() => handleSelect(queue)}
                   onMouseEnter={() => setFocusIndex(idx)}
                   sx={{
-                    fontSize: 13,
                     py: 0.5,
                     px: 0.5,
                     borderRadius: "4px",
-                    minHeight: "auto",
                   }}
                 >
                   {queue.name}
@@ -345,14 +435,13 @@ export default function AddToQueueDialog({
                   setPage((p) => p - 1);
                   setFocusIndex(0);
                 }}
-                sx={{ p: 0.25 }}
               >
-                <Iconify icon="eva:chevron-left-fill" width={18} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={20} />
               </IconButton>
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: 11 }}
+                sx={{ fontSize: 12 }}
               >
                 {page + 1} / {totalPages}
               </Typography>
@@ -363,9 +452,8 @@ export default function AddToQueueDialog({
                   setPage((p) => p + 1);
                   setFocusIndex(0);
                 }}
-                sx={{ p: 0.25 }}
               >
-                <Iconify icon="eva:chevron-right-fill" width={18} />
+                <Iconify icon="solar:alt-arrow-right-linear" width={20} />
               </IconButton>
             </Box>
           )}
@@ -379,17 +467,13 @@ export default function AddToQueueDialog({
               setCreateDrawerOpen(true);
             }}
             sx={{
-              fontSize: 13,
-              fontWeight: 600,
-              color: "primary.main",
               gap: 0.5,
               py: 0.5,
               px: 0.5,
               borderRadius: "4px",
-              minHeight: "auto",
             }}
           >
-            <Iconify icon="mdi:plus" width={20} />
+            <Iconify icon="solar:add-linear" width={20} />
             Create new queue
           </MenuItem>
           <Divider sx={{ my: 0.5 }} />
@@ -401,17 +485,13 @@ export default function AddToQueueDialog({
             rel="noopener"
             onClick={onClose}
             sx={{
-              fontSize: 13,
-              fontWeight: 600,
-              color: "primary.main",
               gap: 0.5,
               py: 0.5,
               px: 0.5,
               borderRadius: "4px",
-              minHeight: "auto",
             }}
           >
-            <Iconify icon="iconoir:open-new-window" width={20} />
+            <Iconify icon="solar:arrow-right-up-linear" width={20} />
             Manage queues
           </MenuItem>
         </Box>
@@ -423,6 +503,11 @@ export default function AddToQueueDialog({
         onClose={() => setCreateDrawerOpen(false)}
         onCreated={(queue) => {
           if (!queue?.id) return;
+          if (requireConfirmation) {
+            setCreateDrawerOpen(false);
+            setConfirmation(queue);
+            return;
+          }
           const isFilterMode = selectionMode === "filter";
           if (!isFilterMode && sourceIds.length === 0) return;
 
@@ -445,6 +530,7 @@ export default function AddToQueueDialog({
                   source_type: sourceType,
                   source_id: id,
                 })),
+                ...(projectId ? { project_id: projectId } : {}),
               };
 
           addItems(mutationArgs, {

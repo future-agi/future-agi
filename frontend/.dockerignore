@@ -27,7 +27,12 @@ coverage/
 .vitest-cache/
 playwright-report/
 test-results/
-scripts/.artifacts/
+scripts/
+src/__tests__/
+**/*.test.*
+**/*.spec.*
+**/*.stories.*
+package-lock.json
 
 # Lint / type caches
 .eslintcache
@@ -108,3 +113,7 @@ __pycache__/
 **/.mypy_cache/
 .uv-cache/
 **/.uv-cache/
+
+# Private updater state contains complete retained env files (including secrets).
+# Keep this recursive exclusion LAST: later negations must not re-include it.
+**/.futureagi-updates/

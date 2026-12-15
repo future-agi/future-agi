@@ -1,0 +1,200 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://reference.airbyte.com/reference/start",
+    "sha256": "631a717758a378066569a82f7416b6735920418f21f19c7f0414d33d860810cd"
+  },
+  "tools": [
+    {
+      "name": "list_workspaces",
+      "title": "List Airbyte workspaces",
+      "description": "List Airbyte workspaces accessible to the API token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbyte.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sources",
+      "title": "List Airbyte ELT sources",
+      "description": "List configured data source connectors in Airbyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceIds": {
+            "type": "array",
+            "description": "Workspace UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbyte.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_destinations",
+      "title": "List Airbyte destinations",
+      "description": "List configured warehouse/lake destinations in Airbyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceIds": {
+            "type": "array",
+            "description": "Workspace UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbyte.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_connections",
+      "title": "List Airbyte sync connections",
+      "description": "List source-to-destination sync connections and schedules in Airbyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceIds": {
+            "type": "array",
+            "description": "Workspace UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbyte.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_sync_job",
+      "title": "Trigger Airbyte sync job",
+      "description": "Start an immediate sync or reset job for an Airbyte connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "description": "Airbyte connection UUID"
+          },
+          "jobType": {
+            "type": "string",
+            "description": "Job type",
+            "enum": [
+              "sync",
+              "reset"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connectionId",
+          "jobType"
+        ],
+        "x-origin": "https://api.airbyte.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

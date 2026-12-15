@@ -1,0 +1,70 @@
+schema: "connector-manifest/v1#provider"
+app: "quickbooks"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/quickbooks/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a QuickBooks Online OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://appcenter.intuit.com/connect/oauth2"
+    tokenUrl: "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
+    scopes:
+      - "com.intuit.quickbooks.accounting"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "get_company_info"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
+    format: "openapi-3"
+    sha256: "88bb9a64a7bd5de4951a78c831717621fdc71f906cafed56ba404e86ca144375"
+    licence: "Vendor API specification at intuit.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

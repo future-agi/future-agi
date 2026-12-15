@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "later"
+version: "1.0.0"
+name: "Later"
+description: "Visual social media scheduler for Instagram, TikTok, Linkin.bio storefronts, and media libraries."
+vendor:
+  name: "Later"
+  domains:
+    - "later.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-scheduling"
+  - "visual-social"
+  - "creator-publishing"
+tags:
+  - "instagram"
+  - "linkinbio"
+  - "scheduling"
+  - "media-library"
+docsUrl: "https://developers.later.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.later.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

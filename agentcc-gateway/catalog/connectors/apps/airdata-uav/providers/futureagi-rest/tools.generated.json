@@ -1,0 +1,634 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://app.airdata.com/wiki/Help/API",
+    "sha256": "b584f60dd0a5b35b6c859a1029075661f7450ffe8730df4acf88de7b9930e8e1"
+  },
+  "tools": [
+    {
+      "name": "list_uav_flights",
+      "title": "List AirData UAV uav flights",
+      "description": "Retrieve a paginated list of uav flights from AirData UAV.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uav flights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uav_flight",
+      "title": "Get AirData UAV uav flight",
+      "description": "Fetch full details for one AirData UAV uav flight by flight_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flights/{flight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flight_id": {
+            "type": "string",
+            "description": "AirData UAV uav flight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "flight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_uav_flights",
+      "title": "Search AirData UAV uav flights",
+      "description": "Search and filter AirData UAV uav flights by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flights/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for uav flights"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_uav_flight",
+      "title": "Delete AirData UAV uav flight",
+      "description": "Permanently delete a uav flight from AirData UAV.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/flights/{flight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flight_id": {
+            "type": "string",
+            "description": "AirData UAV uav flight identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "flight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_uav_batteries",
+      "title": "List AirData UAV uav batteries",
+      "description": "Retrieve a paginated list of uav batteries from AirData UAV.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batteries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uav batteries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uav_battery",
+      "title": "Get AirData UAV uav battery",
+      "description": "Fetch full details for one AirData UAV uav battery by battery_serial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batteries/{battery_serial}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "battery_serial": {
+            "type": "string",
+            "description": "AirData UAV uav battery identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "battery_serial"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uav_battery",
+      "title": "Update AirData UAV uav battery",
+      "description": "Update fields on an existing AirData UAV uav battery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/batteries/{battery_serial}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "battery_serial": {
+            "type": "string",
+            "description": "AirData UAV uav battery identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or retired"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "battery_serial"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_uav_pilots",
+      "title": "List AirData UAV uav pilots",
+      "description": "Retrieve a paginated list of uav pilots from AirData UAV.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pilots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uav pilots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uav_pilot",
+      "title": "Get AirData UAV uav pilot",
+      "description": "Fetch full details for one AirData UAV uav pilot by pilot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pilots/{pilot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pilot_id": {
+            "type": "string",
+            "description": "AirData UAV uav pilot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "pilot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_uav_pilot",
+      "title": "Create AirData UAV uav pilot",
+      "description": "Create a new uav pilot record in AirData UAV.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pilots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "FAA Part 107 pilot full name"
+          },
+          "cert_number": {
+            "type": "string",
+            "description": "Remote pilot license number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "name",
+          "cert_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uav_pilot",
+      "title": "Update AirData UAV uav pilot",
+      "description": "Update fields on an existing AirData UAV uav pilot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pilots/{pilot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pilot_id": {
+            "type": "string",
+            "description": "AirData UAV uav pilot identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "FAA Part 107 pilot full name"
+          },
+          "cert_number": {
+            "type": "string",
+            "description": "Remote pilot license number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "pilot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_maint_checklists",
+      "title": "List AirData UAV maint checklists",
+      "description": "Retrieve a paginated list of maint checklists from AirData UAV.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/maintenance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum maint checklists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_maint_checklist",
+      "title": "Get AirData UAV maint checklist",
+      "description": "Fetch full details for one AirData UAV maint checklist by checklist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/maintenance/{checklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checklist_id": {
+            "type": "string",
+            "description": "AirData UAV maint checklist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "checklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_maint_checklist",
+      "title": "Create AirData UAV maint checklist",
+      "description": "Create a new maint checklist record in AirData UAV.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/maintenance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "drone_serial": {
+            "type": "string",
+            "description": "Aircraft serial number"
+          },
+          "service_type": {
+            "type": "string",
+            "description": "Propeller, firmware, or airframe inspection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "drone_serial",
+          "service_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_maint_checklist",
+      "title": "Update AirData UAV maint checklist",
+      "description": "Update fields on an existing AirData UAV maint checklist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/maintenance/{checklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checklist_id": {
+            "type": "string",
+            "description": "AirData UAV maint checklist identifier"
+          },
+          "drone_serial": {
+            "type": "string",
+            "description": "Aircraft serial number"
+          },
+          "service_type": {
+            "type": "string",
+            "description": "Propeller, firmware, or airframe inspection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "checklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_maint_checklist",
+      "title": "Delete AirData UAV maint checklist",
+      "description": "Permanently delete a maint checklist from AirData UAV.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/maintenance/{checklist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checklist_id": {
+            "type": "string",
+            "description": "AirData UAV maint checklist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "checklist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_battery_cell_stats",
+      "title": "Inspect drone battery cell health",
+      "description": "Check voltage deviations, charge cycle count, and thermal warnings on a LiPo pack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batteries/{battery_serial}/health"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "battery_serial": {
+            "type": "string",
+            "description": "Smart battery serial"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "battery_serial"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_faa_compliance_log",
+      "title": "Export FAA Part 107 flight report",
+      "description": "Generate an audit-ready flight hour and airspace authorization log.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/compliance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airdata.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

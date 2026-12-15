@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -581,7 +580,6 @@ func TestEngine_TimeoutFailClosed(t *testing.T) {
 }
 
 func TestEngine_AsyncDoesNotBlock(t *testing.T) {
-	var called atomic.Bool
 	registry := map[string]Guardrail{
 		"async-checker": &mockGuardrail{
 			name:  "async-checker",
@@ -621,7 +619,6 @@ func TestEngine_AsyncDoesNotBlock(t *testing.T) {
 
 	// Wait for async to complete.
 	time.Sleep(200 * time.Millisecond)
-	_ = called // async guardrail ran in background
 }
 
 func TestEngine_MultipleGuardrails_FirstBlockWins(t *testing.T) {

@@ -1,0 +1,547 @@
+import React from "react";
+import PropTypes from "prop-types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import axios from "src/utils/axios";
+import { enqueueSnackbar } from "notistack";
+import ObserveHeader from "../ObserveHeader";
+import {
+  OBSERVE_LIST_REFRESH_EVENT,
+  OBSERVE_PAGE_CHANGED_EVENT,
+} from "../observeEvents";
+
+const h = vi.hoisted(() => ({
+  invalidateQueries: vi.fn(),
+  useMutation: vi.fn(),
+  getStorage: vi.fn(() => false),
+  setStorage: vi.fn(),
+  observeId: "project-1",
+  pathname: "/dashboard/observe/project-1/llm-tracing",
+  configureProps: null,
+  projectDetail: null,
+}));
+
+vi.mock("@tanstack/react-query", () => ({
+  keepPreviousData: (prev) => prev,
+  useMutation: h.useMutation,
+  useQuery: () => ({
+    data: { items: [], total: 0 },
+    isLoading: false,
+    isError: false,
+  }),
+  useQueryClient: () => ({ invalidateQueries: h.invalidateQueries }),
+}));
+
+vi.mock("react-router", () => ({
+  useNavigate: () => vi.fn(),
+  useParams: () => ({ observeId: h.observeId }),
+  useLocation: () => ({ pathname: h.pathname }),
+}));
+
+vi.mock("src/hooks/use-local-storage", () => ({
+  getStorage: h.getStorage,
+  setStorage: h.setStorage,
+}));
+vi.mock("src/routes/hooks/use-url-state", () => ({
+  useUrlState: (_key, initial) => [initial, vi.fn()],
+}));
+vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ authenticated: true, role: "Owner" }),
+}));
+vi.mock("src/api/project/project-detail", () => ({
+  projectDetailQueryKey: (id) => ["project-detail", id],
+  useGetProjectDetails: () => ({ data: h.projectDetail }),
+}));
+vi.mock("../LLMTracing/common", () => ({
+  useProjectList: () => ({ data: [], isLoading: false }),
+  DOC_LINKS: {
+    llmTracing: "https://example.test/tracing",
+    sessions: "https://example.test/sessions",
+    users: "https://example.test/users",
+  },
+}));
+vi.mock("../LLMTracing/states", () => ({
+  resetTraceGridStore: vi.fn(),
+  resetSpanGridStore: vi.fn(),
+}));
+vi.mock("src/utils/axios", () => ({
+  default: { get: vi.fn() },
+  endpoints: {
+    project: {
+      getTraceForObserveExport: "/tracer/trace/get_trace_export_data/",
+      projectSessionListExport:
+        "/tracer/trace-session/get_trace_session_export_data/",
+    },
+  },
+}));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/components/iconify", () => ({
+  default: ({ icon }) => <span data-testid={icon} />,
+}));
+vi.mock("src/components/tooltip/CustomTooltip", () => {
+  const MockTooltip = ({ children }) => children;
+  MockTooltip.propTypes = { children: PropTypes.node };
+  return { default: MockTooltip };
+});
+vi.mock("../SharedComponents", () => {
+  const MockObserveIconButton = ({ children, ...props }) => (
+    <button type="button" {...props}>
+      {children}
+    </button>
+  );
+  MockObserveIconButton.propTypes = { children: PropTypes.node };
+  return { ObserveIconButton: MockObserveIconButton };
+});
+vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
+vi.mock("src/sections/project/TagEditor", () => ({ default: () => null }));
+vi.mock("../../project-detail/ConfigureProject", () => ({
+  default: (props) => {
+    h.configureProps = props;
+    return null;
+  },
+}));
+vi.mock("src/components/FormSearchField/FormSearchField", () => ({
+  default: () => null,
+}));
+
+const renderHeader = (refreshData = vi.fn()) => {
+  render(<ObserveHeader text="LLM Tracing" refreshData={refreshData} />);
+  return refreshData;
+};
+
+describe("ObserveHeader exact aggregation refresh state", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.useMutation.mockReturnValue({ mutate: vi.fn(), isPending: false });
+    h.getStorage.mockReturnValue(false);
+    h.observeId = "project-1";
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = null;
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it("shows last updated only after an exact completion event", () => {
+    renderHeader();
+    expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("observe-aggregation-completed", {
+          detail: {
+            observeId: "project-1",
+            queryCompletedAt: "2026-08-03T12:34:00",
+          },
+        }),
+      );
+    });
+
+    expect(
+      screen.getByText(/Last updated on 03\/08\/2026/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/12:34 pm/i)).toBeInTheDocument();
+  });
+
+  it("scopes completion events to the current route and resets on navigation", () => {
+    const view = render(
+      <ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />,
+    );
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("observe-aggregation-completed", {
+          detail: {
+            observeId: "project-2",
+            queryCompletedAt: "2026-08-04T12:34:00Z",
+          },
+        }),
+      );
+    });
+    expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("observe-aggregation-completed", {
+          detail: {
+            observeId: "project-1",
+            queryCompletedAt: "2026-08-03T12:34:00Z",
+          },
+        }),
+      );
+    });
+    expect(screen.getByText(/Last updated on/i)).toBeInTheDocument();
+
+    h.observeId = "project-2";
+    h.pathname = "/dashboard/observe/project-2/llm-tracing";
+    view.rerender(<ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />);
+    expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
+  });
+
+  it("uses explicit reload for aggregation and does not stamp request time", () => {
+    const refreshData = renderHeader();
+    const aggregationRefresh = vi.fn();
+    window.addEventListener("observe-refresh", aggregationRefresh, {
+      once: true,
+    });
+
+    fireEvent.click(
+      screen.getByTestId("solar:refresh-linear").closest("button"),
+    );
+
+    expect(refreshData).toHaveBeenCalledWith({ includeAggregations: false });
+    expect(aggregationRefresh).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
+  });
+
+  it("does not dispatch a duplicate refresh when the owner handled it", () => {
+    const refreshData = renderHeader(vi.fn(() => true));
+    const refresh = vi.fn();
+    window.addEventListener("observe-refresh", refresh);
+
+    fireEvent.click(
+      screen.getByTestId("solar:refresh-linear").closest("button"),
+    );
+
+    expect(refreshData).toHaveBeenCalledWith({ includeAggregations: false });
+    expect(refresh).not.toHaveBeenCalled();
+    window.removeEventListener("observe-refresh", refresh);
+  });
+
+  it("dispatches the refresh when the owner refreshed rows in place", () => {
+    renderHeader(vi.fn(() => false));
+    const refresh = vi.fn();
+    window.addEventListener("observe-refresh", refresh);
+
+    fireEvent.click(
+      screen.getByTestId("solar:refresh-linear").closest("button"),
+    );
+
+    expect(refresh).toHaveBeenCalledOnce();
+    window.removeEventListener("observe-refresh", refresh);
+  });
+
+  it("refreshes rows in place after a project settings save", () => {
+    const refreshData = renderHeader();
+    const refresh = vi.fn();
+    window.addEventListener("observe-refresh", refresh);
+
+    h.configureProps.refreshGrid();
+
+    expect(refreshData).toHaveBeenCalledWith({ inPlace: true });
+    expect(refresh).not.toHaveBeenCalled();
+    window.removeEventListener("observe-refresh", refresh);
+  });
+
+  const setAggregationRefreshing = (sourceId, refreshing) => {
+    window.dispatchEvent(
+      new CustomEvent("observe-aggregation-refresh-state", {
+        detail: { observeId: "project-1", sourceId, refreshing },
+      }),
+    );
+  };
+
+  it("keeps grid reload available while exact aggregations refresh", () => {
+    // A revisit's background revalidation must not lock the grids' Reload
+    // for the whole exact read. While any aggregation refreshes, Reload
+    // reloads rows only; the charts keep polling their own refresh.
+    const refreshData = renderHeader();
+    const aggregationRefresh = vi.fn();
+    const listRefresh = vi.fn();
+    window.addEventListener("observe-refresh", aggregationRefresh);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+
+    act(() => {
+      setAggregationRefreshing("primary", true);
+      setAggregationRefreshing("compare", true);
+    });
+
+    const rowsOnly = screen.getByRole("button", {
+      name: "Reload rows (charts are refreshing)",
+    });
+    expect(rowsOnly).toBeEnabled();
+    fireEvent.click(rowsOnly);
+    expect(refreshData).toHaveBeenCalledWith({
+      includeAggregations: false,
+      listOnly: true,
+    });
+    expect(listRefresh).toHaveBeenCalledOnce();
+    expect(aggregationRefresh).not.toHaveBeenCalled();
+
+    act(() => setAggregationRefreshing("primary", false));
+    expect(
+      screen.getByRole("button", {
+        name: "Reload rows (charts are refreshing)",
+      }),
+    ).toBeEnabled();
+
+    act(() => setAggregationRefreshing("compare", false));
+    const reload = screen.getByRole("button", { name: "Reload data" });
+    expect(reload).toBeEnabled();
+    fireEvent.click(reload);
+    expect(aggregationRefresh).toHaveBeenCalledOnce();
+
+    window.removeEventListener("observe-refresh", aggregationRefresh);
+    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+  });
+
+  it("keeps 10-second auto refresh scoped to list data", () => {
+    vi.useFakeTimers();
+    h.getStorage.mockReturnValue(true);
+    const aggregationRefresh = vi.fn();
+    const listRefresh = vi.fn();
+    window.addEventListener("observe-refresh", aggregationRefresh, {
+      once: true,
+    });
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh, {
+      once: true,
+    });
+    const refreshData = renderHeader();
+
+    act(() => vi.advanceTimersByTime(10_000));
+
+    expect(refreshData).not.toHaveBeenCalled();
+    expect(listRefresh).toHaveBeenCalledOnce();
+    expect(aggregationRefresh).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
+  });
+
+  it("turns auto refresh off when an explicit paginator leaves page one", () => {
+    vi.useFakeTimers();
+    h.getStorage.mockReturnValue(true);
+    const listRefresh = vi.fn();
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+    renderHeader();
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_PAGE_CHANGED_EVENT, { detail: { page: 2 } }),
+      );
+    });
+    expect(h.setStorage).toHaveBeenCalledWith("autoRefresh", false);
+
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(listRefresh).not.toHaveBeenCalled();
+    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+  });
+
+  it("keeps the page-change shutoff armed while auto refresh is off", () => {
+    h.getStorage.mockReturnValue(false);
+    renderHeader();
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_PAGE_CHANGED_EVENT, { detail: { page: 2 } }),
+      );
+    });
+
+    expect(h.setStorage).toHaveBeenCalledWith("autoRefresh", false);
+  });
+
+  it.each([
+    [
+      "LLM Tracing",
+      "/dashboard/observe/project-1/llm-tracing",
+      "/tracer/trace/get_trace_export_data/",
+      {
+        selectedTab: "trace",
+        filterTrace: [
+          {
+            id: "ui-filter-1",
+            column_id: "status",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "equals",
+              filter_value: "ERROR",
+            },
+          },
+        ],
+      },
+      [
+        {
+          column_id: "status",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "equals",
+            filter_value: "ERROR",
+          },
+        },
+      ],
+    ],
+    [
+      "Sessions",
+      "/dashboard/observe/project-1/sessions",
+      "/tracer/trace-session/get_trace_session_export_data/",
+      {
+        filterSession: [
+          {
+            id: "ui-session-1",
+            column_id: "session_name",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "contains",
+              filter_value: "checkout",
+            },
+          },
+        ],
+      },
+      [
+        {
+          column_id: "session_name",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "contains",
+            filter_value: "checkout",
+          },
+        },
+      ],
+    ],
+  ])(
+    "exports a bounded CSV for %s honoring active local filters and disclosing row-limit truncation",
+    async (text, pathname, expectedEndpoint, filterProps, expectedFilters) => {
+      h.pathname = pathname;
+      axios.get.mockResolvedValueOnce({
+        data: "id,name\n1,demo\n# truncated: narrow filters for remaining rows\n",
+      });
+      const createObjectURL = vi.fn(() => "blob:bounded-csv");
+      const revokeObjectURL = vi.fn();
+      const origCreate = URL.createObjectURL;
+      const origRevoke = URL.revokeObjectURL;
+      URL.createObjectURL = createObjectURL;
+      URL.revokeObjectURL = revokeObjectURL;
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
+
+      try {
+        render(
+          <ObserveHeader
+            text={text}
+            refreshData={vi.fn()}
+            {...filterProps}
+          />,
+        );
+
+        const exportButton = screen.getByRole("button", {
+          name: "Export CSV (bounded)",
+        });
+        expect(exportButton).toBeEnabled();
+
+        fireEvent.click(exportButton);
+
+        await waitFor(() =>
+          expect(axios.get).toHaveBeenCalledWith(expectedEndpoint, {
+            params: {
+              project_id: "project-1",
+              filters: JSON.stringify(expectedFilters),
+            },
+            responseType: "text",
+          }),
+        );
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeObjectURL).toHaveBeenCalledWith("blob:bounded-csv");
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          "Exported bounded CSV (row limit reached; narrow filters for remaining rows)",
+          { variant: "info" },
+        );
+      } finally {
+        clickSpy.mockRestore();
+        URL.createObjectURL = origCreate;
+        URL.revokeObjectURL = origRevoke;
+      }
+    },
+  );
+
+  it("falls back to URL primaryTraceFilter when local filter props are absent", async () => {
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    const urlFilters = [
+      {
+        column_id: "status",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "equals",
+          filter_value: "OK",
+        },
+      },
+    ];
+    window.history.replaceState(
+      {},
+      "",
+      `/dashboard/observe/project-1/llm-tracing?primaryTraceFilter=${encodeURIComponent(JSON.stringify(urlFilters))}`,
+    );
+    axios.get.mockResolvedValueOnce({ data: "id,name\n1,demo\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:url-fallback");
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    try {
+      render(<ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+      await waitFor(() =>
+        expect(axios.get).toHaveBeenCalledWith(
+          "/tracer/trace/get_trace_export_data/",
+          {
+            params: {
+              project_id: "project-1",
+              filters: JSON.stringify(urlFilters),
+            },
+            responseType: "text",
+          },
+        ),
+      );
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Exported CSV (bounded to current export row limit)",
+        { variant: "success" },
+      );
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+  it("keeps the Users export control hidden", () => {
+    h.pathname = "/dashboard/observe/project-1/users";
+    render(<ObserveHeader text="Users" refreshData={vi.fn()} />);
+
+    expect(
+      screen.queryByRole("button", {
+        name: "Export CSV (bounded)",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows Agent: not linked · Link an agent in the header when the project has no linked agent", () => {
+    h.projectDetail = {
+      id: "project-1",
+      name: "billing-prod",
+      linked_agent: null,
+    };
+    renderHeader();
+
+    expect(screen.getByText("Agent: not linked")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Link an agent" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the linked agent link in the header when linked_agent is present", () => {
+    h.projectDetail = {
+      id: "project-1",
+      name: "billing-prod",
+      linked_agent: { id: "agent-42", name: "Billing Bot" },
+    };
+    renderHeader();
+
+    expect(
+      screen.getByRole("link", { name: /Agent:\s*Billing Bot/i }),
+    ).toHaveAttribute("href", "/dashboard/agents/connected/agent-42");
+  });
+});

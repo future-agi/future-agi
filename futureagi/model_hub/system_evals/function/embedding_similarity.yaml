@@ -1,5 +1,6 @@
 eval_id: 108
 name: embedding_similarity
+display_name: "Embedding Similarity"
 description: Measures the cosine semantic similarity between the generated text and the reference text.
 criteria: Measures the semantic similarity between the generated and reference text.
 eval_tags:
@@ -27,7 +28,8 @@ config:
         import re
         import urllib.request
 
-        BASE = "http://serving:8080/model/v1"
+        # Set by the engine's preprocessing from MODEL_SERVING_URL.
+        BASE = (kwargs.get("_model_serving_url") or "http://serving:8080").rstrip("/") + "/model/v1"
 
         generated = output
         reference = expected

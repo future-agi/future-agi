@@ -31,6 +31,9 @@ def build_run_config_view(eval_config) -> dict:
     binding_json = getattr(eval_config, "config", None) or {}
     run_config = binding_json.get("run_config") or {}
     view = {k: run_config.get(k, deepcopy(v)) for k, v in _RUN_CONFIG_DEFAULTS.items()}
+    for key in ("model", "choice_scores", "multi_choice"):
+        if key in run_config:
+            view[key] = run_config[key]
     summary = view["summary"]
     if isinstance(summary, dict):
         view["summary"] = summary.get("type", _RUN_CONFIG_DEFAULTS["summary"])
@@ -297,6 +300,7 @@ def build_user_eval_list_items(
     user_evals: Iterable, *, is_experiment_scope: bool = False
 ) -> list[dict]:
     """Build the canonical user-eval item shape used by get_evals_list."""
+    from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Column, SourceChoices
     from model_hub.utils.evals import NOT_UI_EVALS
 
@@ -316,7 +320,9 @@ def build_user_eval_list_items(
     for user_eval in user_evals:
         template = user_eval.template
 
-        if not template or template.name in NOT_UI_EVALS:
+        if not template or (
+            template.name in NOT_UI_EVALS and template.name != "answer_similarity"
+        ):
             continue
 
         run_config_raw = (user_eval.config or {}).get("run_config", {}) or {}
@@ -338,7 +344,12 @@ def build_user_eval_list_items(
             "status": (
                 column_status_map.get(str(user_eval.id)) or user_eval.status
                 if is_experiment_scope
-                else user_eval.status
+                else (
+                    column_status_map.get(str(user_eval.id))
+                    if column_status_map.get(str(user_eval.id))
+                    in (StatusType.FAILED.value, StatusType.PARTIAL_COMPLETED.value)
+                    else user_eval.status
+                )
             ),
             "eval_type": template.eval_type or "agent",
             "template_type": template.template_type or "single",
@@ -392,6 +403,7 @@ def build_eval_list_queryset(
         Filtered QuerySet of EvalTemplate
     """
     from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.utils.workspace_scope import workspace_filter
 
     # Use no_workspace_objects to bypass the BaseModelManager's automatic
     # workspace filtering — system evals have no workspace/org and would
@@ -408,14 +420,14 @@ def build_eval_list_queryset(
     elif owner_filter == "user":
         user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
         if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
+            user_q &= workspace_filter(workspace)
         qs = qs.filter(user_q)
     else:
         # "all" - system evals (no workspace filter) + user evals (workspace filtered)
         system_q = Q(owner=OwnerChoices.SYSTEM.value)
         user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
         if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
+            user_q &= workspace_filter(workspace)
         qs = qs.filter(system_q | user_q)
 
     # Search by name (normalize spaces/underscores/hyphens)

@@ -1,12 +1,17 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
-  Dialog,
+  ButtonBase,
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   IconButton,
+  MenuItem,
+  Switch,
+  TextField,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -14,7 +19,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { useGetProjectDetails } from "src/api/project/project-detail";
@@ -24,6 +29,9 @@ import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 
 import { projectSchema } from "./common";
 import DeleteProject from "./DeleteProject";
+import CustomPiiRulesField from "./CustomPiiRulesField";
+import OtlpForwardingSettings from "./OtlpForwardingSettings";
+import useObserveProjectPermissions from "../project/useObserveProjectPermissions";
 import { RHFSlider } from "src/components/hook-form";
 import { ShowComponent } from "src/components/show/ShowComponent";
 
@@ -38,12 +46,25 @@ const samplingRateMarks = [
   },
 ];
 
+// Caches that list Observe projects by name: the Tracing list
+// (ObserveListView), the bulk-delete list (ProjectWrapperView) and the header
+// project switcher (useProjectList). Invalidating marks inactive entries
+// stale, so they refetch on their next mount whatever their staleTime.
+const OBSERVE_PROJECT_LIST_KEYS = [
+  ["observe-projects"],
+  ["project-observe-list"],
+  ["project-list"],
+];
+
 const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   const theme = useTheme();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: projectDetail } = useGetProjectDetails(id);
 
+  const observePermissions = useObserveProjectPermissions();
+  const canEdit = module === "prototype" || observePermissions.canEdit;
+  const canDelete = module === "prototype" || observePermissions.canDelete;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const {
@@ -57,15 +78,40 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
     defaultValues: {
       projectName: projectDetail?.name || "",
       samplingRate: getSamplingRatePercent(projectDetail, module),
+      samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
+      piiRedactionEnabled: projectDetail?.pii_redaction_enabled ?? false,
+      piiRedactionMode: projectDetail?.pii_redaction_mode ?? "mask_pii",
+      piiCustomRules: projectDetail?.pii_custom_rules ?? [],
     },
     resolver: zodResolver(projectSchema),
     mode: "onChange",
   });
   const watchSamplingRate = watch("samplingRate");
+  const newProjectName = (watch("projectName") ?? "").trim();
+  // Ingestion finds a project by name and creates one when the name is
+  // missing, so a rename splits the traces unless the SDK name changes too.
+  const renameWarning =
+    module === "observe" &&
+    projectDetail?.name &&
+    newProjectName &&
+    newProjectName !== projectDetail.name
+      ? `Traces are matched by project name. Change the project name in your register() call to "${newProjectName}" too, or new traces will create a new project named "${projectDetail.name}".`
+      : undefined;
+  const watchPiiRedactionEnabled = watch("piiRedactionEnabled");
+  const watchPiiRedactionMode = watch("piiRedactionMode");
 
   const handleClose = () => {
     reset();
     onClose();
+  };
+
+  const invalidateProjectLists = () => {
+    if (module !== "observe") {
+      return;
+    }
+    OBSERVE_PROJECT_LIST_KEYS.forEach((queryKey) =>
+      queryClient.invalidateQueries({ queryKey }),
+    );
   };
 
   const { mutate: updateProject, isPending: isUpdating } = useMutation({
@@ -82,6 +128,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       queryClient.invalidateQueries({
         queryKey: ["project-detail", id],
       });
+      invalidateProjectLists();
       handleClose();
       refreshGrid();
     },
@@ -97,6 +144,16 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
     };
     if (module === "observe") {
       payload["sampling_rate"] = data.samplingRate / 100;
+      payload.sampling_contact_attribute = data.samplingContactAttribute || "";
+      payload.pii_redaction_enabled = data.piiRedactionEnabled;
+      payload.pii_redaction_mode = data.piiRedactionMode;
+      const customRules = data.piiCustomRules ?? [];
+      // Send an empty list only when clearing rules the project already had.
+      if (customRules.length || projectDetail.pii_custom_rules?.length) {
+        payload.pii_custom_rules = customRules.map(
+          ({ name, regex, replacement }) => ({ name, regex, replacement }),
+        );
+      }
     }
     updateProject(payload);
   };
@@ -106,6 +163,10 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       reset({
         projectName: projectDetail.name || "",
         samplingRate: getSamplingRatePercent(projectDetail, module),
+        samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
+        piiRedactionEnabled: projectDetail.pii_redaction_enabled ?? false,
+        piiRedactionMode: projectDetail.pii_redaction_mode ?? "mask_pii",
+        piiCustomRules: projectDetail.pii_custom_rules ?? [],
       });
     }
   }, [module, projectDetail, reset]);
@@ -116,6 +177,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   };
 
   const handleDeleteSuccess = () => {
+    invalidateProjectLists();
     navigate(
       module === "observe" ? "/dashboard/observe" : "/dashboard/prototype",
     );
@@ -123,16 +185,16 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={handleClose}
         fullWidth
         aria-labelledby="configure-dialog-title"
         PaperProps={{
           sx: {
-            width: 550,
-            maxWidth: 590,
-            maxHeight: 450,
+            width: 560,
+            maxWidth: 720,
+            maxHeight: "calc(100% - 32px)",
             display: "flex",
             flexDirection: "column",
           },
@@ -155,21 +217,22 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               Configure Project
             </Box>
             <IconButton
+              size="small"
               aria-label="close-configure-project"
               onClick={handleClose}
-              sx={{
-                p: 0,
-              }}
             >
-              <Iconify icon="line-md:close" color="text.primary" />
+              <Iconify icon="solar:close-linear" color="text.primary" />
             </IconButton>
           </Box>
         </DialogTitle>
 
-        <form onSubmit={handleSubmit(onSubmit)}>
+        <form
+          onSubmit={handleSubmit(onSubmit)}
+          style={{ display: "flex", flexDirection: "column", minHeight: 0 }}
+        >
           <DialogContent
             sx={{
-              overflow: "hidden",
+              overflowY: "auto",
               flexGrow: 1,
               paddingX: theme.spacing(1.5),
               mb: theme.spacing(1),
@@ -184,13 +247,89 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               label="Project Name"
               size="small"
               placeholder="Enter project name"
+              disabled={!canEdit}
               margin="normal"
               fullWidth
-              helperText={errors.projectName?.message}
+              helperText={errors.projectName?.message || renameWarning}
               isSpinnerField={false}
               fieldType="text"
             />
             <ShowComponent condition={module === "observe"}>
+              <Box
+                component="section"
+                aria-labelledby="project-privacy-title"
+                sx={{
+                  width: "100%",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 1,
+                  mb: 2,
+                }}
+              >
+                <Typography
+                  id="project-privacy-title"
+                  typography="s1"
+                  fontWeight="fontWeightMedium"
+                >
+                  Privacy
+                </Typography>
+                <Controller
+                  name="piiRedactionEnabled"
+                  control={control}
+                  render={({ field: { value, onChange, ref, ...field } }) => (
+                    <FormControlLabel
+                      label="Redact PII in new traces"
+                      control={
+                        <Switch
+                          {...field}
+                          inputRef={ref}
+                          checked={value}
+                          disabled={!canEdit}
+                          onChange={(_, checked) => onChange(checked)}
+                          size="small"
+                        />
+                      }
+                    />
+                  )}
+                />
+                <Controller
+                  name="piiRedactionMode"
+                  control={control}
+                  render={({ field: { ref, ...field } }) => (
+                    <TextField
+                      {...field}
+                      inputRef={ref}
+                      select
+                      fullWidth
+                      size="small"
+                      label="Redaction mode"
+                      disabled={!canEdit || !watchPiiRedactionEnabled}
+                      error={!!errors.piiRedactionMode}
+                      helperText={errors.piiRedactionMode?.message}
+                    >
+                      <MenuItem value="mask_pii">Mask PII</MenuItem>
+                      <MenuItem value="hide_io">Hide inputs and outputs</MenuItem>
+                    </TextField>
+                  )}
+                />
+                <Typography typography="s2_1" color="text.secondary">
+                  Applies to newly ingested traces only. Existing traces are
+                  unchanged. Mask PII replaces detected personal information;
+                  hide inputs and outputs replaces their content with [hidden].
+                </Typography>
+                <ShowComponent condition={watchPiiRedactionMode !== "hide_io"}>
+                  <CustomPiiRulesField control={control} errors={errors} />
+                </ShowComponent>
+              </Box>
+              <FormTextFieldV2
+                control={control}
+                fieldName="samplingContactAttribute"
+                label="Contact attribute for eval sampling"
+                size="small"
+                fullWidth
+                disabled={!canEdit}
+                helperText="Optional span attribute, such as contact_id. New custom-contact policies use this mapping; saved policies keep their original mapping."
+              />
               <Box
                 sx={{
                   width: "100%",
@@ -200,7 +339,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                   padding: 1.5,
                   border: "1px solid",
                   borderColor: "divider",
-                  borderRadius: 0.5,
+                  borderRadius: "4px",
                 }}
               >
                 <Box
@@ -232,8 +371,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                         fontWeight={"fontWeightRegular"}
                         color={"text.secondary"}
                       >
-                        Defines the percentage of data processed for agent
-                        compass
+                        Controls Error Feed only. Eval tasks have their own
+                        sampling rate and are not affected by this. Error Feed
+                        uses very few credits.
                       </Typography>
                       <a
                         href="https://docs.futureagi.com/docs/error-feed/features/sampling"
@@ -246,9 +386,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                           fontWeight={"fontWeightMedium"}
                           sx={{
                             textDecoration: "underline",
-                            textDecorationColor: "blue.500",
+                            textDecorationColor: "status.info.fg",
                           }}
-                          color={"blue.500"}
+                          color={"status.info.fg"}
                         >
                           Docs
                         </Typography>
@@ -259,7 +399,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                     sx={{
                       border: "1px solid",
                       borderColor: "divider",
-                      borderRadius: 0.25,
+                      borderRadius: "4px",
                       display: "flex",
                       flexDirection: "row",
                       gap: 0.5,
@@ -279,6 +419,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                 <RHFSlider
                   control={control}
                   name={"samplingRate"}
+                  disabled={!canEdit}
                   helperText={errors.samplingRate?.message}
                   defaultValue={getSamplingRatePercent(projectDetail, module)}
                   min={0}
@@ -293,9 +434,6 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                     "& .MuiSlider-thumb": {
                       width: 8,
                       height: 8,
-                      "&::before": {
-                        boxShadow: "0 2px 12px 0 rgba(0,0,0,0.4)",
-                      },
                       "&:hover, &.Mui-focusVisible": {
                         boxShadow: `0px 0px 0px 8px ${"rgb(0 0 0 / 16%)"}`,
                         ...t.applyStyles("dark", {
@@ -322,24 +460,27 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                     mt: -1.5,
                   }}
                 >
-                  <Typography
-                    typography="s2"
-                    fontWeight="fontWeightMedium"
+                  <ButtonBase
+                    disabled={!canEdit}
                     onClick={() => setValue("samplingRate", 0)}
-                    sx={{ cursor: "pointer" }}
                   >
-                    0%
-                  </Typography>
-                  <Typography
-                    typography="s2"
-                    fontWeight="fontWeightMedium"
+                    <Typography typography="s2" fontWeight="fontWeightMedium">
+                      0%
+                    </Typography>
+                  </ButtonBase>
+                  <ButtonBase
+                    disabled={!canEdit}
                     onClick={() => setValue("samplingRate", 100)}
-                    sx={{ cursor: "pointer" }}
                   >
-                    100%
-                  </Typography>
+                    <Typography typography="s2" fontWeight="fontWeightMedium">
+                      100%
+                    </Typography>
+                  </ButtonBase>
                 </Box>
               </Box>
+            </ShowComponent>
+            <ShowComponent condition={module === "observe" && !!id}>
+              <OtlpForwardingSettings projectId={id} />
             </ShowComponent>
           </DialogContent>
 
@@ -348,6 +489,17 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               padding: theme.spacing(1.5),
             }}
           >
+            {!canDelete && (
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                sx={{ mr: "auto" }}
+              >
+                {canEdit
+                  ? "Only workspace or organization admins can delete projects."
+                  : "Ask a workspace admin for edit access."}
+              </Typography>
+            )}
             <Button
               aria-label="Cancel-configure-project"
               variant="outlined"
@@ -356,7 +508,6 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               onClick={handleClose}
               sx={{
                 width: "90px",
-                textTransform: "none",
               }}
             >
               Cancel
@@ -366,10 +517,10 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               variant="outlined"
               color="inherit"
               size="small"
+              disabled={!canDelete}
               onClick={handleDeleteClick}
               sx={{
                 minWidth: "90px",
-                textTransform: "none",
               }}
             >
               Delete
@@ -379,10 +530,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               type="submit"
               size="small"
               loading={isUpdating}
-              disabled={!isValid}
+              disabled={!canEdit || !isValid}
               sx={{
                 minWidth: "90px",
-                textTransform: "none",
               }}
               variant="contained"
               color="primary"
@@ -391,15 +541,17 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
             </LoadingButton>
           </DialogActions>
         </form>
-      </Dialog>
-      <DeleteProject
-        open={deleteDialogOpen}
-        onClose={() => setDeleteDialogOpen(false)}
-        projectId={projectDetail?.id}
-        projectName={projectDetail?.name}
-        projectType={module === "observe" ? "observe" : "experiment"}
-        onSuccess={handleDeleteSuccess}
-      />
+      </ClosableDialog>
+      {canDelete && (
+        <DeleteProject
+          open={deleteDialogOpen}
+          onClose={() => setDeleteDialogOpen(false)}
+          projectId={projectDetail?.id}
+          projectName={projectDetail?.name}
+          projectType={module === "observe" ? "observe" : "experiment"}
+          onSuccess={handleDeleteSuccess}
+        />
+      )}
     </>
   );
 };

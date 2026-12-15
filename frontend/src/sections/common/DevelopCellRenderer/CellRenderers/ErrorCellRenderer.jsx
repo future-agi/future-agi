@@ -96,7 +96,7 @@ const ErrorCellRenderer = ({
           }}
         >
           <Iconify
-            icon="mdi:lock-outline"
+            icon="solar:lock-linear"
             width={16}
             sx={{ flexShrink: 0, color: "text.primary" }}
           />
@@ -106,9 +106,7 @@ const ErrorCellRenderer = ({
             variant="text"
             onClick={handleUpgrade}
             sx={{
-              textTransform: "none",
               minWidth: 0,
-              padding: 0,
               color: "primary.main",
               textDecoration: "underline",
               whiteSpace: "nowrap",
@@ -132,7 +130,7 @@ const ErrorCellRenderer = ({
           width: "100%",
           height: "100%",
           border: "1px solid",
-          borderColor: "red.100",
+          borderColor: "status.danger.border",
           boxSizing: "border-box",
         }}
       >
@@ -174,10 +172,8 @@ const ErrorCellRenderer = ({
             <IconButton
               sx={{
                 width: "36px",
-                height: "28px",
                 border: "1px solid",
                 color: "primary.main",
-                borderRadius: 1,
               }}
               onClick={(e) => {
                 window["__reRunClick"] = true;
@@ -193,10 +189,27 @@ const ErrorCellRenderer = ({
     );
   }
 
+  const errorReason =
+    (typeof valueReason === "string" && valueReason.trim()) ||
+    (typeof valueInfos?.reason === "string" && valueInfos.reason.trim()) ||
+    (typeof valueInfos?.error === "string" && valueInfos.error.trim()) ||
+    "";
+  const rawPreserved = valueInfos?.preserved_value ?? valueInfos?.preservedValue;
+  const preservedScore =
+    rawPreserved !== undefined &&
+    rawPreserved !== null &&
+    String(rawPreserved).trim() !== ""
+      ? String(rawPreserved).trim()
+      : "";
+  const tooltipContent =
+    typeof formattedValueReason === "function" && valueReason?.length
+      ? formattedValueReason()
+      : errorReason;
+
   return (
     <CustomTooltip
-      show={Boolean(valueReason?.length)}
-      title={formattedValueReason()}
+      show={Boolean(errorReason)}
+      title={tooltipContent}
       enterDelay={500}
       enterNextDelay={500}
       leaveDelay={100}
@@ -209,13 +222,35 @@ const ErrorCellRenderer = ({
           color: "error.main",
           opacity: 1,
           flex: 1,
+          minWidth: 0,
           display: "flex",
+          flexDirection: preservedScore && errorReason ? "column" : "row",
           justifyContent: "center",
-          alignItems: "center",
+          alignItems: preservedScore && errorReason ? "flex-start" : "center",
+          px: 0.5,
+          gap: 0.25,
+          overflow: "hidden",
         }}
       >
-        <Typography variant="body2" align="center">
-          Error
+        {preservedScore ? (
+          <Typography
+            variant="body2"
+            color="text.primary"
+            fontWeight={500}
+            noWrap
+            sx={{ maxWidth: "100%" }}
+          >
+            {preservedScore}
+          </Typography>
+        ) : null}
+        <Typography
+          variant={preservedScore ? "caption" : "body2"}
+          color="error.main"
+          align={preservedScore ? "left" : "center"}
+          noWrap
+          sx={{ maxWidth: "100%" }}
+        >
+          {errorReason || (preservedScore ? "Re-run failed" : "Error")}
         </Typography>
       </Box>
     </CustomTooltip>

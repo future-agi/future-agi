@@ -15,16 +15,20 @@ from django.db.models import (
     Avg,
     Count,
     DecimalField,
+    F,
     FloatField,
     IntegerField,
     Max,
     Min,
     Q,
     Sum,
+    TextField,
     Value,
 )
+from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import (
     Coalesce,
+    NullIf,
     Substr,
     TruncDay,
     TruncHour,
@@ -34,6 +38,13 @@ from django.db.models.functions import (
 )
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+
+from agentcc.models.request_log import RequestLogTag
+from agentcc.services.cost_pricing import (
+    PRICED_LOG_Q,
+    UNPRICED_LOG_Q,
+    priced_total_or_none,
+)
 
 # ---------------------------------------------------------------------------
 # Time range utilities
@@ -58,6 +69,27 @@ GRANULARITY_DELTA = {
 ALLOWED_GRANULARITIES = set(TRUNC_MAP.keys())
 
 MAX_PERCENTILE_SAMPLE = 50_000
+
+# Client-cancelled requests (HTTP 499) are not server/gateway failures and must
+# not inflate error-rate KPIs or error breakdowns.
+_ANALYTICS_ERROR_Q = Q(is_error=True) & ~Q(status_code=499)
+_ERROR_FILTER = _ANALYTICS_ERROR_Q
+
+UNKNOWN_GROUP = "unknown"
+OTHER_GROUP = "Other"
+TAG_GROUPS = {tag.value for tag in RequestLogTag}
+# Caller-set tags are unbounded; grouped usage keeps the busiest series.
+MAX_USAGE_TAG_GROUPS = 10
+USAGE_SUMMED_FIELDS = (
+    "request_count",
+    "priced_request_count",
+    "unpriced_request_count",
+    "total_tokens",
+    "input_tokens",
+    "output_tokens",
+    "total_cost",
+    "error_count",
+)
 
 
 def parse_time_range(query_params):
@@ -129,6 +161,21 @@ def _compute_trend(current, previous):
     return round(((current - previous) / previous) * 100, 2)
 
 
+def _format_priced_avg(
+    total_cost: Decimal,
+    priced_count: int,
+    unpriced_count: int,
+    *,
+    empty_value: str,
+) -> str | None:
+    """Average cost over priced requests, or None when only unpriced logs exist."""
+    if priced_count > 0:
+        return str(total_cost / priced_count)
+    if unpriced_count > 0:
+        return None
+    return empty_value
+
+
 def _fill_empty_buckets(series, period_start, period_end, granularity, zero_row_fn):
     """Fill missing time buckets with zero-valued rows."""
     delta = GRANULARITY_DELTA.get(granularity, timedelta(hours=1))
@@ -148,6 +195,68 @@ def _fill_empty_buckets(series, period_start, period_end, granularity, zero_row_
         current += delta
 
     return filled
+
+
+def _annotate_tag_group(queryset, group_by):
+    """Expose a metadata tag as a column named after it, so it can be grouped on."""
+    if group_by not in TAG_GROUPS:
+        return queryset
+    return queryset.annotate(
+        **{
+            group_by: Coalesce(
+                NullIf(KeyTextTransform(group_by, "metadata"), Value("")),
+                Value(UNKNOWN_GROUP),
+                output_field=TextField(),
+            )
+        }
+    )
+
+
+def _group_name(row, group_by):
+    """Display name of a grouped row; a missing value reads as unknown."""
+    return str(row[group_by] or UNKNOWN_GROUP)
+
+
+def _folds_into_other(name):
+    """A caller's own group named Other joins the fold bucket, so one name never
+    becomes two series with the same key."""
+    return name == OTHER_GROUP
+
+
+def _fold_small_usage_groups(rows, group_by):
+    """Keep the MAX_USAGE_TAG_GROUPS busiest groups; sum the rest per bucket."""
+    totals = defaultdict(int)
+    for row in rows:
+        totals[row[group_by]] += row["request_count"]
+    if len(totals) <= MAX_USAGE_TAG_GROUPS:
+        return rows
+
+    ranked = sorted(totals, key=totals.get, reverse=True)
+    kept = set(
+        [name for name in ranked if not _folds_into_other(name)][:MAX_USAGE_TAG_GROUPS]
+    )
+    folded, other = [], {}
+    for row in rows:
+        if row[group_by] in kept:
+            folded.append(row)
+            continue
+        acc = other.setdefault(
+            row["bucket"],
+            {
+                "bucket": row["bucket"],
+                group_by: OTHER_GROUP,
+                "avg_latency_ms": 0.0,
+                **dict.fromkeys(USAGE_SUMMED_FIELDS, 0),
+            },
+        )
+        for field in USAGE_SUMMED_FIELDS:
+            acc[field] += row[field]
+        acc["avg_latency_ms"] += row["avg_latency_ms"] * row["request_count"]
+
+    for acc in other.values():
+        if acc["request_count"]:
+            acc["avg_latency_ms"] /= acc["request_count"]
+    return folded + list(other.values())
 
 
 def _truncate_dt(dt, granularity):
@@ -182,12 +291,18 @@ def get_overview_kpis(queryset, period_start, period_end):
     # Current period aggregates (single query)
     current = current_qs.aggregate(
         total_requests=Count("id"),
+        priced_requests=Count("id", filter=PRICED_LOG_Q),
+        unpriced_requests=Count("id", filter=UNPRICED_LOG_Q),
         total_tokens=Coalesce(
             Sum("total_tokens"), Value(0), output_field=IntegerField()
         ),
-        total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
+        total_cost=Coalesce(
+            Sum("cost", filter=PRICED_LOG_Q),
+            Value(Decimal("0")),
+            output_field=DecimalField(),
+        ),
         avg_latency_ms=Coalesce(Avg("latency_ms"), Value(0), output_field=FloatField()),
-        error_count=Count("id", filter=Q(is_error=True)),
+        error_count=Count("id", filter=_ANALYTICS_ERROR_Q),
         cache_hit_count=Count("id", filter=Q(cache_hit=True)),
     )
 
@@ -221,12 +336,18 @@ def get_overview_kpis(queryset, period_start, period_end):
     prev_qs = queryset.filter(started_at__gte=prev_start, started_at__lte=prev_end)
     prev = prev_qs.aggregate(
         total_requests=Count("id"),
+        priced_requests=Count("id", filter=PRICED_LOG_Q),
+        unpriced_requests=Count("id", filter=UNPRICED_LOG_Q),
         total_tokens=Coalesce(
             Sum("total_tokens"), Value(0), output_field=IntegerField()
         ),
-        total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
+        total_cost=Coalesce(
+            Sum("cost", filter=PRICED_LOG_Q),
+            Value(Decimal("0")),
+            output_field=DecimalField(),
+        ),
         avg_latency_ms=Coalesce(Avg("latency_ms"), Value(0), output_field=FloatField()),
-        error_count=Count("id", filter=Q(is_error=True)),
+        error_count=Count("id", filter=_ANALYTICS_ERROR_Q),
         cache_hit_count=Count("id", filter=Q(cache_hit=True)),
     )
 
@@ -248,6 +369,22 @@ def get_overview_kpis(queryset, period_start, period_end):
 
     prev_active_models = prev_qs.values("model").distinct().count()
 
+    current_cost = priced_total_or_none(
+        current["total_cost"],
+        current["priced_requests"],
+        current["unpriced_requests"],
+    )
+    prev_cost = priced_total_or_none(
+        prev["total_cost"],
+        prev["priced_requests"],
+        prev["unpriced_requests"],
+    )
+    cost_trend = (
+        None
+        if current_cost is None or prev_cost is None
+        else _compute_trend(current_cost, prev_cost)
+    )
+
     return {
         "total_requests": {
             "value": total_requests,
@@ -258,8 +395,10 @@ def get_overview_kpis(queryset, period_start, period_end):
             "trend": _compute_trend(current["total_tokens"], prev["total_tokens"]),
         },
         "total_cost": {
-            "value": str(current["total_cost"]),
-            "trend": _compute_trend(current["total_cost"], prev["total_cost"]),
+            "value": str(current_cost) if current_cost is not None else None,
+            "trend": cost_trend,
+            "priced_requests": current["priced_requests"],
+            "unpriced_requests": current["unpriced_requests"],
         },
         "avg_latency_ms": {
             "value": round(current["avg_latency_ms"], 2),
@@ -301,43 +440,62 @@ def get_usage_timeseries(
         started_at__gte=period_start, started_at__lte=period_end
     )
 
-    base_annotate = dict(
-        request_count=Count("id"),
-        total_tokens=Coalesce(
+    base_annotate = {
+        "request_count": Count("id"),
+        "priced_request_count": Count("id", filter=PRICED_LOG_Q),
+        "unpriced_request_count": Count("id", filter=UNPRICED_LOG_Q),
+        "total_tokens": Coalesce(
             Sum("total_tokens"), Value(0), output_field=IntegerField()
         ),
-        input_tokens=Coalesce(
+        "input_tokens": Coalesce(
             Sum("input_tokens"), Value(0), output_field=IntegerField()
         ),
-        output_tokens=Coalesce(
+        "output_tokens": Coalesce(
             Sum("output_tokens"), Value(0), output_field=IntegerField()
         ),
-        total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
-        error_count=Count("id", filter=Q(is_error=True)),
-        avg_latency_ms=Coalesce(Avg("latency_ms"), Value(0), output_field=FloatField()),
-    )
+        "total_cost": Coalesce(
+            Sum("cost", filter=PRICED_LOG_Q),
+            Value(Decimal("0")),
+            output_field=DecimalField(),
+        ),
+        "error_count": Count("id", filter=_ANALYTICS_ERROR_Q),
+        "avg_latency_ms": Coalesce(
+            Avg("latency_ms"), Value(0), output_field=FloatField()
+        ),
+    }
 
-    annotated = filtered_qs.annotate(bucket=TruncClass("started_at"))
-
-    allowed_groups = {"model", "provider"}
+    allowed_groups = {"model", "provider", *TAG_GROUPS}
     if group_by and group_by in allowed_groups:
         values_fields = ["bucket", group_by]
     else:
         group_by = None
         values_fields = ["bucket"]
 
+    annotated = _annotate_tag_group(filtered_qs, group_by).annotate(
+        bucket=TruncClass("started_at")
+    )
+
     rows = list(
         annotated.values(*values_fields).annotate(**base_annotate).order_by("bucket")
     )
+    if group_by in TAG_GROUPS:
+        rows = _fold_small_usage_groups(rows, group_by)
 
     # Format decimal values
     for row in rows:
-        row["total_cost"] = str(row["total_cost"])
+        bucket_cost = priced_total_or_none(
+            row["total_cost"],
+            row["priced_request_count"],
+            row["unpriced_request_count"],
+        )
+        row["total_cost"] = str(bucket_cost) if bucket_cost is not None else None
         row["avg_latency_ms"] = round(row["avg_latency_ms"], 2)
 
     def _zero_row():
         return {
             "request_count": 0,
+            "priced_request_count": 0,
+            "unpriced_request_count": 0,
             "total_tokens": 0,
             "input_tokens": 0,
             "output_tokens": 0,
@@ -354,7 +512,7 @@ def get_usage_timeseries(
     else:
         groups = defaultdict(list)
         for row in rows:
-            key = row.pop(group_by, "unknown")
+            key = row.pop(group_by, UNKNOWN_GROUP)
             groups[key].append(row)
 
         # Fill each group
@@ -377,7 +535,14 @@ def get_usage_timeseries(
 
 def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top_n=10):
     """Return cost breakdown by a categorical dimension."""
-    allowed_groups = {"model", "provider", "api_key_id", "user_id", "routing_strategy"}
+    allowed_groups = {
+        "model",
+        "provider",
+        "api_key_id",
+        "user_id",
+        "routing_strategy",
+        *TAG_GROUPS,
+    }
     if group_by not in allowed_groups:
         group_by = "model"
 
@@ -387,39 +552,72 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
 
     # Grand total
     grand_total_agg = filtered_qs.aggregate(
-        grand_total=Coalesce(Sum("cost"), Value(0), output_field=DecimalField())
+        grand_total=Coalesce(
+            Sum("cost", filter=PRICED_LOG_Q),
+            Value(Decimal("0")),
+            output_field=DecimalField(),
+        ),
+        priced_request_count=Count("id", filter=PRICED_LOG_Q),
+        unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
     )
     grand_total = grand_total_agg["grand_total"]
+    grand_priced = grand_total_agg["priced_request_count"]
+    grand_unpriced = grand_total_agg["unpriced_request_count"]
+    grand_total_value = priced_total_or_none(grand_total, grand_priced, grand_unpriced)
 
     # Group and aggregate
     all_rows = list(
-        filtered_qs.values(group_by)
+        _annotate_tag_group(filtered_qs, group_by)
+        .values(group_by)
         .annotate(
-            total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
+            total_cost=Coalesce(
+                Sum("cost", filter=PRICED_LOG_Q),
+                Value(Decimal("0")),
+                output_field=DecimalField(),
+            ),
+            priced_cost_sort=Sum("cost", filter=PRICED_LOG_Q),
             request_count=Count("id"),
+            priced_request_count=Count("id", filter=PRICED_LOG_Q),
+            unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
             total_tokens=Coalesce(
                 Sum("total_tokens"), Value(0), output_field=IntegerField()
             ),
         )
-        .order_by("-total_cost")
+        .order_by(F("priced_cost_sort").desc(nulls_last=True), "-request_count")
     )
 
-    top_rows = all_rows[:top_n]
-    remaining_rows = all_rows[top_n:]
+    top_rows, remaining_rows = [], []
+    for row in all_rows:
+        keeps_own_row = len(top_rows) < top_n and not _folds_into_other(
+            _group_name(row, group_by)
+        )
+        (top_rows if keeps_own_row else remaining_rows).append(row)
 
     breakdown = []
     for row in top_rows:
         cost = row["total_cost"]
         count = row["request_count"]
-        pct = float(cost / grand_total * 100) if grand_total > 0 else 0.0
-        avg_cost = str(cost / count) if count > 0 else "0.000000"
+        priced_count = row["priced_request_count"]
+        unpriced_count = row["unpriced_request_count"]
+        row_cost = priced_total_or_none(cost, priced_count, unpriced_count)
+        pct = (
+            float(cost / grand_total * 100)
+            if row_cost is not None and grand_total > 0
+            else 0.0
+        )
+        avg_cost = _format_priced_avg(
+            cost, priced_count, unpriced_count, empty_value="0.000000"
+        )
 
         breakdown.append(
             {
-                "name": str(row[group_by] or "unknown"),
-                "total_cost": str(cost),
+                "name": _group_name(row, group_by),
+                "total_cost": str(row_cost) if row_cost is not None else None,
                 "percentage": round(pct, 2),
                 "request_count": count,
+                "priced_request_count": priced_count,
+                "unpriced_request_count": unpriced_count,
+                "unpriced_requests": unpriced_count,
                 "total_tokens": row["total_tokens"],
                 "avg_cost_per_request": avg_cost,
             }
@@ -427,27 +625,44 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
 
     # "Other" bucket
     if remaining_rows:
-        other_cost = sum(r["total_cost"] for r in remaining_rows)
+        other_cost = sum((r["total_cost"] for r in remaining_rows), Decimal("0"))
         other_count = sum(r["request_count"] for r in remaining_rows)
-        other_tokens = sum(r["total_tokens"] for r in remaining_rows)
-        pct = float(other_cost / grand_total * 100) if grand_total > 0 else 0.0
+        other_priced = sum(r["priced_request_count"] for r in remaining_rows)
+        other_unpriced = sum(r["unpriced_request_count"] for r in remaining_rows)
+        other_row_cost = priced_total_or_none(other_cost, other_priced, other_unpriced)
+        pct = (
+            float(other_cost / grand_total * 100)
+            if other_row_cost is not None and grand_total > 0
+            else 0.0
+        )
+        other_avg = _format_priced_avg(
+            other_cost, other_priced, other_unpriced, empty_value="0.000000"
+        )
+        other_cost_str = str(other_row_cost) if other_row_cost is not None else None
 
         breakdown.append(
             {
-                "name": "Other",
-                "total_cost": str(other_cost),
+                "name": OTHER_GROUP,
+                "total_cost": other_cost_str,
                 "percentage": round(pct, 2),
                 "request_count": other_count,
-                "total_tokens": other_tokens,
-                "avg_cost_per_request": (
-                    str(other_cost / other_count) if other_count > 0 else "0.000000"
-                ),
+                "priced_request_count": other_priced,
+                "unpriced_request_count": other_unpriced,
+                "unpriced_requests": other_unpriced,
+                "total_tokens": sum(r["total_tokens"] for r in remaining_rows),
+                "avg_cost_per_request": other_avg,
             }
         )
 
+    grand_total_str = str(grand_total_value) if grand_total_value is not None else None
+    # ``unpriced_requests`` repeats ``unpriced_request_count`` under the name the
+    # Gateway analytics UI reads for the range, each group and each model row.
     return {
         "group_by": group_by,
-        "total_cost": str(grand_total),
+        "total_cost": grand_total_str,
+        "priced_request_count": grand_priced,
+        "unpriced_request_count": grand_unpriced,
+        "unpriced_requests": grand_unpriced,
         "breakdown": breakdown,
     }
 
@@ -563,7 +778,7 @@ def get_error_breakdown(
     """Return error analysis with breakdown and timeseries."""
     TruncClass = get_trunc_class(granularity)
 
-    allowed_groups = {"status_code", "model", "provider", "error_message"}
+    allowed_groups = {"status_code", "model", "provider", "error_message", *TAG_GROUPS}
     if group_by not in allowed_groups:
         group_by = "status_code"
 
@@ -574,7 +789,7 @@ def get_error_breakdown(
     # Overall counts
     overall = filtered_qs.aggregate(
         total_requests=Count("id"),
-        total_errors=Count("id", filter=Q(is_error=True)),
+        total_errors=Count("id", filter=_ANALYTICS_ERROR_Q),
     )
     total_requests = overall["total_requests"]
     total_errors = overall["total_errors"]
@@ -583,7 +798,7 @@ def get_error_breakdown(
     )
 
     # Breakdown
-    error_qs = filtered_qs.filter(is_error=True)
+    error_qs = _annotate_tag_group(filtered_qs.filter(_ANALYTICS_ERROR_Q), group_by)
 
     if group_by == "error_message":
         group_field = "error_truncated"
@@ -603,7 +818,7 @@ def get_error_breakdown(
 
     breakdown = []
     for row in breakdown_rows:
-        name = str(row[group_field] or "unknown")
+        name = _group_name(row, group_field)
         error_count = row["error_count"]
         pct_of_errors = (error_count / total_errors * 100) if total_errors > 0 else 0.0
         err_rate = (error_count / total_requests * 100) if total_requests > 0 else 0.0
@@ -639,7 +854,7 @@ def get_error_breakdown(
         filtered_qs.annotate(bucket=TruncClass("started_at"))
         .values("bucket")
         .annotate(
-            error_count=Count("id", filter=Q(is_error=True)),
+            error_count=Count("id", filter=_ANALYTICS_ERROR_Q),
             total_count=Count("id"),
         )
         .order_by("bucket")
@@ -691,6 +906,8 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
         filtered_qs.values("model")
         .annotate(
             request_count=Count("id"),
+            priced_request_count=Count("id", filter=PRICED_LOG_Q),
+            unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
             total_tokens=Coalesce(
                 Sum("total_tokens"), Value(0), output_field=IntegerField()
             ),
@@ -700,11 +917,15 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
             avg_output_tokens=Coalesce(
                 Avg("output_tokens"), Value(0), output_field=FloatField()
             ),
-            total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
+            total_cost=Coalesce(
+                Sum("cost", filter=PRICED_LOG_Q),
+                Value(Decimal("0")),
+                output_field=DecimalField(),
+            ),
             avg_latency_ms=Coalesce(
                 Avg("latency_ms"), Value(0), output_field=FloatField()
             ),
-            error_count=Count("id", filter=Q(is_error=True)),
+            error_count=Count("id", filter=_ANALYTICS_ERROR_Q),
             cache_hit_count=Count("id", filter=Q(cache_hit=True)),
             guardrail_trigger_count=Count("id", filter=Q(guardrail_triggered=True)),
         )
@@ -745,8 +966,13 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
         pcts = _compute_percentiles(latency_values, (0.50, 0.95, 0.99))
 
         # Derived fields
-        avg_cost = (
-            row["total_cost"] / request_count if request_count > 0 else Decimal("0")
+        priced_count = row["priced_request_count"]
+        unpriced_count = row["unpriced_request_count"]
+        model_cost = priced_total_or_none(
+            row["total_cost"], priced_count, unpriced_count
+        )
+        avg_cost = _format_priced_avg(
+            row["total_cost"], priced_count, unpriced_count, empty_value="0"
         )
         error_rate = (
             (row["error_count"] / request_count * 100) if request_count > 0 else 0.0
@@ -774,11 +1000,14 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
                 "model": model_name,
                 "provider": provider,
                 "request_count": request_count,
+                "priced_request_count": priced_count,
+                "unpriced_request_count": unpriced_count,
+                "unpriced_requests": unpriced_count,
                 "total_tokens": row["total_tokens"],
                 "avg_input_tokens": round(row["avg_input_tokens"], 1),
                 "avg_output_tokens": round(row["avg_output_tokens"], 1),
-                "total_cost": str(row["total_cost"]),
-                "avg_cost_per_request": str(avg_cost),
+                "total_cost": str(model_cost) if model_cost is not None else None,
+                "avg_cost_per_request": avg_cost,
                 "avg_latency_ms": round(row["avg_latency_ms"], 2),
                 "p50_latency_ms": round(pcts[0.50], 2),
                 "p95_latency_ms": round(pcts[0.95], 2),

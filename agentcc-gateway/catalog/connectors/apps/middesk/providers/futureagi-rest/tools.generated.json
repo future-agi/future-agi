@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.middesk.com/reference/introduction",
+    "sha256": "d7f36ac3f13e62231231c8f2bed7a2a4131a0c7e9c1440bdebfa4a6fe3af8b78"
+  },
+  "tools": [
+    {
+      "name": "list_middesk_businesses",
+      "title": "List Middesk middesk businesses",
+      "description": "Retrieve a paginated list of middesk businesses from Middesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/businesses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/in_review/approved/rejected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum middesk businesses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_middesk_business",
+      "title": "Get Middesk middesk business",
+      "description": "Fetch full details for one Middesk middesk business by middesk_business_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/businesses/{middesk_business_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/in_review/approved/rejected"
+          },
+          "middesk_business_id": {
+            "type": "string",
+            "description": "Middesk middesk business identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "middesk_business_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_middesk_businesses",
+      "title": "Search Middesk middesk businesses",
+      "description": "Search and filter Middesk middesk businesses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/businesses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/in_review/approved/rejected"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for middesk businesses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_middesk_business",
+      "title": "Create Middesk middesk business",
+      "description": "Create a new middesk business record in Middesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/businesses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/in_review/approved/rejected"
+          },
+          "name": {
+            "type": "string",
+            "description": "Applicant legal name"
+          },
+          "tin": {
+            "type": "string",
+            "description": "Federal EIN/TIN"
+          },
+          "addresses": {
+            "type": "array",
+            "description": "Business street addresses",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_middesk_business",
+      "title": "Update Middesk middesk business",
+      "description": "Update fields on an existing Middesk middesk business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/businesses/{middesk_business_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/in_review/approved/rejected"
+          },
+          "middesk_business_id": {
+            "type": "string",
+            "description": "Middesk middesk business identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Applicant legal name"
+          },
+          "tin": {
+            "type": "string",
+            "description": "Federal EIN/TIN"
+          },
+          "addresses": {
+            "type": "array",
+            "description": "Business street addresses",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "middesk_business_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_middesk_documents",
+      "title": "List Middesk middesk documents",
+      "description": "Retrieve a paginated list of middesk documents from Middesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum middesk documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_middesk_document",
+      "title": "Get Middesk middesk document",
+      "description": "Fetch full details for one Middesk middesk document by middesk_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{middesk_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "middesk_document_id": {
+            "type": "string",
+            "description": "Middesk middesk document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "middesk_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_middesk_document",
+      "title": "Create Middesk middesk document",
+      "description": "Create a new middesk document record in Middesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "Middesk business UUID"
+          },
+          "document_type": {
+            "type": "string",
+            "description": "articles_of_incorporation/ein_letter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "business_id",
+          "document_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_middesk_document",
+      "title": "Delete Middesk middesk document",
+      "description": "Permanently delete a middesk document from Middesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/documents/{middesk_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "middesk_document_id": {
+            "type": "string",
+            "description": "Middesk middesk document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "middesk_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_middesk_subscriptions",
+      "title": "List Middesk middesk subscriptions",
+      "description": "Retrieve a paginated list of middesk subscriptions from Middesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active monitoring"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum middesk subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_middesk_subscription",
+      "title": "Get Middesk middesk subscription",
+      "description": "Fetch full details for one Middesk middesk subscription by middesk_subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{middesk_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active monitoring"
+          },
+          "middesk_subscription_id": {
+            "type": "string",
+            "description": "Middesk middesk subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "middesk_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_middesk_subscription",
+      "title": "Create Middesk middesk subscription",
+      "description": "Create a new middesk subscription record in Middesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active monitoring"
+          },
+          "business_id": {
+            "type": "string",
+            "description": "Middesk business UUID"
+          },
+          "watch_types": {
+            "type": "array",
+            "description": "sos/liens/bankruptcy",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "business_id",
+          "watch_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_middesk_subscription",
+      "title": "Delete Middesk middesk subscription",
+      "description": "Permanently delete a middesk subscription from Middesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscriptions/{middesk_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active monitoring"
+          },
+          "middesk_subscription_id": {
+            "type": "string",
+            "description": "Middesk middesk subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "middesk_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_middesk_tax_regs",
+      "title": "List Middesk middesk tax regs",
+      "description": "Retrieve a paginated list of middesk tax regs from Middesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tax-registrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum middesk tax regs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_middesk_tax_reg",
+      "title": "Get Middesk middesk tax reg",
+      "description": "Fetch full details for one Middesk middesk tax reg by middesk_tax_reg_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tax-registrations/{middesk_tax_reg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/completed"
+          },
+          "middesk_tax_reg_id": {
+            "type": "string",
+            "description": "Middesk middesk tax reg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "middesk_tax_reg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_middesk_tax_regs",
+      "title": "Search Middesk middesk tax regs",
+      "description": "Search and filter Middesk middesk tax regs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tax-registrations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/pending/completed"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for middesk tax regs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "order_middesk_sos_doc",
+      "title": "Order Middesk Certified SOS Filing",
+      "description": "Retrieve official Secretary of State Certificate of Good Standing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/businesses/{business_id}/documents/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "Middesk business UUID"
+          },
+          "document_type": {
+            "type": "string",
+            "description": "certificate_of_good_standing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "business_id",
+          "document_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_middesk_tin",
+      "title": "Run Middesk IRS TIN Match",
+      "description": "Verify business legal name against IRS Federal EIN records.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/businesses/{business_id}/tin_verification"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "Middesk business UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.middesk.com",
+        "required": [
+          "business_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

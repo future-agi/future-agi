@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "clarifai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/clarifai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Key "
+      secret: true
+      label: "Clarifai API key"
+      help: "API credential from your Clarifai developer settings."
+      helpUrl: "https://docs.clarifai.com"
+  verify:
+    tool: "list_clarifai_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.clarifai.com"
+    format: "openapi-3"
+    sha256: "df73e8258241522284d79b51641b436a4fbd057f6de6ac32494e9a2366eb3c03"
+    licence: "Vendor API specification at clarifai.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.clarifai.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

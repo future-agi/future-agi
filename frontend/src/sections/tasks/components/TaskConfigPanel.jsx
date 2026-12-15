@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -7,20 +14,18 @@ import {
   Divider,
   FormHelperText,
   IconButton,
+  Link,
   Tab,
-  Tabs,
   TextField,
   Tooltip,
   Typography,
-  useTheme,
 } from "@mui/material";
 import { useFieldArray, useFormState, useWatch } from "react-hook-form";
-import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import _ from "lodash";
 import Iconify from "src/components/iconify";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
+import TaskProjectField from "./TaskProjectField";
 import FilterErrorBoundary from "src/components/ComplexFilter/FilterErrorBoundary";
 import {
   EvalPickerDrawer,
@@ -29,10 +34,25 @@ import {
 import { enqueueSnackbar } from "src/components/snackbar";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import TaskSchedulingSection from "./TaskSchedulingSection";
+import TaskSamplingSection from "./task_sampling_section";
+import TaskExecutionFields from "src/sections/common/EvalsTasks/TaskExecutionFields";
+import TaskWebhookFields from "src/sections/common/EvalsTasks/TaskWebhookFields";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { mappingChipLabel } from "src/sections/evals/utils/evalMappingPath";
 import TaskFilterBar from "./TaskFilterBar";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
+import { nextTaskRowTypeForProject } from "../taskProjectKind";
+import { useObserveProjects } from "../hooks/useObserveProjects";
+import { scrollCueSx, useMoreBelow } from "./previewCounts";
+import TaskSourceSelector from "./TaskSourceSelector";
+
+const NO_OBSERVE_PROJECTS_MESSAGE =
+  "No Observe projects yet: send your first trace to create one";
+const NO_OBSERVE_PROJECTS_SENTENCE =
+  "No Observe projects yet. Send your first trace to create one.";
 
 const ROW_TYPE_OPTIONS = [
   { value: "spans", label: "Spans", icon: "solar:layers-outline" },
@@ -54,7 +74,8 @@ const SectionHeader = ({ title, subtitle, action }) => (
       <Typography
         variant="subtitle2"
         fontWeight={600}
-        sx={{ fontSize: "13px" }}
+        component="h2"
+        sx={{ fontSize: "12px" }}
       >
         {title}
       </Typography>
@@ -97,8 +118,6 @@ const EVAL_TYPE_META = {
 
 // ── Configured Eval Card ──
 const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
-  const theme = useTheme();
-  const invalid = !evalItem?.id;
   const name =
     evalItem?.name ||
     evalItem?.evalTemplate?.name ||
@@ -135,10 +154,7 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
         borderRadius: 1,
         border: "1px solid",
         borderColor: hasError ? "error.main" : "divider",
-        bgcolor:
-          theme.palette.mode === "dark"
-            ? "rgba(255,255,255,0.02)"
-            : "rgba(0,0,0,0.01)",
+        bgcolor: "background.neutral",
         transition: "border-color 0.15s",
         "&:hover": { borderColor: hasError ? "error.main" : "primary.main" },
       }}
@@ -161,7 +177,7 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
             variant="body2"
             fontWeight={500}
             noWrap
-            sx={{ fontSize: "13px" }}
+            sx={{ fontSize: "12px" }}
           >
             {name}
           </Typography>
@@ -176,8 +192,6 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
               }
               size="small"
               sx={{
-                height: 18,
-                fontSize: "10px",
                 bgcolor: "background.neutral",
                 color: "text.secondary",
                 "& .MuiChip-label": { px: 0.5 },
@@ -189,8 +203,6 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
               label={model}
               size="small"
               sx={{
-                height: 18,
-                fontSize: "10px",
                 bgcolor: "background.neutral",
                 color: "text.secondary",
                 "& .MuiChip-label": { px: 0.5 },
@@ -203,8 +215,6 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
               size="small"
               variant="outlined"
               sx={{
-                height: 18,
-                fontSize: "10px",
                 borderColor: "divider",
                 color: "text.secondary",
                 "& .MuiChip-label": { px: 0.5 },
@@ -218,7 +228,7 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
             sx={{
               display: "block",
               mt: 0.5,
-              fontSize: "11px",
+              fontSize: "12px",
               color: "error.main",
             }}
           >
@@ -233,8 +243,6 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
                 label={mappingChipLabel(key, evalItem.mapping[key])}
                 size="small"
                 sx={{
-                  fontSize: "10px",
-                  height: 18,
                   bgcolor: "background.neutral",
                   color: "text.secondary",
                   fontFamily: "monospace",
@@ -247,8 +255,6 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
                 label={`+${mappedKeys.length - 4}`}
                 size="small"
                 sx={{
-                  fontSize: "10px",
-                  height: 18,
                   "& .MuiChip-label": { px: 0.5 },
                 }}
               />
@@ -264,7 +270,7 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
               onClick={onEdit}
               sx={{ p: 0.25, color: "text.secondary" }}
             >
-              <Iconify icon="solar:pen-2-linear" width={15} />
+              <Iconify icon="solar:pen-2-linear" width={16} />
             </IconButton>
           </Tooltip>
         )}
@@ -274,7 +280,7 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
             onClick={onRemove}
             sx={{ p: 0.25, color: "text.secondary" }}
           >
-            <Iconify icon="mingcute:close-line" width={16} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Tooltip>
       </Box>
@@ -293,21 +299,54 @@ const TaskConfigPanel = ({
   mode,
   control,
   setValue,
-  getValues: _getValues,
+  getValues,
   projectLocked = false,
   initialProjectName = null,
+  // Room under the last control: the footer's height plus 16 px, measured by
+  // the page that owns the footer.
+  bottomInset = 80,
+  addEvaluationButtonRef,
 }) => {
   const [evalPickerOpen, setEvalPickerOpen] = useState(false);
+  // The form can open scrolled mid-page (restored scroll, focus); start at top.
+  const {
+    ref: scrollRef,
+    moreBelow,
+    measure: measureMoreBelow,
+  } = useMoreBelow();
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    measureMoreBelow();
+  }, [scrollRef, measureMoreBelow]);
   // Index of the eval currently being edited. null means "add mode".
   const [editingIndex, setEditingIndex] = useState(null);
   const { errors } = useFormState({ control });
 
   const project = useWatch({ control, name: "project" });
+  const sourceType = useWatch({ control, name: "sourceType" }) || "trace";
+  const datasetId = useWatch({ control, name: "datasetId" }) || "";
+  const datasetName = useWatch({ control, name: "datasetName" }) || "";
+  const datasetVersionId =
+    useWatch({ control, name: "datasetVersionId" }) || "";
+  const rowIds = useWatch({ control, name: "rowIds" }) || null;
+  const columnMapping = useWatch({ control, name: "columnMapping" }) || {};
+  const isDatasetSource = sourceType === "dataset";
   const rowType = useWatch({ control, name: "rowType" }) || "spans";
+  // One word for what the task runs on, the same in every section.
+  const rowNoun = isDatasetSource
+    ? "dataset rows"
+    : rowType === "sessions"
+      ? "sessions"
+      : rowType === "traces"
+        ? "traces"
+        : rowType === "voiceCalls"
+          ? "voice calls"
+          : "spans";
   const taskFilters = useWatch({ control, name: "filters" });
   const startDate = useWatch({ control, name: "startDate" });
   const endDate = useWatch({ control, name: "endDate" });
   const isProjectSelected = !!project;
+  const isSourceReady = isDatasetSource ? !!datasetId : isProjectSelected;
   // row_type is immutable after task creation — the dispatcher, the
   // target_type on every EvalLogger row, and the dedup index are all
   // wired off it. The BE rejects row_type on PATCH; the FE matches by
@@ -315,22 +354,34 @@ const TaskConfigPanel = ({
   const rowTypeLocked = mode === "edit";
 
   // Fetch project details to detect voice projects (simulator source)
-  const { data: projectDetails } = useGetProjectDetails(
-    project,
-    isProjectSelected,
-  );
+  const { data: projectDetails, isSuccess: projectDetailsResolved } =
+    useGetProjectDetails(project, isProjectSelected);
   const isVoiceProject = projectDetails?.source === PROJECT_SOURCE.SIMULATOR;
 
   // Auto-set rowType to voiceCalls when voice project is detected,
   // default to "spans" otherwise.
   useEffect(() => {
-    if (!isProjectSelected) return;
-    if (isVoiceProject && rowType !== "voiceCalls") {
-      setValue("rowType", "voiceCalls");
-    } else if (!isVoiceProject && rowType === "voiceCalls") {
-      setValue("rowType", "spans");
-    }
-  }, [isProjectSelected, isVoiceProject, rowType, setValue]);
+    // A pending project-detail query is not evidence that the project is
+    // non-voice. Treating undefined as non-voice caused voice -> spans ->
+    // voice transitions, aborting two list reads before Live Preview could
+    // issue the one correct request. Existing tasks also have an immutable
+    // row type and must never be rewritten by this project-kind helper.
+    const nextRowType = nextTaskRowTypeForProject({
+      isProjectSelected,
+      projectDetailsResolved,
+      projectSource: projectDetails?.source,
+      rowType,
+      rowTypeLocked,
+    });
+    if (nextRowType) setValue("rowType", nextRowType);
+  }, [
+    isProjectSelected,
+    projectDetails?.source,
+    projectDetailsResolved,
+    rowType,
+    rowTypeLocked,
+    setValue,
+  ]);
 
   const {
     fields: configuredEvals,
@@ -373,13 +424,7 @@ const TaskConfigPanel = ({
   const evalsDetailsErrorMessage = _.get(errors, "evalsDetails")?.message || "";
 
   // Projects list — only fetch in create mode (not locked)
-  const { data: projectsList } = useQuery({
-    queryKey: ["project-list"],
-    queryFn: () =>
-      axios.get(endpoints.project.listProjects(), {
-        params: { project_type: "observe" },
-      }),
-    select: (data) => data.data?.result?.projects,
+  const { projectsList, noObserveProjects } = useObserveProjects({
     enabled: !projectLocked,
   });
 
@@ -443,9 +488,10 @@ const TaskConfigPanel = ({
         }
       } catch (error) {
         enqueueSnackbar(
-          error?.response?.data?.result ||
-            error?.response?.data?.error ||
-            "Failed to save evaluation",
+          getSafeActionErrorMessage(
+            error,
+            "Evaluation could not be saved. Please retry.",
+          ),
           { variant: "error" },
         );
         throw error;
@@ -526,267 +572,336 @@ const TaskConfigPanel = ({
         sx={{
           display: "flex",
           flexDirection: "column",
-          gap: 2.5,
-          p: 2.5,
-          overflow: "auto",
           height: "100%",
+          minHeight: 0,
         }}
       >
-        {/* ── Basic Info ── */}
-        <Box>
-          <SectionHeader
-            title="Basic Info"
-            subtitle="Name and target project for this task"
-          />
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-            <FormTextFieldV2
-              control={control}
-              fieldName="name"
-              size="small"
-              label="Task Name"
-              variant="outlined"
-              fullWidth
-              placeholder="Enter task name"
-              required
-              disabled={mode === "edit"}
-            />
-
-            {projectLocked ? (
-              <TextField
-                size="small"
-                label="Project"
-                variant="outlined"
-                fullWidth
-                value={resolvedProjectName || ""}
-                disabled
-                InputLabelProps={{ shrink: true }}
-                helperText="Project cannot be changed after creation"
-              />
-            ) : (
-              <FormSearchSelectFieldControl
-                control={control}
-                fieldName="project"
-                size="small"
-                label="Project"
-                required
-                options={
-                  projectsList?.map((p) => ({
-                    label: p.name,
-                    value: p.id,
-                  })) || []
-                }
-                onChange={handleProjectFieldChange}
-                style={{ width: "100%" }}
-                noOptions="No projects available"
-              />
-            )}
-
-            {/* Target type tabs — hidden for voice projects */}
-            {isProjectSelected && !isVoiceProject && (
-              <Box>
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ fontSize: "11px", display: "block", mb: 0.75 }}
-                >
-                  Run evaluations on
-                </Typography>
-                <Tabs
-                  value={rowType}
-                  onChange={(_, v) => {
-                    if (rowTypeLocked) return;
-                    setValue("rowType", v);
-                  }}
-                  variant="standard"
-                  scrollButtons={false}
-                  TabIndicatorProps={{ style: { display: "none" } }}
-                  sx={{
-                    minHeight: 28,
-                    "& .MuiTabs-scroller": { overflow: "visible !important" },
-                    "& .MuiTab-root": {
-                      minHeight: 28,
-                      px: 1.25,
-                      py: 0,
-                      mr: "0px !important",
-                      textTransform: "none",
-                      fontSize: "12px",
-                      borderRadius: "6px",
-                      minWidth: "auto",
-                    },
-                    border: "1px solid",
-                    borderColor: "divider",
-                    p: "2px",
-                    borderRadius: "8px",
-                    width: "fit-content",
-                    bgcolor: (theme) =>
-                      theme.palette.mode === "dark"
-                        ? "rgba(255,255,255,0.04)"
-                        : "background.neutral",
-                  }}
-                >
-                  {ROW_TYPE_OPTIONS.map((t) => (
-                    <Tab
-                      key={t.value}
-                      value={t.value}
-                      disabled={rowTypeLocked && rowType !== t.value}
-                      label={
-                        <Box
-                          sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 0.5,
-                          }}
-                        >
-                          <Iconify icon={t.icon} width={13} />
-                          {t.label}
-                        </Box>
-                      }
-                      sx={{
-                        bgcolor:
-                          rowType === t.value
-                            ? (theme) =>
-                                theme.palette.mode === "dark"
-                                  ? "rgba(255,255,255,0.12)"
-                                  : "background.paper"
-                            : "transparent",
-                        boxShadow:
-                          rowType === t.value
-                            ? (theme) =>
-                                theme.palette.mode === "dark"
-                                  ? "none"
-                                  : "0 1px 3px rgba(0,0,0,0.08)"
-                            : "none",
-                        borderRadius: "6px",
-                        fontWeight: rowType === t.value ? 600 : 400,
-                        color:
-                          rowType === t.value
-                            ? "text.primary"
-                            : "text.disabled",
-                      }}
-                    />
-                  ))}
-                </Tabs>
-              </Box>
-            )}
-          </Box>
-        </Box>
-
-        <Divider />
-
-        {/* Everything below Basic Info is disabled until a project is selected */}
         <Box
+          ref={scrollRef}
+          onScroll={measureMoreBelow}
+          data-testid="task-settings-scroll"
           sx={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 2.5,
-            opacity: isProjectSelected ? 1 : 0.45,
-            pointerEvents: isProjectSelected ? "auto" : "none",
-            transition: "opacity 0.15s",
+            flex: 1,
+            minHeight: 0,
+            minWidth: 0,
+            overflow: "auto",
+            scrollPaddingBottom: "48px",
+            // Room under the last control so the footer never cuts it.
+            pb: `${bottomInset}px`,
+            boxSizing: "border-box",
           }}
         >
-          {!isProjectSelected && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ fontSize: "11px", display: "block", fontStyle: "italic" }}
-            >
-              Select a project to configure filters, scheduling, and
-              evaluations.
-            </Typography>
-          )}
-
-          {/* ── Evaluations ── */}
-          <Box>
-            <SectionHeader
-              title="Evaluations"
-              subtitle="Configure which evals run against matching rows"
-              action={
-                <Button
-                  variant="outlined"
-                  size="small"
-                  disabled={!isProjectSelected}
-                  onClick={handleAddEval}
-                  startIcon={<Iconify icon="mingcute:add-line" width={14} />}
-                  sx={{
-                    textTransform: "none",
-                    fontWeight: 500,
-                    fontSize: "12px",
-                    height: 28,
-                  }}
-                >
-                  Add Evaluation
-                </Button>
-              }
-            />
-
-            {configuredEvals.length > 0 ? (
-              <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                {configuredEvals.map((evalItem, index) => (
-                  <ConfiguredEvalCard
-                    key={evalItem.id || index}
-                    evalItem={evalItem}
-                    onEdit={() => handleEditEval(index)}
-                    onRemove={() => removeEval(index)}
-                  />
-                ))}
-              </Box>
-            ) : (
-              <Box
-                sx={{
-                  p: 3,
-                  textAlign: "center",
-                  borderRadius: 1,
-                  border: "1px dashed",
-                  borderColor: "divider",
-                }}
-              >
-                <Typography
-                  variant="body2"
-                  color="text.disabled"
-                  sx={{ fontSize: "13px" }}
-                >
-                  No evaluations added yet
-                </Typography>
-              </Box>
-            )}
-
-            {evalsDetailsErrorMessage && (
-              <FormHelperText error sx={{ pl: 1, mt: 0.5 }}>
-                {evalsDetailsErrorMessage}
-              </FormHelperText>
-            )}
-          </Box>
-
-          <Divider />
-
-          {/* ── Filters ── */}
-          <Box>
-            <SectionHeader
-              title="Filters"
-              subtitle={`Narrow down which ${rowType === "sessions" ? "sessions" : rowType === "traces" ? "traces" : rowType === "voiceCalls" ? "voice calls" : "spans"} this task runs on`}
-            />
-            <FilterErrorBoundary>
-              <TaskFilterBar
-                control={control}
-                setValue={setValue}
-                projectId={project}
-                isSimulator={isVoiceProject}
-                rowType={rowType}
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 2.5,
+              pt: 2.5,
+              px: 2.5,
+              minWidth: 0,
+            }}
+          >
+            {/* ── Basic Info ── */}
+            <Box>
+              <SectionHeader
+                title="Basic info"
+                subtitle="Name and target project for this task"
               />
-            </FilterErrorBoundary>
-          </Box>
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                <FormTextFieldV2
+                  control={control}
+                  fieldName="name"
+                  size="small"
+                  label="Task name"
+                  variant="outlined"
+                  fullWidth
+                  placeholder="Enter task name"
+                  required
+                  disabled={mode === "edit"}
+                />
 
-          <Divider />
+                {(mode === "create" || isDatasetSource) && (
+                  <TaskSourceSelector
+                    sourceType={sourceType}
+                    onSourceTypeChange={(next) =>
+                      setValue("sourceType", next, { shouldDirty: true })
+                    }
+                    datasetId={datasetId}
+                    datasetName={datasetName}
+                    datasetVersionId={datasetVersionId}
+                    rowIds={rowIds}
+                    columnMapping={columnMapping}
+                    onDatasetChange={(ds) => {
+                      setValue("datasetId", ds?.id || "", {
+                        shouldDirty: true,
+                      });
+                      setValue("datasetName", ds?.name || "", {
+                        shouldDirty: true,
+                      });
+                    }}
+                    onDatasetVersionChange={(ver) =>
+                      setValue("datasetVersionId", ver, { shouldDirty: true })
+                    }
+                    onClearRowIds={() =>
+                      setValue("rowIds", null, { shouldDirty: true })
+                    }
+                    onColumnMappingChange={(mapping) =>
+                      setValue("columnMapping", mapping, { shouldDirty: true })
+                    }
+                    locked={mode === "edit"}
+                  />
+                )}
 
-          {/* ── Scheduling ── */}
-          <Box>
-            <SectionHeader
-              title="Scheduling"
-              subtitle="Choose when and how much data to evaluate"
-            />
-            <TaskSchedulingSection control={control} isEdit={mode === "edit"} />
+                {!isDatasetSource &&
+                  (projectLocked ? (
+                    <TextField
+                      size="small"
+                      label="Project"
+                      variant="outlined"
+                      fullWidth
+                      value={resolvedProjectName || ""}
+                      disabled
+                      InputLabelProps={{ shrink: true }}
+                      helperText="Project cannot be changed after creation"
+                    />
+                  ) : (
+                    <>
+                      <TaskProjectField
+                        control={control}
+                        options={
+                          projectsList?.map((p) => ({
+                            label: p.name,
+                            value: p.id,
+                          })) || []
+                        }
+                        onChange={handleProjectFieldChange}
+                        disabled={noObserveProjects}
+                        disabledReason="No projects yet"
+                        noOptionsText={
+                          noObserveProjects
+                            ? NO_OBSERVE_PROJECTS_MESSAGE
+                            : "No projects available"
+                        }
+                      />
+                      {/* The dropdown's empty item is disabled and cannot hold a
+                      link, so the way forward sits under the field. */}
+                      {noObserveProjects && (
+                        <Typography variant="body2" color="text.secondary">
+                          {NO_OBSERVE_PROJECTS_SENTENCE}{" "}
+                          <Link
+                            component={RouterLink}
+                            href={paths.dashboard.observe}
+                            underline="hover"
+                            sx={{ fontSize: "inherit" }}
+                          >
+                            Set up Observe
+                          </Link>
+                        </Typography>
+                      )}
+                    </>
+                  ))}
+
+                {/* Target type tabs — hidden for voice projects and dataset source */}
+                {!isDatasetSource && isProjectSelected && !isVoiceProject && (
+                  <Box>
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ fontSize: "12px", display: "block", mb: 0.75 }}
+                    >
+                      Run evaluations on
+                    </Typography>
+                    <SegmentedTabs
+                      value={rowType}
+                      onChange={(_, v) => {
+                        if (rowTypeLocked) return;
+                        setValue("rowType", v);
+                      }}
+                      sx={{ width: "fit-content" }}
+                    >
+                      {ROW_TYPE_OPTIONS.map((t) => (
+                        <Tab
+                          key={t.value}
+                          value={t.value}
+                          disabled={rowTypeLocked && rowType !== t.value}
+                          label={
+                            <Box
+                              sx={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 0.5,
+                              }}
+                            >
+                              <Iconify icon={t.icon} width={14} />
+                              {t.label}
+                            </Box>
+                          }
+                        />
+                      ))}
+                    </SegmentedTabs>
+                  </Box>
+                )}
+              </Box>
+            </Box>
+
+            <Divider />
+
+            {!isSourceReady && (isDatasetSource || !noObserveProjects) && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ fontSize: "12px", display: "block", fontStyle: "italic" }}
+              >
+                {isDatasetSource
+                  ? "Select a dataset to configure evaluations."
+                  : "Select a project to configure filters, scheduling, and evaluations."}
+              </Typography>
+            )}
+
+            {/* Controls are disabled until a source is selected; keep the instruction readable. */}
+            <Box
+              component="fieldset"
+              disabled={!isSourceReady}
+              sx={{
+                m: 0,
+                p: 0,
+                border: 0,
+                minWidth: 0,
+                display: "flex",
+                flexDirection: "column",
+                gap: 2.5,
+                // Keep instructions and validation readable even before selection.
+                pointerEvents: isSourceReady ? "auto" : "none",
+              }}
+            >
+              {/* ── Evaluations ── */}
+              <Box>
+                <SectionHeader
+                  title="Evaluations"
+                  subtitle={
+                    isSourceReady
+                      ? `Configure which evals run against matching ${rowNoun}`
+                      : isDatasetSource
+                        ? "Select a dataset to add evaluations"
+                        : noObserveProjects
+                          ? "Evaluations need an Observe project"
+                          : "Select a project to add evaluations"
+                  }
+                  action={
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      disabled={!isSourceReady}
+                      ref={addEvaluationButtonRef}
+                      onClick={handleAddEval}
+                      startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    >
+                      Add evaluation
+                    </Button>
+                  }
+                />
+
+                {configuredEvals.length > 0 ? (
+                  <Box
+                    sx={{ display: "flex", flexDirection: "column", gap: 1 }}
+                  >
+                    {configuredEvals.map((evalItem, index) => (
+                      <ConfiguredEvalCard
+                        key={evalItem.id || index}
+                        evalItem={evalItem}
+                        onEdit={() => handleEditEval(index)}
+                        onRemove={() => removeEval(index)}
+                      />
+                    ))}
+                  </Box>
+                ) : (
+                  <Box
+                    sx={{
+                      p: 3,
+                      textAlign: "center",
+                      borderRadius: 1,
+                      border: "1px dashed",
+                      borderColor: "divider",
+                    }}
+                  >
+                    <Typography
+                      variant="body2"
+                      color="text.disabled"
+                      sx={{ fontSize: "12px" }}
+                    >
+                      No evaluations added yet
+                    </Typography>
+                  </Box>
+                )}
+
+                {evalsDetailsErrorMessage && (
+                  <FormHelperText error sx={{ pl: 1, mt: 0.5 }}>
+                    {evalsDetailsErrorMessage}
+                  </FormHelperText>
+                )}
+              </Box>
+
+              {!isDatasetSource && (
+                <>
+                  <Divider />
+
+                  {/* ── Filters ── */}
+                  <Box>
+                    <SectionHeader
+                      title="Filters"
+                      subtitle={`Narrow down which ${rowNoun} this task runs on`}
+                    />
+                    <FilterErrorBoundary>
+                      <TaskFilterBar
+                        control={control}
+                        setValue={setValue}
+                        projectId={project}
+                        isSimulator={isVoiceProject}
+                        rowType={rowType}
+                      />
+                    </FilterErrorBoundary>
+                  </Box>
+
+                  <Divider />
+
+                  {/* ── Scheduling ── */}
+                  <Box>
+                    <SectionHeader
+                      title="When to run"
+                      subtitle="Execution timing is separate from data selection"
+                    />
+                    <TaskSchedulingSection
+                      control={control}
+                      isEdit={mode === "edit"}
+                    />
+                  </Box>
+                  <Divider />
+                  <Box>
+                    <SectionHeader title="Data to evaluate" />
+                    <TaskSamplingSection
+                      control={control}
+                      getValues={getValues}
+                    />
+                  </Box>
+                  <Divider />
+                  <TaskExecutionFields control={control} />
+                  <TaskWebhookFields control={control} />
+                </>
+              )}
+            </Box>
           </Box>
         </Box>
+        {moreBelow && (
+          <Typography
+            aria-hidden="true"
+            data-testid="task-settings-scroll-cue"
+            variant="caption"
+            color="text.secondary"
+            sx={scrollCueSx}
+          >
+            More settings below
+          </Typography>
+        )}
       </Box>
 
       <EvalPickerDrawer
@@ -827,6 +942,8 @@ TaskConfigPanel.propTypes = {
   getValues: PropTypes.func.isRequired,
   projectLocked: PropTypes.bool,
   initialProjectName: PropTypes.string,
+  bottomInset: PropTypes.number,
+  addEvaluationButtonRef: PropTypes.object,
 };
 
 export default TaskConfigPanel;

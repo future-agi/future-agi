@@ -268,7 +268,7 @@ func TestHandleStreamNoFailoverReturnsJSONBeforeSSEHeaders(t *testing.T) {
 	if bytes.Contains(w.Body.Bytes(), []byte("data: [DONE]")) {
 		t.Fatalf("empty stream should not be finalized as SSE success: %s", w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "upstream stream closed before sending any chunks") {
+	if !strings.Contains(w.Body.String(), "upstream stream closed before model output") {
 		t.Fatalf("body missing empty stream explanation: %s", w.Body.String())
 	}
 }
@@ -349,7 +349,7 @@ func TestHandleStreamFailoverUsesOrgProviderOverride(t *testing.T) {
 	h := &Handlers{
 		registry:         registry,
 		engine:           pipeline.NewEngine(),
-		orgProviderCache: providers.NewOrgProviderCache(cfg.Providers),
+		orgProviderCache: providers.NewOrgProviderCache(cfg.Providers, false),
 	}
 	orgCfg := &tenant.OrgConfig{
 		Providers: map[string]*tenant.ProviderConfig{

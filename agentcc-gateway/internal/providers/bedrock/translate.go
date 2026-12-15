@@ -1,7 +1,6 @@
 package bedrock
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -13,6 +12,9 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // sharedDownloadClient is a package-level HTTP client with connection pooling
@@ -23,35 +25,10 @@ var sharedDownloadClient = &http.Client{
 		MaxIdleConns:        20,
 		MaxIdleConnsPerHost: 5,
 		IdleConnTimeout:     90 * time.Second,
-		// Use a custom DialContext to enforce SSRF protection at connect time.
-		DialContext: ssrfSafeDialContext,
+		// SSRF protection at connect time: a request's URL must not reach
+		// private, loopback, link-local or cloud metadata addresses.
+		DialContext: netguard.DialContext(net.Dialer{Timeout: 10 * time.Second}, false),
 	},
-}
-
-// ssrfSafeDialContext wraps the default dialer and rejects connections to
-// private, loopback, link-local, and reserved IP addresses. This prevents
-// SSRF attacks where an attacker passes URLs like http://169.254.169.254/.
-func ssrfSafeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, fmt.Errorf("invalid address %q: %w", addr, err)
-	}
-
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, fmt.Errorf("DNS resolution failed for %q: %w", host, err)
-	}
-
-	for _, ipAddr := range ips {
-		if ipAddr.IP.IsPrivate() || ipAddr.IP.IsLoopback() || ipAddr.IP.IsLinkLocalUnicast() ||
-			ipAddr.IP.IsLinkLocalMulticast() || ipAddr.IP.IsUnspecified() {
-			return nil, fmt.Errorf("URL resolves to private/reserved IP %s — request blocked (SSRF protection)", ipAddr.IP)
-		}
-	}
-
-	// All IPs passed validation; connect to the original address.
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
 }
 
 // Bedrock uses Anthropic Messages format for Claude models.
@@ -127,11 +104,13 @@ type bedrockTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema"`
+	Strict      *bool           `json:"strict,omitempty"`
 }
 
 type bedrockToolChoice struct {
-	Type string `json:"type"`
-	Name string `json:"name,omitempty"`
+	Type                   string `json:"type"`
+	Name                   string `json:"name,omitempty"`
+	DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
 }
 
 type bedrockResponse struct {
@@ -141,12 +120,32 @@ type bedrockResponse struct {
 	Role       string                `json:"role"`
 	Content    []bedrockContentBlock `json:"content"`
 	StopReason string                `json:"stop_reason"`
-	Usage      bedrockUsage          `json:"usage"`
+	Usage      *bedrockUsage         `json:"usage"`
 }
 
+// bedrockUsage is the Anthropic usage block Bedrock returns for Claude.
+// InputTokens counts only the input after the last cache breakpoint; the
+// cache reads and writes are counted apart.
 type bedrockUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens              *int `json:"input_tokens"`
+	CacheReadInputTokens     int  `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
+	OutputTokens             *int `json:"output_tokens"`
+}
+
+// toUsage maps the usage to the OpenAI shape: prompt tokens count every
+// input token, cache reads and writes included, and the reads and writes go
+// in prompt_tokens_details as cached_tokens and cache_write_tokens.
+func (u *bedrockUsage) toUsage() *models.Usage {
+	if u == nil {
+		return nil
+	}
+	prompt := models.AddTokenCount(u.InputTokens, u.CacheReadInputTokens+u.CacheCreationInputTokens)
+	usage := models.NewUsage(prompt, u.OutputTokens)
+	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
+	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
+	usage.MergeDetails()
+	return usage
 }
 
 // --- Translation functions ---
@@ -256,6 +255,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 				Name:        t.Function.Name,
 				Description: t.Function.Description,
 				InputSchema: t.Function.Parameters,
+				Strict:      t.Function.Strict,
 			})
 		}
 	}
@@ -266,6 +266,13 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		if tc != nil {
 			br.ToolChoice = tc
 		}
+	}
+
+	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(br.Tools) > 0 {
+		if br.ToolChoice == nil {
+			br.ToolChoice = &bedrockToolChoice{Type: "auto"}
+		}
+		br.ToolChoice.DisableParallelToolUse = true
 	}
 
 	if schema := extractResponseFormatSchema(req.ResponseFormat); len(schema) > 0 {
@@ -537,29 +544,118 @@ func parseDataURI(uri string) (mediaType, data string) {
 	return mediaType, data
 }
 
-func translateToolChoice(raw json.RawMessage) *bedrockToolChoice {
+// classifyToolChoice reads a tool_choice value and returns its mode ("auto",
+// "none", "required", "function" or "allowed_tools") and, for "function", the
+// function name.
+func classifyToolChoice(raw json.RawMessage) (mode, name string, err error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", "", nil
+	}
 	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
+	if json.Unmarshal(raw, &s) == nil {
 		switch s {
-		case "auto":
-			return &bedrockToolChoice{Type: "auto"}
-		case "required":
-			return &bedrockToolChoice{Type: "any"}
-		default:
-			return nil
+		case "auto", "none", "required":
+			return s, "", nil
 		}
+		return "", "", fmt.Errorf("unsupported tool_choice mode")
 	}
 
 	var obj struct {
-		Type     string `json:"type"`
-		Function struct {
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
+		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function.Name != "" {
-		return &bedrockToolChoice{Type: "tool", Name: obj.Function.Name}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", "", fmt.Errorf("unsupported tool_choice")
 	}
+	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
+		return "", "", fmt.Errorf("unsupported tool_choice")
+	}
+	switch obj.Type {
+	case "function":
+		if obj.Function.Name != "" {
+			return "function", obj.Function.Name, nil
+		}
+		if obj.Name != "" {
+			return "function", obj.Name, nil
+		}
+	case "tool":
+		if obj.Name != "" {
+			return "function", obj.Name, nil
+		}
+	case "auto":
+		return "auto", "", nil
+	case "none":
+		return "none", "", nil
+	case "any":
+		return "required", "", nil
+	case "allowed_tools":
+		return "allowed_tools", "", nil
+	}
+	return "", "", fmt.Errorf("unsupported tool_choice")
+}
 
+func nativeDisablesParallel(raw json.RawMessage) bool {
+	var obj struct {
+		Type                   string `json:"type"`
+		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+	}
+	if json.Unmarshal(raw, &obj) != nil || !obj.DisableParallelToolUse {
+		return false
+	}
+	switch obj.Type {
+	case "auto", "any", "tool":
+		return true
+	}
+	return false
+}
+
+func normalizeToolChoice(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	mode, name, err := classifyToolChoice(req.ToolChoice)
+	if err != nil {
+		return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
+	}
+	var canonical json.RawMessage
+	switch mode {
+	case "", "allowed_tools":
+		return req, nil
+	case "function":
+		canonical, err = json.Marshal(map[string]any{"type": "function", "function": map[string]string{"name": name}})
+	default:
+		canonical, err = json.Marshal(mode)
+	}
+	if err != nil {
+		return nil, models.ErrInternal(fmt.Sprintf("bedrock: encoding tool_choice: %v", err))
+	}
+	disableParallel := nativeDisablesParallel(req.ToolChoice)
+	if string(canonical) == string(req.ToolChoice) && !disableParallel {
+		return req, nil
+	}
+	out := *req
+	out.ToolChoice = canonical
+	if disableParallel {
+		falseValue := false
+		out.ParallelToolCalls = &falseValue
+	}
+	return &out, nil
+}
+
+func translateToolChoice(raw json.RawMessage) *bedrockToolChoice {
+	mode, name, err := classifyToolChoice(raw)
+	if err != nil {
+		return nil
+	}
+	switch mode {
+	case "auto":
+		return &bedrockToolChoice{Type: "auto"}
+	case "required":
+		return &bedrockToolChoice{Type: "any"}
+	case "function":
+		return &bedrockToolChoice{Type: "tool", Name: name}
+	}
 	return nil
 }
 
@@ -652,11 +748,7 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: &models.Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-		},
+		Usage: resp.Usage.toUsage(),
 	}
 }
 
@@ -683,18 +775,23 @@ func parseBedrockError(status int, body []byte) *models.APIError {
 	}
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Message != "" {
 		return &models.APIError{
-			Status:  mapBedrockStatus(status),
-			Type:    mapBedrockErrorType(status),
-			Code:    fmt.Sprintf("provider_%d", status),
-			Message: errResp.Message,
+			Status:         mapBedrockStatus(status),
+			Type:           mapBedrockErrorType(status),
+			Code:           fmt.Sprintf("provider_%d", status),
+			Message:        privacy.RedactCredentials(errResp.Message, common.ProviderRedacted),
+			ProviderStatus: status,
 		}
 	}
 
-	msg := string(body)
+	// Redact before the cut: a cut inside a URL or token can leave part of a
+	// credential that no longer reads as one.
+	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("bedrock error (HTTP %d): %s", status, msg))
+	e := models.ErrUpstreamProvider(status, fmt.Sprintf("bedrock error (HTTP %d): %s", status, msg))
+	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	return e
 }
 
 func mapBedrockStatus(status int) int {

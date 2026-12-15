@@ -3,13 +3,19 @@ from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
+from ee.falcon_ai.prompt_builder import MAX_MEMORY_VALUE_CHARS
+from ee.falcon_ai.tools.context.memory_access import memory_write_denial
 
 
 class SaveMemoryInput(PydanticBaseModel):
     key: str = Field(
-        description="Descriptive key for the memory (e.g., 'primary_model', 'main_dataset')"
+        max_length=200,
+        description="Descriptive key for the memory (e.g., 'primary_model', 'main_dataset')",
     )
-    value: str = Field(description="The information to remember")
+    value: str = Field(
+        max_length=MAX_MEMORY_VALUE_CHARS,
+        description=f"The information to remember (max {MAX_MEMORY_VALUE_CHARS} characters)",
+    )
 
 
 @register_tool
@@ -25,17 +31,34 @@ class SaveMemoryTool(BaseTool):
     input_model = SaveMemoryInput
 
     def execute(self, params: SaveMemoryInput, context: ToolContext) -> ToolResult:
-        from ee.falcon_ai.models import FalconMemory
+        denied = memory_write_denial(context)
+        if denied is not None:
+            return denied
 
-        memory, created = FalconMemory.objects.update_or_create(
-            workspace=context.workspace,
+        if len(params.value) > MAX_MEMORY_VALUE_CHARS:
+            return ToolResult.error(
+                f"Memory value exceeds the {MAX_MEMORY_VALUE_CHARS}-character limit "
+                f"({len(params.value)} characters). Save a shorter summary instead."
+            )
+
+        from ee.falcon_ai.memory_access import (
+            SHARED_MEMORY_WRITE_DENIED,
+            can_change_shared_memory,
+        )
+        from ee.falcon_ai.models import FalconMemory
+        from ee.falcon_ai.workspace_scope import scoped_workspace
+
+        workspace = scoped_workspace(context)
+        if not can_change_shared_memory(context.user, workspace):
+            return ToolResult.permission_denied(SHARED_MEMORY_WRITE_DENIED)
+
+        _, created = FalconMemory.save_value(
+            organization=context.organization,
+            workspace=workspace,
             key=params.key,
-            defaults={
-                "value": params.value,
-                "source": "agent",
-                "organization": context.organization,
-                "created_by": context.user,
-            },
+            value=params.value,
+            source="agent",
+            user=context.user,
         )
         action = "Saved" if created else "Updated"
         return ToolResult(

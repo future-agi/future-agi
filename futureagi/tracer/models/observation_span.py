@@ -3,6 +3,7 @@ import uuid
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import F
 
 from accounts.models import Organization
 from model_hub.models.choices import StatusType
@@ -50,6 +51,7 @@ class ObservationType(models.TextChoices):
     GUARDRAIL = "guardrail", "Guardrail"
     EVALUATOR = "evaluator", "Evaluator"
     CONVERSATION = "conversation", "Conversation"
+    INTERNAL = "internal", "Internal"
 
 
 class EndUser(BaseModel):
@@ -118,6 +120,7 @@ class ObservationSpan(BaseModel):
         ("guardrail", "Guardrail"),
         ("evaluator", "Evaluator"),
         ("conversation", "Conversation"),
+        ("internal", "Internal"),
     )
 
     OBSERVATION_SPAN_LOGGER_STATUS = (
@@ -382,6 +385,15 @@ class EvalLogger(BaseModel):
     config_hash = models.CharField(max_length=64, null=True, blank=True)
     # Reaper reclaim count; capped so a poison item can't block completion.
     attempts = models.IntegerField(default=0)
+    # A PENDING entry is not claimed before this time: a chained entry whose
+    # upstream entry is still in flight waits here instead of failing. NULL for
+    # every entry that is not waiting; cleared when the entry is claimed.
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    # How long the entry has waited on its in-flight upstream, for one
+    # execution generation. Its own column, not output_metadata, so the
+    # unfenced metadata writers (filter witnesses, sampling selection) and the
+    # requeue cannot overwrite each other.
+    upstream_wait = models.JSONField(null=True, blank=True)
 
     def __str__(self):
         return f"Eval Log {self.id}"
@@ -452,6 +464,32 @@ class EvalLogger(BaseModel):
                 fields=["eval_task_id", "status"],
                 name="eval_logger_task_status_idx",
             ),
+            # The claim's order over a task's pending entries (fresh entries,
+            # then due waiting ones, oldest first), so a claim reads it in
+            # order instead of sorting the task's pending set.
+            models.Index(
+                F("eval_task_id"),
+                F("next_attempt_at").asc(nulls_first=True),
+                F("created_at"),
+                F("id"),
+                name="eval_log_pending_due_idx",
+                condition=models.Q(status="pending"),
+            ),
+            models.Index(
+                fields=["eval_task_id", "created_at", "id"],
+                name="eval_logger_task_created_idx",
+                condition=models.Q(eval_task_id__isnull=False, deleted=False),
+            ),
+            models.Index(
+                fields=[
+                    "eval_task_id",
+                    "custom_eval_config",
+                    "created_at",
+                    "id",
+                ],
+                name="eval_log_task_cfg_created_idx",
+                condition=models.Q(eval_task_id__isnull=False, deleted=False),
+            ),
         ]
         constraints = [
             # Mutual-exclusion rule: span and trace targets share the
@@ -505,3 +543,78 @@ class EvalLogger(BaseModel):
                 name="eval_logger_live_session_uniq",
             ),
         ]
+
+
+class EvalRecalculation(models.Model):
+    """A Recalculate that has not finished yet.
+
+    Recalculate retires the span's live result for the config (``previous``)
+    and computes a new one inside the user's request. This row is written in
+    the same transaction as the retirement, and removed in the transaction
+    that finishes the recalculation: the new result kept and the previous
+    result's Error Feed memberships retired, or the previous result put back.
+    A row that outlives its request (the worker was killed mid-eval) is
+    finished by the eval-task sweep
+    (``tracer.services.eval_tasks.recalculate.recover_stale_recalculations``).
+
+    ``replacement`` is the entry Recalculate inserted for a result an eval
+    task produced (one live entry per task, row and config). It is empty for
+    a result with no task (an inline Observe eval, an experiment span): the
+    per-span eval writes the new result itself, so the sweep finds it by the
+    previous result's span and config.
+
+    Kept apart from ``tracer_eval_logger`` so the sweep reads a table that only
+    holds recalculations in flight, not every result.
+    """
+
+    replacement = models.OneToOneField(
+        EvalLogger,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    previous = models.ForeignKey(
+        EvalLogger,
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    eval_task_id = models.CharField(max_length=255)
+    started_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        db_table = "tracer_eval_recalculation"
+
+
+class EvalPutBack(models.Model):
+    """A result a Recalculate put back, still watched for a late delete.
+
+    A put-back restores the previous result only while its span, trace,
+    session and eval config exist, but it reads them without locking them.
+    A delete that has not committed by then cascades over the result while it
+    is still retired, and so misses it. The put-back re-reads the parents
+    once it commits, which catches a delete committed by then. This row,
+    written in the put-back's own transaction, lets the eval-task sweep
+    (``tracer.services.eval_tasks.recalculate.recheck_put_backs``) read them
+    again for ``PUT_BACK_RECHECK_SECONDS`` after the put-back, at every tick
+    that reaches the row (each tick reads a batch, least recently read first,
+    so the batch rotates through the watched rows), so a delete that commits
+    later still retires the result.
+
+    Kept apart from ``tracer_eval_logger`` so the sweep reads a table that only
+    holds recent put-backs, not every result.
+    """
+
+    result = models.OneToOneField(
+        EvalLogger,
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    restored_at = models.DateTimeField(db_index=True)
+    # When the sweep last re-read it (null: not yet since the put-back). Each
+    # tick takes the least recently read first, so a backlog larger than one
+    # tick's batch rotates rather than re-reading the same rows.
+    checked_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    class Meta:
+        db_table = "tracer_eval_put_back"
