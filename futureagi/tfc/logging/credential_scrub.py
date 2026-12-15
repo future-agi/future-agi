@@ -27,6 +27,9 @@ from collections.abc import Mapping
 from tfc.utils.redaction import redact_credential_urls
 
 MASK = "***"
+# Marker template used by callers (such as omega_hub.services.demo_excerpt)
+# that display a named placeholder rather than a prefix mask.
+MARKER_FORMAT = "[hidden: {}]"
 # What ``redact_credential_urls`` writes; a value already masked by it is kept.
 _URL_MASK = "[REDACTED"
 
@@ -37,6 +40,28 @@ _MAX_DEPTH = 32
 _MAX_NODES = 200_000
 # What a container that holds itself becomes, as the WebSocket scrubber writes it.
 _CYCLE = "[Cycle]"
+
+# Named token shapes used when a caller requests ``marker_format`` placeholders.
+_NAMED_TOKEN_SHAPES = tuple(
+    (kind, re.compile(pattern))
+    for kind, pattern in (
+        (
+            "private-key-block",
+            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+        ),
+        (
+            "openai-key",
+            r"(?<![A-Za-z0-9_-])sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}",
+        ),
+        ("anthropic-key", r"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}"),
+        (
+            "github-token",
+            r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,})",
+        ),
+        ("aws-access-key-id", r"(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])"),
+        ("bearer-token", r"(?i)(?<![A-Za-z0-9_])Bearer\s+[A-Za-z0-9._~+/=-]{16,}"),
+    )
+)
 
 # Token shapes: (pattern, replacement). Group 1 is the prefix that is kept.
 _TOKEN_SHAPES = tuple(
@@ -192,10 +217,14 @@ def _mask_assignment(match: re.Match[str]) -> str:
     return f"{head}{quote}{MASK}{quote}"
 
 
-def scrub_text(text: str) -> str:
+def scrub_text(text: str, *, marker_format: str | None = None) -> str:
     """Return ``text`` with every credential it carries masked."""
     if not isinstance(text, str) or len(text) < 8:
         return text
+    if marker_format is not None:
+        for kind, pattern in _NAMED_TOKEN_SHAPES:
+            text = pattern.sub(marker_format.format(kind), text)
+        return redact_credential_urls(text)
     text = redact_credential_urls(text)
     for pattern, replacement in _TOKEN_SHAPES:
         text = pattern.sub(replacement, text)
@@ -207,6 +236,7 @@ def scrub_value(
     value,
     *,
     mask_names: bool = True,
+    mask_credential_keys: bool | None = None,
     max_depth: int = _MAX_DEPTH,
     max_nodes: int = _MAX_NODES,
 ):
@@ -221,6 +251,8 @@ def scrub_value(
     nothing to mask is returned as the same object (a ``str`` subclass such
     as DRF's ``ErrorDetail`` keeps its type and code).
     """
+    if mask_credential_keys is not None:
+        mask_names = mask_credential_keys
     budget = [max_nodes]
     path: set[int] = set()
 
@@ -337,6 +369,7 @@ def scrub_log_attributes(attributes):
 
 
 __all__ = [
+    "MARKER_FORMAT",
     "MASK",
     "WITHHELD",
     "is_credential_name",
