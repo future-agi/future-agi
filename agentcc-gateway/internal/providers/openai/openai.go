@@ -1348,9 +1348,9 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 	}
 
 	// Fallback: use raw body as message.
-	// Check the untruncated body before cutting at 500 bytes so a credential
-	// straddling byte 500 is withheld rather than leaving an unmatched prefix.
-	if models.ContainsRegisteredValue(body) {
+	// When the raw body will be cut at 500 bytes, withhold it if it contains a
+	// registered credential so cutting at byte 500 cannot leave an unmatched prefix.
+	if len(body) > 500 && models.ContainsRegisteredValue(body) {
 		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
 		e.ProviderStatus = status
 		return e
