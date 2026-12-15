@@ -561,6 +561,10 @@ class RetellService(VoiceServiceBlueprint):
         )
         project_id = str(op.project_id) if op and op.project_id else None
         organization_id = str(call.test_execution.run_test.organization_id)
+        raw_provider_call_id = (
+            retell_data.get("call_id") or call.service_provider_call_id
+        )
+        provider_call_id = str(raw_provider_call_id) if raw_provider_call_id else None
 
         artifacts = (
             ("recording", retell_data.get("recording_url"), "recording_url"),
@@ -581,6 +585,7 @@ class RetellService(VoiceServiceBlueprint):
                     url_type,
                     provider=self.PROVIDER_KEY,
                     project_id=project_id,
+                    provider_call_id=provider_call_id,
                 )
             except Exception:
                 logger.warning(

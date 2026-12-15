@@ -44,7 +44,7 @@ UPDATE_CONFIG_URL = "/agentcc/gateways/default/update-config/"
 ORG_CONFIGS_URL = "/agentcc/org-configs/"
 ROUTING_URL = "/agentcc/routing-policies/"
 BULK_URL = "/agentcc/org-configs/bulk/"
-ADMIN_TOKEN = "agentcc-admin-synthetic"
+ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
 SAVED_URL = "https://api.provider.example/v1"
 SAVED_KEY = "sk-synthetic-saved-0001"
