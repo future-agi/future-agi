@@ -1,0 +1,679 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.gtreasury.com/",
+    "sha256": "0195e136a37156a065d0e796360d5c73b45db49f23fa2bd221db2ac12132b84f"
+  },
+  "tools": [
+    {
+      "name": "list_gt_cash_worksheets",
+      "title": "List GTreasury gt cash worksheets",
+      "description": "Retrieve a paginated list of gt cash worksheets from GTreasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cash/worksheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt cash worksheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_cash_worksheet",
+      "title": "Get GTreasury gt cash worksheet",
+      "description": "Fetch full details for one GTreasury gt cash worksheet by gt_cash_worksheet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cash/worksheets/{gt_cash_worksheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "gt_cash_worksheet_id": {
+            "type": "string",
+            "description": "GTreasury gt cash worksheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "gt_cash_worksheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gt_cash_worksheet",
+      "title": "Create GTreasury gt cash worksheet",
+      "description": "Create a new gt cash worksheet record in GTreasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cash/worksheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cash positioning worksheet"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "name",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gt_cash_worksheet",
+      "title": "Update GTreasury gt cash worksheet",
+      "description": "Update fields on an existing GTreasury gt cash worksheet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/cash/worksheets/{gt_cash_worksheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Filter by subsidiary"
+          },
+          "gt_cash_worksheet_id": {
+            "type": "string",
+            "description": "GTreasury gt cash worksheet identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cash positioning worksheet"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Base currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "gt_cash_worksheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gt_debt_instruments",
+      "title": "List GTreasury gt debt instruments",
+      "description": "Retrieve a paginated list of gt debt instruments from GTreasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/debt/instruments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/MATURED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt debt instruments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_debt_instrument",
+      "title": "Get GTreasury gt debt instrument",
+      "description": "Fetch full details for one GTreasury gt debt instrument by gt_debt_instrument_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/debt/instruments/{gt_debt_instrument_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/MATURED"
+          },
+          "gt_debt_instrument_id": {
+            "type": "string",
+            "description": "GTreasury gt debt instrument identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "gt_debt_instrument_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gt_debt_instrument",
+      "title": "Create GTreasury gt debt instrument",
+      "description": "Create a new gt debt instrument record in GTreasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/debt/instruments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/MATURED"
+          },
+          "facility_name": {
+            "type": "string",
+            "description": "Credit line or loan name"
+          },
+          "principal": {
+            "type": "number",
+            "description": "Principal amount"
+          },
+          "rate_type": {
+            "type": "string",
+            "description": "SOFR/Fixed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "facility_name",
+          "principal",
+          "rate_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gt_debt_instrument",
+      "title": "Update GTreasury gt debt instrument",
+      "description": "Update fields on an existing GTreasury gt debt instrument.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/debt/instruments/{gt_debt_instrument_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/MATURED"
+          },
+          "gt_debt_instrument_id": {
+            "type": "string",
+            "description": "GTreasury gt debt instrument identifier"
+          },
+          "facility_name": {
+            "type": "string",
+            "description": "Credit line or loan name"
+          },
+          "principal": {
+            "type": "number",
+            "description": "Principal amount"
+          },
+          "rate_type": {
+            "type": "string",
+            "description": "SOFR/Fixed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "gt_debt_instrument_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gt_hedge_contracts",
+      "title": "List GTreasury gt hedge contracts",
+      "description": "Retrieve a paginated list of gt hedge contracts from GTreasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/risk/hedges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "effective": {
+            "type": "boolean",
+            "description": "Filter ASC 815 effective hedges"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt hedge contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_hedge_contract",
+      "title": "Get GTreasury gt hedge contract",
+      "description": "Fetch full details for one GTreasury gt hedge contract by gt_hedge_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/risk/hedges/{gt_hedge_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "effective": {
+            "type": "boolean",
+            "description": "Filter ASC 815 effective hedges"
+          },
+          "gt_hedge_contract_id": {
+            "type": "string",
+            "description": "GTreasury gt hedge contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "gt_hedge_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gt_hedge_contract",
+      "title": "Create GTreasury gt hedge contract",
+      "description": "Create a new gt hedge contract record in GTreasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/risk/hedges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "effective": {
+            "type": "boolean",
+            "description": "Filter ASC 815 effective hedges"
+          },
+          "instrument_type": {
+            "type": "string",
+            "description": "FXForward/InterestRateSwap"
+          },
+          "notional": {
+            "type": "number",
+            "description": "Notional contract value"
+          },
+          "maturity_date": {
+            "type": "string",
+            "description": "Maturity YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "instrument_type",
+          "notional",
+          "maturity_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gt_hedge_contract",
+      "title": "Delete GTreasury gt hedge contract",
+      "description": "Permanently delete a gt hedge contract from GTreasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/risk/hedges/{gt_hedge_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "effective": {
+            "type": "boolean",
+            "description": "Filter ASC 815 effective hedges"
+          },
+          "gt_hedge_contract_id": {
+            "type": "string",
+            "description": "GTreasury gt hedge contract identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "gt_hedge_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gt_bank_statements",
+      "title": "List GTreasury gt bank statements",
+      "description": "Retrieve a paginated list of gt bank statements from GTreasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/banking/statements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statement_date": {
+            "type": "string",
+            "description": "Statement ISO date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gt bank statements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gt_bank_statement",
+      "title": "Get GTreasury gt bank statement",
+      "description": "Fetch full details for one GTreasury gt bank statement by gt_bank_statement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/banking/statements/{gt_bank_statement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statement_date": {
+            "type": "string",
+            "description": "Statement ISO date"
+          },
+          "gt_bank_statement_id": {
+            "type": "string",
+            "description": "GTreasury gt bank statement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "gt_bank_statement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_gt_bank_statements",
+      "title": "Search GTreasury gt bank statements",
+      "description": "Search and filter GTreasury gt bank statements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/banking/statements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "statement_date": {
+            "type": "string",
+            "description": "Statement ISO date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for gt bank statements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_gt_mtm_val",
+      "title": "Calculate GTreasury Hedge Valuation",
+      "description": "Run mark-to-market valuation and credit adjustment on active derivatives.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/risk/valuations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "valuation_date": {
+            "type": "string",
+            "description": "Valuation date YYYY-MM-DD"
+          },
+          "hedge_ids": {
+            "type": "array",
+            "description": "Target hedge UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "valuation_date",
+          "hedge_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "release_gt_treasury_wire",
+      "title": "Release GTreasury Wire Payment",
+      "description": "Authorize and transmit a dual-signed corporate treasury wire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/payments/{payment_id}/release"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Payment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gtreasury.com",
+        "required": [
+          "payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

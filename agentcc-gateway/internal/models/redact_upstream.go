@@ -101,7 +101,8 @@ func addMisreadFromURL(rawURL string, misread map[string]bool) map[string]bool {
 	if rawURL == "" {
 		return misread
 	}
-	_, pieces := redactURL(rawURL)
+	var pieces []string
+	redactURL(rawURL, 0, &pieces)
 	if len(pieces) == 0 {
 		return misread
 	}
@@ -116,7 +117,15 @@ func addMisreadFromURL(rawURL string, misread map[string]bool) map[string]bool {
 }
 
 func redactCauseText(message string, misread map[string]bool) string {
-	return removeMisreadUserinfo(RedactCredentials(message), misread)
+	out := RedactCredentials(message)
+	if len(misread) > 0 {
+		secrets := make([]string, 0, len(misread))
+		for k := range misread {
+			secrets = append(secrets, k)
+		}
+		out = redactPortEcho(out, secrets)
+	}
+	return removeMisreadUserinfo(out, misread)
 }
 
 func redactCause(cause error, misread map[string]bool, depth int) error {

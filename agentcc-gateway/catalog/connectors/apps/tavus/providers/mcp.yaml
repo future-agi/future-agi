@@ -1,0 +1,51 @@
+# Tavus's hosted MCP server with MCP OAuth (browser sign-in). Unauthenticated
+# requests get 401 with a resource_metadata pointer to
+# https://mcp.tavus.io/.well-known/oauth-protected-resource/mcp. Its
+# authorization server advertises a registration endpoint
+# (https://mcp.tavus.io/register), so clients register dynamically (DCR);
+# there is no pre-registered client. PKCE S256 is the only challenge method,
+# the one scope is tavus, and the token endpoint accepts none,
+# client_secret_post and client_secret_basic.
+# Doc evidence (https://docs.tavus.io/sections/agent-tools/mcp-server.md,
+# fetched 2026-11-21; page sha256
+# b96a164d4fb74c5dd835c452fe97ede3fb9dcc92cdedb5d81a5967702ff27632): names
+# the endpoint https://mcp.tavus.io/mcp and says it supports browser sign-in
+# with OAuth, the default when no authorization header is set.
+# AS metadata (fetched 2026-11-21; response body sha256
+# d3987cf9f82a9e2316d73125fb3659a1594647b7d8bbb79bbd927a872bfcb9ee).
+# Tavus also documents a bearer API key for unattended agents; that is not
+# modelled here, only the OAuth path is.
+schema: "connector-manifest/v1#provider"
+app: tavus
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.tavus.io/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.tavus.io/sections/agent-tools/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.tavus.io/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.tavus.io/sections/agent-tools/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.tavus.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

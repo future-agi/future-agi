@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "stitch-data"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/stitch-data/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Stitch API key"
+      help: "API credential from your Stitch developer settings."
+      helpUrl: "https://www.stitchdata.com/docs"
+  verify:
+    tool: "list_stitch_sources"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.stitchdata.com/docs"
+    format: "openapi-3"
+    sha256: "9a56bccefcec3053a6f9b49f7f9f6567e3df0e35e16ae2c6215005dbad8e1502"
+    licence: "Vendor API specification at stitchdata.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.stitchdata.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

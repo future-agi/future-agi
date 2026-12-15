@@ -31,6 +31,13 @@ from tfc.middleware.posthog_middleware import (
 from tfc.middleware.workspace_context import workspace_context
 
 
+@pytest.fixture(autouse=True)
+def _enable_analytics_for_middleware_tests(monkeypatch):
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
+    monkeypatch.delenv("FUTURE_AGI_TELEMETRY_DISABLED", raising=False)
+
+
 def _authenticated_user():
     user = MagicMock()
     user.id = uuid.uuid4()
@@ -49,10 +56,10 @@ def test_api_request_distinct_id_is_the_user_id_not_the_email(monkeypatch):
     # Analytics on, whatever off switch the shell or CI exports.
     for name in (
         "DO_NOT_TRACK",
-        "FUTURE_AGI_ANALYTICS",
         "FUTURE_AGI_TELEMETRY_DISABLED",
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     user = _authenticated_user()
     request = RequestFactory().get("/model-hub/datasets/")
     request.user = user
@@ -133,6 +140,10 @@ def test_api_request_groups_use_authenticated_scope(outcome, workspace_org, stat
         ),
         patch.object(
             APIKeyAuthentication, "_get_user_default_workspace", return_value=None
+        ),
+        patch(
+            "ee.usage.middleware.rate_limit.check_org_api_rate_limit",
+            return_value=None,
         ),
         patch("tfc.deployment_telemetry.events.record_request_event"),
         patch("analytics.posthog_util.posthog_tracker", is_enabled=True) as tracker,

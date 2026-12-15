@@ -1,5 +1,6 @@
 eval_id: 219
 name: audio_signal_metrics
+display_name: "Audio Signal Metrics"
 description: Checks deterministic voiced pitch and estimated signal-to-noise ratio for a single-speaker audio recording.
 criteria: Return Passed when the decoded audio has a voiced pitch and estimated SNR inside the configured bounds; otherwise return Failed with the measured values.
 eval_tags:

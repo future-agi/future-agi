@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "helprace"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/helprace/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Helprace API key"
+      help: "API credential from your Helprace developer settings."
+      helpUrl: "https://helprace.com/api-docs"
+  verify:
+    tool: "list_helprace_tickets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://helprace.com/api-docs"
+    format: "openapi-3"
+    sha256: "d10a57dc45c594b3bc8f7c6ca8d8c6f72ccc0e019807f6cfa273f5758cb6f6e4"
+    licence: "Vendor API specification at helprace.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://helprace.com/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
