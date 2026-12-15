@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "helpspace"
+version: "1.0.0"
+name: "HelpSpace"
+description: "Streamlined customer support platform combining shared inbox, docs, and self-service widgets."
+vendor:
+  name: "HelpSpace"
+  domains:
+    - "helpspace.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "self-service"
+  - "shared-inbox"
+tags:
+  - "helpdesk"
+  - "docs"
+  - "shared-inbox"
+  - "widgets"
+docsUrl: "https://docs.helpspace.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.helpspace.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

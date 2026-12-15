@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zalando"
+version: "1.0.0"
+name: "Zalando Partner"
+description: "European fashion marketplace API managing partner product feeds, EAN stock, prices, and orders."
+vendor:
+  name: "Zalando SE"
+  domains:
+    - "zalando.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "fashion-marketplace"
+  - "european-retail"
+  - "ecommerce"
+tags:
+  - "zalando"
+  - "fashion"
+  - "ean"
+  - "partner-program"
+docsUrl: "https://developers.merchants.zalando.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.merchants.zalando.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

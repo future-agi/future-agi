@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://zeabur.com/docs/developer/public-api",
+    "sha256": "f3b6eb47850e35e67acf09d0080604a12b08b6bf773929cf660b397d9b6969e0"
+  },
+  "tools": [
+    {
+      "name": "list_zeabur_projects",
+      "title": "List Zeabur zeabur projects",
+      "description": "Retrieve a paginated list of zeabur projects from Zeabur.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zeabur projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zeabur_project",
+      "title": "Get Zeabur zeabur project",
+      "description": "Fetch full details for one Zeabur zeabur project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeabur zeabur project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zeabur_project",
+      "title": "Create Zeabur zeabur project",
+      "description": "Create a new zeabur project record in Zeabur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Deployment region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "name",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zeabur_project",
+      "title": "Delete Zeabur zeabur project",
+      "description": "Permanently delete a zeabur project from Zeabur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeabur zeabur project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zeabur_services",
+      "title": "List Zeabur zeabur services",
+      "description": "Retrieve a paginated list of zeabur services from Zeabur.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeabur project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zeabur services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zeabur_service",
+      "title": "Get Zeabur zeabur service",
+      "description": "Fetch full details for one Zeabur zeabur service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeabur project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Zeabur zeabur service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zeabur_service",
+      "title": "Create Zeabur zeabur service",
+      "description": "Create a new zeabur service record in Zeabur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeabur project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "template": {
+            "type": "string",
+            "description": "GIT, PREBUILT, or MARKETPLACE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "project_id",
+          "name",
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zeabur_service",
+      "title": "Update Zeabur zeabur service",
+      "description": "Update fields on an existing Zeabur zeabur service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeabur project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Zeabur zeabur service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "template": {
+            "type": "string",
+            "description": "GIT, PREBUILT, or MARKETPLACE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zeabur_service",
+      "title": "Delete Zeabur zeabur service",
+      "description": "Permanently delete a zeabur service from Zeabur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeabur project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Zeabur zeabur service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zeabur_domains",
+      "title": "List Zeabur zeabur domains",
+      "description": "Retrieve a paginated list of zeabur domains from Zeabur.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services/{service_id}/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Zeabur service ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zeabur domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zeabur_domain",
+      "title": "Get Zeabur zeabur domain",
+      "description": "Fetch full details for one Zeabur zeabur domain by domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services/{service_id}/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Zeabur service ID"
+          },
+          "domain_id": {
+            "type": "string",
+            "description": "Zeabur zeabur domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "service_id",
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zeabur_domain",
+      "title": "Create Zeabur zeabur domain",
+      "description": "Create a new zeabur domain record in Zeabur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services/{service_id}/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Zeabur service ID"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Custom domain FQDN"
+          },
+          "isGenerated": {
+            "type": "boolean",
+            "description": "Use zeabur.app subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "service_id",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zeabur_domain",
+      "title": "Delete Zeabur zeabur domain",
+      "description": "Permanently delete a zeabur domain from Zeabur.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/services/{service_id}/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Zeabur service ID"
+          },
+          "domain_id": {
+            "type": "string",
+            "description": "Zeabur zeabur domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "service_id",
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zeabur_deployments",
+      "title": "List Zeabur zeabur deployments",
+      "description": "Retrieve a paginated list of zeabur deployments from Zeabur.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services/{service_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Zeabur service ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zeabur deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zeabur_deployment",
+      "title": "Get Zeabur zeabur deployment",
+      "description": "Fetch full details for one Zeabur zeabur deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services/{service_id}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Zeabur service ID"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "Zeabur zeabur deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "service_id",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restart_zeabur_service",
+      "title": "Restart Zeabur service",
+      "description": "Gracefully restart all containers of a running Zeabur service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services/{service_id}/restart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "service_id",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suspend_zeabur_service",
+      "title": "Suspend Zeabur service",
+      "description": "Pause a Zeabur service to stop compute billing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services/{service_id}/suspend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "service_id",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_zeabur_runtime_logs",
+      "title": "Fetch Zeabur runtime logs",
+      "description": "Retrieve live stdout and stderr logs from a Zeabur deployment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_id}/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeabur.com",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

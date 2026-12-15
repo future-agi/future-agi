@@ -3,6 +3,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.services.hosted_sandbox import (
@@ -54,6 +56,7 @@ def test_chat_idle_window_keeps_deadline_when_provider_cannot_renew(monkeypatch)
     assert client.renewed == []
 
 
+@pytest.mark.django_db
 def test_chat_idle_window_still_extends_when_provider_renews(monkeypatch):
     client = _Client(supports_lease_renewal=True)
     gateway, manager = _gateway(client, monkeypatch)

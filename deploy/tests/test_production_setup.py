@@ -30,11 +30,14 @@ HELPER_CHILD = (sys.executable, "-c", "import sys; sys.exit(7)")
 APPLICATION_SECRETS = (
     "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN",
     "AGENTCC_ADMIN_TOKEN_PREVIOUS", "AGENTCC_WEBHOOK_SECRET",
-    "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "PG_PASSWORD", "CH_PASSWORD", "REDIS_PASSWORD", "MINIO_ROOT_PASSWORD",
+    "PEERDB_CATALOG_PASSWORD", "PEERDB_MINIO_ROOT_PASSWORD", "PEERDB_SERVER_PASSWORD",
+    "PEERDB_UI_PASSWORD", "PEERDB_UI_NEXTAUTH_SECRET",
+    "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "GOOGLE_API_KEY", "INTEGRATION_ENCRYPTION_KEY", "EE_LICENSE_KEY",
     "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY", "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY", "FUTURE_AGI_CLOUD_API_KEY",
-    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_APPLICATION_CREDENTIALS", "CODE_EXECUTOR_API_TOKEN",
 )
 
 
@@ -229,6 +232,17 @@ else:
                 joined = text.replace("\\\n# ", "").replace("\\\n", "")
                 examples = " ".join(joined.split())
                 count = examples.count("docker compose ")
+                # The Omega gateway examples run the Standalone and Distributed
+                # setups' own files, without the production overlay.
+                count -= sum(
+                    examples.count(
+                        f"docker compose -f {base} -f deploy/docker-compose.omega.{setup}.yml "
+                    )
+                    for base, setup in (
+                        ("docker-compose.yml", "standalone"),
+                        ("docker-compose.distributed.yml", "distributed"),
+                    )
+                )
                 self.assertGreater(count, 0)
                 self.assertEqual(examples.count(guarded), count)
                 if filename == "README.md":

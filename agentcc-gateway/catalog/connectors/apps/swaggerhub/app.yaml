@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "swaggerhub"
+version: "1.0.0"
+name: "SmartBear SwaggerHub"
+description: "Version and publish OpenAPI/AsyncAPI contracts, reusable domains, and integrations on SwaggerHub."
+vendor:
+  name: "SmartBear"
+  domains:
+    - "swagger.io"
+    - "swaggerhub.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-design"
+  - "openapi"
+  - "devtools"
+tags:
+  - "swaggerhub"
+  - "openapi"
+  - "asyncapi"
+  - "specs"
+docsUrl: "https://app.swaggerhub.com/apis-docs/swagger-hub/registry-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.swaggerhub.com/apis-docs/swagger-hub/registry-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

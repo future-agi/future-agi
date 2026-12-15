@@ -1,0 +1,733 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://kestra.io/docs",
+    "sha256": "94cffb20c9bbf55c18552b8799e107d447534565a620bfa68b66378a5290be5e"
+  },
+  "tools": [
+    {
+      "name": "list_kestra_flows",
+      "title": "List Kestra kestra flows",
+      "description": "Retrieve a paginated list of kestra flows from Kestra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/flows/{namespace}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Flow namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kestra flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kestra_flow",
+      "title": "Get Kestra kestra flow",
+      "description": "Fetch full details for one Kestra kestra flow by kestra_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/flows/{namespace}/{kestra_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Flow namespace"
+          },
+          "kestra_flow_id": {
+            "type": "string",
+            "description": "Kestra kestra flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "kestra_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kestra_flow",
+      "title": "Create Kestra kestra flow",
+      "description": "Create a new kestra flow record in Kestra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/flows/{namespace}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Flow namespace"
+          },
+          "id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "yaml": {
+            "type": "string",
+            "description": "Declarative flow YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "id",
+          "yaml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kestra_flow",
+      "title": "Update Kestra kestra flow",
+      "description": "Update fields on an existing Kestra kestra flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/flows/{namespace}/{kestra_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Flow namespace"
+          },
+          "kestra_flow_id": {
+            "type": "string",
+            "description": "Kestra kestra flow identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "yaml": {
+            "type": "string",
+            "description": "Declarative flow YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "kestra_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kestra_flow",
+      "title": "Delete Kestra kestra flow",
+      "description": "Permanently delete a kestra flow from Kestra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/flows/{namespace}/{kestra_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Flow namespace"
+          },
+          "kestra_flow_id": {
+            "type": "string",
+            "description": "Kestra kestra flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "kestra_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kestra_executions",
+      "title": "List Kestra kestra executions",
+      "description": "Retrieve a paginated list of kestra executions from Kestra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/executions/{namespace}/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kestra executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kestra_execution",
+      "title": "Get Kestra kestra execution",
+      "description": "Fetch full details for one Kestra kestra execution by kestra_execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/executions/{namespace}/{flow_id}/{kestra_execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "kestra_execution_id": {
+            "type": "string",
+            "description": "Kestra kestra execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "flow_id",
+          "kestra_execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kestra_execution",
+      "title": "Create Kestra kestra execution",
+      "description": "Create a new kestra execution record in Kestra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/executions/{namespace}/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Flow input values"
+          },
+          "labels": {
+            "type": "array",
+            "description": "Execution labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kestra_triggers",
+      "title": "List Kestra kestra triggers",
+      "description": "Retrieve a paginated list of kestra triggers from Kestra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kestra triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kestra_trigger",
+      "title": "Get Kestra kestra trigger",
+      "description": "Fetch full details for one Kestra kestra trigger by kestra_trigger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/triggers/{kestra_trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace filter"
+          },
+          "kestra_trigger_id": {
+            "type": "string",
+            "description": "Kestra kestra trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "kestra_trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_kestra_triggers",
+      "title": "Search Kestra kestra triggers",
+      "description": "Search and filter Kestra kestra triggers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/triggers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace filter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for kestra triggers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kv_entries",
+      "title": "List Kestra kv entries",
+      "description": "Retrieve a paginated list of kv entries from Kestra.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces/{namespace}/kv"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kv entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kv_entry",
+      "title": "Get Kestra kv entry",
+      "description": "Fetch full details for one Kestra kv entry by kv_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/namespaces/{namespace}/kv/{kv_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "kv_entry_id": {
+            "type": "string",
+            "description": "Kestra kv entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "kv_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kv_entry",
+      "title": "Create Kestra kv entry",
+      "description": "Create a new kv entry record in Kestra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/namespaces/{namespace}/kv"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "key": {
+            "type": "string",
+            "description": "KV entry key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Stored value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "key",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kv_entry",
+      "title": "Update Kestra kv entry",
+      "description": "Update fields on an existing Kestra kv entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/namespaces/{namespace}/kv/{kv_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "kv_entry_id": {
+            "type": "string",
+            "description": "Kestra kv entry identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "KV entry key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Stored value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "kv_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kv_entry",
+      "title": "Delete Kestra kv entry",
+      "description": "Permanently delete a kv entry from Kestra.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/namespaces/{namespace}/kv/{kv_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "kv_entry_id": {
+            "type": "string",
+            "description": "Kestra kv entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "namespace",
+          "kv_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "kill_kestra_execution",
+      "title": "Kill Kestra execution",
+      "description": "Terminate an active Kestra workflow execution and child tasks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/executions/{execution_id}/kill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "replay_kestra_execution",
+      "title": "Replay Kestra execution",
+      "description": "Re-run a historical Kestra execution starting from a given task ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/executions/{execution_id}/replay"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ID"
+          },
+          "task_run_id": {
+            "type": "string",
+            "description": "Optional task run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kestra.io",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

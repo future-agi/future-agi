@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ledgy-equity-mcp"
+version: "1.0.0"
+name: "Ledgy Equity MCP"
+description: "Query European and global cap tables, employee ESOP grants, and KPI reports via Ledgy MCP."
+vendor:
+  name: "Ledgy"
+  domains:
+    - "ledgy.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "equity"
+  - "cap-table"
+  - "hr-compensation"
+tags:
+  - "ledgy"
+  - "esop"
+  - "vesting"
+  - "mcp"
+docsUrl: "https://developers.ledgy.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.ledgy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

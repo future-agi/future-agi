@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "emma-email"
+version: "1.0.0"
+name: "Emma by Marigold"
+description: "Email marketing platform for multi-location brands managing audience groups and mailings."
+vendor:
+  name: "Marigold"
+  domains:
+    - "myemma.com"
+    - "e2ma.net"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "email-marketing"
+  - "multi-location-marketing"
+  - "newsletters"
+tags:
+  - "email"
+  - "members"
+  - "mailings"
+  - "groups"
+docsUrl: "https://api.myemma.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.myemma.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
