@@ -1,4 +1,4 @@
-import { Box, Button, Typography, useTheme } from "@mui/material";
+import { Box, Button, Tooltip, Typography, useTheme } from "@mui/material";
 import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
@@ -28,6 +28,9 @@ const ExperimentTabHeader = ({
   const [openDialog, setOpenDialog] = useState(null);
   const timeoutRef = useRef(null);
   const { role } = useAuthContext();
+  const canCreateExp = Boolean(
+    RolePermission.PROTOTYPING[PERMISSIONS.CREATE_EXP][role],
+  );
   const { initiateCreateMode } = useRunExperimentStoreShallow((state) => ({
     initiateCreateMode: state.initiateCreateMode,
   }));
@@ -153,20 +156,31 @@ const ExperimentTabHeader = ({
           >
             Rerun all
           </Button> */}
-          <Button
-            size="medium"
-            variant="contained"
-            color={"primary"}
-            startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={() => {
-              setCurrentTab("data");
-              timeoutRef.current = setTimeout(() => {
-                initiateCreateMode();
-              }, 700);
-            }}
+          <Tooltip
+            title={
+              !canCreateExp
+                ? "Viewers can't create experiments. Ask a workspace admin for Member access."
+                : ""
+            }
           >
-            Add Experiments
-          </Button>
+            <span>
+              <Button
+                size="medium"
+                variant="contained"
+                color={"primary"}
+                startIcon={<Iconify icon="solar:add-linear" />}
+                disabled={!canCreateExp}
+                onClick={() => {
+                  setCurrentTab("data");
+                  timeoutRef.current = setTimeout(() => {
+                    initiateCreateMode();
+                  }, 700);
+                }}
+              >
+                Add Experiments
+              </Button>
+            </span>
+          </Tooltip>
 
           {/* <Button
             size="medium"
