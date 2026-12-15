@@ -22,8 +22,7 @@ import {
 import AgGridLoadingOverlay from "src/components/ag-grid/AgGridLoadingOverlay";
 import { AG_GRID_LICENSE_KEY } from "src/config-global";
 
-ModuleRegistry.registerModules([
-  AllCommunityModule,
+const enterpriseModules = [
   ServerSideRowModelModule,
   ServerSideRowModelApiModule,
   StatusBarModule,
@@ -32,7 +31,21 @@ ModuleRegistry.registerModules([
   MenuModule,
   ClipboardModule,
   CellSelectionModule,
-]);
+];
+
+// Register Enterprise modules unless Community-only mode is explicitly requested
+// via VITE_AG_GRID_COMMUNITY_ONLY=true (the 36 serverSide rowModelType grids
+// require ServerSideRowModelModule to avoid AG Grid error #200 until migrated).
+const communityOnly =
+  (typeof window !== "undefined" &&
+    window._env_?.VITE_AG_GRID_COMMUNITY_ONLY === "true") ||
+  import.meta.env?.VITE_AG_GRID_COMMUNITY_ONLY === "true";
+
+ModuleRegistry.registerModules(
+  !communityOnly || AG_GRID_LICENSE_KEY
+    ? [AllCommunityModule, ...enterpriseModules]
+    : [AllCommunityModule],
+);
 
 // AG Grid's built-in pager says "Rows per page:", same as DataTablePagination,
 // and failed server-side row stubs default to "ERR" unless loadingError is

@@ -139,7 +139,7 @@ export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
           },
         },
       }),
-      note: `Add to omega.json or run \`omega mcp add futureagi --transport http ${endpoint} --auth-token-env FUTUREAGI_KEY && omega mcp test futureagi\` after exporting FUTUREAGI_KEY. Credentials stay sealed in the vault.`,
+      note: `Add to omega.json or run \`omega mcp add futureagi --url ${endpoint} --auth-token-env AGENTCC_API_KEY && omega mcp test futureagi\` after exporting AGENTCC_API_KEY. Credentials stay sealed in the vault.`,
       docs: null,
     },
     {

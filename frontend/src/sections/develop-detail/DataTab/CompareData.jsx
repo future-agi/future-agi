@@ -189,7 +189,7 @@ const CompareData = ({
     // const isGroupColumn = params.column && params.column.getColDef().children;
     const allMenuItems = setMenuIcons(params);
     const menuItems = allMenuItems;
-    const column = params.column.colDef.col;
+    const column = params.column.colDef.context?.col ?? params.column.colDef.col;
     const extraMenuItems = [];
     if (
       column.originType === "evaluation" &&

@@ -501,6 +501,24 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
             create_organization_subscription_if_not_exists(organization)
         except ImportError:
             pass
+
+        # Seed MCP enabled by default on self-hosted org signup so Connectors
+        # and tool servers start usable without manual intervention.
+        try:
+            from django.conf import settings as django_settings
+
+            if not getattr(django_settings, "IS_CLOUD_DEPLOYMENT", False):
+                from agentcc.models.org_config import AgentccOrgConfig
+
+                if not AgentccOrgConfig.objects.filter(
+                    organization=organization
+                ).exists():
+                    AgentccOrgConfig.objects.create(
+                        organization=organization,
+                        mcp={"enabled": True},
+                    )
+        except Exception:  # noqa: BLE001 - MCP default seeding must not block signup
+            logger.warning("selfhost_mcp_signup_seed_failed", exc_info=True)
     else:
         raise DRFValidationError(serializer.errors)
 

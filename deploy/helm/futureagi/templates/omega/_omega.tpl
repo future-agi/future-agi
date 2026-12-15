@@ -399,6 +399,10 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- $_ := set $plain "OMEGA_CONSOLE_TRUSTED_TYPES" $g.console.trustedTypes -}}
 {{- with $g.console.staticDir }}{{ $_ := set $plain "OMEGA_CONSOLE_STATIC_DIR" . }}{{ end -}}
 {{- end -}}
+{{- if $o.hostEvents.existingSecret -}}
+{{- $_ := set $plain "OMEGA_HOST_EVENTS_SECRETS_FILE" "/var/run/secrets/futureagi/omega-host-events/keyring.json" -}}
+{{- with $o.hostEvents.keyId }}{{ $_ := set $plain "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID" . }}{{ end -}}
+{{- end -}}
 {{- with $g.otlp.tracesUrl -}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_TRACES_URL" . -}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_PROJECT" $g.otlp.project -}}

@@ -348,33 +348,35 @@ export const getColumnConfig = ({
       return true;
     },
     editable: isEditable,
-    cellDataType: AGGridCellDataType[colDataType],
-    dataType: colDataType,
+    ...(AGGridCellDataType[colDataType]
+      ? { cellDataType: AGGridCellDataType[colDataType] }
+      : {}),
     pinned: colIsFrozen,
     hide: !colIsVisible,
     minWidth: DEFAULT_MIN_WIDTH,
-    // suppressSizeToFit: true,
-    originType: colOriginType,
     headerComponent: CustomDevelopDetailColumn,
     headerComponentParams: {
       col: eachCol,
     },
-    // equals: (a, b) => a?.cellValue === b?.cellValue,
-    col: {
-      ...eachCol,
-      // Ensure camelCase aliases exist on the plain-object copy, because
-      // downstream cell renderers read `col.dataType` / `col.originType`.
+    context: {
       dataType: colDataType,
       originType: colOriginType,
-      isFrozen: colIsFrozen,
-      isVisible: colIsVisible,
-      feedBackClick: setFeedBack,
-      improvementClick: setImprovement,
-      isHoverButtonVisible: true,
-      getWaveSurferInstance: getWaveSurferInstance,
-      storeWaveSurferInstance: storeWaveSurferInstance,
-      removeWaveSurferInstance: removeWaveSurferInstance,
-      updateWaveSurferInstance: updateWaveSurferInstance,
+      col: {
+        ...eachCol,
+        // Ensure camelCase aliases exist on the plain-object copy, because
+        // downstream cell renderers read `col.dataType` / `col.originType`.
+        dataType: colDataType,
+        originType: colOriginType,
+        isFrozen: colIsFrozen,
+        isVisible: colIsVisible,
+        feedBackClick: setFeedBack,
+        improvementClick: setImprovement,
+        isHoverButtonVisible: true,
+        getWaveSurferInstance: getWaveSurferInstance,
+        storeWaveSurferInstance: storeWaveSurferInstance,
+        removeWaveSurferInstance: removeWaveSurferInstance,
+        updateWaveSurferInstance: updateWaveSurferInstance,
+      },
     },
     cellEditor:
       colDataType === "integer"
@@ -477,7 +479,7 @@ const getMainMenuItems =
     const allMenuItems = setMenuIcons(params, currentDataset?.name); // Pass dataset name
     const menuItems = allMenuItems.slice(0);
     // const menuItems = params.defaultItems.slice(0);
-    const column = params.column.colDef.col;
+    const column = params.column.colDef.context?.col ?? params.column.colDef.col;
     const extraMenuItems = [];
     if (column?.originType === "evaluation") {
       extraMenuItems.push({
