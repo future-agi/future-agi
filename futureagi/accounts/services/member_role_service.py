@@ -140,7 +140,7 @@ def update_member_role(
     workspace_access: Optional[list[dict]] = None,
     workspace_access_provided: bool = False,
     require_active_membership: bool = False,
-    min_actor_level: Optional[int] = None,
+    min_actor_level: int | None = None,
 ) -> dict[str, Any]:
     """Apply an org-level and/or workspace-level role update for a target user.
 
