@@ -1,14 +1,8 @@
 import React, { useState, useEffect, useCallback } from "react";
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import { useAuthContext } from "src/auth/hooks";
-import { useWorkspaceContext } from "src/contexts/WorkspaceContext";
-import { useOrganizationContext } from "src/contexts/OrganizationContext";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { useOrganization } from "src/contexts/OrganizationContext";
 import Iconify from "src/components/iconify";
 import { NO_WORKSPACE_ACCESS_EVENT } from "src/utils/axios";
 
@@ -20,8 +14,8 @@ const DEFAULT_MESSAGE = "Ask an admin to add you to a workspace.";
 
 export default function NoWorkspaceAccessBanner() {
   const { logout } = useAuthContext();
-  const { workspace } = useWorkspaceContext();
-  const { organization } = useOrganizationContext();
+  const { workspace, currentWorkspaceId } = useWorkspace();
+  const { currentOrganizationId } = useOrganization();
 
   const [blocked, setBlocked] = useState(false);
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
@@ -50,11 +44,12 @@ export default function NoWorkspaceAccessBanner() {
 
   // Clear the blocking state if the user switches to an organization where a
   // workspace seat is available.
+  const activeWorkspaceId = workspace?.id || currentWorkspaceId || null;
   useEffect(() => {
-    if (workspace?.id) {
+    if (activeWorkspaceId) {
       setBlocked(false);
     }
-  }, [workspace?.id, organization?.id]);
+  }, [activeWorkspaceId, currentOrganizationId]);
 
   const handleRetry = useCallback(() => {
     window.location.reload();
@@ -69,27 +64,56 @@ export default function NoWorkspaceAccessBanner() {
   }
 
   return (
-    <Dialog
-      open
-      maxWidth="xs"
-      fullWidth
+    <Box
+      role="dialog"
+      aria-modal="true"
       aria-labelledby="no-workspace-access-title"
       aria-describedby="no-workspace-access-description"
+      sx={{
+        position: "fixed",
+        inset: 0,
+        bgcolor: "action.disabledBackground",
+        backdropFilter: "blur(2px)",
+        zIndex: (theme) => theme.zIndex.modal,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        p: 2,
+      }}
     >
-      <DialogContent sx={{ py: 4, px: 3, textAlign: "center" }}>
+      <Box
+        sx={{
+          bgcolor: "background.paper",
+          border: 1,
+          borderColor: "divider",
+          borderRadius: 1.5,
+          boxShadow: 24,
+          p: 4,
+          width: "100%",
+          maxWidth: 440,
+          textAlign: "center",
+        }}
+      >
         <Iconify
           icon="solar:lock-keyhole-minimalistic-linear"
           width={48}
           sx={{ color: "warning.main", mb: 2 }}
         />
 
-        <Typography id="no-workspace-access-title" variant="h5" gutterBottom>
+        <Typography
+          id="no-workspace-access-title"
+          component="h2"
+          typography="m3"
+          fontWeight="fontWeightMedium"
+          color="text.primary"
+          sx={{ mb: 1 }}
+        >
           Workspace access required
         </Typography>
 
         <Typography
           id="no-workspace-access-description"
-          variant="body2"
+          typography="s1"
           color="text.secondary"
           sx={{ mb: 3 }}
         >
@@ -110,7 +134,7 @@ export default function NoWorkspaceAccessBanner() {
             Log out
           </Button>
         </Stack>
-      </DialogContent>
-    </Dialog>
+      </Box>
+    </Box>
   );
 }

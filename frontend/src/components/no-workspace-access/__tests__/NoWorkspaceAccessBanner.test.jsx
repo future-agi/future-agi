@@ -7,7 +7,8 @@ import { NO_WORKSPACE_ACCESS_EVENT } from "src/utils/axios";
 const state = vi.hoisted(() => ({
   logout: vi.fn(),
   workspace: { id: null },
-  organization: { id: "org-1" },
+  currentWorkspaceId: null,
+  currentOrganizationId: "org-1",
 }));
 
 vi.mock("src/auth/hooks", () => ({
@@ -15,18 +16,24 @@ vi.mock("src/auth/hooks", () => ({
 }));
 
 vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspaceContext: () => ({ workspace: state.workspace }),
+  useWorkspace: () => ({
+    workspace: state.workspace,
+    currentWorkspaceId: state.currentWorkspaceId,
+  }),
 }));
 
 vi.mock("src/contexts/OrganizationContext", () => ({
-  useOrganizationContext: () => ({ organization: state.organization }),
+  useOrganization: () => ({
+    currentOrganizationId: state.currentOrganizationId,
+  }),
 }));
 
 describe("NoWorkspaceAccessBanner", () => {
   beforeEach(() => {
     state.logout.mockClear();
     state.workspace = { id: null };
-    state.organization = { id: "org-1" };
+    state.currentWorkspaceId = null;
+    state.currentOrganizationId = "org-1";
   });
 
   it("opens on no-workspace-access event with backend message and clears when a workspace is assigned", () => {
@@ -56,6 +63,7 @@ describe("NoWorkspaceAccessBanner", () => {
     expect(state.logout).toHaveBeenCalledTimes(1);
 
     state.workspace = { id: "ws-assigned-1" };
+    state.currentWorkspaceId = "ws-assigned-1";
     rerender(<NoWorkspaceAccessBanner />);
 
     expect(
