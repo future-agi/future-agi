@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mage-pro"
+version: "1.0.0"
+name: "Mage Pro"
+description: "Hybrid open-source data pipeline studio combining notebooks, dbt, and streaming."
+vendor:
+  name: "Mage"
+  domains:
+    - "mage.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-pipelines"
+  - "etl"
+  - "data-orchestration"
+tags:
+  - "mage"
+  - "python"
+  - "sql"
+  - "pipelines"
+docsUrl: "https://docs.mage.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mage.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

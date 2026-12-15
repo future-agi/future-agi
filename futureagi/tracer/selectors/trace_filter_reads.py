@@ -18,7 +18,12 @@ from tracer.selectors.filter_seed_width import (
 )
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_service import QueryResult
-from tracer.services.clickhouse.read_budget import is_read_budget_error
+from tracer.services.clickhouse.read_budget import (
+    clickhouse_error_code,
+    clickhouse_read_error_cause,
+    clickhouse_read_failure_reason,
+    is_read_budget_error,
+)
 
 _INITIAL_SLICE = timedelta(minutes=5)
 _MAX_SLICE = timedelta(days=2)
@@ -204,6 +209,14 @@ class FilterReadAttempt:
     # work - that is ``read_rows``, which for an index-only probe is roughly
     # nothing whatever this field says.
     probe_rows: int | None = None
+    # Safe diagnostics for a caller refusing the page. Do not retain the
+    # exception itself: its message and frames can contain the statement.
+    ch_code: int | None = None
+    exc_class: str | None = None
+    # For a read-budget failure only: ``clickhouse_read_failure_reason`` of
+    # the exception, decided while its cause is still attached. ``None`` on
+    # every other attempt.
+    failure_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -244,6 +257,12 @@ class BoundedFilterPage:
     # page and on any page with no committed checkpoint. The second element is
     # the order token, or ``None`` for "below every token at that time".
     continuation_published_order_floor: tuple[datetime, Any] | None = None
+    # The failed statement that decided this page's outcome, or ``None`` when
+    # no statement failure did (a complete page, a spent scan budget, a
+    # classification drift). ``attempts`` also holds optional probes that
+    # failed and were recovered from; a caller reporting why the page was
+    # refused reads this, not the first failure in that history.
+    terminal_failure: FilterReadAttempt | None = None
 
 
 @dataclass(frozen=True)
@@ -2283,6 +2302,7 @@ def read_bounded_filter_page(
                 error_code = "prefilter_unavailable"
             else:
                 raise
+            cause = clickhouse_read_error_cause(exc)
             attempts.append(
                 FilterReadAttempt(
                     kind=kind,
@@ -2292,6 +2312,13 @@ def read_bounded_filter_page(
                     rows_returned=0,
                     result_payload_bytes=0,
                     error_code=error_code,
+                    ch_code=clickhouse_error_code(cause),
+                    exc_class=type(cause).__name__,
+                    failure_reason=(
+                        clickhouse_read_failure_reason(exc)
+                        if error_code == "read_budget_exceeded"
+                        else None
+                    ),
                 )
             )
             raise _BudgetExceeded(error_code) from None
@@ -4299,9 +4326,11 @@ def read_bounded_filter_page(
         ),
         None,
     )
+    terminal_failure = None
     if failed_attempt is not None:
         page_complete = False
         degraded_error_code = failed_attempt.error_code
+        terminal_failure = failed_attempt
 
     if adaptive_identity_start and not page_complete and matched_by_id:
         # A corrected first chunk can match without proving global order.
@@ -4368,6 +4397,7 @@ def read_bounded_filter_page(
     # Otherwise a bounded continuation can return genuine identities with
     # blank/incorrect presentation fields.
     if identity_only_classification and page_rows:
+        attempts_before_hydration = len(attempts)
         try:
             hydration_query, hydration_params = page_hydration_builder(page_rows)
             hydration_result = execute(
@@ -4399,6 +4429,7 @@ def read_bounded_filter_page(
             if not hydration_is_stable:
                 page_complete = False
                 degraded_error_code = "classification_drift"
+                terminal_failure = None
                 page_rows = []
                 has_more = False
                 # The committed scan checkpoint is after these identities.
@@ -4412,6 +4443,13 @@ def read_bounded_filter_page(
         except _BudgetExceeded as exc:
             page_complete = False
             degraded_error_code = exc.error_code
+            # A statement refused before it was sent records no attempt.
+            terminal_failure = (
+                attempts[-1]
+                if len(attempts) > attempts_before_hydration
+                and attempts[-1].error_code is not None
+                else None
+            )
             page_rows = []
             has_more = False
             rollback_unhydrated_page()
@@ -4460,6 +4498,7 @@ def read_bounded_filter_page(
         ),
         continuation_before_id=(safe_before_id if publishes_a_checkpoint else None),
         continuation_published_order_floor=published_floor,
+        terminal_failure=None if page_complete else terminal_failure,
     )
 
 

@@ -61,6 +61,12 @@ function runtimeRead({ route, path = {}, params = () => ({}), mapper = camelizeR
   };
 }
 
+const DENIED_STATUSES = new Set([401, 403]);
+
+// An axios error carries `response.status`; the app's axios instance rejects
+// with the response body plus `statusCode` instead.
+const httpStatus = (error) => error?.response?.status ?? error?.statusCode;
+
 /**
  * The kind of failure, for the §7.6 and §7.7 states:
  *   'denied'       no readable project (403 project_not_readable)
@@ -71,8 +77,8 @@ function runtimeRead({ route, path = {}, params = () => ({}), mapper = camelizeR
  */
 export function runtimeErrorKind(error) {
   const code = error?.response?.data?.code || error?.code;
-  const status = error?.response?.status;
-  if (code === 'project_not_readable' || status === 403) return 'denied';
+  const status = httpStatus(error);
+  if (code === 'project_not_readable' || DENIED_STATUSES.has(status)) return 'denied';
   if (code === 'runtime_read_budget_exceeded') return 'slow';
   if (code === 'runtime_read_unavailable' || code === 'runtime_read_too_large' || code === RUNTIME_ROUTE_PENDING) return 'unavailable';
   if (code === 'invalid_runtime_query' || status === 400) return 'invalid';
@@ -87,7 +93,12 @@ export function runtimeErrorKind(error) {
  */
 export function useSkillRuntime(skillId, { window: windowValue = '7d', projectIds = [], groupBy = 'version', cursor, enabled = true } = {}) {
   const projects = projectParam(projectIds);
-  const bounds = useMemo(() => runtimeWindow(windowValue), [windowValue]);
+  // A paused read holds no window. Enabling it starts one, which then stays
+  // fixed for the first read, the panel that shows it and every cursor page.
+  const bounds = useMemo(() => {
+    if (!enabled) return null;
+    return runtimeWindow(windowValue);
+  }, [enabled, windowValue]);
   return useSkillV11Query({
     parts: [skillId, 'runtime', { window: windowValue, projects: projects || 'all', groupBy, ...bounds, cursor: cursor || null }],
     load: runtimeRead({
@@ -197,6 +208,41 @@ export function useRuntimeAgent({ projectId, service = '', agent = '', window: w
     load: runtimeRead({
       route: 'agentUsage',
       params: () => ({ ...bounds, cursor, project_id: projectId, service, agent, group_by: 'version' }),
+    }),
+    enabled: Boolean(projectId) && enabled,
+  });
+}
+
+/**
+ * Project-scoped runtime skill loads for an agent's linked tracing project.
+ * Omits `service` and `agent` so any OTel service.name or gen_ai.agent.name in
+ * the 1:1 linked project matches.
+ */
+export function useProjectRuntimeSkills({
+  projectId,
+  skillIds = [],
+  window: windowValue = '7d',
+  from = undefined,
+  to = undefined,
+  cursor = undefined,
+  enabled = true,
+} = {}) {
+  const bounds = useMemo(
+    () => (from && to ? { from, to } : runtimeWindow(windowValue)),
+    [from, to, windowValue],
+  );
+  const idsParam = projectParam(skillIds);
+  return useSkillV11Query({
+    parts: ['projectRuntimeSkills', { projectId, skillIds: idsParam, window: windowValue, ...bounds, cursor }],
+    load: runtimeRead({
+      route: 'agentUsage',
+      params: () => ({
+        ...bounds,
+        cursor,
+        project_id: projectId,
+        group_by: 'version',
+        ...(idsParam ? { skill_ids: idsParam } : {}),
+      }),
     }),
     enabled: Boolean(projectId) && enabled,
   });

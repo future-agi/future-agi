@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hologram-iot"
+version: "1.0.0"
+name: "Hologram"
+description: "Manage global IoT SIM lifecycles, data plans, SMS commands, and cellular routing in Hologram."
+vendor:
+  name: "Hologram"
+  domains:
+    - "hologram.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cellular-iot"
+  - "iot"
+  - "connectivity"
+tags:
+  - "hologram"
+  - "esim"
+  - "iot-sims"
+  - "spacebridge"
+docsUrl: "https://www.hologram.io/references/http/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.hologram.io/references/http/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

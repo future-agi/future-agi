@@ -87,18 +87,12 @@ LEGACY_ROLLUP_STATEMENT = """
         ORDER BY time_bucket
 """
 
-# metric_id -> the result column both statements must agree on.
+# metric_id -> the result column both statements must agree on. Cost and token
+# metrics are no longer answered from the rollup (its sum states count every
+# delivery of a span), so the projected builder refuses them.
 METRIC_COLUMNS = {
     "traffic": "traffic_count",
     "session_count": "session_count",
-    "cost": "avg_cost",
-    "total_cost": "total_cost_sum",
-    "tokens": "total_tokens",
-    "total_tokens": "total_tokens",
-    "prompt_tokens": "prompt_tokens",
-    "input_tokens": "prompt_tokens",
-    "completion_tokens": "completion_tokens",
-    "output_tokens": "completion_tokens",
     "error_rate": "error_rate",
     "avg_duration": "avg_duration",
     "latency": "avg_latency",
@@ -370,8 +364,6 @@ def test_legacy_statement_reads_every_state_column(ch_client):
     [
         ("traffic", {"trace_session_id", "first_seen"}),
         ("session_count", {"trace_session_id", "first_seen"}),
-        ("cost", {"trace_session_id", "first_seen", "cost_sum"}),
-        ("tokens", {"trace_session_id", "first_seen", "total_tokens_sum"}),
         ("error_rate", {"trace_session_id", "first_seen", "error_count"}),
         ("avg_duration", {"trace_session_id", "first_seen", "last_seen"}),
         ("latency", {"trace_session_id", "first_seen", "latency_q"}),

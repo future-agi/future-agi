@@ -1,6 +1,7 @@
 import json
 import logging
 import uuid
+from collections import Counter
 from decimal import Decimal
 
 from django.db import transaction
@@ -51,6 +52,46 @@ class SimulationInvestigationConflict(Exception):
         self.code = code
 
 
+class SimulationInvestigationUsageDenied(Exception):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 402,
+        code: str = "usage_limit_exceeded",
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+
+
+def _check_simulation_investigation_usage(organization_id, call_count: int) -> None:
+    """Enforce org AI credits and pause budgets before queueing paid reads."""
+    if not organization_id or call_count <= 0:
+        return
+    from tracer.ee_boundary import check_usage
+
+    result = check_usage(
+        str(organization_id), "trace_error_analysis", amount=float(call_count)
+    )
+    if getattr(result, "allowed", True):
+        return
+    reason = getattr(result, "reason", None) or "Usage limit exceeded"
+    reason_lower = str(reason).lower()
+    is_rate_or_paused = (
+        getattr(result, "http_status", None) == 429
+        or "rate" in reason_lower
+        or "pause" in reason_lower
+    )
+    status_code = 429 if is_rate_or_paused else 402
+    code = getattr(result, "code", None) or (
+        "budget_paused" if "pause" in reason_lower else "usage_limit_exceeded"
+    )
+    raise SimulationInvestigationUsageDenied(
+        str(reason), status_code=status_code, code=str(code)
+    )
+
+
 # Fewer connected calls than this and a diagnosis has too little to read. The
 # frontend's debugFailuresRule.ts holds the same number and words.
 MIN_CONNECTED_CALLS = 15
@@ -62,22 +103,64 @@ RUN_IN_PROGRESS = "Diagnosis is available once every call in this run finishes."
 CALLS_UNFINISHED = (
     "Some calls in this run didn’t finish, so Debug failures can’t read it."
 )
+PROJECT_DELETED = "This run’s Debug failures project was deleted, so it can’t be read."
+
+
+def _run_project(execution: TestExecution) -> Project | None:
+    """The run's diagnosis project, found by the run it reads, not by its name.
+
+    A user can rename or delete it, and the run's jobs stay in it either way. An
+    older build made a copy after a rename or delete and read the calls again
+    there, so of the projects that carry the run's id, deleted or not, the one
+    holding the most usable reads is the run's; on a tie, the oldest.
+    """
+    workspace_id = execution.run_test.workspace_id
+    workspace_filter = (
+        Q(workspace_id__isnull=True)
+        if workspace_id is None
+        else Q(workspace_id=workspace_id)
+    )
+    projects = list(
+        Project.all_objects.filter(
+            workspace_filter,
+            organization_id=execution.run_test.organization_id,
+            trace_type="experiment",
+            source=ProjectSourceChoices.SIMULATOR.value,
+            metadata__simulation_test_execution_id=str(execution.id),
+        ).order_by("created_at", "id")
+    )
+    if len(projects) < 2:
+        return projects[0] if projects else None
+    usable = Counter(
+        TraceInvestigationJob.no_workspace_objects.filter(
+            project__in=projects,
+            test_execution_id=execution.id,
+            workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+            current_report__isnull=False,
+        )
+        .exclude(current_report__execution_status="failed")
+        .values_list("project_id", flat=True)
+    )
+    # max keeps the first of equals, so a tie goes to the oldest.
+    return max(projects, key=lambda project: usable[project.id])
 
 
 def _project_for_execution(execution: TestExecution) -> Project:
-    project, _ = Project.objects.get_or_create(
-        organization_id=execution.run_test.organization_id,
-        workspace_id=execution.run_test.workspace_id,
-        name=f"Simulation Debug {execution.id}",
-        deleted=False,
-        trace_type="experiment",
-        defaults={
-            "model_type": "Numeric",
-            "source": ProjectSourceChoices.SIMULATOR.value,
-            "user_id": None,
-            "metadata": {"simulation_test_execution_id": str(execution.id)},
-        },
-    )
+    project = _run_project(execution)
+    if project is None:
+        project, _ = Project.objects.get_or_create(
+            organization_id=execution.run_test.organization_id,
+            workspace_id=execution.run_test.workspace_id,
+            name=f"Simulation Debug {execution.id}",
+            deleted=False,
+            trace_type="experiment",
+            defaults={
+                "model_type": "Numeric",
+                "source": ProjectSourceChoices.SIMULATOR.value,
+                "user_id": None,
+                "metadata": {"simulation_test_execution_id": str(execution.id)},
+            },
+        )
     if project.source != ProjectSourceChoices.SIMULATOR.value or (
         project.metadata or {}
     ).get("simulation_test_execution_id") != str(execution.id):
@@ -125,7 +208,7 @@ def ensure_simulation_investigation(
 
     Refuses to start a diagnosis of a run that debug_failures_refusal refuses. A
     diagnosis such a run already has is returned unchanged while any of its calls
-    is read or in flight.
+    is read or in flight. The same holds once the run's project is deleted.
     """
     with transaction.atomic():
         execution = (
@@ -155,12 +238,28 @@ def ensure_simulation_investigation(
             for job in earlier
             if job.project_id == project.id
         }
+        if project.deleted:
+            # Reads written into a deleted project never group, so it gets none:
+            # a diagnosis it already holds stays readable as it is.
+            if any(not _unread(job) for job in existing.values()):
+                return list(existing.values())
+            raise SimulationInvestigationConflict(PROJECT_DELETED)
         readable = _readable_calls_queryset(execution)
+        call_ids = list(
+            readable.order_by("created_at", "id").values_list("id", flat=True)
+        )
+        pending_count = sum(
+            1
+            for call_id in call_ids
+            if call_id not in existing or _unread(existing[call_id])
+        )
+        if pending_count > 0:
+            _check_simulation_investigation_usage(
+                execution.run_test.organization_id, pending_count
+            )
         now = timezone.now()
         jobs = []
-        for call_id in readable.order_by("created_at", "id").values_list(
-            "id", flat=True
-        ):
+        for call_id in call_ids:
             job = existing.get(call_id)
             if job is None:
                 job = TraceInvestigationJob.objects.create(
@@ -245,10 +344,11 @@ def retry_unread_call_once(job: TraceInvestigationJob, now) -> None:
 
     Most are a hiccup (unparseable model output, an upstream error, a read that
     outlived its lease) that a second read clears; one that repeats is left for
-    the user to retry.
+    the user to retry. A call whose project was deleted is not read again: those
+    reports never group.
     """
     first = TraceInvestigationReport.no_workspace_objects.filter(job=job).count() == 1
-    if first and _unread(job):
+    if first and _unread(job) and not job.project.deleted:
         _rearm(job, now)
 
 
@@ -423,16 +523,19 @@ def debug_analysis_state(
     ``hidden_calls`` are left out as if the run never had them: their analysis, their
     verdicts, and any cluster that also groups one of them, whose title can describe
     it."""
-    jobs = [
-        job
-        for job in TraceInvestigationJob.objects.filter(
-            test_execution=execution,
-            workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
-        )
-        .select_related("current_report", "call_execution")
-        .order_by("call_execution__created_at", "call_execution_id")
-        if job.call_execution_id not in hidden_calls
-    ]
+    run_jobs = TraceInvestigationJob.objects.filter(
+        test_execution=execution,
+        workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+    )
+    project = _run_project(execution)
+    if project is not None:
+        # A copy of the project made after a rename or delete read the same calls
+        # again; only the run's own project counts each call once.
+        run_jobs = run_jobs.filter(project=project)
+    run_jobs = run_jobs.select_related("current_report", "call_execution").order_by(
+        "call_execution__created_at", "call_execution_id"
+    )
+    jobs = [job for job in run_jobs if job.call_execution_id not in hidden_calls]
     if not jobs:
         return {
             "test_execution_id": str(execution.id),

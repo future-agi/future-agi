@@ -155,9 +155,7 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       await dialog.getByRole('textbox', { name: /^Description/ }).fill('Use when a customer asks about refunds, returns, or support-policy exceptions.');
       await expect(dialog.getByRole('combobox', { name: 'Start from' })).toHaveText('Support policy', { timeout: UI_READY });
       await dialog.getByRole('button', { name: 'Create skill', exact: true }).click();
-      // v1.1 offers optional private assistance after identity creation; this
-      // lifecycle chooses the ordinary editor and never starts a paid proposal.
-      await page.getByRole('dialog').getByRole('button', { name: 'Open editor', exact: true }).click();
+      // Creating a skill navigates straight into the draft editor.
       await expect(page).toHaveURL(/\/dashboard\/skills\/[a-f0-9-]+\/edit$/, { timeout: UI_READY });
       id = new URL(page.url()).pathname.split('/')[3];
       await testInfo.attach('created-skill', { body: id, contentType: 'text/plain' });
@@ -284,7 +282,7 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('combobox', { name: /^Version(?:\s|$)/ }).click();
       await page.getByRole('option', { name: 'v3', exact: true }).click();
-      await dialog.getByRole('textbox', { name: 'Note (optional)' }).fill(`${prefix}: restore reviewed policy`);
+      await dialog.getByRole('textbox', { name: 'Why it goes out untested' }).fill(`${prefix}: restore reviewed policy`);
       const responsePromise = page.waitForResponse(response => response.url().endsWith(`${SKILLS}${id}/labels/production/`) && response.request().method() === 'PUT', { timeout: UI_READY });
       await dialog.getByRole('button', { name: 'Move production from v1 to v3', exact: true }).click();
       const response = await responsePromise;

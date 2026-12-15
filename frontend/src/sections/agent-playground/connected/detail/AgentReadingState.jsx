@@ -21,7 +21,13 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
 import AgentKeysForm from "./AgentKeysForm";
-import { STEP_LABEL, failureText, isStalled } from "./versionLabels";
+import {
+  STEP_LABEL,
+  canRetryFailure,
+  failureText,
+  isReadingFailure,
+  isStalled,
+} from "./versionLabels";
 
 const KEY_FAILURES = new Set(["credentials_missing", "credentials_rejected"]);
 
@@ -118,10 +124,13 @@ export default function AgentReadingState({ agent }) {
       log={readingLog}
       loading={logsQuery.isLoading}
       error={logsQuery.error}
+      onRetry={logsQuery.refetch}
+      retrying={Boolean(logsQuery.isFetching)}
       title={readingLog?.title || `Reading ${newest.label}`}
       subtitle={
         isReading ? "Live while reading the agent" : `Version ${newest.label}`
       }
+      backLabel="Back to the agent"
       focusLineId={
         newest.check === "failed"
           ? firstErrorOf(readingLog)?.line?.id
@@ -133,6 +142,11 @@ export default function AgentReadingState({ agent }) {
       loadingMore={Boolean(logsQuery.loadingMore)}
     />
   ) : null;
+
+  const retryLabel =
+    newest.check === "failed" && isReadingFailure(newest.checkFailure)
+      ? "Retry read"
+      : "Retry";
 
   const retryButton = (
     <Button
@@ -153,7 +167,7 @@ export default function AgentReadingState({ agent }) {
         )
       }
     >
-      Retry
+      {retryLabel}
     </Button>
   );
 
@@ -199,7 +213,7 @@ export default function AgentReadingState({ agent }) {
   }
 
   if (newest.check === "failed" && newest.checkFailure) {
-    const canRetry = canEdit && newest.checkFailure.retryable;
+    const canRetry = canEdit && canRetryFailure(newest.checkFailure);
     const failure = newest.checkFailure;
     const keyRows =
       canEdit && KEY_FAILURES.has(failure.code)
@@ -218,7 +232,11 @@ export default function AgentReadingState({ agent }) {
             </Stack>
           }
         >
-          {`Couldn't read ${newest.label}: ${failureText(newest.checkFailure)}`}
+          {`${
+            isReadingFailure(newest.checkFailure)
+              ? `Couldn't read ${newest.label}`
+              : `Check failed for ${newest.label}`
+          }: ${failureText(newest.checkFailure)}`}
           {keyRows.length > 0 && (
             <CredentialsForm agentId={agent.id} rows={keyRows} />
           )}
@@ -228,7 +246,7 @@ export default function AgentReadingState({ agent }) {
     );
   }
 
-  if (agent.foundCheck?.required && newest.check !== "failed") {
+  if (agent.foundCheck?.required && newest.check === "passed") {
     return (
       <>
         <Alert

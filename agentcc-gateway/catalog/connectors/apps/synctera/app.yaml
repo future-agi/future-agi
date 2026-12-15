@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "synctera"
+version: "1.0.0"
+name: "Synctera"
+description: "Banking-as-a-Service platform pairing fintechs with sponsor banks for accounts, cards, and lending."
+vendor:
+  name: "Synctera"
+  domains:
+    - "synctera.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "baas"
+  - "banking"
+  - "fintech"
+tags:
+  - "synctera"
+  - "sponsor-banks"
+  - "cards"
+  - "ledgers"
+docsUrl: "https://dev.synctera.com/reference/api-reference"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.synctera.com/reference/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "percy-visual"
+version: "1.0.0"
+name: "BrowserStack Percy"
+description: "Review BrowserStack Percy visual testing projects, builds, snapshots, and snapshot comparisons."
+vendor:
+  name: "BrowserStack"
+  domains:
+    - "percy.io"
+    - "browserstack.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "visual-testing"
+  - "qa-testing"
+  - "frontend-testing"
+tags:
+  - "percy"
+  - "visual-diff"
+  - "snapshots"
+  - "ci"
+docsUrl: "https://www.browserstack.com/docs/percy/api/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.browserstack.com/docs/percy/api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

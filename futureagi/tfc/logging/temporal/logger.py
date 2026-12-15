@@ -31,6 +31,11 @@ import temporalio.workflow
 
 from ..processors import add_otel_context, add_pid_and_tid
 from ..sentry import with_sentry_log_fields
+from ..ws_privacy import (
+    install_websocket_redaction,
+    scrub_ws_arguments,
+    scrub_ws_event,
+)
 from .context import get_temporal_activity_context, get_temporal_workflow_context
 
 
@@ -76,6 +81,7 @@ def configure_temporal_logging():
         )
         await worker.run()
     """
+    install_websocket_redaction()
     processors = [
         structlog.stdlib.add_log_level,
         structlog.contextvars.merge_contextvars,
@@ -95,6 +101,8 @@ def configure_temporal_logging():
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
         add_otel_context,
+        scrub_ws_arguments,
+        scrub_ws_event,
     ]
 
     renderer = (

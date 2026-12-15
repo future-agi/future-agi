@@ -56,6 +56,7 @@ import { buildCompositeChildConfigs } from "src/sections/evals/Helpers/composite
 import {
   contextOptionsForRowType,
   extractCodeEvaluateParams,
+  sendableContextOptions,
 } from "./evalPickerConfigUtils";
 import { useParams } from "react-router";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -107,6 +108,10 @@ const MODE_TABS = [
   { value: "composite", label: "Composite" },
 ];
 
+// The new eval's name is reused as the binding name when it is added to
+// the current context, and the binding name is capped at 50 characters.
+const EVAL_NAME_MAX_LENGTH = 50;
+
 const SOURCE_LABELS = {
   dataset: "Dataset",
   tracing: "Tracing",
@@ -128,6 +133,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     filterForm: localFilterForm,
     requireInputs,
     hideCompositeCreate,
+    defaultContextOptions,
   } = useEvalPickerContext();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so we never flash
@@ -165,7 +171,11 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const [datasetColumns, setDatasetColumns] = useState([]);
   const [datasetJsonSchemas, setDatasetJsonSchemas] = useState({});
   const [contextOptions, setContextOptions] = useState(
-    () => contextOptionsForRowType(sourceRowType) || ["variables_only"],
+    () =>
+      (Array.isArray(defaultContextOptions) && defaultContextOptions.length
+        ? [...defaultContextOptions]
+        : null) ||
+      contextOptionsForRowType(sourceRowType) || ["variables_only"],
   );
 
   const evalTypeDefaulted = useRef(false);
@@ -239,7 +249,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
 
   // Draft management
   const [draftId, setDraftId] = useState(null);
-  const updateDraft = useUpdateEval(draftId);
+  const updateDraft = useUpdateEval(draftId, { isDraft: true });
+  const publishDraft = useUpdateEval(draftId, { isDraft: false });
   const draftCreating = useRef(false);
 
   // Test state
@@ -310,6 +321,17 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What gets saved: a host default never reaches an eval that cannot read it.
+  const sentContextOptions = useMemo(
+    () =>
+      sendableContextOptions(
+        contextOptions,
+        defaultContextOptions,
+        evalType,
+        model,
+      ),
+    [contextOptions, defaultContextOptions, evalType, model],
+  );
   const decision = useDecisionBinding({
     model,
     evalType,
@@ -323,7 +345,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       ...(evalType === "agent"
         ? {
             agent_mode: agentMode,
-            data_injection: dataInjectionFromContextOptions(contextOptions),
+            data_injection: dataInjectionFromContextOptions(sentContextOptions),
           }
         : {}),
     },
@@ -351,10 +373,11 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       mode: evalType === "agent" ? agentMode : undefined,
       data_injection:
         evalType === "agent"
-          ? dataInjectionFromContextOptions(contextOptions)
+          ? dataInjectionFromContextOptions(sentContextOptions)
           : undefined,
     }),
     [
+      sentContextOptions,
       evalType,
       instructions,
       code,
@@ -366,7 +389,6 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       messages,
       fewShotExamples,
       templateFormat,
-      contextOptions,
       agentMode,
       decision.active,
       decision.payload,
@@ -456,6 +478,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         "Name cannot start or end with hyphens (-) or underscores (_)";
     } else if (/_-|-_/.test(name)) {
       next.name = "Name cannot contain consecutive separators (_- or -_)";
+    } else if (name.trim().length > EVAL_NAME_MAX_LENGTH) {
+      next.name = `Name must be ${EVAL_NAME_MAX_LENGTH} characters or fewer`;
     }
 
     // Instructions / code rules
@@ -599,7 +623,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     }
     setIsSaving(true);
     try {
-      await updateDraft.mutateAsync({
+      await publishDraft.mutateAsync({
         name: name.trim(),
         ...buildPayload(),
         description: description || null,
@@ -631,7 +655,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
           : {}),
         data_injection:
           evalType === "agent"
-            ? dataInjectionFromContextOptions(contextOptions)
+            ? dataInjectionFromContextOptions(sentContextOptions)
             : undefined,
       });
     } catch (error) {
@@ -642,6 +666,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       setIsSaving(false);
     }
   }, [
+    sentContextOptions,
     validate,
     requireInputs,
     draftId,
@@ -649,14 +674,13 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     description,
     tags,
     buildPayload,
-    updateDraft,
+    publishDraft,
     onSave,
     model,
     sourceMapping,
     evalType,
     outputType,
     instructions,
-    contextOptions,
     enqueueSnackbar,
     agentEvalLocked,
     fagiLocked,
@@ -916,6 +940,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     size="small"
                     placeholder="e.g. hallucination_detector"
                     value={name}
+                    inputProps={{ maxLength: EVAL_NAME_MAX_LENGTH }}
                     error={!!errors.name}
                     helperText={
                       errors.name ||
@@ -1285,6 +1310,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     onReadyChange={handleSourceReadyChange}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                     sourceColumns={
                       source === "workbench" ? sourceColumns : null
                     }
@@ -1304,6 +1330,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     initialRowType={sourceRowType}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                     localFilters={localApiFilters}
                     allowCustomFieldPath
                   />
@@ -1321,6 +1348,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     onRowTypeChange={handleSourceRowTypeChange}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                   />
                 )}
                 {(source === "simulation" ||
@@ -1338,6 +1366,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     initialRunTestId={testId}
                     initialExecutionId={executionId}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                   />
                 )}
                 {/* Fallback: no source context (standalone composite create page) */}

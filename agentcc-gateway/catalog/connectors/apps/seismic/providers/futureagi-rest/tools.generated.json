@@ -1,0 +1,645 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.seismic.com/",
+    "sha256": "ac92e020822affc3fda71cb58b8b90e3012f251e68ce5d503959490c39c9408d"
+  },
+  "tools": [
+    {
+      "name": "list_teamsites",
+      "title": "List Seismic teamsites",
+      "description": "Retrieve a paginated list of teamsites from Seismic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/teamsites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum teamsites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_teamsite",
+      "title": "Get Seismic teamsite",
+      "description": "Fetch full details for one Seismic teamsite by teamsite_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/teamsites/{teamsite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "teamsite_id": {
+            "type": "string",
+            "description": "Seismic teamsite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "teamsite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_teamsite",
+      "title": "Create Seismic teamsite",
+      "description": "Create a new teamsite record in Seismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/teamsites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "TeamSite name"
+          },
+          "description": {
+            "type": "string",
+            "description": "TeamSite scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_teamsite",
+      "title": "Update Seismic teamsite",
+      "description": "Update fields on an existing Seismic teamsite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/integration/v2/teamsites/{teamsite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "teamsite_id": {
+            "type": "string",
+            "description": "Seismic teamsite identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "TeamSite name"
+          },
+          "description": {
+            "type": "string",
+            "description": "TeamSite scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "teamsite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_livedoc_templates",
+      "title": "List Seismic livedoc templates",
+      "description": "Retrieve a paginated list of livedoc templates from Seismic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/livedocs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum livedoc templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_livedoc_template",
+      "title": "Get Seismic livedoc template",
+      "description": "Fetch full details for one Seismic livedoc template by livedoc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/livedocs/{livedoc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "livedoc_id": {
+            "type": "string",
+            "description": "Seismic livedoc template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "livedoc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_livedoc_template",
+      "title": "Create Seismic livedoc template",
+      "description": "Create a new livedoc template record in Seismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/livedocs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "LiveDoc template name"
+          },
+          "teamsite_id": {
+            "type": "string",
+            "description": "TeamSite ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "name",
+          "teamsite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_livedoc_template",
+      "title": "Update Seismic livedoc template",
+      "description": "Update fields on an existing Seismic livedoc template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/integration/v2/livedocs/{livedoc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "livedoc_id": {
+            "type": "string",
+            "description": "Seismic livedoc template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "LiveDoc template name"
+          },
+          "teamsite_id": {
+            "type": "string",
+            "description": "TeamSite ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "livedoc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_livesend_links",
+      "title": "List Seismic livesend links",
+      "description": "Retrieve a paginated list of livesend links from Seismic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/livesend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum livesend links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_livesend_link",
+      "title": "Get Seismic livesend link",
+      "description": "Fetch full details for one Seismic livesend link by link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/livesend/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Seismic livesend link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_livesend_link",
+      "title": "Create Seismic livesend link",
+      "description": "Create a new livesend link record in Seismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/livesend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "LiveSend share title"
+          },
+          "content_ids": {
+            "type": "array",
+            "description": "Shared content IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "name",
+          "content_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_livesend_link",
+      "title": "Delete Seismic livesend link",
+      "description": "Permanently delete a livesend link from Seismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/integration/v2/livesend/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Seismic livesend link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dsr_spaces",
+      "title": "List Seismic dsr spaces",
+      "description": "Retrieve a paginated list of dsr spaces from Seismic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/dsr/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dsr spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dsr_space",
+      "title": "Get Seismic dsr space",
+      "description": "Fetch full details for one Seismic dsr space by space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/integration/v2/dsr/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Seismic dsr space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dsr_space",
+      "title": "Create Seismic dsr space",
+      "description": "Create a new dsr space record in Seismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/dsr/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Digital Sales Room title"
+          },
+          "opportunity_id": {
+            "type": "string",
+            "description": "Linked CRM deal ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dsr_space",
+      "title": "Delete Seismic dsr space",
+      "description": "Permanently delete a dsr space from Seismic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/integration/v2/dsr/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Seismic dsr space identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_seismic_livedoc",
+      "title": "Generate Seismic LiveDoc",
+      "description": "Dynamically assemble a customer-specific deck from a Seismic LiveDoc template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/livedocs/{livedoc_id}/generate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "livedoc_id": {
+            "type": "string",
+            "description": "LiveDoc ID"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "CRM merge fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "livedoc_id",
+          "inputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_seismic_library",
+      "title": "Search Seismic content library",
+      "description": "Search approved sales collateral by tag, persona, and product profile.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/integration/v2/content/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search text"
+          },
+          "teamsite_id": {
+            "type": "string",
+            "description": "TeamSite filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.seismic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

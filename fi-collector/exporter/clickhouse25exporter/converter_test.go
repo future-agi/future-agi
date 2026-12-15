@@ -618,14 +618,14 @@ func TestStampEndUser_KnownType_Passthrough(t *testing.T) {
 	}
 }
 
-func TestStampSession_PresentEmptyName_Stamps(t *testing.T) {
-	// Python gate is `session_name is not None` on a bare .get — present-empty
-	// session.id ("") still stamps (with name "").
+func TestStampSession_PresentEmptyName_Null(t *testing.T) {
+	// A present but empty session.id ("") means no session on every writer:
+	// no trace_session_id is stamped. See session_gate_test.go for the other
+	// no-session values.
 	traces := buildObserveSpanWith("", false, "", false, "", true) // session.id = ""
 	rows, _ := Convert(traces)
-	want := detid.TraceSessionID(stampProject, "").String()
-	if rows[0]["trace_session_id"] != want {
-		t.Errorf("present-empty session.id must stamp with name \"\": got %#v want %s", rows[0]["trace_session_id"], want)
+	if rows[0]["trace_session_id"] != nil {
+		t.Errorf("present-empty session.id must yield nil trace_session_id, got %#v", rows[0]["trace_session_id"])
 	}
 }
 
@@ -1639,5 +1639,147 @@ func TestSimulatorCallExecutionIDSkipsIdentity(t *testing.T) {
 	}
 	if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
 		t.Fatalf("expected zero identity rows, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+}
+
+func TestConvertTagTagsToTagsColumn(t *testing.T) {
+	t.Run("absent defaults to empty JSON array", func(t *testing.T) {
+		rows, err := Convert(buildOTLPSpan())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rows[0]["tags"]; got != "[]" {
+			t.Fatalf("tags = %#v, want %q", got, "[]")
+		}
+	})
+
+	t.Run("json encoded string array", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags", `["prod","canary","team:core"]`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["prod","canary","team:core"]`
+		if got := rows[0]["tags"]; got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("native OTLP slice array", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		slice := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutEmptySlice("tag.tags")
+		slice.AppendEmpty().SetStr("alpha")
+		slice.AppendEmpty().SetStr("beta")
+		slice.AppendEmpty().SetInt(7)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["alpha","beta","7"]`
+		if got := rows[0]["tags"]; got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("json array with mixed scalar values and nulls", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags", `["env", 42, true, null, ""]`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["env","42","true"]`
+		if got := rows[0]["tags"]; got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("empty and malformed encodings stay empty array", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			set  func(pcommon.Map)
+			want string
+		}{
+			{
+				name: "empty json array",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", "[]") },
+				want: "[]",
+			},
+			{
+				name: "empty slice",
+				set:  func(m pcommon.Map) { m.PutEmptySlice("tag.tags") },
+				want: "[]",
+			},
+			{
+				name: "plain single tag string",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", "smoke-tag") },
+				want: `["smoke-tag"]`,
+			},
+			{
+				name: "malformed json array",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `["unterminated`) },
+				want: "[]",
+			},
+			{
+				name: "json object ignored",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"k":"v"}`) },
+				want: "[]",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				traces := buildOTLPSpan()
+				tc.set(traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes())
+				rows, err := Convert(traces)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := rows[0]["tags"]; got != tc.want {
+					t.Fatalf("tags = %#v, want %q", got, tc.want)
+				}
+			})
+		}
+	})
+}
+
+func TestConvertTagTagsPropagatesToCuratedTrace(t *testing.T) {
+	projectID := "11111111-1111-4111-8111-111111111111"
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	rs.Resource().Attributes().PutStr("fi.project_id", projectID)
+	ss := rs.ScopeSpans().At(0)
+	root := ss.Spans().At(0)
+	root.Attributes().PutStr("tag.tags", `["prod","canary"]`)
+
+	// Add a child span with an additional tag and a duplicate tag.
+	child := ss.Spans().AppendEmpty()
+	child.SetTraceID(root.TraceID())
+	child.SetSpanID([8]byte{0, 0, 0, 0, 0, 0, 0, 2})
+	child.SetParentSpanID(root.SpanID())
+	child.SetName("child-span")
+	child.SetStartTimestamp(root.StartTimestamp())
+	child.SetEndTimestamp(root.EndTimestamp())
+	child.Attributes().PutStr("tag.tags", `["canary","team:core"]`)
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows[0]["tags"]; got != `["prod","canary"]` {
+		t.Fatalf("root spans.tags = %#v, want %q", got, `["prod","canary"]`)
+	}
+	if got := rows[1]["tags"]; got != `["canary","team:core"]` {
+		t.Fatalf("child spans.tags = %#v, want %q", got, `["canary","team:core"]`)
+	}
+	if len(ids.Traces()) != 1 {
+		t.Fatalf("expected 1 curated trace, got %d", len(ids.Traces()))
+	}
+	const wantTraceTags = `["prod","canary","team:core"]`
+	if got := ids.Traces()[0].Tags; got != wantTraceTags {
+		t.Fatalf("curated trace tags = %#v, want %q", got, wantTraceTags)
 	}
 }

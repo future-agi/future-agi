@@ -1062,6 +1062,34 @@ class TestMultiOrgSwitching:
         data = resp.json()["result"]
         assert data["organization"]["id"] == str(org_beta.id)
 
+    def test_unmapped_org_level_grants_no_default_workspace_membership(
+        self, owner, org_beta, default_ws
+    ):
+        """Only an organization Admin or Owner creates the default workspace;
+        a member with an unmapped level gets no workspace and no seat."""
+        OrganizationMembership.no_workspace_objects.create(
+            user=owner,
+            organization=org_beta,
+            role=OrganizationRoles.MEMBER_VIEW_ONLY,
+            level=2,
+        )
+        defaults = Workspace.objects.filter(organization=org_beta, is_default=True)
+        assert not defaults.exists()
+        client = _make_client(owner, default_ws)
+
+        resp = client.post(
+            "/accounts/organizations/switch/",
+            {"organization_id": str(org_beta.id)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK
+        assert "workspace" not in resp.json()["result"]
+        assert not defaults.exists()
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            user=owner, workspace__organization=org_beta
+        ).exists()
+
     def test_switch_to_unauthorized_org_denied(self, multi_user, default_ws):
         """Cannot switch to an org the user doesn't belong to."""
         ghost_org = Organization.objects.create(name="Ghost Corp")
@@ -1249,6 +1277,31 @@ class TestOrgUpdate:
             format="json",
         )
         self._assert_unknown_field(resp, "displayName")
+
+    @pytest.mark.parametrize(
+        ("role", "level", "expected_status"),
+        [
+            (OrganizationRoles.ADMIN, Level.MEMBER, status.HTTP_403_FORBIDDEN),
+            (OrganizationRoles.MEMBER, Level.ADMIN, status.HTTP_200_OK),
+        ],
+    )
+    def test_membership_level_decides_org_update(
+        self, org, default_ws, role, level, expected_status
+    ):
+        user = _make_user(org, "editor@example.invalid", role, level, default_ws)
+        client = _make_client(user, default_ws)
+        original_name = org.name
+        new_name = "Updated Organization"
+
+        response = client.patch(
+            "/accounts/organizations/update/",
+            {"name": new_name},
+            format="json",
+        )
+
+        assert response.status_code == expected_status
+        org.refresh_from_db()
+        assert org.name == (new_name if level == Level.ADMIN else original_name)
 
     def test_member_cannot_update_org(self, org, default_ws):
         """Member role cannot update organization settings."""
@@ -2157,9 +2210,8 @@ def test_cancelling_a_stale_invite_keeps_a_legacy_members_access(
 def test_cancelling_an_invite_locks_the_account_then_its_memberships(
     owner_client, org, default_ws, second_ws
 ):
-    """Cancel locks the account row, then the account's membership rows here,
-    then the invite row, before it writes to the invite or the memberships.
-    This checks the order of the queries only."""
+    """Cancel locks the account row, then the invite row, before it writes to
+    the invite or the memberships. This checks the order of the queries only."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
@@ -2183,9 +2235,6 @@ def test_cancelling_an_invite_locks_the_account_then_its_memberships(
     account_lock = _first(
         lambda sql: f"FROM {user_table}" in sql and "FOR NO KEY UPDATE" in sql
     )
-    membership_lock = _first(
-        lambda sql: f"FROM {org_table}" in sql and sql.rstrip().endswith("FOR UPDATE")
-    )
     invite_lock = _first(
         lambda sql: (
             f"FROM {invite_table}" in sql and sql.rstrip().endswith("FOR UPDATE")
@@ -2200,12 +2249,11 @@ def test_cancelling_an_invite_locks_the_account_then_its_memberships(
     invite_cancel = _first(lambda sql: sql.startswith(f"UPDATE {invite_table}"))
     workspace_cleanup = _first(lambda sql: sql.startswith(f"UPDATE {ws_table}"))
     assert account_lock is not None
-    assert membership_lock is not None
     assert invite_lock is not None
     assert first_write is not None
     assert invite_cancel is not None
     assert workspace_cleanup is not None
-    assert account_lock < membership_lock < invite_lock < first_write
+    assert account_lock < invite_lock < first_write
     assert invite_lock < invite_cancel < workspace_cleanup
 
 
@@ -2238,23 +2286,23 @@ def test_cancel_after_the_invite_is_accepted_changes_nothing(
     from unittest import mock
 
     from accounts.views import rbac_views
-    from tfc.utils.error_codes import get_error_message
 
     email = "accepted-first@other.example"
     invitee = _invite_other_org_user(owner_client, email, default_ws)
     invite = OrganizationInvite.objects.get(
         organization=org, target_email=email, status=InviteStatus.PENDING
     )
-    lock = rbac_views._lock_account_and_memberships
+    orig_account_of_offer = rbac_views._account_of_offer
     after_accept = {}
 
-    def accept_then_lock(user, organization):
-        OrganizationInvite._base_manager.get(pk=invite.pk).accept(invitee)
-        after_accept["rows"] = _membership_rows(invitee, org)
-        return lock(user, organization)
+    def accept_then_lookup(inv):
+        if not after_accept:
+            OrganizationInvite._base_manager.get(pk=invite.pk).accept(invitee)
+            after_accept["rows"] = _membership_rows(invitee, org)
+        return orig_account_of_offer(inv)
 
     with mock.patch.object(
-        rbac_views, "_lock_account_and_memberships", side_effect=accept_then_lock
+        rbac_views, "_account_of_offer", side_effect=accept_then_lookup
     ):
         resp = owner_client.delete(
             "/accounts/organization/invite/cancel/",
@@ -2262,8 +2310,8 @@ def test_cancel_after_the_invite_is_accepted_changes_nothing(
             format="json",
         )
 
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST
-    assert get_error_message("INVITE_NOT_FOUND") in str(resp.json())
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert "no longer pending" in str(resp.json()).lower()
     invite.refresh_from_db()
     assert invite.status == InviteStatus.ACCEPTED
     assert invite.accepted_by_id == invitee.id

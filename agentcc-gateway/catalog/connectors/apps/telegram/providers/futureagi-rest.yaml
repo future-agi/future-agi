@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "telegram"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/telegram/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Telegram-Bot-Token"
+      secret: true
+      label: "Telegram Bot API credential"
+      help: "Credential from your Telegram Bot developer dashboard."
+      helpUrl: "https://core.telegram.org/bots/api"
+  verify:
+    tool: "get_me"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://core.telegram.org/bots/api"
+    format: "openapi-3"
+    sha256: "2664d07bbabb5faddf8297a41a43e0c01579900ec56eaa03a66c73f59cee879d"
+    licence: "Vendor API specification at telegram.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://core.telegram.org/bots/api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

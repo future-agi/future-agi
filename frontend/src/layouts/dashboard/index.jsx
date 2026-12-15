@@ -20,6 +20,7 @@ import FalconAIFab from "src/sections/falcon-ai/components/FalconAIFab";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import CreateWorkspaceModal from "./WorkspaceSwitcher/CreateWorkspaceModal";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
+import NoWorkspaceAccessBanner from "src/components/no-workspace-access/NoWorkspaceAccessBanner";
 import HostUpdateNotice from "src/components/host-update-status/HostUpdateNotice";
 import { IconButton, Stack, Typography } from "@mui/material";
 import { addIcon } from "@iconify/react";
@@ -107,13 +108,19 @@ export default function DashboardLayout({ children }) {
           spacing={1}
           sx={{ height: PHONE_BAR_HEIGHT, flexShrink: 0, px: 1, bgcolor: "background.paper", borderBottom: 1, borderColor: "divider" }}
         >
-          <IconButton onClick={nav.onTrue} aria-label="Open navigation" sx={{ color: "text.primary" }}>
+          <IconButton
+            size="large"
+            onClick={nav.onTrue}
+            aria-label="Open navigation"
+            sx={{ color: "text.primary" }}
+          >
             <Iconify icon="solar:hamburger-menu-linear" width={24} />
           </IconButton>
           <Logo disabledLink aria-hidden="true" width={28} height={28} sx={{ width: 28, height: 28, alignItems: "center" }} />
         </Stack>
       )}
       <TwoFactorBanner />
+      <NoWorkspaceAccessBanner />
       <CreateWorkspaceModal />
       <ShowComponent condition={isSOSMode}>
         <Box
