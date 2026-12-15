@@ -215,9 +215,16 @@ const IndividualExperimentDataView = () => {
                   ? `Average : ${average.toFixed(2)}%`
                   : "";
             } else {
-              const eachCol = cols.find(
-                (v) => (v?.origin_type ?? v?.originType) === "evaluation",
-              );
+              const eachCol =
+                cols.find(
+                  (v) =>
+                    (v?.origin_type ?? v?.originType) === "evaluation" &&
+                    !(v?.name || "").endsWith("-reason"),
+                ) ||
+                cols.find(
+                  (v) => (v?.origin_type ?? v?.originType) === "evaluation",
+                ) ||
+                cols[0];
               const children = cols.map((v) =>
                 getIndividualExperimentColumnConfig({
                   eachCol: v,

@@ -2262,29 +2262,11 @@ def calculate_column_avg_score(column_id):
     return avg_score
 
 
-# Column statuses an evaluation run ends with when some or all of its cells
-# errored.
-ERRORED_EVAL_COLUMN_STATUSES = (
-    StatusType.FAILED.value,
-    StatusType.PARTIAL_COMPLETED.value,
+from model_hub.utils.eval_list import (
+    ERRORED_EVAL_COLUMN_STATUSES,
+    get_errored_eval_cell_counts,
+    grid_eval_column_status,
 )
-
-
-def grid_eval_column_status(metric_status, column_status):
-    """The status the dataset grid shows for an evaluation column.
-
-    An evaluation records each row's error in its cell and finishes with the
-    metric COMPLETED, while the column ends FAILED when every cell errored and
-    PARTIAL_COMPLETED when some did. Once the metric has completed, the column
-    status says how the run went. Any other metric status (running, queued,
-    failed) is shown as it is.
-    """
-    if (
-        metric_status == StatusType.COMPLETED.value
-        and column_status in ERRORED_EVAL_COLUMN_STATUSES
-    ):
-        return column_status
-    return metric_status
 
 
 class GetDatasetTableView(APIView):
@@ -3292,17 +3274,9 @@ class GetDatasetTableView(APIView):
             ]
             if errored_eval_column_ids:
                 exact_checkpoint(before_statement=True)
-                eval_cell_counts = {
-                    counts["column_id"]: counts
-                    for counts in Cell.objects.filter(
-                        column_id__in=errored_eval_column_ids, deleted=False
-                    )
-                    .values("column_id")
-                    .annotate(
-                        total=Count("id"),
-                        error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
-                    )
-                }
+                eval_cell_counts = get_errored_eval_cell_counts(
+                    errored_eval_column_ids
+                )
 
             if source_ids["run_prompter"] and not snapshot_bound:
                 exact_checkpoint(before_statement=True)

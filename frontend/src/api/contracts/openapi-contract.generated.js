@@ -199200,6 +199200,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Source id",
           type: "string",
         },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+        },
         is_agent: {
           title: "Is agent",
           type: "boolean",
