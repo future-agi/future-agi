@@ -1,11 +1,11 @@
 import litellm
+import structlog
 from retrying import retry
 
-import structlog
-
-logger = structlog.get_logger(__name__)
 from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
 from agentic_eval.core_evals.llm_services.abstract_llm import AbstractLlmService
+
+logger = structlog.get_logger(__name__)
 
 
 class LitellmService(AbstractLlmService):
