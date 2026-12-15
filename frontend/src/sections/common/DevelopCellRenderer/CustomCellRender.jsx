@@ -38,9 +38,14 @@ import EvaluationReasonFallback from "../EvaluationReasonFallback";
 import { ShowComponent } from "src/components/show";
 
 const CustomCellRender = (props) => {
-  const hoverButtonVisible = props?.column?.colDef?.col?.isHoverButtonVisible;
-  const dataType = props?.column?.colDef?.dataType;
-  const originType = props?.column?.colDef?.originType;
+  const hoverButtonVisible = (
+    props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col
+  )?.isHoverButtonVisible;
+  const dataType =
+    props?.column?.colDef?.context?.dataType ?? props?.column?.colDef?.dataType;
+  const originType =
+    props?.column?.colDef?.context?.originType ??
+    props?.column?.colDef?.originType;
   const value = props?.value;
   const valueInfos =
     props?.data?.[props?.column?.colId]?.value_infos ||
@@ -49,8 +54,11 @@ const CustomCellRender = (props) => {
   const status = cellData?.status?.toLowerCase();
   const valueReason = cellData?.value_infos?.reason?.toString();
   const output =
-    cellData?.value_infos?.output || props?.column?.colDef?.col?.output_type;
-  const column = props?.column?.colDef?.col;
+    cellData?.value_infos?.output ||
+    (props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col)
+      ?.output_type;
+  const column =
+    props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col;
   const evalTag = column?.eval_tag || [];
   const isFutureAgiEval = evalTag.includes("futureagi");
 
@@ -64,7 +72,9 @@ const CustomCellRender = (props) => {
   );
   const { setImageUrl } = useSingleImageViewContext();
   const rowId = props?.data?.row_id;
-  const choicesMap = props?.column?.colDef?.col?.choices_map;
+  const choicesMap = (
+    props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col
+  )?.choices_map;
   const isValueTypeArray = Array.isArray(value);
   const [expanded, setExpanded] = useState(false);
   const [hasScrolled, setHasScrolled] = useState(false);
@@ -290,7 +300,7 @@ const CustomCellRender = (props) => {
     }
     return (
       <RunningSkeletonRenderer
-        originType={props.colDef.col.originType}
+        originType={(props.colDef?.context?.col ?? props.colDef.col).originType}
         originOfColumn={props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT}
       />
     );

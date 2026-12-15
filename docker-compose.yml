@@ -361,6 +361,7 @@ services:
       # reached through another host name.
       VITE_HOST_API: ${VITE_HOST_API:-}
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      # Optional AG Grid Enterprise licence key; empty -> AG Grid Community.
       VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
       # Omega UI runtime toggle (unset -> auto-detect from /omega/api/healthz,
       # 1/true -> force on, 0/false -> force off) and optional Console URL.
