@@ -111,9 +111,9 @@ if [ "${FRONTEND_CONFIG_ONLY:-false}" = true ]; then
 fi
 
 http_enabled=${FRONTEND_HTTP_ENABLED:-true}
-http_port=${FRONTEND_HTTP_PORT:-80}
+http_port=${FRONTEND_HTTP_PORT:-8080}
 tls_enabled=${FRONTEND_TLS_ENABLED:-false}
-tls_port=${FRONTEND_TLS_PORT:-443}
+tls_port=${FRONTEND_TLS_PORT:-8443}
 reload_interval=${FRONTEND_TLS_RELOAD_INTERVAL:-30}
 cert_file=${FRONTEND_TLS_CERT_FILE:-}
 key_file=${FRONTEND_TLS_KEY_FILE:-}

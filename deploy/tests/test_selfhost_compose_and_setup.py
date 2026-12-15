@@ -153,7 +153,33 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
         self.assertIn('CODE_EXECUTOR_API_TOKEN: ""', serving_block)
 
     def test_standalone_sandbox_clears_env_before_dropping_to_sandbox_uid(self):
-        conf = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        import tempfile
+
+        # The baked config runs as uid 10001 with no in-container sandbox;
+        # bin/start appends [program:sandbox] in the legacy root mode only.
+        stock = ROOT / "deploy/standalone/supervisord.conf"
+        self.assertIsNone(
+            re.search(r"^\[program:sandbox\]", stock.read_text(), re.MULTILINE)
+        )
+        start_script = ROOT / "deploy/standalone/bin/start"
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "supervisord-root.conf"
+            subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    'source "$1" && write_root_supervisor_conf "$2" "$3"',
+                    "test",
+                    str(start_script),
+                    str(stock),
+                    str(dst),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            )
+            conf = dst.read_text()
         match = re.search(
             r"^\[program:sandbox\]\n(?P<body>.*?)(?=^\[|\Z)",
             conf,

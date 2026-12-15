@@ -486,8 +486,8 @@ not update a single-file bind mount. Put a full chain in `tls.crt` and the
 matching key in `tls.key`; protect the private key, but keep it readable by
 the user each image reads it as: the gateway runs as uid and gid 65532
 (`chown 65532:65532 certs/gateway/tls.key; chmod 0400 certs/gateway/tls.key`),
-and the frontend's nginx master reads its key as root before it starts the
-workers. Both images expect a key readable by its owner and at most also by
+and the frontend's nginx runs as uid 101 (`nginx`), so its key must be
+readable by that uid (`chown 101:101 certs/dashboard/tls.key; chmod 0400 certs/dashboard/tls.key`). Both images expect a key readable by its owner and at most also by
 its group (`0400` or `0600`, or `0440` from a Kubernetes Secret mounted with
 an `fsGroup`); a key that its group can write or anyone else can read or write
 still loads, but the image logs a warning naming the file and its mode (never
@@ -523,14 +523,14 @@ services:
       AGENTCC_TLS_RELOAD_INTERVAL: 30s
   frontend:
     ports:
-      - "443:443"
+      - "443:8443"
     volumes:
       - ./certs/dashboard:/run/futureagi-tls:ro
     environment:
       FRONTEND_HTTP_ENABLED: "true"
-      FRONTEND_HTTP_PORT: "80"
+      FRONTEND_HTTP_PORT: "8080"
       FRONTEND_TLS_ENABLED: "true"
-      FRONTEND_TLS_PORT: "443"
+      FRONTEND_TLS_PORT: "8443"
       FRONTEND_TLS_CERT_FILE: /run/futureagi-tls/tls.crt
       FRONTEND_TLS_KEY_FILE: /run/futureagi-tls/tls.key
       FRONTEND_TLS_RELOAD_INTERVAL: "30"
@@ -587,9 +587,8 @@ native HTTPS:
 
 | Path | Written by | Mount |
 |---|---|---|
-| `/tmp` | the entrypoint, on every start: `/tmp/futureagi-nginx/listen.conf` holds the HTTP and HTTPS `listen` directives | tmpfs |
+| `/tmp` | the entrypoint, on every start: `/tmp/futureagi-nginx/listen.conf` holds the HTTP and HTTPS `listen` directives; nginx: `nginx.pid` | tmpfs |
 | `/var/cache/nginx` | nginx temporary files | tmpfs |
-| `/run` | `nginx.pid` | tmpfs |
 | `/usr/share/nginx/html/config.js` | the entrypoint, on every start: the browser settings (`VITE_*`) | a writable bind mount of that one file; a mount over `/usr/share/nginx/html` would hide the app |
 
 ```yaml
@@ -600,14 +599,14 @@ services:
     tmpfs:
       - /tmp
       - /var/cache/nginx
-      - /run
     volumes:
       - ./frontend-runtime/config.js:/usr/share/nginx/html/config.js
 ```
 
-Create the file before the first start (`mkdir -p frontend-runtime && touch
-frontend-runtime/config.js`): for a missing source Docker creates a directory
-instead. For HTTPS, add the certificate directory mount and `FRONTEND_TLS_*`
+Create the file before the first start, writable by the image's user, uid 101
+(`mkdir -p frontend-runtime && touch frontend-runtime/config.js && sudo chown
+101:101 frontend-runtime/config.js`): for a missing source Docker creates a
+directory instead. For HTTPS, add the certificate directory mount and `FRONTEND_TLS_*`
 settings above. Without a writable `/tmp` the container exits with
 `[entrypoint] cannot write /tmp/futureagi-nginx/listen.conf`. Without a
 writable `config.js` it still starts, but logs `[entrypoint] warning: cannot

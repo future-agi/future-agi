@@ -390,13 +390,36 @@ docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clic
 
 Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
 
+#### The app container's user
+
+Every program in the `app` container (API, Temporal, Redis, object storage,
+nginx, collector, gateway) runs as uid 10001 (`futureagi`), with no Linux
+capabilities. `docker-compose.yml` starts the container as root with a few
+capabilities only so its entrypoint can hand `/data` to that uid (an install
+upgraded from a release that ran as root); it then drops to 10001 for good,
+under `no-new-privileges`. Files you bind-mount into it must be readable by
+uid 10001: the `GOOGLE_APPLICATION_CREDENTIALS` key file and a custom
+`AGENTCC_CONFIG_PATH`. If one is not, the app stops at start with
+`[start] /etc/futureagi/secrets/... is not readable by uid 10001`; make the
+host file readable to it (`chmod 0644`, or `sudo chown 10001` with mode
+`0600`). Run maintenance commands as that user too:
+`docker compose exec --user 10001 app ...` (`docker compose run --rm app ...`
+drops to it on its own).
+
 #### Code evals and the sandbox
 
-Custom code evals run user-written Python or JavaScript. In Standalone without
-the `sandbox` profile, JavaScript evals do not run: the `app` image has no
-Node.js, so each one fails with an error that names the `sandbox` profile, and
-the setup screen's **Code execution sandbox** row says so. Python evals run
-inside the `app` container as an unprivileged user: with an empty environment; CPU-time, memory, process, file-size and
+Custom code evals run user-written Python or JavaScript, never as the `app`
+container's uid, which holds the platform's secrets and `/data`. In
+Standalone they run in the nsjail executor: set `COMPOSE_PROFILES=sandbox` in
+`.env` and run `./bin/install` (or `docker compose up -d`) again. Without it,
+custom code evals are off, every other eval works, and the setup screen's
+**Code execution sandbox** row says how to turn them on.
+
+The legacy root mode (`FI_STANDALONE_RUN_AS_ROOT=true`, which the hot-reload
+stack of `docker-compose.dev.yml` sets) still runs a built-in sandbox inside
+`app`, as before. There JavaScript evals do not run: the `app` image has no
+Node.js, so each one fails with an error that names the `sandbox` profile.
+Python evals run inside the `app` container as an unprivileged user: with an empty environment; CPU-time, memory, process, file-size and
 open-file limits; a private temporary directory that is deleted afterwards;
 and the whole process group killed when the run ends or times out. That user
 cannot read `/data` (object storage, Temporal's database) or the mounted
@@ -1969,7 +1992,12 @@ The app then sends every code eval to it. See
 
 ### Code evals fail with `Code executor unavailable`
 
-Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`, or a worker added in `docker-compose.override.yml` that is not on the `executor` network), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
+In Standalone, custom code evals run only in the nsjail sandbox, which is off
+by default: set `COMPOSE_PROFILES=sandbox` in `.env` and run
+`docker compose up -d`. Until then every custom code eval returns this error
+(see [Code evals and the sandbox](#code-evals-and-the-sandbox)).
+
+In Distributed, code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`, or a worker added in `docker-compose.override.yml` that is not on the `executor` network), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
 
 If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted: code evals that fall back run inside the worker, with the worker's access to Temporal and the data stores, and without the `executor` network isolation. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
 

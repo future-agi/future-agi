@@ -3,8 +3,8 @@
 #
 #   app         futureagi/standalone (deploy/standalone): API with the Temporal
 #               worker in one process, Temporal dev server, fi-collector,
-#               agentcc-gateway, UI, Redis, object storage and the code-evals
-#               sandbox, under supervisord
+#               agentcc-gateway, UI, Redis and object storage, under
+#               supervisord, all as uid 10001
 #   postgres    postgres:16 with small-host settings
 #   clickhouse  clickhouse-server 25.3 with small-host settings
 #
@@ -15,11 +15,12 @@
 #
 #   ./bin/install        or        docker compose up -d
 #
-# Code evals run inside `app` by default, as an unprivileged user with
-# resource limits but in the app's network namespace (see the sandbox program
-# in deploy/standalone/supervisord.conf). Installs whose users must not trust
-# one another should set COMPOSE_PROFILES=sandbox in .env: the nsjail
-# executor then starts with the stack and the app sends code evals to it.
+# Custom code evals run in the nsjail executor: set COMPOSE_PROFILES=sandbox
+# in .env and it starts with the stack and the app sends code evals to it.
+# Without it they are off (every other eval works): eval code never runs on
+# the uid that holds the app's secrets and data. The legacy root mode
+# (FI_STANDALONE_RUN_AS_ROOT=true, docker-compose.dev.yml) still runs them in
+# `app`, as an unprivileged user (deploy/standalone/bin/start).
 #
 # docker-compose.distributed.yml is the Distributed setup: one container per
 # service, PeerDB CDC, Kafka-backed observed attributes, per-queue workers.
@@ -114,9 +115,10 @@ services:
       # in .env to serve admin endpoints on the published gateway port instead.
       AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}
       ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://127.0.0.1:8000}
-      # extra_hosts maps code-executor to the in-container sandbox. With
-      # COMPOSE_PROFILES=sandbox in .env, bin/start points this default at
-      # the nsjail executor (code-executor-nsjail) instead.
+      # With COMPOSE_PROFILES=sandbox in .env, bin/start points this default
+      # at the nsjail executor (code-executor-nsjail); without it, it clears
+      # it (custom code evals off). extra_hosts maps code-executor to the
+      # in-container sandbox of the legacy root mode.
       CODE_EXECUTOR_URL: ${CODE_EXECUTOR_URL:-http://code-executor:8060}
       # Never fall back to running eval code inside the API process when the
       # executor is down: that process holds every secret and /data.
@@ -370,16 +372,6 @@ services:
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     extra_hosts:
       - "code-executor:127.0.0.1"
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - SETGID
-      - SETUID
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
       - "${BACKEND_PORT:-8000}:8000"
@@ -390,9 +382,10 @@ services:
     volumes:
       # Temporal (SQLite), object storage and the collector's dead-letter file.
       - app-data:/data
-      # Secrets go under /etc/futureagi/secrets, a directory only root can
-      # enter: bind mounts keep the host's file mode (often world-readable),
-      # and code evals run in this container.
+      # Secrets go under /etc/futureagi/secrets, a directory only the app's
+      # uid (10001) can enter: bind mounts keep the host's file mode (often
+      # world-readable). That uid must be able to read them: bin/start stops
+      # with the path when it cannot.
       # LLM gateway providers; override with AGENTCC_CONFIG_PATH in .env.
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/etc/futureagi/secrets/agentcc.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/etc/futureagi/secrets/vertex.json:ro
@@ -416,6 +409,17 @@ services:
     stop_grace_period: 60s
     # Caps a fork bomb in a code eval at the container, not the host.
     pids_limit: 4096
+    # Every program runs as uid 10001 (the image's USER). The container
+    # starts as root, with only these capabilities, so bin/start can hand an
+    # app-data volume written by an older, root image to that uid; it then
+    # drops to it for good, with no capabilities and an empty bounding set
+    # (`docker top` shows no root process). no-new-privileges keeps setuid
+    # binaries and file capabilities from giving any back.
+    user: "0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, SETPCAP]
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   postgres:
