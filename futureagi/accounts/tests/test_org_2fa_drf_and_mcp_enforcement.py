@@ -24,8 +24,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
-from accounts.models.workspace import WorkspaceMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from mcp_server.api_executor import (
     APIExecutionError,
     DjangoAPIExecutor,
