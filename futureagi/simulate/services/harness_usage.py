@@ -831,7 +831,61 @@ def check_native_run_usage(
     return decision
 
 
-def check_harness_action(organization_id: str, action: str) -> dict:
+ORG_USAGE_ADMISSION_LOCK_PREFIX = "simulate.usage.org_admission:"
+
+
+def lock_org_usage_admission(organization_id: str) -> None:
+    """Acquire the shared per-org transaction advisory lock for simulation run starts."""
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
+    advisory_xact_lock(f"{ORG_USAGE_ADMISSION_LOCK_PREFIX}{organization_id}")
+
+
+def _per_call_amount(action: str) -> float:
+    """Return the configured per-call billing amount for *action* (default 1.0)."""
+    if is_oss():
+        return 1.0
+    try:
+        from ee.usage.config.billing_config import BillingConfig
+
+        cfg = BillingConfig.get().get_call_type(action)
+        if cfg.per_call is not None and float(cfg.per_call) > 0:
+            return float(cfg.per_call)
+    except Exception:
+        pass
+    return 1.0
+
+
+def _active_in_flight_runs_for_action(
+    organization_id: str,
+    action: str,
+    *,
+    exclude_job_id: Any = None,
+) -> int:
+    """Count non-terminal hosted harness runs already admitted for *organization_id*
+    on the given call rail (``voice_call`` or ``text_call``)."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    qs = HostedHarnessJob.no_workspace_objects.filter(
+        organization_id=organization_id,
+    ).exclude(state__in=_TERMINAL_JOB_STATES)
+    if exclude_job_id is not None:
+        qs = qs.exclude(id=exclude_job_id)
+    count = 0
+    for active in qs.only("id", "payload"):
+        active_action = (
+            "voice_call"
+            if _resolve_scenario_modality(active, {}) == "voice"
+            else "text_call"
+        )
+        if active_action == action:
+            count += 1
+    return count
+
+
+def check_harness_action(
+    organization_id: str, action: str, *, amount: float = 0
+) -> dict:
     if action not in _ACTIONS:
         raise HostedHarnessError(
             "usage_action_invalid", "Unsupported hosted harness usage action."
@@ -840,11 +894,21 @@ def check_harness_action(organization_id: str, action: str) -> dict:
         return {"allowed": True}
     from ee.usage.services.metering import check_usage
 
+    if amount:
+        return check_usage(organization_id, action, amount=amount).model_dump(
+            mode="json"
+        )
     return check_usage(organization_id, action).model_dump(mode="json")
 
 
-def _require_harness_action(organization_id: str, action: str) -> None:
-    decision = check_harness_action(organization_id, action)
+def _require_harness_action(
+    organization_id: str, action: str, *, amount: float = 0
+) -> None:
+    decision = (
+        check_harness_action(organization_id, action, amount=amount)
+        if amount
+        else check_harness_action(organization_id, action)
+    )
     if decision["allowed"]:
         return
     from ee.usage.exceptions import UsageLimitExceeded
@@ -885,6 +949,40 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
         "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
     )
     _require_harness_action(str(job.organization_id), action)
+
+
+def admit_harness_call_run(
+    job: HostedHarnessJob,
+    *,
+    as_harness_error: bool = False,
+    exclude_job_id: Any = None,
+    lock_already_held: bool = False,
+) -> None:
+    """Serialize simulation call-run admission per organization and reserve
+    against in-flight runs so concurrent starts cannot overshoot the usage limit."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    org_id = str(job.organization_id)
+    if not lock_already_held:
+        lock_org_usage_admission(org_id)
+    action = (
+        "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
+    )
+    in_flight = _active_in_flight_runs_for_action(
+        org_id, action, exclude_job_id=exclude_job_id
+    )
+    try:
+        if in_flight == 0:
+            require_harness_call_usage(job)
+        else:
+            reserved_amount = (in_flight + 1) * _per_call_amount(action)
+            _require_harness_action(org_id, action, amount=reserved_amount)
+    except Exception as exc:
+        if as_harness_error:
+            refusal = usage_limit_error(exc)
+            if refusal is not None:
+                raise refusal from exc
+        raise
 
 
 def require_harness_run_usage(organization_id: str, payload: dict) -> None:
