@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "open-meteo-mcp"
+version: "1.0.0"
+name: "Open-Meteo MCP"
+description: "Query high-resolution ECMWF/GFS weather, marine wave, solar, and 80-year climate data via MCP."
+vendor:
+  name: "Open-Meteo"
+  domains:
+    - "open-meteo.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "weather"
+  - "climate"
+  - "open-data"
+tags:
+  - "open-meteo"
+  - "ecmwf"
+  - "gfs"
+  - "mcp"
+docsUrl: "https://open-meteo.com/en/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://open-meteo.com/en/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

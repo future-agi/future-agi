@@ -1,5 +1,6 @@
 eval_id: 29
 name: regex
+display_name: "Regex"
 description: Checks if the text matches a specified regex pattern
 eval_tags:
 - Output Validation

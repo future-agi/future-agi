@@ -33,6 +33,7 @@ from simulate.services.hosted_harness import (
     PICK_OUT_OF_LINEAGE,
     HostedHarnessError,
     not_pickable,
+    refuse_ungradable_suite_version,
 )
 
 logger = structlog.get_logger(__name__)
@@ -368,6 +369,7 @@ def validate_scenarios(
             "This agent version can't be validated here: validation is not enabled for it",
             422,
         )
+    refuse_ungradable_suite_version(suite_version, environment_version, keys=keys)
     if body.get("if_fresh") and keys is None:
         newest = (
             HostedHarnessJob.no_workspace_objects.filter(
@@ -683,8 +685,15 @@ def archived_snapshot(row: HostedHarnessScenario) -> tuple[dict[str, Any], str |
     snapshot = row.archived_content
     if isinstance(snapshot, list):
         document, folder_key = snapshot
-        return document, folder_key
-    return snapshot or {}, None
+    else:
+        document, folder_key = snapshot or {}, None
+    if (
+        isinstance(document, dict)
+        and row.surface_task is not None
+        and "surface_task" not in document
+    ):
+        document = {**document, "surface_task": row.surface_task}
+    return document, folder_key
 
 
 def _prepare_archive_snapshots(
@@ -729,7 +738,10 @@ def _prepare_archive_snapshots(
             content = dict(fallback_members.get(row.scenario_key) or {})
             folder = archived_folder_files(environment, row.scenario_key)
         else:
+            content = dict(content)
             folder = scenario_folder_files(files, row.scenario_key)
+        if row.surface_task is not None and "surface_task" not in content:
+            content["surface_task"] = row.surface_task
         body = archives.pack_archive(folder)
         folder_key = archives.suite_key(
             environment.organization_id, environment.id, body

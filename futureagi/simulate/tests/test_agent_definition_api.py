@@ -939,27 +939,97 @@ class TestConnectMakesACheckedVersion:
         assert config["target_system_prompt"] == "Book clinic visits."
         assert version.agent_definition.description == "Book clinic visits."
 
+    @pytest.mark.parametrize("dispatch_name", [None, "", "   "])
+    def test_livekit_connect_requires_a_dispatch_name(self, auth_client, dispatch_name):
+        name = "Display name is not the dispatch name"
+        response = _connect_livekit(auth_client, name, livekit_agent_name=dispatch_name)
+
+        assert response.status_code == 400, response.content
+        assert "livekit_agent_name" in response.json()["details"]
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+
     @pytest.mark.parametrize("connect", [_connect_livekit, _connect_phone])
     @pytest.mark.parametrize(
-        "fields",
+        "fields,field",
         [
-            {"description": "", "system_prompt": ""},
-            {"description": "   ", "system_prompt": "   "},
-            {"description": "", "system_prompt": "x" * 65_537},
-            {"description": "x" * 65_537, "system_prompt": ""},
+            ({"description": "", "system_prompt": ""}, "system_prompt"),
+            ({"description": "   ", "system_prompt": "   "}, "system_prompt"),
+            ({"description": "", "system_prompt": "x" * 65_537}, "system_prompt"),
+            ({"description": "x" * 65_537, "system_prompt": ""}, "description"),
+            # The Agents page sends its prompt as description and no system_prompt.
+            ({"description": "   "}, "description"),
         ],
-        ids=["blank", "spaces", "prompt-too-long", "description-too-long"],
+        ids=[
+            "blank",
+            "spaces",
+            "prompt-too-long",
+            "description-too-long",
+            "page-spaces",
+        ],
     )
     def test_a_livekit_or_phone_connect_needs_a_prompt_within_the_limit(
-        self, auth_client, connect, fields
+        self, auth_client, connect, fields, field
     ):
+        # The refusal names the field the prompt came from.
         name = f"Refused {uuid.uuid4().hex[:8]}"
 
         response = connect(auth_client, name, **fields)
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-        assert "system_prompt" in response.json()["details"]
+        details = response.json()["details"]
+        assert field in details, details
+        other = "description" if field == "system_prompt" else "system_prompt"
+        assert other not in details, details
         assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+
+    @pytest.mark.parametrize("name_source", ["source", "snapshot", "credentials"])
+    def test_read_and_build_recover_the_same_pinned_dispatch_name(
+        self, auth_client, name_source
+    ):
+        from simulate.services.agent_reading_sandbox import reading_job_document
+        from simulate.services.harness_agent_versions import apply_agent_version
+
+        version = _created_version(_connect_livekit(auth_client, "Display name"))
+        runtime = _runtime_of(version)
+        config = runtime.agent_payload["config"]
+        del config["agent_name"]
+        del config["target_system_prompt"]
+        runtime.source = {"agent_name": "source"} if name_source == "source" else {}
+        snapshot = version.configuration_snapshot
+        snapshot["livekit_agent_name"] = "" if name_source == "credentials" else "snap"
+        runtime.agent_version = version
+        expected = {"source": "source", "snapshot": "snap", "credentials": "front-desk"}
+        with patch("simulate.services.harness_evals.briefing_evals", return_value=[]):
+            read = reading_job_document(version.agent_definition, runtime)["agent"]
+        build = {}
+        apply_agent_version(build, runtime)
+        assert read["config"] == build["agent"]["config"]
+        assert read["config"]["agent_name"] == expected[name_source]
+        assert read["config"]["target_system_prompt"] == version.description
+        assert "agent_name" not in config
+
+    def test_a_connected_version_with_no_prompt_is_neither_built_nor_read(
+        self, auth_client
+    ):
+        from simulate.services.agent_reading_sandbox import read_version_contract
+        from simulate.services.agent_versions import build_preflight
+
+        version = _created_version(_connect_livekit(auth_client, "Display name"))
+        runtime = _runtime_of(version)
+        del runtime.agent_payload["config"]["target_system_prompt"]
+        runtime.save(update_fields=["agent_payload"])
+        version.description = ""
+        version.save(update_fields=["description"])
+        preflight = build_preflight(version.agent_definition, version)
+        assert not preflight["ok"]
+        assert any(c["name"] == "agent_prompt_missing" for c in preflight["checks"])
+        with (
+            patch("simulate.services.agent_reading_sandbox.require_harness_authoring"),
+            patch("simulate.services.agent_reading_sandbox.run_reading") as run,
+        ):
+            outcome = read_version_contract(version.id)
+        assert (outcome.status, outcome.code) == ("failed", "agent_prompt_missing")
+        run.assert_not_called()
 
     def test_reconnecting_an_agent_with_no_prompt_adds_the_prompt_as_a_new_version(
         self, auth_client
@@ -1821,6 +1891,101 @@ class TestAgentDefinitionOperationsCRUD:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         details = response.data.get("details", response.data)
         assert details["legacy_extra"] == ["Unknown field."]
+
+    def _livekit(self, name, **overrides):
+        return {
+            "agent_name": name,
+            "agent_type": "voice",
+            "provider": "livekit_bridge",
+            "inbound": True,
+            "languages": ["en"],
+            "description": "Greet callers.",
+            "livekit_url": "wss://lk.example.com",
+            "livekit_api_key": "lk-key-123456",
+            "livekit_api_secret": "lk-secret-123456",
+            "livekit_agent_name": "front-desk",
+            **overrides,
+        }
+
+    def _phone(self, name, **overrides):
+        return {
+            "agent_name": name,
+            "agent_type": "voice",
+            "provider": "others",
+            "inbound": True,
+            "languages": ["en"],
+            "description": "Answer the clinic line.",
+            "contact_number": "+14155550100",
+            **overrides,
+        }
+
+    @pytest.mark.parametrize("kind", ["livekit", "phone"])
+    def test_create_keeps_the_prompt_on_the_first_version(self, auth_client, kind):
+        name = f"Operations {kind} {uuid.uuid4().hex[:8]}"
+        payload = getattr(self, f"_{kind}")(name)
+
+        response = auth_client.post(self.URL, payload, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        version = AgentVersion.objects.get(agent_definition_id=response.json()["id"])
+        assert version.description == payload["description"]
+
+    @pytest.mark.parametrize("kind", ["livekit", "phone"])
+    def test_create_refuses_a_livekit_or_phone_agent_with_a_prompt_past_the_limit(
+        self, auth_client, kind
+    ):
+        # A blank description is already refused by the model field; only the
+        # connect check knows the prompt limit.
+        name = f"Refused {kind} {uuid.uuid4().hex[:8]}"
+        payload = getattr(self, f"_{kind}")(name, description="x" * 65_537)
+
+        response = auth_client.post(self.URL, payload, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        details = response.data.get("details", response.data)
+        assert "at most 65536 characters" in str(details["description"]), details
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+
+    def test_create_refuses_a_livekit_agent_without_a_dispatch_name(self, auth_client):
+        name = f"Refused dispatch {uuid.uuid4().hex[:8]}"
+
+        response = auth_client.post(
+            self.URL, self._livekit(name, livekit_agent_name=" "), format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        details = response.data.get("details", response.data)
+        assert "livekit_agent_name" in details
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+
+    @pytest.mark.parametrize(
+        "kind,field,value",
+        [
+            # None: the field is left out of the request.
+            ("livekit", "livekit_agent_name", None),
+            ("livekit", "description", "x" * 65_537),
+            ("phone", "description", "x" * 65_537),
+        ],
+        ids=["dispatch-name", "livekit-prompt", "phone-prompt"],
+    )
+    def test_create_with_no_agent_type_is_checked_as_the_voice_agent_it_stores(
+        self, auth_client, kind, field, value
+    ):
+        # The model stores a voice agent when no type is sent.
+        name = f"Untyped {kind} {uuid.uuid4().hex[:8]}"
+        payload = getattr(self, f"_{kind}")(name)
+        if value is None:
+            del payload[field]
+        else:
+            payload[field] = value
+        del payload["agent_type"]
+
+        response = auth_client.post(self.URL, payload, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        details = response.data.get("details", response.data)
+        assert field in details, details
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
 
     def test_delete_soft_deletes_versions(self, auth_client, agent_definition):
         version = agent_definition.create_version(

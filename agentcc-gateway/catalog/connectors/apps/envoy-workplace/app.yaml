@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "envoy-workplace"
+version: "1.0.0"
+name: "Envoy Workplace"
+description: "Manage office visitor sign-ins, NDA verification, desk reservations, and mailroom packages in Envoy."
+vendor:
+  name: "Envoy"
+  domains:
+    - "envoy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "workplace"
+  - "visitor-management"
+  - "physical-security"
+tags:
+  - "envoy"
+  - "visitors"
+  - "desks"
+  - "deliveries"
+docsUrl: "https://developers.envoy.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.envoy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

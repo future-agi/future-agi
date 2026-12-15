@@ -14,24 +14,38 @@ READ_CAP_MS = 20_000
 HOUR = timedelta(hours=1)
 
 
-def clickhouse_rows(sql: str, params: dict) -> list[dict]:
+class NotConnected(Exception):
+    """The direct-write cluster is not there to read, so nothing was read."""
+
+
+def connected_rows(sql: str, params: dict) -> list[dict]:
     """Rows of one bounded read on the direct-write (CH25) cluster, where the
-    v2 ``spans`` table these statements read lives. Without that cluster
-    there is nothing to check, so every lane stays not connected.
+    v2 ``spans`` table these statements read lives. Raises ``NotConnected``
+    when the statement was not run.
     """
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
     service = V2AnalyticsQueryService()
     client = service.ch_client
     if not (client.is_enabled and client.is_configured and client.is_available):
-        return []
+        raise NotConnected
     # A server profile locked read-only refuses the statement's own caps.
     if not service.supports_per_query_read_settings:
-        return []
+        raise NotConnected
     rows: list[dict] = service.execute_ch_query(
         sql, params, server_execution_cap_ms=READ_CAP_MS
     ).data
     return rows
+
+
+def clickhouse_rows(sql: str, params: dict) -> list[dict]:
+    """``connected_rows``, with no rows when the cluster is not there: there
+    is nothing to check, so every lane stays not connected.
+    """
+    try:
+        return connected_rows(sql, params)
+    except NotConnected:
+        return []
 
 
 def whole_hours(start, end):

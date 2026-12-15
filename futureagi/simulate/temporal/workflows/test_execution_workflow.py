@@ -66,6 +66,8 @@ with workflow.unsafe.imports_passed_through():
 SKIP_EXISTING_CALL_CHILD_PATCH = "test-execution-skip-existing-call-child"
 # Patch id for resuming from the checkpoint's pending call list.
 RESUME_FROM_PENDING_LIST_PATCH = "test-execution-resume-from-pending-list"
+# Patch id for adding the checkpoint counters to signals already counted.
+ADD_CHECKPOINT_COUNTS_PATCH = "test-execution-add-checkpoint-counts"
 
 
 @workflow.defn
@@ -82,6 +84,8 @@ class TestExecutionWorkflow:
     3. RUNNING: Wait for children to complete (via signals)
     4. FINALIZING: Update status, trigger post-processing
     """
+
+    __test__ = False
 
     def __init__(self):
         self._status = "PENDING"
@@ -113,7 +117,13 @@ class TestExecutionWorkflow:
 
         # Restore state if continuing from checkpoint
         if input.state:
-            self._restore_state(input.state)
+            # Signals that arrived between runs are applied before this body
+            # runs, so the checkpoint counters must be added, not assigned.
+            # Runs recorded before the patch keep the old assignment.
+            self._restore_state(
+                input.state,
+                additive=workflow.patched(ADD_CHECKPOINT_COUNTS_PATCH),
+            )
             workflow.logger.info(
                 f"Restored from checkpoint: launched={self._launched_calls}, "
                 f"completed={self._completed_calls}, failed={self._failed_calls}"
@@ -568,14 +578,19 @@ class TestExecutionWorkflow:
             failed_calls=self._failed_calls,
         )
 
-    def _restore_state(self, state: TestExecutionState) -> None:
+    def _restore_state(self, state: TestExecutionState, additive: bool = False) -> None:
         """Restore state from continue-as-new checkpoint."""
         self._status = state.status
         self._total_calls = state.total_calls
-        self._completed_calls = state.completed_calls
-        self._failed_calls = state.failed_calls
         self._launched_calls = state.launched_calls
-        self._analyzing_calls = state.analyzing_calls
+        if additive:
+            self._completed_calls += state.completed_calls
+            self._failed_calls += state.failed_calls
+            self._analyzing_calls += state.analyzing_calls
+        else:
+            self._completed_calls = state.completed_calls
+            self._failed_calls = state.failed_calls
+            self._analyzing_calls = state.analyzing_calls
         self._workspace_id = state.workspace_id
         if state.pending_call_ids is not None:
             self._pending_call_ids = list(state.pending_call_ids)

@@ -10,6 +10,8 @@ They are pure unit tests — the ClickHouse ``analytics`` client is faked and th
 Postgres managers are patched — so they need no database or CH test stack.
 """
 
+import re
+import uuid
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from inspect import unwrap
@@ -25,12 +27,14 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services import simulation_recordings
 from tracer.services.clickhouse.query_builders.trace_detail import TraceDetailHandler
 from tracer.services.clickhouse.v2.query_builders.trace_detail import (
     TraceDetailHandlerV2,
     retrieve_trace_detail_ch,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
+    MAX_TRACE_DETAIL_EVAL_CONFIGS,
     PhysicalSpanIdentity,
     TraceDetailNotFound,
     TraceDetailRead,
@@ -90,6 +94,372 @@ def test_trace_detail_eval_query_uses_authoritative_legacy_named_table():
     assert "argMax(status, _peerdb_version)" in query
     assert "argMax(tuple(skipped_reason), _peerdb_version)" in query
     assert "argMax(_peerdb_is_deleted, _peerdb_version)" in query
+
+
+_DRIVER_CONTEXT = SimpleNamespace(
+    server_info=SimpleNamespace(get_timezone=lambda: "UTC")
+)
+_EVAL_TABLES = pytest.mark.parametrize(
+    "table", ["tracer_eval_logger", "tracer_eval_logger_v2"]
+)
+# ClickHouse's default max_query_size, and the size the rendered eval statement
+# must stay under: a 32 KiB reserve for longer span ids.
+_MAX_QUERY_SIZE = 262_144
+_RENDERED_SIZE_BUDGET = _MAX_QUERY_SIZE - 32_768
+_WITH_BINDING = re.compile(r"%\((\w+)\)s\s+AS\s+(\w+)")
+_SQL_ALIAS = re.compile(r"\bAS\s+(\w+)")
+
+
+def _uuid_strings(count, *, offset=0):
+    return [str(uuid.UUID(int=offset + index)) for index in range(1, count + 1)]
+
+
+def _render(query, params):
+    """The statement text the native driver sends: parameters inlined."""
+
+    from clickhouse_driver.util.escape import escape_params
+
+    return query % escape_params(params, _DRIVER_CONTEXT)
+
+
+def _split_with_clause(query):
+    """``(WITH clause, statement from its first SELECT on)``."""
+
+    head, select, body = query.partition("SELECT")
+    assert head.strip().startswith("WITH"), head
+    return head, select + body
+
+
+def _inline_with_bindings(query):
+    """``query`` with every ``WITH %(param)s AS alias`` binding undone.
+
+    Each ``IN alias`` names its parameter again, so the rendered text carries
+    one copy of the list per use, as it did before the lists were bound.
+    """
+
+    head, body = _split_with_clause(query)
+    bindings = _WITH_BINDING.findall(head)
+    assert bindings, head
+    for param, alias in bindings:
+        body = re.sub(rf"\bIN\s+{alias}\b", f"IN %({param})s", body)
+        assert alias not in body, alias
+    return body
+
+
+def _eval_query(table, *, configs=MAX_TRACE_DETAIL_EVAL_CONFIGS, spans=1000):
+    builder = TraceDetailReadBuilder(project_ids=["P1"], trace_id=str(uuid.UUID(int=0)))
+    with override_settings(CH25_EVAL_LOGGER_TABLE=table):
+        return builder.build_eval_query(
+            project_id="P1",
+            span_ids=_uuid_strings(spans, offset=10_000),
+            eval_config_ids=_uuid_strings(configs),
+        )
+
+
+@pytest.mark.unit
+@_EVAL_TABLES
+def test_trace_detail_eval_query_writes_each_list_into_the_sql_once(table):
+    query, params = _eval_query(table)
+    config_literal = _render("%(c)s", {"c": params["detail_eval_config_ids"]})
+    span_literal = _render("%(s)s", {"s": params["detail_eval_span_ids"]})
+
+    rendered = _render(query, params)
+
+    assert rendered.count(config_literal) == 1
+    assert rendered.count(span_literal) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("table", "with_clause", "alias_uses", "inlined_copies"),
+    [
+        (
+            "tracer_eval_logger",
+            "WITH %(detail_eval_config_ids)s AS detail_eval_config_set",
+            {"detail_eval_config_set": 3},
+            {"detail_eval_config_ids": 2, "detail_eval_span_ids": 1},
+        ),
+        (
+            "tracer_eval_logger_v2",
+            "WITH %(detail_eval_config_ids)s AS detail_eval_config_set",
+            {"detail_eval_config_set": 3},
+            {"detail_eval_config_ids": 2, "detail_eval_span_ids": 1},
+        ),
+    ],
+)
+def test_trace_detail_eval_query_binds_each_list_once(
+    table, with_clause, alias_uses, inlined_copies
+):
+    query, params = _eval_query(table, configs=3, spans=2)
+
+    assert " ".join(query.split()).startswith(f"{with_clause} SELECT")
+    for alias, uses in alias_uses.items():
+        assert query.count(alias) == uses, alias
+    for param in inlined_copies:
+        assert query.count(f"%({param})s") == 1, param
+    # Undoing the bindings gives the statement with one copy of each list per
+    # use; the bound statement carries each list once.
+    inlined = _render(_inline_with_bindings(query), params)
+    rendered = _render(query, params)
+    assert "%(" not in inlined
+    for param, copies in inlined_copies.items():
+        literal = _render("%(p)s", {"p": params[param]})
+        assert inlined.count(literal) == copies, param
+        assert rendered.count(literal) == 1, param
+
+
+@pytest.mark.unit
+@_EVAL_TABLES
+def test_trace_detail_eval_query_fits_max_query_size_at_the_ceiling(table):
+    # 4,096 UUID configs x 1,000 UUID spans rendered 370,383 bytes when the
+    # config tuple was written twice, over the 262,144-byte default.
+    query, params = _eval_query(table)
+
+    rendered = _render(query, params).encode()
+    inlined = _render(_inline_with_bindings(query), params).encode()
+
+    assert len(rendered) <= _RENDERED_SIZE_BUDGET, len(rendered)
+    assert len(inlined) > _MAX_QUERY_SIZE, len(inlined)
+
+
+@pytest.mark.unit
+@_EVAL_TABLES
+def test_trace_detail_eval_query_passes_the_read_only_statement_guard(table):
+    from tracer.services.clickhouse.server_readonly import (
+        ensure_read_statement,
+        without_query_settings,
+    )
+
+    query, _params = _eval_query(table, configs=2, spans=2)
+
+    ensure_read_statement(query)
+    assert without_query_settings(query) == query
+
+
+def _create_table_statement(ddl, table):
+    """The ``CREATE TABLE`` statement of ``table``, without ``--`` comments."""
+
+    code = "\n".join(line.split("--", 1)[0] for line in ddl.splitlines())
+    start = code.index(f"CREATE TABLE IF NOT EXISTS {table}")
+    return code[start:].split(";", 1)[0]
+
+
+def _ddl_column_types(statement):
+    """``{column: type}`` of one ``CREATE TABLE`` statement."""
+
+    body = statement[statement.index("(") + 1 :]
+    types = {}
+    for line in body.splitlines():
+        code = line.strip().rstrip(",")
+        if not code:
+            continue
+        if code.startswith(")"):
+            break
+        name, _, rest = code.partition(" ")
+        if name.upper() in {"INDEX", "PROJECTION", "CONSTRAINT"}:
+            continue
+        types[name] = rest.split(" DEFAULT ", 1)[0].strip()
+    return types
+
+
+def _eval_table_ddl():
+    from pathlib import Path
+
+    from tracer.services.clickhouse.schema import CDC_EVAL_LOGGER
+
+    v2_ddl = (
+        Path(__file__).resolve().parents[1]
+        / "services/clickhouse/v2/schema/011_eval_logger_v2.sql"
+    ).read_text(encoding="utf-8")
+    return {
+        "tracer_eval_logger": _create_table_statement(
+            CDC_EVAL_LOGGER, "tracer_eval_logger"
+        ),
+        "tracer_eval_logger_v2": _create_table_statement(
+            v2_ddl, "tracer_eval_logger_v2"
+        ),
+    }
+
+
+@pytest.mark.unit
+def test_trace_detail_eval_aliases_are_not_columns_or_select_aliases():
+    from tracer.models.observation_span import EvalLogger
+
+    aliases = (TraceDetailReadBuilder._EVAL_CONFIG_SET,)
+    ddl = _eval_table_ddl()
+    # The legacy table is a CDC mirror of the Postgres model.
+    model_columns = {
+        name
+        for field in EvalLogger._meta.get_fields()
+        for name in (field.name, getattr(field, "column", None))
+        if name
+    }
+    for table, statement in ddl.items():
+        columns = set(_ddl_column_types(statement))
+        assert {"id", "observation_span_id", "custom_eval_config_id"} <= columns
+        query, _params = _eval_query(table, configs=2, spans=2)
+        _head, body = _split_with_clause(query)
+        select_aliases = set(_SQL_ALIAS.findall(body))
+        assert "latest_span_id" in select_aliases
+        for alias in aliases:
+            assert alias not in columns, (table, alias)
+            assert alias not in statement, (table, alias)
+            assert alias not in model_columns, alias
+            assert alias not in select_aliases, (table, alias)
+
+
+# The eval read on tracer_eval_logger: one trace-scoped scan, each record's
+# latest version picked before its span is tested against the live spans.
+# This statement was measured on production-shaped tables; whitespace is not
+# significant.
+_V1_EVAL_SQL = """
+WITH %(detail_eval_config_ids)s AS detail_eval_config_set
+SELECT
+    latest_span_id AS span_id,
+    toString(latest_eval_config_id) AS eval_config_id,
+    latest_output_float AS output_float,
+    latest_output_bool AS output_bool,
+    latest_output_str AS output_str,
+    latest_output_str_list AS output_str_list,
+    latest_eval_explanation AS eval_explanation,
+    latest_error AS error,
+    latest_error_message AS error_message,
+    latest_status AS status,
+    latest_skipped_reason AS skipped_reason,
+    latest_created_at AS created_at,
+    latest_target_type AS target_type,
+    toString(grouped_eval_id) AS log_id
+FROM (
+    SELECT
+        id AS grouped_eval_id,
+        argMax(tuple(observation_span_id), _peerdb_version).1 AS latest_span_id,
+        argMax(custom_eval_config_id, _peerdb_version) AS latest_eval_config_id,
+        argMax(tuple(output_float), _peerdb_version).1 AS latest_output_float,
+        argMax(tuple(output_bool), _peerdb_version).1 AS latest_output_bool,
+        argMax(tuple(output_str), _peerdb_version).1 AS latest_output_str,
+        argMax(tuple(output_str_list), _peerdb_version).1 AS latest_output_str_list,
+        argMax(tuple(eval_explanation), _peerdb_version).1
+            AS latest_eval_explanation,
+        argMax(error, _peerdb_version) AS latest_error,
+        argMax(tuple(error_message), _peerdb_version).1 AS latest_error_message,
+        argMax(status, _peerdb_version) AS latest_status,
+        argMax(tuple(skipped_reason), _peerdb_version).1 AS latest_skipped_reason,
+        argMax(created_at, _peerdb_version) AS latest_created_at,
+        argMax(target_type, _peerdb_version) AS latest_target_type,
+        greatest(argMax(_peerdb_is_deleted, _peerdb_version),
+                 coalesce(argMax(deleted, _peerdb_version), 0)) AS latest_is_deleted
+    FROM tracer_eval_logger
+    PREWHERE trace_id = %(detail_eval_trace_id)s
+      AND toString(custom_eval_config_id) IN detail_eval_config_set
+    GROUP BY id
+) AS latest_trace_evals
+WHERE latest_is_deleted = 0
+  AND latest_span_id IN %(detail_eval_span_ids)s
+  AND toString(latest_eval_config_id) IN detail_eval_config_set
+ORDER BY span_id ASC, eval_config_id ASC
+LIMIT 5001
+"""
+# The eval read on tracer_eval_logger_v2: still scoped to the trace/span
+# candidates in PREWHERE, with the config list bound once.
+_V2_CANDIDATE_EVAL_SQL = """
+WITH %(detail_eval_config_ids)s AS detail_eval_config_set
+SELECT
+    latest_span_id AS span_id,
+    toString(latest_eval_config_id) AS eval_config_id,
+    latest_output_float AS output_float,
+    latest_output_bool AS output_bool,
+    latest_output_str AS output_str,
+    latest_output_str_list AS output_str_list,
+    latest_eval_explanation AS eval_explanation,
+    latest_error AS error,
+    latest_error_message AS error_message,
+    latest_status AS status,
+    latest_skipped_reason AS skipped_reason,
+    latest_created_at AS created_at,
+    latest_target_type AS target_type,
+    toString(grouped_eval_id) AS log_id
+FROM (
+    SELECT
+        id AS grouped_eval_id,
+        argMax(observation_span_id, _version) AS latest_span_id,
+        argMax(custom_eval_config_id, _version) AS latest_eval_config_id,
+        argMax(tuple(output_float), _version).1 AS latest_output_float,
+        argMax(tuple(output_bool), _version).1 AS latest_output_bool,
+        argMax(tuple(output_str), _version).1 AS latest_output_str,
+        argMax(tuple(output_str_list), _version).1 AS latest_output_str_list,
+        argMax(tuple(eval_explanation), _version).1 AS latest_eval_explanation,
+        argMax(error, _version) AS latest_error,
+        argMax(tuple(error_message), _version).1 AS latest_error_message,
+        'completed' AS latest_status,
+        CAST(NULL AS Nullable(String)) AS latest_skipped_reason,
+        argMax(created_at, _version) AS latest_created_at,
+        argMax(target_type, _version) AS latest_target_type,
+        argMax(is_deleted, _version) AS latest_is_deleted
+    FROM tracer_eval_logger_v2
+    PREWHERE trace_id = %(detail_eval_trace_id)s
+      AND observation_span_id IN %(detail_eval_span_ids)s
+      AND toString(custom_eval_config_id) IN detail_eval_config_set
+    GROUP BY id
+) AS latest_trace_evals
+WHERE latest_is_deleted = 0
+  AND toString(latest_eval_config_id) IN detail_eval_config_set
+ORDER BY span_id ASC, eval_config_id ASC
+LIMIT 5001
+"""
+
+
+@pytest.mark.unit
+def test_trace_detail_v1_eval_query_is_the_latest_first_statement():
+    query, _params = _eval_query("tracer_eval_logger", configs=2, spans=2)
+
+    assert " ".join(query.split()) == " ".join(_V1_EVAL_SQL.split())
+
+
+@pytest.mark.unit
+def test_trace_detail_v2_eval_query_keeps_the_candidate_scoped_statement():
+    query, _params = _eval_query("tracer_eval_logger_v2", configs=2, spans=2)
+
+    assert " ".join(query.split()) == " ".join(_V2_CANDIDATE_EVAL_SQL.split())
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("table", ["tracer_eval_logger"])
+def test_trace_detail_eval_plain_argmax_columns_are_not_nullable(table):
+    # argMax skips NULL, so a plain argMax over a Nullable column could take its
+    # value from an older version than the rest of the row. Nullable columns
+    # are read with argMax(tuple(column), version).1; the coalesce()-guarded
+    # legacy ``deleted`` flag is the one exception.
+    query, _params = _eval_query(table, configs=2, spans=2)
+    types = _ddl_column_types(_eval_table_ddl()[table])
+
+    guarded = set(re.findall(r"coalesce\(argMax\((\w+),", query))
+    plain = set(re.findall(r"\bargMax\((\w+),", query)) - guarded
+
+    assert {"custom_eval_config_id", "created_at"} <= plain
+    for column in plain:
+        assert not types[column].startswith("Nullable("), (column, types[column])
+
+
+@pytest.mark.unit
+@_EVAL_TABLES
+def test_trace_detail_eval_query_params_are_unchanged(table):
+    builder = TraceDetailReadBuilder(project_ids=["P1"], trace_id="T1")
+
+    with override_settings(CH25_EVAL_LOGGER_TABLE=table):
+        query, params = builder.build_eval_query(
+            project_id="P1",
+            span_ids=["S1", "S2", "S1"],
+            eval_config_ids=["C1", "C1", "C2"],
+        )
+
+    assert params == {
+        "detail_eval_trace_id": "T1",
+        "detail_eval_span_ids": ("S1", "S2"),
+        "detail_eval_config_ids": ("C1", "C2"),
+        "detail_project_id": "P1",
+    }
+    # The handler fakes route the eval read by this subquery alias.
+    assert "latest_trace_evals" in query
 
 
 class _FakeAnalytics:
@@ -187,6 +557,51 @@ def _root_span_row(**overrides):
     }
     row.update(overrides)
     return row
+
+
+@pytest.mark.unit
+def test_trace_detail_reads_selected_resources_beside_their_spans():
+    resource = '{"fi":{"simulation":{"origin":"simulation","label":"child"}}}'
+    analytics = _FakeAnalytics(
+        project_rows=[{"project_id": "P1"}],
+        span_rows=[
+            _root_span_row(id="root", recording_resource_json="{}"),
+            _root_span_row(
+                id="child",
+                parent_span_id="root",
+                recording_resource_json=resource,
+                has_superseded_rows=1,
+            ),
+            _root_span_row(
+                id="sibling",
+                parent_span_id="root",
+                recording_resource_json='{"fi.simulation.label":"sibling"}',
+            ),
+        ],
+    )
+    detail = read_trace_detail(
+        analytics=analytics,
+        project_ids=["P1"],
+        trace_id="T1",
+        include_annotations=False,
+    )
+
+    identity_query, content_query = analytics.queries
+    assert "count() > 1 AS has_superseded_rows" in identity_query
+    assert "count() > 1 AS has_superseded_rows" in content_query
+    assert "argMax(if(arrayExists(" in content_query
+    assert (
+        "JSONAllPaths(resource_attrs)), toJSONString(resource_attrs), '{}'), _version)"
+        in " ".join(content_query.split())
+    )
+    assert detail.resource_json_by_span == {
+        "child": '{"fi":{"simulation":{"origin":"simulation"}}}'
+    }
+    # The content read saw another version of one span after the identity read.
+    assert detail.has_unserved_span_rows
+    for row in detail.spans:
+        assert "recording_resource_json" not in row
+        assert "has_superseded_rows" not in row
 
 
 def _patch_v2_pg(
@@ -351,6 +766,8 @@ class TestV2TenantGate:
                 "start_time": started,
                 "latest_is_deleted": 0,
                 "latest_version": version,
+                # Only the copy in the project that is not served has one.
+                "has_superseded_rows": project_id == "P1",
             }
             for project_id, version in (("P2", 20), ("P1", 10))
         ]
@@ -377,6 +794,7 @@ class TestV2TenantGate:
 
         assert "max(_version) AS latest_version" in analytics.query_calls[0][0]
         assert detail.project_id == "P2"
+        assert not detail.has_unserved_span_rows
         assert resolved_projects == ["P2"]
         content_params = analytics.query_calls[1][1]
         assert content_params["detail_project_ids"] == ("P2",)
@@ -411,6 +829,246 @@ class TestV2TenantGate:
 
         assert len(analytics.query_calls) == 1
         assert "argMax(is_deleted, _version)" in analytics.query_calls[0][0]
+
+    @pytest.mark.parametrize(
+        "identity_extra",
+        [{"has_superseded_rows": 1}, {"has_superseded_rows": 0}],
+        ids=["superseded", "single_version"],
+    )
+    def test_detail_read_reports_unserved_span_rows(self, identity_extra):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+            **identity_extra,
+        }
+        analytics = _SequenceAnalytics([[identity], [span], []])
+
+        detail = read_trace_detail(
+            analytics=analytics,
+            project_ids=["P1"],
+            trace_id="T1",
+            include_annotations=False,
+            deadline_ms=1000,
+        )
+
+        assert detail.has_unserved_span_rows is bool(
+            identity_extra["has_superseded_rows"]
+        )
+
+    def test_detail_read_reports_a_deleted_sibling(self):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        analytics = _SequenceAnalytics([[identity, deleted], [span], []])
+
+        detail = read_trace_detail(
+            analytics=analytics,
+            project_ids=["P1"],
+            trace_id="T1",
+            include_annotations=False,
+            deadline_ms=1000,
+        )
+
+        assert detail.has_unserved_span_rows
+
+    def test_trace_without_superseded_rows_runs_no_evidence_statement(self):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+            "has_superseded_rows": 0,
+        }
+        analytics = _SequenceAnalytics([[identity], [span], []])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            execute = stack.enter_context(
+                patch.object(simulation_recordings, "evidence_execute")
+            )
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        (entry,) = result["observation_spans"]
+        assert entry["observation_span"]["id"] == span["id"]
+        execute.assert_not_called()
+
+    @pytest.mark.parametrize("over_bound", [True, False], ids=["strict", "missing"])
+    def test_deleted_sibling_requires_a_recording_verdict(self, over_bound):
+        span = _root_span_row(input='{"note":"https://example.test/audio"}')
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        analytics = _SequenceAnalytics([[identity, deleted], [span], []])
+        probe = {
+            "ev_project_id": "P1",
+            "ev_trace_id": "T1",
+            "ev_rows": simulation_recordings.EVIDENCE_MAX_ROWS + 1,
+        }
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            # The organization has a run, so a stored row can link a call and
+            # the evidence read runs.
+            stack.enter_context(
+                patch(
+                    "simulate.utils.recording_visibility.organization_has_calls",
+                    return_value=True,
+                )
+            )
+            execute = stack.enter_context(
+                patch.object(
+                    simulation_recordings,
+                    "evidence_execute",
+                    return_value=[probe] if over_bound else [],
+                )
+            )
+            if over_bound:
+                result = retrieve_trace_detail_ch(
+                    MagicMock(), MagicMock(), "T1", analytics
+                )
+                (entry,) = result["observation_spans"]
+                assert entry["observation_span"]["id"] == span["id"]
+                assert "://" not in str(result)
+            else:
+                with pytest.raises(TraceDetailReadUnavailable) as exc:
+                    retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+                assert exc.value.code == "recording_evidence_unavailable"
+        execute.assert_called_once()
+        assert execute.call_args.args[1]["ev_pairs"] == (("P1", "T1"), ("", ""))
+
+    def test_deleted_sibling_reads_no_evidence_where_no_stored_row_is_a_candidate(self):
+        span = _root_span_row(input='{"note":"https://example.test/audio"}')
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        # The candidate probe, sent through the detail's analytics after its
+        # identity, content and annotation reads, finds no stored row of the
+        # trace that is a candidate of the evidence read, and counts its two
+        # stored rows, within the read's bounds, under the server's defaults:
+        # each overflow mode ``throw``, so it read every row, and ``final``
+        # off with no table filter, so no row was hidden from it.
+        probe = {
+            "ev_project_id": "P1",
+            "ev_trace_id": "T1",
+            "ev_candidate": 0,
+            "ev_rows": 2,
+            "ev_read_overflow": "throw",
+            "ev_leaf_overflow": "throw",
+            "ev_timeout_overflow": "throw",
+            "ev_timeout_leaf_overflow": "throw",
+            "ev_final": 0,
+            "ev_table_filters": "{}",
+        }
+        analytics = _SequenceAnalytics([[identity, deleted], [span], [], [probe]])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            has_calls = stack.enter_context(
+                patch(
+                    "simulate.utils.recording_visibility.organization_has_calls",
+                    return_value=False,
+                )
+            )
+            execute = stack.enter_context(
+                patch.object(simulation_recordings, "evidence_execute")
+            )
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        (entry,) = result["observation_spans"]
+        assert entry["observation_span"]["id"] == span["id"]
+        # Served as it is: no stored row is a candidate. Only the probe ran,
+        # through the detail's analytics, and no evidence statement.
+        assert "https://example.test/audio" in str(result)
+        has_calls.assert_called_once()
+        execute.assert_not_called()
+        assert len(analytics.query_calls) == 4
+        probe_call = analytics.query_calls[3]
+        probe_sql, probe_params, probe_timeout_ms, probe_kwargs = probe_call
+        assert probe_sql == simulation_recordings.capped_candidate_probe_statement()
+        assert probe_params["ev_pairs"] == (("P1", "T1"), ("", ""))
+        assert probe_kwargs["settings"]["max_result_rows"] == 2
+        # The server is asked to stop the probe at what is left of the wall.
+        assert 0 < probe_kwargs["server_execution_cap_ms"] == probe_timeout_ms
+
+    def test_deleted_sibling_is_unavailable_where_the_candidate_probe_finds_no_row(
+        self,
+    ):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        # The probe returns no row of a trace that has stored rows.
+        analytics = _SequenceAnalytics([[identity, deleted], [span], [], []])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            stack.enter_context(
+                patch(
+                    "simulate.utils.recording_visibility.organization_has_calls",
+                    return_value=False,
+                )
+            )
+            execute = stack.enter_context(
+                patch.object(simulation_recordings, "evidence_execute")
+            )
+            with pytest.raises(TraceDetailReadUnavailable) as exc:
+                retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        assert exc.value.code == "recording_evidence_unavailable"
+        execute.assert_not_called()
+        assert len(analytics.query_calls) == 4
+
+    def test_deleted_sibling_is_unavailable_where_the_run_lookup_fails(self):
+        span = _root_span_row()
+        identity = {
+            "project_id": "P1",
+            "trace_id": "T1",
+            "span_id": span["id"],
+            "start_time": span["start_time"],
+            "latest_is_deleted": 0,
+        }
+        deleted = {**identity, "span_id": "deleted", "latest_is_deleted": 1}
+        analytics = _SequenceAnalytics([[identity, deleted], [span], []])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            stack.enter_context(
+                patch(
+                    "simulate.utils.recording_visibility.organization_has_calls",
+                    side_effect=simulation_recordings.RecordingLookupUnavailable(
+                        "recording lookup unavailable"
+                    ),
+                )
+            )
+            execute = stack.enter_context(
+                patch.object(simulation_recordings, "evidence_execute")
+            )
+            with pytest.raises(simulation_recordings.RecordingLookupUnavailable):
+                retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        execute.assert_not_called()
 
     def test_all_trace_detail_queries_share_one_wall_deadline(self):
         started = datetime(2026, 1, 1, tzinfo=UTC)
@@ -796,6 +1454,44 @@ class TestV2SynthesisFromRootSpan:
         assert result["summary"]["total_spans"] == 1
         assert result["summary"]["total_tokens"] == 15
 
+    @staticmethod
+    def _synthesized_session(span_rows):
+        analytics = _FakeAnalytics(
+            project_rows=[{"project_id": "P1"}],
+            span_rows=span_rows,
+        )
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+        return result["trace"]["session"]
+
+    def test_session_comes_from_root_when_earliest_span_has_none(self):
+        child = _root_span_row(id="S0", parent_span_id="S1", trace_session_id=None)
+        root = _root_span_row(id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([child, root]) == "SESS1"
+
+    def test_session_prefers_root_over_other_spans(self):
+        child = _root_span_row(id="S0", parent_span_id="S1", trace_session_id="SESS2")
+        root = _root_span_row(id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([child, root]) == "SESS1"
+
+    def test_session_falls_back_to_any_span_when_root_has_none(self):
+        root = _root_span_row(id="S1", trace_session_id=None)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([root, child]) == "SESS1"
+
+    def test_nil_uuid_root_session_falls_to_child_session(self):
+        nil = "00000000-0000-0000-0000-000000000000"
+        root = _root_span_row(id="S1", trace_session_id=nil)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id="SESS1")
+        assert self._synthesized_session([root, child]) == "SESS1"
+
+    def test_all_nil_uuid_sessions_give_no_session(self):
+        nil = "00000000-0000-0000-0000-000000000000"
+        root = _root_span_row(id="S1", trace_session_id=nil)
+        child = _root_span_row(id="S2", parent_span_id="S1", trace_session_id=nil)
+        assert self._synthesized_session([root, child]) is None
+
     def test_serializer_used_when_pg_trace_present(self):
         """With a PG row, the trace metadata comes from the serializer, not
         synthesis — proving synthesis is the no-row fallback, not the default."""
@@ -891,6 +1587,73 @@ class TestV2SpanAttributesMerge:
             span_attributes='{"dupe": "from_extra"}',
         )
         assert attrs["dupe"] == "from_extra"
+
+
+# --------------------------------------------------------------------------- #
+# 2c) An llm span with no usage keys has an unknown total, not a measured 0
+# --------------------------------------------------------------------------- #
+class TestV2UnreportedTokenUsage:
+    """The total_tokens column defaults to 0, so an llm span sent without usage
+    must read back as None while an explicitly reported 0 stays 0."""
+
+    def _result(self, **overrides):
+        row = _root_span_row(
+            observation_type="llm",
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            attrs_string={"gen_ai.operation.name": "chat"},
+        )
+        row.update(overrides)
+        analytics = _FakeAnalytics(project_rows=[{"project_id": "P1"}], span_rows=[row])
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
+            return retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+    def _total(self, **overrides):
+        result = self._result(**overrides)
+        return result["observation_spans"][0]["observation_span"]["total_tokens"]
+
+    def test_absent_usage_is_unknown(self):
+        result = self._result()
+        span = result["observation_spans"][0]["observation_span"]
+        assert span["total_tokens"] is None
+        assert result["summary"]["total_tokens"] == 0
+
+    @pytest.mark.parametrize(
+        "attrs_number",
+        [
+            {"gen_ai.usage.total_tokens": 0.0},
+            {"llm.token_count.total": 0.0},
+            {"gen_ai.usage.input_tokens": 0.0, "gen_ai.usage.output_tokens": 0.0},
+            {"gen_ai.usage.prompt_tokens": 0.0},
+        ],
+    )
+    def test_reported_zero_stays_zero(self, attrs_number):
+        assert self._total(attrs_number=attrs_number) == 0
+
+    def test_reported_zero_as_numeric_string_stays_zero(self):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_tokens": " 0 "}
+        assert self._total(attrs_string=attrs) == 0
+
+    @pytest.mark.parametrize("value", ["n/a", "nan", ""])
+    def test_unparseable_usage_is_unknown(self, value):
+        attrs = {"gen_ai.operation.name": "chat", "gen_ai.usage.total_tokens": value}
+        assert self._total(attrs_string=attrs) is None
+
+    def test_uppercase_llm_type_is_checked(self):
+        assert self._total(observation_type="LLM") is None
+
+    @pytest.mark.parametrize("observation_type", ["chain", "tool", "unknown"])
+    def test_non_llm_span_keeps_stored_zero(self, observation_type):
+        assert self._total(observation_type=observation_type) == 0
+
+    def test_non_additive_span_keeps_stored_zero(self):
+        attrs = {"gen_ai.operation.name": "chat", "fi.usage.contribution": "none"}
+        assert self._total(attrs_string=attrs) == 0
+
+    def test_nonzero_total_is_returned(self):
+        assert self._total(total_tokens=42) == 42
 
 
 # --------------------------------------------------------------------------- #

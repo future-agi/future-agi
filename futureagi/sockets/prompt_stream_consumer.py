@@ -6,6 +6,7 @@ from uuid import uuid4
 import structlog
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from django.core.exceptions import ValidationError
 
 from accounts.models import User, Workspace  # noqa: F401 — both re-exported for tests
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
@@ -14,8 +15,16 @@ from model_hub.utils.async_improve_prompt_runner import improve_prompt_async
 from model_hub.utils.async_prompt_runner import run_template_async
 from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
 from model_hub.views.prompt_template import replace_ids_with_column_name_async
+from sockets.membership import user_socket_group
+from sockets.no_workspace import (
+    mark_socket,
+    refuse_marked_socket,
+    workspace_organization_id,
+)
+from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.workspace_access import NOT_FOUND, WorkspaceAccessGate
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
 
@@ -27,6 +36,7 @@ logger = structlog.get_logger(__name__)
 WS_CLOSE_CODE_UNAUTHENTICATED = 4001
 WS_CLOSE_CODE_PERMISSION_DENIED = 4003
 WS_CLOSE_CODE_NOT_FOUND = 4004
+TEMPLATE_NOT_FOUND_MESSAGE = "Template not found."
 
 
 class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
@@ -47,6 +57,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         super().__init__(*args, **kwargs)
         self.session_uuid = None
         self.workspace_id = None
+        self.user_group_name = None
         self._guard = SamlSocketGuard(self)
         self._tasks = set()
 
@@ -62,6 +73,23 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         self.session_uuid = str(uuid4())
         params = parse_qs(self.scope.get("query_string", b"").decode())
         self.workspace_id = params.get("workspace_id", [None])[0]
+
+        await mark_socket(self.scope, self.user, await self._socket_organization())
+        if await refuse_marked_socket(self):
+            return
+
+        # The per-user group lets a logout or password reset close this socket
+        # while it is idle.
+        if getattr(self, "channel_layer", None) is not None:
+            try:
+                group = user_socket_group(self.user.id)
+                await self.channel_layer.group_add(group, self.channel_name)
+                self.user_group_name = group
+            except Exception as exc:  # noqa: BLE001 - frame checks still apply
+                logger.warning(
+                    "prompt_stream_user_group_join_failed",
+                    error_type=type(exc).__name__,
+                )
 
         logger.info(
             f"PromptStream connection established: user={self.user.id}, "
@@ -79,14 +107,34 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 f"Failed to send WebSocket message (connection likely closed): {e}"
             )
 
+    async def membership_changed(self, event):
+        """Recheck the sign-in now; the user's sessions may have ended.
+
+        This socket is not bound to an organization, so the event's
+        ``organization_id`` does not matter here.
+        """
+
+        self._guard.expire()
+        await self._guard.ensure_token_live()
+
     async def disconnect(self, close_code):
         self._guard.stop()
         logger.info(
             f"PromptStream connection closed: session={self.session_uuid}, code={close_code}"
         )
+        if self.user_group_name:
+            try:
+                await self.channel_layer.group_discard(
+                    self.user_group_name, self.channel_name
+                )
+            except Exception as exc:  # noqa: BLE001 - the socket is gone either way
+                logger.warning(
+                    "prompt_stream_user_group_leave_failed",
+                    error_type=type(exc).__name__,
+                )
         # A dropped socket must not lose a paid-for run: the runner saves its
-        # output after the loop and the UI polls for it. Only a revoked SAML
-        # session stops its work.
+        # output after the loop and the UI polls for it. Only a revoked sign-in
+        # (a refused SAML credential or a retired access token) stops its work.
         if self._guard.revoked:
             for task in tuple(self._tasks):
                 task.cancel()
@@ -113,6 +161,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
     # Access resolution — the single gate.
     # ------------------------------------------------------------------
 
+    async def _socket_organization(self):
+        """The organization this socket acts in: the requested workspace's, as
+        every frame resolves it, else the one its credential selects."""
+        organization_id = await database_sync_to_async(workspace_organization_id)(
+            self.workspace_id
+        )
+        if organization_id is not None:
+            return organization_id
+        return await resolve_socket_organization(self.scope, self.user)
+
     def _access_gate(self):
         return WorkspaceAccessGate(
             user=self.user,
@@ -134,8 +192,13 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         result into an error frame + the right WS_CLOSE_CODE_* and close the
         socket. Returns ``(None, None)`` on failure, ``(workspace, org_id)``
         on success.
+
+        Every execute path saves shared rows or calls a model, so the user
+        must be allowed to write in the workspace, as the REST endpoints for
+        the same actions require. A Viewer gets the error frame and a
+        WS_CLOSE_CODE_PERMISSION_DENIED close before anything is saved.
         """
-        result = await self._access_gate().resolve()
+        result = await self._access_gate().resolve(require_write=True)
         if not result.ok:
             await self._send_ws_error(result.message, correlation=correlation)
             close_code = (
@@ -184,20 +247,42 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             kwargs["consumer_send_json_func"] = self.send_json
         return WebSocketDirectManager(**kwargs)
 
-    async def _handle_stop(self, *, action_name, apply_stop, correlation):
+    async def _handle_stop(
+        self,
+        *,
+        action_name,
+        apply_stop,
+        correlation,
+        authorize_target=None,
+    ):
         """Shared body for the three stop_* handlers.
 
-        ``apply_stop(ws_manager)`` is an async callable that dispatches the
-        specific set_stop_* method. Everything else — org resolution, manager
-        construction, ack / soft-error emission — lives here.
+        Verifies workspace access (and optional target-resource authorization)
+        before writing any stop flag or acknowledging success.
         """
-        org_id = await self._resolve_org_for_stop()
-        if org_id is None:
-            await self._send_ws_error(
-                f"Cannot {action_name}: workspace not resolved.",
-                correlation=correlation,
-            )
-            return
+        gate = self._access_gate()
+        if hasattr(gate, "resolve"):
+            result = await gate.resolve(require_write=False)
+            if not result.ok or result.workspace is None or result.org_id is None:
+                await self._send_ws_error(
+                    result.message or f"Cannot {action_name}: workspace access denied.",
+                    correlation=correlation,
+                )
+                return
+            workspace, org_id = result.workspace, result.org_id
+        else:
+            org_id = await gate.resolve_org_for_stop()
+            if org_id is None:
+                await self._send_ws_error(
+                    f"Cannot {action_name}: workspace access denied.",
+                    correlation=correlation,
+                )
+                return
+            workspace = None
+        if authorize_target is not None:
+            allowed = await authorize_target(workspace, org_id)
+            if not allowed:
+                return
         ws_manager = self._make_ws_manager(org_id, with_send=False)
         await apply_stop(ws_manager)
         await self.send_json(
@@ -234,42 +319,39 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             logger.exception(log_context)
             await self._send_ws_error(failure_message, correlation=correlation)
 
+    async def _refuse_template(self, correlation):
+        await self._send_ws_error(TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation)
+        await self.close(code=WS_CLOSE_CODE_NOT_FOUND)
+        return None
+
     async def _fetch_template_for_run(
         self, template_id, workspace, org_id, correlation
     ):
         """Fetch + validate template access for a run.
 
-        Sends the appropriate error frame and closes the socket on failure,
-        returning ``None``. Returns the template on success.
+        Sends one uniform error frame and close code for any missing or
+        inaccessible template so callers cannot distinguish whether a template
+        exists outside the selected workspace. Returns ``None`` on failure or
+        the template on success.
         """
         try:
             template = await database_sync_to_async(PromptTemplate.objects.get)(
                 id=template_id
             )
-        except PromptTemplate.DoesNotExist:
-            await self._send_ws_error("Template not found.", correlation=correlation)
-            await self.close(code=WS_CLOSE_CODE_NOT_FOUND)
-            return None
+        except (PromptTemplate.DoesNotExist, ValueError, ValidationError):
+            return await self._refuse_template(correlation)
+
+        if template.organization_id != org_id:
+            return await self._refuse_template(correlation)
 
         if template.workspace_id:
-            # Template scoped to a specific workspace — connected workspace
-            # must match. Same-org-different-workspace is a leak too
-            # (TH-5944 only closed the cross-org hole).
             if template.workspace_id != workspace.id:
-                await self._send_ws_error(
-                    "Template does not belong to the selected workspace.",
-                    correlation=correlation,
-                )
-                await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
-                return None
-        elif template.organization_id != org_id:
-            # Legacy/org-wide template — fall back to the looser org check.
-            await self._send_ws_error(
-                "Template does not belong to the selected workspace's organization.",
-                correlation=correlation,
-            )
-            await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
-            return None
+                return await self._refuse_template(correlation)
+        elif not getattr(workspace, "is_default", False):
+            # A template with no workspace belongs to its organization's
+            # default workspace: the REST views only show it there
+            # (_default_workspace_q in tfc/utils/base_viewset.py).
+            return await self._refuse_template(correlation)
 
         return template
 
@@ -310,11 +392,12 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             execution = await database_sync_to_async(PromptVersion.objects.get)(
                 original_template=template, template_version=version_to_run
             )
-            # Persist variable_names from WS message (mirrors REST path at prompt_template.py:1503-1504)
             variable_names = content.get("variable_names")
-            if variable_names and len(variable_names) > 0:
+            if variable_names:
                 execution.variable_names = variable_names
-                await database_sync_to_async(execution.save)()
+                await database_sync_to_async(execution.save)(
+                    update_fields=["variable_names", "updated_at"]
+                )
 
             await run_template_async(
                 template=template,
@@ -334,13 +417,56 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             run=run,
         )
 
+    async def _authorize_template_for_stop(
+        self, template_id, workspace, org_id, correlation
+    ) -> bool:
+        """Verify that ``template_id`` is visible in ``workspace``/``org_id`` for stop."""
+        if not template_id:
+            await self._send_ws_error(
+                TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+            )
+            return False
+        try:
+            template = await database_sync_to_async(PromptTemplate.objects.get)(
+                id=template_id
+            )
+        except (PromptTemplate.DoesNotExist, ValueError, ValidationError):
+            await self._send_ws_error(
+                TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+            )
+            return False
+
+        if template.organization_id != org_id:
+            await self._send_ws_error(
+                TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+            )
+            return False
+
+        if template.workspace_id:
+            if template.workspace_id != workspace.id:
+                await self._send_ws_error(
+                    TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+                )
+                return False
+        elif not getattr(workspace, "is_default", False):
+            await self._send_ws_error(
+                TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation
+            )
+            return False
+
+        return True
+
     async def handle_stop_streaming(self, content):
         template_id = content.get("template_id")
         version = content.get("version")
+        correlation = {"template_id": template_id, "version": version}
         await self._handle_stop(
             action_name="stop stream",
             apply_stop=lambda mgr: mgr.set_stop_streaming(template_id, version),
-            correlation={"template_id": template_id, "version": version},
+            correlation=correlation,
+            authorize_target=lambda ws, org_id: self._authorize_template_for_stop(
+                template_id, ws, org_id, correlation
+            ),
         )
 
     # ------------------------------------------------------------------
@@ -381,6 +507,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         correlation = {"improve_id": improve_id}
 
         async def run(workspace, org_id):
+            try:
+                await database_sync_to_async(check_ee_feature)(
+                    EEFeature.OPTIMIZATION,
+                    org_id=str(org_id) if org_id is not None else None,
+                )
+            except FeatureUnavailable as exc:
+                await self._send_ws_error(str(exc.detail), correlation=correlation)
+                await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
+                return
+
             # Column IDs resolve within the resolved workspace and organization.
             original_prompt = await replace_ids_with_column_name_async(
                 content.get("original_prompt", ""), workspace, org_id

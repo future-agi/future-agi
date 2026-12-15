@@ -174,6 +174,58 @@ class TestCreateAgentVersion:
         assert "version" in data
         assert data["version"]["version_number"] == 2
 
+    @pytest.mark.parametrize(
+        "bad_number",
+        [
+            "+123abc456",
+            "+1234567890123456",
+            "+447911123456",
+            "+19005551234",
+            "+18765551234",
+        ],
+        ids=[
+            "letters",
+            "too_long_16_digits",
+            "unsupported_country",
+            "blocked_1900",
+            "blocked_1876",
+        ],
+    )
+    def test_create_rejects_invalid_or_disallowed_contact_number(
+        self, auth_client, agent_definition, agent_version, settings, bad_number
+    ):
+        settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+        settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1900", "+1876"]
+        original_number = agent_definition.contact_number
+
+        response = auth_client.post(
+            _url(agent_definition.id, "create/"),
+            {
+                "commit_message": "Bad phone number",
+                "contact_number": bad_number,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        agent_definition.refresh_from_db()
+        assert agent_definition.contact_number == original_number
+
+    def test_create_allows_blank_contact_number_to_clear(
+        self, auth_client, agent_definition, agent_version, settings
+    ):
+        settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+        settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1900"]
+
+        response = auth_client.post(
+            _url(agent_definition.id, "create/"),
+            {
+                "commit_message": "Clear phone number",
+                "contact_number": "",
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+
     def test_create_archives_previous_active_version(
         self, auth_client, agent_definition, agent_version
     ):

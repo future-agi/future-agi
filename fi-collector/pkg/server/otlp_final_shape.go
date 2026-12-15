@@ -2,10 +2,9 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -20,11 +19,7 @@ func (s *Server) pricePreparedExport(ctx context.Context, td ptrace.Traces, held
 	normalization.Prepare(td)
 	shape, err := scanPreparedTraces(td)
 	if err != nil {
-		var se *scanError
-		if errors.As(err, &se) {
-			return &rejection{reason: se.reason, tooLarge: se.tooLarge, msg: "prepared request: " + se.msg}
-		}
-		return &rejection{reason: "malformed", msg: err.Error()}
+		return scanRejection(err, "prepared_shape", -1)
 	}
 	if shape.rowJSONBytes > s.limits.maxEncoded {
 		return &rejection{reason: "stored_size", tooLarge: true, msg: fmt.Sprintf("payload too large: final authenticated row JSON is about %d MiB, over the %d MiB limit; send smaller batches", shape.rowJSONBytes>>20, s.limits.maxEncoded>>20)}

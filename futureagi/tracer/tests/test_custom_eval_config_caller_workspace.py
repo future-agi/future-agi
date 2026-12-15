@@ -152,6 +152,8 @@ def test_non_workspace_caller_keeps_request_organization_scope(
     """
     query = {"fresh": "true"} if fresh else {}
     request = SimpleNamespace(
+        method="GET",
+        data={},
         user=user,
         organization=caller_rows["foreign"].project.organization,
         workspace=None,

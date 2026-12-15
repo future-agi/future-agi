@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "anaplan"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/anaplan/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Anaplan API key"
+      help: "API credential from your Anaplan developer settings."
+      helpUrl: "https://anaplanbulkapi20.docs.apiary.io/"
+  verify:
+    tool: "list_anaplan_workspaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://anaplanbulkapi20.docs.apiary.io/"
+    format: "openapi-3"
+    sha256: "bafb41301480e0ac5e2defbe4f8a79bbb2f0c890dabddff9cd5f6beb77cf9bd2"
+    licence: "Vendor API specification at anaplan.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://anaplanbulkapi20.docs.apiary.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

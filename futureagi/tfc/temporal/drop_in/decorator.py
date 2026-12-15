@@ -25,6 +25,27 @@ _ACTIVITY_REGISTRY: dict[str, dict[str, Any]] = {}
 # Flag to track if temporalio activity decorator has been applied
 _ACTIVITY_WRAPPERS: dict[str, Callable] = {}
 
+# Used when a caller inside an activity gives no dispatch_timeout_seconds.
+DEFAULT_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS = 60
+
+
+def _default_dispatch_timeout() -> float | None:
+    """None outside an activity (web callers keep their behaviour). Inside
+    one, a start that never answers would otherwise hold the activity's
+    thread for ever, past the activity's own timeout. 0 or less: no limit."""
+    from temporalio import activity
+
+    if not activity.in_activity():
+        return None
+    from django.conf import settings
+
+    seconds = getattr(
+        settings,
+        "TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS",
+        DEFAULT_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS,
+    )
+    return float(seconds) if seconds and seconds > 0 else None
+
 
 class AsyncResult:
     """
@@ -185,7 +206,11 @@ def temporal_activity(
                     task_id=options.get("task_id"),
                     id_conflict_policy=options.get("id_conflict_policy"),
                     start_delay=options.get("start_delay"),
-                    dispatch_timeout_seconds=options.get("dispatch_timeout_seconds"),
+                    dispatch_timeout_seconds=(
+                        options["dispatch_timeout_seconds"]
+                        if "dispatch_timeout_seconds" in options
+                        else _default_dispatch_timeout()
+                    ),
                 )
                 log.info(
                     "apply_async_completed",

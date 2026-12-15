@@ -608,8 +608,8 @@ def test_eval_config_logs_when_the_credentials_provider_replaces_the_template(
 ):
     from evaluations.engine import instance
 
-    get_credentials = Mock(return_value=("k", "anthropic"))
-    monkeypatch.setattr(instance, "_get_credentials", get_credentials)
+    get_credentials = Mock(return_value=("k", "anthropic", "local-model"))
+    monkeypatch.setattr(instance, "_get_credentials_and_model", get_credentials)
     logger = Mock()
     monkeypatch.setattr(instance, "logger", logger)
 
@@ -641,7 +641,9 @@ def test_eval_config_without_a_provider_change_logs_no_warning(
     from evaluations.engine import instance
 
     monkeypatch.setattr(
-        instance, "_get_credentials", Mock(return_value=("k", "anthropic"))
+        instance,
+        "_get_credentials_and_model",
+        Mock(return_value=("k", "anthropic", "local-model")),
     )
     logger = Mock()
     monkeypatch.setattr(instance, "logger", logger)
