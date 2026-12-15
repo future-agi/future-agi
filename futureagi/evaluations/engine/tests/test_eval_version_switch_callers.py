@@ -15,7 +15,7 @@ from django.test.utils import CaptureQueriesContext
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace
 from evaluations.engine import instance as instance_module
 from evaluations.engine.instance import resolve_version
@@ -1204,8 +1204,23 @@ def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch
     )
     monkeypatch.setattr(evaluation_tracker, "request_cancel", lambda *_a, **_k: None)
 
+    key = OrgApiKey.no_workspace_objects.create(
+        name=f"Stop Eval Key {uuid.uuid4().hex[:8]}",
+        api_key=f"stop-eval-api-{uuid.uuid4().hex}",
+        secret_key=f"stop-eval-secret-{uuid.uuid4().hex}",
+        type="user",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        enabled=True,
+    )
     client = APIClient()
-    client.force_authenticate(user=user)
+    client.credentials(
+        HTTP_X_API_KEY=key.api_key,
+        HTTP_X_SECRET_KEY=key.secret_key,
+        HTTP_X_ORGANIZATION_ID=str(org.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
 
     with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
         response = client.post(

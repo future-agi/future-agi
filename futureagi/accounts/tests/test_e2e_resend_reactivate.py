@@ -739,12 +739,13 @@ class TestMemberReactivation:
             },
         )
 
-        # Deactivate org + all workspace memberships directly
+        # Deactivate org + all workspace memberships directly with matching removal timestamp
         org_mem.is_active = False
         org_mem.save(update_fields=["is_active"])
+        org_mem.refresh_from_db()
         WorkspaceMembership.all_objects.filter(
             user=member, workspace__organization=org
-        ).update(is_active=False)
+        ).update(is_active=False, updated_at=org_mem.updated_at)
 
         # Verify all workspace memberships deactivated
         ws_mems = WorkspaceMembership.all_objects.filter(

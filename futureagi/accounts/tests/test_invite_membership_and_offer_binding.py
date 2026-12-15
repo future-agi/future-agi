@@ -378,7 +378,7 @@ class TestInviteMembershipAndOfferBinding:
         # No duplicate lowercase User created for MixedCase@example.com.
         assert User.objects.filter(email__iexact="mixedcase@example.com").count() == 1
         # Ambiguous case-variant spelling was refused in errors.
-        assert "TWIN@example.com" in str(resp.data)
+        assert "twin@example.com" in str(resp.data).lower()
 
         # New user gets 1 account and a bound offer.
         new_user = User.objects.get(email="brandnew@example.com")

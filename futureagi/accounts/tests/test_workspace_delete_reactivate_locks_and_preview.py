@@ -13,7 +13,7 @@ from rest_framework.test import APIClient
 
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ai_tools.tools.users.invite_users import InviteUsersInput, InviteUsersTool
@@ -299,7 +299,23 @@ def test_single_dataset_eval_preview_passes_request_organization_to_every_worker
         recorded_orgs.append(kwargs.get("organization"))
         return {"output": 1.0, "reason": "ok", "status": "completed"}
 
-    client = _authed_client(owner, organization, workspace)
+    key = OrgApiKey.no_workspace_objects.create(
+        name=f"Preview Eval Key {uuid.uuid4().hex[:8]}",
+        api_key=f"preview-api-{uuid.uuid4().hex}",
+        secret_key=f"preview-secret-{uuid.uuid4().hex}",
+        type="user",
+        user=owner,
+        organization=organization,
+        workspace=workspace,
+        enabled=True,
+    )
+    client = APIClient()
+    client.credentials(
+        HTTP_X_API_KEY=key.api_key,
+        HTTP_X_SECRET_KEY=key.secret_key,
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
     with patch(
         "model_hub.views.develop_dataset.process_eval_for_single_row",
         side_effect=fake_process_eval,
