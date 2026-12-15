@@ -99,8 +99,7 @@ export const FAILURE_TEXT = {
   agent_reading_timed_out: "Reading the agent took too long and was stopped.",
   agent_reading_crashed: "Reading the agent stopped before it finished.",
   agent_reading_invalid: "Reading the agent stopped before it finished.",
-  agent_reading_model_error:
-    "The model reading the agent returned an error. Try Retry read.",
+  agent_reading_model_error: "The model reading the agent returned an error.",
   agent_reading_incomplete: "The reading ended without describing the agent.",
   agent_reading_too_large: "The agent's description is too large to store.",
   agent_document_invalid:
@@ -116,23 +115,23 @@ export const FAILURE_TEXT = {
 export const isReadingFailure = (failure) =>
   Boolean(failure?.code && Object.hasOwn(FAILURE_TEXT, failure.code));
 
-const BUSY_STATUSES = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
-const REFUSED_STATUSES = new Set([401, 403]);
-
-const modelErrorText = (status) => {
-  if (BUSY_STATUSES.has(status)) {
-    return "The model provider is busy right now. Try Retry read in a few minutes.";
-  }
-  if (REFUSED_STATUSES.has(status)) {
-    return "The model provider refused the request, which is often a temporary limit. Try Retry read in a few minutes. If it keeps failing, check the model key.";
-  }
-  return FAILURE_TEXT.agent_reading_model_error;
+const PROVIDER_FAILURE_TEXT = {
+  provider_busy:
+    "The model provider is busy right now. Try Retry read in a few minutes.",
+  provider_refused:
+    "The model provider refused the request, which is often a temporary limit. Try Retry read in a few minutes. If it keeps failing, check the model key.",
 };
+
+const modelErrorText = (failure) =>
+  PROVIDER_FAILURE_TEXT[failure.providerFailure] ||
+  (failure.retryable === false
+    ? FAILURE_TEXT.agent_reading_model_error
+    : `${FAILURE_TEXT.agent_reading_model_error} Try Retry read.`);
 
 export const failureText = (failure) => {
   if (!failure) return "";
   if (failure.code === "agent_reading_model_error") {
-    return modelErrorText(failure.providerStatus);
+    return modelErrorText(failure);
   }
   const base = FAILURE_TEXT[failure.code] || failure.message || failure.code;
   if (

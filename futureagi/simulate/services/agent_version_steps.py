@@ -20,6 +20,7 @@ from simulate.services.agent_contracts import (
     store_version_contract,
     stored_read_contract,
 )
+from simulate.services.agent_reading import MODEL_ERROR, gateway_failure_kind
 from simulate.services.agent_reading_sandbox import ReadOutcome, read_version
 from simulate.services.agent_setup import AgentStoreError, store_agent, stored_agent
 from simulate.services.connected_agent_config import CONNECTION_ERRORS
@@ -721,16 +722,13 @@ def _call_limit_stage(spend: Any) -> tuple[int | None, int | None] | None:
     return max(exhausted or counted, key=lambda one: one[0] or 0)
 
 
-def reading_provider_status(reading: Mapping[str, Any] | None) -> dict[str, int]:
-    details = reading.get("details") if isinstance(reading, Mapping) else None
+def reading_provider_failure(reading: Mapping[str, Any] | None) -> dict[str, str]:
+    if not isinstance(reading, Mapping) or reading.get("code") != MODEL_ERROR:
+        return {}
+    details = reading.get("details")
     status = details.get("status") if isinstance(details, Mapping) else None
-    if (
-        isinstance(status, int)
-        and not isinstance(status, bool)
-        and 100 <= status <= 599
-    ):
-        return {"provider_status": status}
-    return {}
+    kind = gateway_failure_kind(status)
+    return {"provider_failure": kind} if kind else {}
 
 
 def reading_call_counts(reading: Mapping[str, Any] | None) -> dict[str, int]:
@@ -782,7 +780,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "message": str(reading.get("message") or ""),
             "retryable": bool(reading.get("retryable")),
             **reading_call_counts(reading),
-            **reading_provider_status(reading),
+            **reading_provider_failure(reading),
         }
     if report.get("error"):
         error_code = str(report["error"])

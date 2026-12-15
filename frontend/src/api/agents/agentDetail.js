@@ -90,7 +90,7 @@ export const toVersion = (v) => ({
         files: v.check_failure.files ?? [],
         calls: v.check_failure.calls ?? null,
         limit: v.check_failure.limit ?? null,
-        providerStatus: v.check_failure.provider_status ?? null,
+        providerFailure: v.check_failure.provider_failure ?? null,
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
