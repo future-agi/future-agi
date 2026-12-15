@@ -317,7 +317,11 @@ export function getRequestErrorMessage(
   );
 
   if (statusCode === RESPONSE_CODES.LIMIT_REACHED) {
-    return withRetryGuidance(extractedMessage || fallback, retryAction);
+    const message = extractedMessage || fallback;
+    if (/\b(upgrade|plan|tier|quota|limit reached)\b/i.test(message)) {
+      return message;
+    }
+    return withRetryGuidance(message, retryAction);
   }
 
   return extractedMessage || fallback;

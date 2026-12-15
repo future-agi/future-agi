@@ -612,6 +612,8 @@ class APIKeyAuthentication(BaseAuthentication):
         organization = self._resolve_organization(request, user)
 
         if not organization:
+            if hasattr(user, "role"):
+                user.role = None
             if not request.path.startswith(NO_ORGANIZATION_READ_PREFIX) or (
                 _is_workspace_write(request)
                 and not request.path.startswith(NO_ORGANIZATION_WRITE_PATHS)

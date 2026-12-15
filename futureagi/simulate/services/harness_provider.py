@@ -2470,7 +2470,7 @@ def _analyze_source_archive(
         archive, subfolder=subfolder
     )
     api_keys, optional_api_keys, nullable_api_keys = detect_source_api_key_reads(
-        archive, subfolder=subfolder
+        archive, subfolder=subfolder, entry=_picked_entry_text(payload)
     )
     gate_stats = gate.get("source_stats") or {}
     scanned = max(scanned, int(gate_stats.get("total_files") or 0))
@@ -5465,7 +5465,6 @@ class HostedHarnessProvider:
             and replay is None
             and admitted is not None
             and admitted.kind == MATCH_NAMED
-            and not review_pending
             and selection is None
             and not configured_runtime(connected_runtime)
             and waits_for_check(connected_runtime, payload.get("metadata") or {})
@@ -5704,7 +5703,7 @@ class HostedHarnessProvider:
                 payload, source_analysis[0] if source_analysis else ()
             )
         design_runtime = connected_runtime
-        if review_pending and replayed is None:
+        if review_pending and replayed is None and not held:
             from simulate.services.harness_design_review import refreshed_agent
 
             design_runtime = refreshed_agent(connected_runtime)
@@ -5786,7 +5785,7 @@ class HostedHarnessProvider:
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
-                if review_pending:
+                if review_pending and not held:
                     on_create = _with_design_review(
                         on_create,
                         design_runtime,

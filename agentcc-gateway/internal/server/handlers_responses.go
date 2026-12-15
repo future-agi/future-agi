@@ -698,7 +698,10 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		answer.holdAll()
 	}
 	usage := responsesStreamUsage{onResponse: func(body []byte) {
-		h.rememberResponse(body, ownerOrgID, continuation, false, true)
+		// Kept or not as the client asked (continuation.store), never on the
+		// upstream's store echo: some upstreams echo store false on every
+		// response.
+		h.rememberResponse(body, ownerOrgID, continuation, false, false)
 	}}
 	// A budgeted key's stream is priced however it ends (CN22c), and any
 	// stream that relayed output is priced when it ends without usage: the
@@ -854,10 +857,11 @@ relay:
 	h.engine.RunPostPlugins(checksContext(ctx, held, false), rc)
 	h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	// Only publish a successful terminal response after output checks pass.
-	// rememberResponse also enforces the request and response storage opt-outs
-	// and keeps the same tenant and upstream binding as non-streamed responses.
+	// rememberResponse also enforces the client's storage opt-out (not the
+	// upstream's store echo, as for non-streamed responses) and keeps the same
+	// tenant and upstream binding as non-streamed responses.
 	if ended && usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
-		h.rememberResponse(usage.response, ownerOrgID, continuation, true, true)
+		h.rememberResponse(usage.response, ownerOrgID, continuation, true, false)
 	}
 	if terminal != nil {
 		// The terminal event the metadata waited on, now that the

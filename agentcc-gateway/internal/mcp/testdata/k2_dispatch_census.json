@@ -679,6 +679,14 @@
     "count": 1,
     "reason": "c2.6 existing structured-decisions provider HTTP send, not a personal MCP connector send; exact function/count only."
   },
+  "internal/providers/twelvelabs/twelvelabs.go|*Provider.ChatCompletion|Do": {
+    "count": 1,
+    "reason": "TwelveLabs Pegasus analyze HTTP dispatch; provider API key in the x-api-key header"
+  },
+  "internal/providers/twelvelabs/twelvelabs.go|*Provider.embedText|Do": {
+    "count": 1,
+    "reason": "TwelveLabs Marengo embed HTTP dispatch; provider API key in the x-api-key header"
+  },
   "internal/providers/video/byteplus/adapter.go|*Adapter.Fetch|Do": {
     "count": 1,
     "reason": "Downloads a provider-returned output URL with no credential: https only, netguard public addresses only, Authorization and Cookie stripped on every redirect; read for credential custody at the line tip."

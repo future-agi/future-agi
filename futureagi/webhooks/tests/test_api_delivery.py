@@ -31,6 +31,7 @@ TYPES = (
     "deployment.run.completed",
     "deployment.run.failed",
 )
+EPOCH_TYPES = ("epoch.completed", "epoch.ready_for_review", "epoch.failed")
 
 
 def test_wt16_a_test_of_every_type_is_signed_and_sent_by_the_worker(
@@ -91,6 +92,41 @@ def test_wt16_a_test_of_every_type_is_signed_and_sent_by_the_worker(
         )
         r = owner.post(f"{EP}{ep_id}/test/", {"event_type": TYPES[0]}, format="json")
     assert (r.status_code, r.json()["code"]) == (429, "WEBHOOK_TEST_RATE_LIMITED")
+
+
+def test_wt16_a_test_of_each_epoch_type_is_signed_and_sent_by_the_worker(
+    env, owner, receiver, organization
+):
+    ep_id, secret = make(owner, receiver.url, subscriptions=[{"event_type": "epoch.*"}])
+    with Worker() as wk:
+        results = {}
+        for t in EPOCH_TYPES:
+            r = owner.post(f"{EP}{ep_id}/test/", {"event_type": t}, format="json")
+            assert r.status_code == 200, r.content
+            results[t] = r.json()["result"]
+    assert wk.errors == []
+    for t, res in results.items():
+        assert (res["status_code"], res["outcome"]) == (200, "success"), (t, res)
+        assert res["event_id"].startswith("evt_test_")
+    assert len(receiver.seen) == len(EPOCH_TYPES)
+    assert receiver.verified_by_both(secret) == [True] * len(EPOCH_TYPES)
+    assert sorted(json.loads(req["body"])["type"] for req in receiver.seen) == sorted(
+        EPOCH_TYPES
+    )
+    for req in receiver.seen:
+        env_ = json.loads(req["body"])
+        assert env_["test"] is True and req["headers"]["x-futureagi-test"] == "1"
+        errors = list(
+            validator(f"urn:futureagi:webhooks:v1:{env_['type']}").iter_errors(env_)
+        )
+        assert errors == [], [e.message for e in errors]
+        data = env_["data"]
+        assert data["epoch"]["id"] == NIL_UUID
+        assert data["environment"]["name"].startswith("[Test] ")
+        assert data["links"]["epoch"].endswith(f"/improvements/{NIL_UUID}")
+        assert data["epoch"]["state"] == (
+            "failed" if env_["type"] == "epoch.failed" else "ready"
+        )
 
 
 def test_wt16_202_then_the_result_and_a_failing_receiver(
