@@ -397,12 +397,13 @@ def pair_unserved(
 def _validation_unserved(
     job: Any, environment_version: Any, suite_version: Any
 ) -> dict[str, str]:
-    """Scenarios not in ``RUNNABLE_STATES`` according to ``scenario_lifecycle`` when a
+    """Scenarios not ``runnable`` according to ``scenario_lifecycle`` when a
     ``HarnessSuiteValidation`` row exists for the pair.
 
-    Proved scenarios (``active``) and judged-only scenarios (``kept_as_written``) stay
-    servable; failed, unservable, other-agent, and missing-proof scenarios are dropped
-    into unserved.
+    Proved scenarios (``active``), judged-only scenarios (``kept_as_written``), and
+    ``validation_unavailable`` stay servable. Temporary read failures
+    (``storage_unreadable`` / ``proofs_unread``) raise a retryable 503 instead of
+    dropping scenarios into unserved.
     """
     from simulate.models.harness_versioning import HarnessSuiteValidation
 
@@ -414,7 +415,7 @@ def _validation_unserved(
         return {}
 
     from simulate.services.harness_scenario_lifecycle import (
-        RUNNABLE_STATES,
+        runnable,
         scenario_lifecycle,
     )
 
@@ -423,11 +424,18 @@ def _validation_unserved(
         suite_version=suite_version,
         environment_version=environment_version,
     )
-    return {
-        str(key): str(view.get("reason") or "not_proved")
-        for key, view in views.items()
-        if view["state"] not in RUNNABLE_STATES
-    }
+    unserved: dict[str, str] = {}
+    for key, view in views.items():
+        if view.get("reason") in ("storage_unreadable", "proofs_unread"):
+            raise HostedHarnessError(
+                "environment_unavailable",
+                "Could not read validation state right now; retry.",
+                status_code=503,
+                retryable=True,
+            )
+        if not runnable(view):
+            unserved[str(key)] = str(view.get("reason") or "not_proved")
+    return unserved
 
 
 def _reported_unserved(

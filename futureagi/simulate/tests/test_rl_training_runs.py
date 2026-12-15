@@ -541,9 +541,19 @@ def test_sweep_idle_training_runs_skips_run_with_active_job(
     assert tr.state == RlTrainingRun.State.RUNNING
     assert tr.finished_at is None
 
-    # Once the job reaches a terminal state, the idle run is closed.
+    # A freshly completed job keeps the 24h idle grace window open.
     HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(
-        state=HostedHarnessJob.State.COMPLETED
+        state=HostedHarnessJob.State.COMPLETED,
+        updated_at=timezone.now(),
+    )
+    assert sweep_idle_training_runs() == 0
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.finished_at is None
+
+    # Once the completed job itself ages past the 24h cutoff, the idle run closes.
+    HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(
+        updated_at=timezone.now() - timedelta(hours=25)
     )
     assert sweep_idle_training_runs() == 1
     tr.refresh_from_db()

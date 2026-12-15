@@ -1714,7 +1714,9 @@ def test_runs_and_session_episode_routes_enforce_pin_headers(
     assert run_resp.json()["error"] == "lock_mismatch"
 
 
-def test_pair_unserved_falls_back_to_validation_proofs_and_keeps_judged_only(lock):
+def test_pair_unserved_falls_back_to_validation_proofs_and_keeps_judged_only(
+    lock, monkeypatch
+):
     """When rl_certify_data lacks 'unserved', pair_unserved classifies every suite key via
     harness_scenario_lifecycle (RUNNABLE_STATES): proved and judged-only ('kept as written')
     scenarios stay servable, while failed, unservable, other-agent, and missing-proof keys
@@ -1797,6 +1799,9 @@ def test_pair_unserved_falls_back_to_validation_proofs_and_keeps_judged_only(loc
         },
     )
 
+    from simulate.services.harness_versioning import validation
+
+    monkeypatch.setattr(validation, "can_validate", lambda *_a, **_kw: True)
     found = rl_built.pair_unserved(job, env_v, suite_v)
     assert k_proved not in found
     assert k_judged not in found
@@ -1877,3 +1882,49 @@ def test_pair_unserved_works_when_job_workspace_id_is_none(lock):
     assert k_failed in found
     assert k_proved not in found
     assert k_judged not in found
+
+
+def test_validation_unserved_keeps_validation_unavailable_and_raises_on_unreadable(
+    lock, monkeypatch
+):
+    from django.utils import timezone
+
+    from simulate.models.harness_versioning import HarnessSuiteValidation
+    from simulate.services import harness_scenario_lifecycle
+
+    built = authored(lock, "val-unreadable")
+    job = built.environment
+    env_v, suite_v = built.environment_version, built.suite_version
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=suite_v,
+        environment_version=env_v,
+        defaults={
+            "status": HarnessSuiteValidation.Status.PARTIAL,
+            "proved_at": timezone.now(),
+        },
+    )
+
+    monkeypatch.setattr(
+        harness_scenario_lifecycle,
+        "scenario_lifecycle",
+        lambda *_a, **_kw: {
+            "s_unavail": {"state": "draft", "reason": "validation_unavailable"},
+            "s_other": {"state": "draft", "reason": "not_proved"},
+        },
+    )
+    found = rl_built._validation_unserved(job, env_v, suite_v)
+    assert "s_unavail" not in found
+    assert found["s_other"] == "not_proved"
+
+    for temp_reason in ("storage_unreadable", "proofs_unread"):
+        monkeypatch.setattr(
+            harness_scenario_lifecycle,
+            "scenario_lifecycle",
+            lambda *_a, _r=temp_reason, **_kw: {
+                "s_temp": {"state": "draft", "reason": _r},
+            },
+        )
+        with pytest.raises(rl_built.HostedHarnessError) as exc_info:
+            rl_built._validation_unserved(job, env_v, suite_v)
+        assert exc_info.value.status_code == 503
+        assert exc_info.value.retryable is True
