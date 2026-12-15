@@ -540,7 +540,13 @@ def test_falcon_ai_file_upload_rejects_html_and_sets_attachment_metadata():
                 return True
 
             def put_object(
-                self, bucket, key, data, length, content_type=None, metadata=None
+                self,
+                bucket_name,
+                object_name,
+                data,
+                length,
+                content_type=None,
+                metadata=None,
             ):
                 captured["metadata"] = metadata
 

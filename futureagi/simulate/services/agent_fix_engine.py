@@ -85,8 +85,8 @@ from simulate.utils.websocket_notifications import (
     notify_epoch_update,
     schedule_epoch_update,
 )
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import get_private_object, put_private_object
+from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
 
@@ -1264,7 +1264,7 @@ def load_object(key: str) -> bytes | None:
         return None
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         return response.read()
     finally:
         if response is not None:
@@ -1291,11 +1291,10 @@ def fix_object_key(organization_id: Any, fix_run_id: Any, name: str) -> str:
 
 def _put(key: str, body: bytes, content_type: str) -> None:
     client: Any = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        key,
+        io.BytesIO(body),
+        len(body),
         content_type=content_type,
+        client=client,
     )

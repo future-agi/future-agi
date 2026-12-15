@@ -2236,6 +2236,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` says the MinIO is the bundled one, so the app owns its upload bucket's policy and keeps it current: agent source archives stay private to the app's own credentials. With `false`, the app adds nothing to an existing bucket's policy (on MinIO it still cuts anonymous writes and listings back to reads, as before); see [Object storage](repo:deploy/helm/futureagi/README.md#object-storage) for the statement to add yourself. A compose override that points `S3_*` at your own MinIO sets it `false`."
 
     [[part.section.row]]
+    keys = ["PRIVATE_STORAGE_BUCKET"]
+    default = "`futureagi-private` in both compose files and bundled Helm; external S3/MinIO: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log; external GCS: required (fails closed)"
+    setups = ["S", "D", "H"]
+    text = "Dedicated private object-storage bucket with no public or anonymous access for agent source archives, harness artifacts, knowledge-base documents, Falcon attachments and RL logs. Must differ from `UPLOAD_BUCKET_NAME`. Bundled MinIO creates this bucket privately on startup. Helm: `objectStorage.privateBucket`."
+
+    [[part.section.row]]
+    keys = ["PRIVATE_STORAGE_LEGACY_FALLBACK"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "When `true`, private-object reads check `PRIVATE_STORAGE_BUCKET` first and fall back to `UPLOAD_BUCKET_NAME` on missing objects while backfilling existing data. Set `false` once backfill completes."
+
+    [[part.section.row]]
+    keys = ["ALLOW_INSECURE_GCS_SINGLE_BUCKET"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Temporary break-glass opt-in to bypass fail-closed enforcement when `STORAGE_BACKEND=gcs` and `PRIVATE_STORAGE_BUCKET` is unset. Provision a private GCS bucket instead."
+
+    [[part.section.row]]
     keys = ["PGSSLMODE"]
     default = "`prefer`"
     setups = ["S", "D", "H"]

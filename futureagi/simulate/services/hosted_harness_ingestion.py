@@ -71,6 +71,12 @@ from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
 from simulate.utils.test_execution_utils import is_fix_check_run
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    remove_private_object,
+    stat_private_object,
+)
 from tfc.utils.storage_client import (
     DEFAULT_PRESIGN_EXPIRY,
     PRIVATE_PREFIXES,
@@ -601,7 +607,10 @@ def ingest_result_receipt(
 
 def _artifact_object_exists(object_key: str) -> bool:
     try:
-        get_storage_client().stat_object(UPLOAD_BUCKET_NAME, object_key)
+        if object_key.startswith(PRIVATE_PREFIXES):
+            stat_private_object(object_key, client=get_storage_client())
+        else:
+            get_storage_client().stat_object(UPLOAD_BUCKET_NAME, object_key)
     except S3Error as exc:
         if exc.code == "NoSuchKey":
             return False
@@ -723,13 +732,22 @@ def ingest_artifact(
         object_key = stored.object_key
         content_type = stored.content_type
     try:
-        get_storage_client().put_object(
-            bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=object_key,
-            data=temporary,
-            length=size,
-            content_type=content_type,
-        )
+        if object_key.startswith(PRIVATE_PREFIXES):
+            put_private_object(
+                object_key,
+                temporary,
+                size,
+                content_type=content_type,
+                client=get_storage_client(),
+            )
+        else:
+            get_storage_client().put_object(
+                bucket_name=UPLOAD_BUCKET_NAME,
+                object_name=object_key,
+                data=temporary,
+                length=size,
+                content_type=content_type,
+            )
     finally:
         # Every scenario can upload artifacts concurrently; do not retain a spooled file when
         # storage is unavailable or rejects the object.
@@ -778,7 +796,10 @@ def ingest_artifact(
             # object so a losing concurrent upload does not leave untracked storage behind.
             # Cleanup is best effort because the budget rejection itself must remain authoritative.
             try:
-                get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+                if object_key.startswith(PRIVATE_PREFIXES):
+                    remove_private_object(object_key, client=get_storage_client())
+                else:
+                    get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
             except Exception:  # noqa: BLE001
                 logger.warning(
                     "failed to remove over-budget harness artifact", exc_info=True
@@ -2318,9 +2339,14 @@ def _rebased(
 def _read_hosted_json_artifact(artifact: HostedHarnessArtifact, *, field: str) -> Any:
     response = None
     try:
-        response = get_storage_client().get_object(
-            UPLOAD_BUCKET_NAME, artifact.object_key
-        )
+        if artifact.object_key.startswith(PRIVATE_PREFIXES):
+            response = get_private_object(
+                artifact.object_key, client=get_storage_client()
+            )
+        else:
+            response = get_storage_client().get_object(
+                UPLOAD_BUCKET_NAME, artifact.object_key
+            )
         raw = _decode_artifact_text(response.read(), field=field)
         return _load_artifact_json(raw, field=field)
     except Exception:  # noqa: BLE001 - best-effort visual artifact read
@@ -2817,9 +2843,14 @@ def parse_hosted_tool_trace_rows(
     """Read raw JSONL dict rows from a sealed tool_trace artifact."""
     response = None
     try:
-        response = get_storage_client().get_object(
-            UPLOAD_BUCKET_NAME, artifact.object_key
-        )
+        if artifact.object_key.startswith(PRIVATE_PREFIXES):
+            response = get_private_object(
+                artifact.object_key, client=get_storage_client()
+            )
+        else:
+            response = get_storage_client().get_object(
+                UPLOAD_BUCKET_NAME, artifact.object_key
+            )
         raw = _decode_artifact_text(response.read(), field="tool trace artifact")
         rows: list[dict[str, Any]] = []
         for line in _jsonl_lines(raw):
@@ -3250,9 +3281,14 @@ def _ingest_hosted_transcript(
     base_time = None
     response = None
     try:
-        response = get_storage_client().get_object(
-            UPLOAD_BUCKET_NAME, artifact.object_key
-        )
+        if artifact.object_key.startswith(PRIVATE_PREFIXES):
+            response = get_private_object(
+                artifact.object_key, client=get_storage_client()
+            )
+        else:
+            response = get_storage_client().get_object(
+                UPLOAD_BUCKET_NAME, artifact.object_key
+            )
         raw = _decode_artifact_text(response.read(), field="transcript artifact")
         try:
             payload = _load_artifact_json(raw, field="transcript artifact")

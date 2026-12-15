@@ -66,9 +66,13 @@ from simulate.services.hosted_harness import (
     create_hosted_job,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    remove_private_object,
+)
+from tfc.utils.storage_client import get_storage_client
 
 if TYPE_CHECKING:
     from simulate.services.harness_capacity import WidthLimit
@@ -229,14 +233,12 @@ def _archive(directory: Path) -> bytes:
 
 
 def _upload(object_key: str, body: bytes) -> None:
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=object_key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        object_key,
+        io.BytesIO(body),
+        len(body),
         content_type="application/gzip",
+        client=get_storage_client(),
     )
 
 
@@ -258,7 +260,7 @@ def release_manifest_digest(manifest: dict[str, Any]) -> str:
 def _remove(object_key: str) -> None:
     """Remove a stored object nothing refers to; storage that can't be reached leaves it."""
     try:
-        get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+        remove_private_object(object_key, client=get_storage_client())
     except Exception:  # noqa: BLE001
         logger.warning(
             "harness_object_orphan_left", object_key=object_key, exc_info=True
@@ -268,7 +270,7 @@ def _remove(object_key: str) -> None:
 def _download(object_key: str) -> bytes:
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = get_private_object(object_key, client=get_storage_client())
         return response.read()
     except S3Error as exc:
         if exc.code != "NoSuchKey":

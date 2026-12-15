@@ -49,6 +49,7 @@ objectStorage:
   mode: external
   backend: gcs
   bucket: futureagi-uploads-example
+  privateBucket: futureagi-private-example
   region: us-central1
   existingSecret: futureagi-gcs
 # The GKE Gateway controller: a global external Application Load Balancer with

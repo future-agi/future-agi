@@ -21,7 +21,7 @@ from minio.error import S3Error
 
 from simulate.models import HostedHarnessAttempt
 from simulate.services.hosted_sandbox.guest_files import read_file_head
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.private_storage import get_private_object, put_private_object
 from tfc.utils.storage_client import get_storage_client
 
 logger = logging.getLogger("simulate.hosted_harness_diagnostics")
@@ -487,12 +487,12 @@ def poll_sandbox_diagnostics(
     )
 
     try:
-        get_storage_client().put_object(
-            bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=object_key,
-            data=io.BytesIO(body),
-            length=len(body),
+        put_private_object(
+            object_key,
+            io.BytesIO(body),
+            len(body),
             content_type="application/gzip",
+            client=get_storage_client(),
         )
     except Exception as exc:  # noqa: BLE001 - diagnostics cannot block the harness lifecycle
         attempt.diagnostics_error = f"storage:{type(exc).__name__}"
@@ -596,7 +596,7 @@ def load_sandbox_diagnostics(object_key: str) -> dict[str, Any] | None:
         return None
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         raw_bytes = _read_bounded(response, max_bytes=_MAX_COMPRESSED_DIAGNOSTICS_BYTES)
         if raw_bytes is None:
             logger.warning(
@@ -715,12 +715,12 @@ def persist_ephemeral_diagnostics(
         f"harness-diagnostics/{organization_id}/{clean_scope}/{resource_id}.json.gz"
     )
     try:
-        get_storage_client().put_object(
-            bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=object_key,
-            data=io.BytesIO(body),
-            length=len(body),
+        put_private_object(
+            object_key,
+            io.BytesIO(body),
+            len(body),
             content_type="application/gzip",
+            client=get_storage_client(),
         )
     except Exception as exc:  # noqa: BLE001 - diagnostics cannot fail ephemeral workflows
         logger.warning(

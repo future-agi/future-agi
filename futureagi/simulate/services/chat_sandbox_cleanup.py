@@ -11,8 +11,12 @@ from django.conf import settings
 from django.core.signing import BadSignature, Signer
 from minio.error import S3Error
 
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import (
+    list_private_objects,
+    put_private_object,
+    remove_private_object,
+)
+from tfc.utils.storage_client import get_storage_client
 
 logger = logging.getLogger(__name__)
 # Outside the per-organization workspace trees: forgetting a chat must not
@@ -43,8 +47,7 @@ def stop_detached_sandbox(
     recorded = False
     try:
         client = get_storage_client()
-        ensure_bucket(client, UPLOAD_BUCKET_NAME)
-        client.put_object(UPLOAD_BUCKET_NAME, key, io.BytesIO(b""), 0)
+        put_private_object(key, io.BytesIO(b""), 0, client=client)
         recorded = True
     except Exception:
         # The provider or scheduler can still take the sandbox off our hands.
@@ -73,7 +76,7 @@ def clear_completed_sandbox_stop(conversation_id: str, provider_ref: str) -> Non
 
 def _remove_stop(key: str) -> None:
     try:
-        get_storage_client().remove_object(UPLOAD_BUCKET_NAME, key)
+        remove_private_object(key, client=get_storage_client())
     except Exception:
         # Repeating a stop by the same sandbox ID is safe.
         logger.exception("Could not clear a completed sandbox stop")
@@ -85,8 +88,8 @@ def retry_pending_sandbox_stops() -> None:
 
     signer = Signer(salt=_PREFIX)
     try:
-        for item in get_storage_client().list_objects(
-            UPLOAD_BUCKET_NAME, prefix=_PREFIX, recursive=True
+        for item in list_private_objects(
+            _PREFIX, recursive=True, client=get_storage_client()
         ):
             key = item.object_name
             if not key or not key.startswith(_PREFIX):

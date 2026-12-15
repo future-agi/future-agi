@@ -46,8 +46,8 @@ from simulate.services.run_outcome import (
     receipt_outcome_expressions,
 )
 from simulate.services.run_results_v3_page import run_outcome_summaries
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import get_private_object, put_private_object
+from tfc.utils.storage_client import get_storage_client
 
 CONVERSATION_SCHEMA_VERSION = "futureagi.harness-conversation.v1"
 EVENT_SCHEMA_VERSION = "futureagi.harness-conversation-event.v1"
@@ -3586,14 +3586,12 @@ def store_workspace_archive(
     validate_workspace_archive(body)
     scenario_count = _workspace_scenario_count(body)
     key = _workspace_object_key(conversation, actual)
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        UPLOAD_BUCKET_NAME,
+    put_private_object(
         key,
         io.BytesIO(body),
         len(body),
         content_type="application/gzip",
+        client=get_storage_client(),
     )
     HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
         latest_workspace_digest=actual,
@@ -3620,7 +3618,7 @@ def load_workspace_archive(conversation: HostedHarnessConversation) -> bytes | N
 
 def _read_object(object_key: str) -> bytes | None:
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = get_private_object(object_key, client=get_storage_client())
     except S3Error as exc:
         if exc.code != "NoSuchKey":
             raise

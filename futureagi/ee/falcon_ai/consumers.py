@@ -2082,8 +2082,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         """
         import base64
 
-        from tfc.settings.settings import UPLOAD_BUCKET_NAME
         from tfc.utils import storage_client
+        from tfc.utils.private_storage import get_private_object
 
         if not file_ids:
             return {"text": "", "images": []}
@@ -2120,9 +2120,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
                     with http_client_span_url_scope(redact_path=True):
                         client = storage_client.get_storage_client()
-                        storage_resp = client.get_object(
-                            UPLOAD_BUCKET_NAME, f.storage_key
-                        )
+                        storage_resp = get_private_object(f.storage_key, client=client)
                         img_bytes = storage_resp.read()
                     img_b64 = base64.b64encode(img_bytes).decode("utf-8")
                     images.append(

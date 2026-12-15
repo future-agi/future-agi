@@ -881,7 +881,12 @@ class FileUploadView(FalconAILicenseRequired, APIView):
         import os
         import re
 
-        from tfc.settings.settings import MINIO_URL, UPLOAD_BUCKET_NAME
+        from tfc.settings.settings import MINIO_URL
+        from tfc.utils.private_storage import (
+            PrivateStorageConfigurationError,
+            put_private_object,
+            resolve_private_bucket,
+        )
 
         # Sanitize filename to prevent path traversal
         if not re.match(r"^[\w\s\-\.()]+$", file.name):
@@ -996,6 +1001,11 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                     "S3_ENDPOINT" if os.getenv("S3_ENDPOINT") else "S3_ENDPOINT_URL",
                     error,
                 )
+            try:
+                private_bucket = resolve_private_bucket()
+            except PrivateStorageConfigurationError as error:
+                return _storage_configuration_error("PRIVATE_STORAGE_BUCKET", error)
+
             # Build the URL before writing any object or row, so a bad MINIO_URL
             # fails the upload first.
             if storage_client.STORAGE_BACKEND == "minio":
@@ -1004,17 +1014,13 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                     storage_base_url = storage_client.public_base_url(MINIO_URL)
                 except ValueError as error:
                     return _storage_configuration_error("MINIO_URL", error)
-                storage_url = f"{storage_base_url}/{UPLOAD_BUCKET_NAME}/{object_key}"
+                storage_url = f"{storage_base_url}/{private_bucket}/{object_key}"
             else:
-                storage_url = storage_client.get_object_url(
-                    UPLOAD_BUCKET_NAME, object_key
-                )
+                storage_url = storage_client.get_object_url(private_bucket, object_key)
 
             safe_disp_name = re.sub(r'["\\\r\n]', "_", file_name)
             try:
-                storage_client.ensure_bucket(client, UPLOAD_BUCKET_NAME)
-                client.put_object(
-                    UPLOAD_BUCKET_NAME,
+                put_private_object(
                     object_key,
                     io.BytesIO(file_bytes),
                     len(file_bytes),
@@ -1023,6 +1029,7 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                         "Content-Disposition": f'attachment; filename="{safe_disp_name}"',
                         "X-Content-Type-Options": "nosniff",
                     },
+                    client=client,
                 )
             except (MinioException, StorageTransportError) as error:
                 return _storage_unavailable(error)
@@ -1185,8 +1192,11 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
         from minio.error import MinioException, S3Error
         from urllib3.exceptions import HTTPError as StorageTransportError
 
-        from tfc.settings.settings import UPLOAD_BUCKET_NAME
         from tfc.utils import storage_client
+        from tfc.utils.private_storage import (
+            PrivateStorageConfigurationError,
+            get_private_object,
+        )
 
         try:
             client = storage_client.get_storage_client()
@@ -1198,10 +1208,10 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
 
         storage_resp = None
         try:
-            storage_resp = client.get_object(
-                UPLOAD_BUCKET_NAME, falcon_file.storage_key
-            )
+            storage_resp = get_private_object(falcon_file.storage_key, client=client)
             file_bytes = storage_resp.read()
+        except PrivateStorageConfigurationError as error:
+            return _storage_configuration_error("PRIVATE_STORAGE_BUCKET", error)
         except S3Error as error:
             if getattr(error, "code", None) in ("NoSuchKey", "NoSuchBucket"):
                 return _gm.not_found("File not found")

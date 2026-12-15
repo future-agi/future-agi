@@ -14,7 +14,8 @@ URL routing:
 import ipaddress
 import json
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Any
 from urllib.parse import urlparse, urlsplit
 
 import certifi
@@ -256,6 +257,7 @@ def reset_storage_client():
     global _client
     _client = None
     _presign_clients.clear()
+    _ensured_private_buckets.clear()
 
 
 def _get_presign_storage_client() -> Minio:
@@ -290,19 +292,18 @@ def get_presigned_object_url(
     *,
     expires: timedelta = DEFAULT_PRESIGN_EXPIRY,
     response_headers: dict[str, str | list[str] | tuple[str]] | None = None,
+    request_date: datetime | None = None,
 ) -> str:
     """Build a short-lived signed read URL for an object under a private storage prefix."""
     if expires <= timedelta(0) or expires > _MAX_PRESIGN_EXPIRY:
         raise ValueError("Presigned URL expiry must be between 1 second and 7 days")
     client = _get_presign_storage_client()
+    kwargs: dict[str, Any] = {"expires": expires}
     if response_headers:
-        return client.presigned_get_object(
-            bucket_name,
-            object_key,
-            expires=expires,
-            response_headers=response_headers,
-        )
-    return client.presigned_get_object(bucket_name, object_key, expires=expires)
+        kwargs["response_headers"] = response_headers
+    if request_date is not None:
+        kwargs["request_date"] = request_date
+    return client.presigned_get_object(bucket_name, object_key, **kwargs)
 
 
 def get_object_url(bucket_name: str, object_key: str) -> str:
@@ -406,6 +407,8 @@ PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 
 # Buckets whose anonymous policy this process has already checked.
 _checked_bucket_policies: set[str] = set()
+# Private buckets this process has already ensured exist without anonymous access.
+_ensured_private_buckets: set[str] = set()
 
 
 def _anonymous_read_statement(bucket_name: str) -> dict:
@@ -582,13 +585,113 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
         _checked_bucket_policies.add(bucket_name)
 
 
+def _strip_anonymous_allow_from_private_bucket(client: Minio, bucket_name: str) -> bool:
+    """Ensure a bundled private MinIO bucket has no anonymous Allow policy."""
+    try:
+        current = client.get_bucket_policy(bucket_name)
+    except Exception as exc:
+        logger.debug(
+            "private_bucket_policy_unreadable", bucket=bucket_name, error=str(exc)
+        )
+        return isinstance(exc, S3Error)
+    try:
+        policy = json.loads(current)
+    except (TypeError, ValueError):
+        return True
+    statements = policy.get("Statement") or []
+    if isinstance(statements, dict):
+        statements = [statements]
+    kept = [
+        stmt
+        for stmt in statements
+        if not (stmt.get("Effect") == "Allow" and _is_anonymous(stmt.get("Principal")))
+    ]
+    if len(kept) == len(statements):
+        return True
+    try:
+        if kept:
+            client.set_bucket_policy(
+                bucket_name, json.dumps({**policy, "Statement": kept})
+            )
+        elif hasattr(client, "delete_bucket_policy"):
+            client.delete_bucket_policy(bucket_name)
+        else:
+            client.set_bucket_policy(
+                bucket_name, json.dumps({**policy, "Statement": []})
+            )
+    except Exception as exc:
+        logger.warning(
+            "private_bucket_policy_strip_failed", bucket=bucket_name, error=str(exc)
+        )
+        return False
+    logger.warning(
+        "private_bucket_anonymous_policy_removed",
+        bucket=bucket_name,
+    )
+    return True
+
+
+def ensure_private_bucket(
+    client: Minio,
+    bucket_name: str,
+    *,
+    upload_bucket: str | None = None,
+) -> None:
+    """Ensure a dedicated private bucket exists without anonymous access.
+
+    On GCS, buckets are provisioned with IAM and HMAC keys may lack ListBucket,
+    so this is a no-op. During single-bucket deprecation fallback (when
+    ``bucket_name`` equals ``upload_bucket``), delegates to ``ensure_bucket``
+    so the shared upload bucket keeps its private-prefix Deny policy.
+    """
+    if STORAGE_BACKEND == "gcs":
+        return
+    if upload_bucket and bucket_name == upload_bucket:
+        ensure_bucket(client, bucket_name)
+        return
+    if bucket_name in _ensured_private_buckets:
+        return
+    try:
+        exists = client.bucket_exists(bucket_name)
+    except S3Error as exc:
+        # External S3 buckets pre-provisioned by operators may only grant
+        # object-level permissions without HeadBucket/ListBucket.
+        if exc.code in {"AccessDenied", "Forbidden"}:
+            logger.debug(
+                "private_bucket_exists_check_forbidden",
+                bucket=bucket_name,
+                code=exc.code,
+            )
+            _ensured_private_buckets.add(bucket_name)
+            return
+        raise
+    if not exists:
+        try:
+            client.make_bucket(bucket_name)
+        except S3Error as exc:
+            if exc.code != "BucketAlreadyOwnedByYou":
+                raise
+        _ensured_private_buckets.add(bucket_name)
+        return
+    if STORAGE_BUNDLED and STORAGE_BACKEND == "minio":
+        if _strip_anonymous_allow_from_private_bucket(client, bucket_name):
+            _ensured_private_buckets.add(bucket_name)
+        return
+    _ensured_private_buckets.add(bucket_name)
+
+
 def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> bool:
     """Tighten the bundled MinIO upload bucket policy on app startup so upgraded
     installs immediately protect newly added private prefixes without waiting for
     the next upload. Never raises on startup."""
     if not STORAGE_BUNDLED or STORAGE_BACKEND != "minio":
         return False
-    target_bucket = bucket_name or os.getenv("S3_BUCKET", "futureagi")
+    target_bucket = (
+        bucket_name
+        or os.getenv("UPLOAD_BUCKET_NAME", "").strip()
+        or os.getenv("S3_BUCKET", "").strip()
+        or "futureagi"
+    )
     if not target_bucket or target_bucket in _checked_bucket_policies:
         return False
     try:
@@ -601,6 +704,37 @@ def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> 
     except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
         logger.warning(
             "storage_bucket_policy_startup_tighten_failed",
+            bucket=target_bucket,
+            error=str(exc),
+        )
+    return False
+
+
+def ensure_bundled_private_bucket_on_startup(bucket_name: str | None = None) -> bool:
+    """Create the bundled MinIO private bucket on app startup with no anonymous
+    access so fresh and upgraded local installs start with both buckets ready.
+    Never raises on startup."""
+    if not STORAGE_BUNDLED or STORAGE_BACKEND != "minio":
+        return False
+    target_bucket = (
+        bucket_name
+        or os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
+        or "futureagi-private"
+    )
+    upload_bucket = (
+        os.getenv("UPLOAD_BUCKET_NAME", "").strip()
+        or os.getenv("S3_BUCKET", "").strip()
+        or "futureagi"
+    )
+    if target_bucket.lower() == upload_bucket.lower():
+        return False
+    try:
+        client = get_storage_client()
+        ensure_private_bucket(client, target_bucket, upload_bucket=upload_bucket)
+        return True
+    except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+        logger.warning(
+            "private_bucket_startup_ensure_failed",
             bucket=target_bucket,
             error=str(exc),
         )

@@ -47,12 +47,15 @@ class TfcConfig(AppConfig):
                 "makemigrations",
                 "collectstatic",
                 "check",
+                "spectacular",
             )
         ):
             return
+        from tfc.utils.private_storage import check_private_storage_on_startup
         from tfc.utils.storage_client import tighten_bundled_bucket_policy_on_startup
 
         tighten_bundled_bucket_policy_on_startup()
+        check_private_storage_on_startup()
 
     @staticmethod
     def _check_trusted_proxy_setting():
