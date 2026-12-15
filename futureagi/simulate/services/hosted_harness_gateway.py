@@ -2612,6 +2612,20 @@ _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+_KEY_READ_SKIP_DIRS = frozenset(
+    {
+        "examples",
+        "example",
+        "docs",
+        "doc",
+        "cookbook",
+        "cookbooks",
+        "samples",
+        "sample",
+        "notebooks",
+        "tutorials",
+    }
+)
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
 _STATEMENT_ENDS = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
 _LAYOUT_TOKENS = frozenset({tokenize.NL, tokenize.COMMENT, tokenize.ENCODING})
@@ -3237,8 +3251,33 @@ def _python_extra_api_key_reads_in(text: str) -> tuple[set[str], set[str]]:
     return hard, optional
 
 
+def _is_sample_folder(name: str) -> bool:
+    name = name.lower()
+    return name in _KEY_READ_SKIP_DIRS or "example" in name
+
+
+def _is_agent_key_source(path: str, subfolder: str | None, entry: str = "") -> bool:
+    folder = (subfolder or "").strip("/")
+    if folder and entry and not entry.startswith(f"{folder}/"):
+        entry = f"{folder}/{entry}"
+    home = entry.rsplit("/", 1)[0] if "/" in entry else folder
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    if home and not path.startswith(f"{home}/"):
+        if not parent or home.startswith(f"{parent}/"):
+            return not (
+                path.endswith((".py", *_SCRIPT_SUFFIXES))
+                and _is_sample_folder(parent.rsplit("/", 1)[-1])
+            )
+        if folder and not path.startswith(f"{folder}/"):
+            return False
+        below = path[len(folder) + 1 :] if folder else path
+    else:
+        below = path[len(home) + 1 :] if home else path
+    return not any(_is_sample_folder(part) for part in below.split("/")[:-1])
+
+
 def detect_source_api_key_reads(
-    archive: bytes, *, subfolder: str | None = None
+    archive: bytes, *, subfolder: str | None = None, entry: str | None = None
 ) -> tuple[list[str], list[str], list[str]]:
     """The API keys the code reads: required ones, optional ones read only via
     Python nullable lookups or JS fallback reads, and required ones read only via
@@ -3249,10 +3288,14 @@ def detect_source_api_key_reads(
     implied: set[str] = set()
     implied_optional: set[str] = set()
     vertex_mode = False
+    entry_path = _relative_source_path(entry or "")
     try:
-        for name, text in _source_texts(
-            archive, subfolder, skip_name=_is_test_file_name
+        for path, text in _source_texts(
+            archive, subfolder, relative=True, skip_name=_is_test_file_name
         ):
+            if not _is_agent_key_source(path, subfolder, entry_path):
+                continue
+            name = path.rsplit("/", 1)[-1].lower()
             code = _code_only(name, text)
             if _VERTEX_FLAG_RE.search(code):
                 vertex_mode = True
@@ -10720,8 +10763,14 @@ class HostedHarnessGateway:
             confirm_cancel(job)
         elif stop_pending(job):
             # The phone rooms may still be open: the stop is not confirmed as ended.
-            # A later Stop whose hang-up succeeds confirms it.
+            # Record CLEANUP_FAILED and queue a background hang-up retry so a Stop
+            # during RETRY_WAIT (or any post-cleanup stop) retries the hang-up.
             record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+            from simulate.tasks.hosted_harness_cancel import (
+                schedule_phone_hangup_retry,
+            )
+
+            schedule_phone_hangup_retry(str(job.id))
         return job
 
     def _cancel(
@@ -12871,9 +12920,25 @@ class HostedHarnessGateway:
 
 def _refuses_retry(status_code: object) -> bool:
     """A 4xx other than a timeout or rate limit is a decision on the request, not
-    transient infrastructure: the same launch is not retried."""
+    transient infrastructure: the same launch is not retried.
+
+    Verified against the pinned SDK exception hierarchies:
+    - daytona==0.207.0: DaytonaError subclasses accept ``status_code: int | None = None``.
+      HTTP error subclasses carry an integer status when raised from an HTTP response;
+      transport/timeout errors (DaytonaConnectionError, DaytonaTimeoutError,
+      DaytonaConnectionTimeoutError, DaytonaProcessExecutionTimeoutError) default to
+      ``status_code=None`` and must stay retryable.
+    - e2b==2.67.1: SandboxException subclasses (including TimeoutException,
+      SandboxNotRunningException, SandboxUnreachableException) default ``status_code=None``
+      when no HTTP status is present, and RateLimitException / GuestUnresponsiveException /
+      ServiceBusyException define no ``status_code`` parameter at all.
+
+    Any missing or non-integer status (including ``None``) returns ``False`` so
+    status-less transport and timeout errors remain retryable.
+    """
     return (
         isinstance(status_code, int)
+        and not isinstance(status_code, bool)
         and 400 <= status_code < 500
         and status_code not in {408, 429}
     )

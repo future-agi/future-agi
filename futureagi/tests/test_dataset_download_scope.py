@@ -90,11 +90,22 @@ def test_download_without_bound_workspace_stays_in_own_organization(
     own_dataset = make_reviews_dataset(organization, workspace, "only-A")
     second_org, _second_user, second_workspace = make_second_member()
     other_dataset = make_reviews_dataset(second_org, second_workspace, "only-B")
+    from unittest.mock import patch as _patch
+
+    from rest_framework.views import APIView
+
     client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    orig_initial = APIView.initial
 
-    own_response = download(client, own_dataset)
-    other_response = download(client, other_dataset)
+    def _bind_org_no_ws(view_self, request, *args, **kwargs):
+        request.organization = organization
+        request.workspace = None
+        return orig_initial(view_self, request, *args, **kwargs)
+
+    with _patch.object(APIView, "initial", _bind_org_no_ws):
+        own_response = download(client, own_dataset)
+        other_response = download(client, other_dataset)
 
     assert own_response.status_code == 200
     assert csv_rows(own_response) == [["marker"], ["only-A"]]

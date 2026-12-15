@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1013,15 +1014,19 @@ type KeyGuardrailOverride struct {
 }
 
 type ServerConfig struct {
-	Port                  int           `yaml:"port" json:"port"`
-	Host                  string        `yaml:"host" json:"host"`
-	ReadHeaderTimeout     time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
-	ReadTimeout           time.Duration `yaml:"read_timeout" json:"read_timeout"`
-	WriteTimeout          time.Duration `yaml:"write_timeout" json:"write_timeout"`
-	IdleTimeout           time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
-	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
-	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
-	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	Port               int           `yaml:"port" json:"port"`
+	Host               string        `yaml:"host" json:"host"`
+	ReadHeaderTimeout  time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
+	ReadTimeout        time.Duration `yaml:"read_timeout" json:"read_timeout"`
+	WriteTimeout       time.Duration `yaml:"write_timeout" json:"write_timeout"`
+	IdleTimeout        time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
+	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
+	MaxRequestBodySize int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
+	MaxHeaderBytes     int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	// MaxInFlight caps concurrent data-plane requests; past it the gateway
+	// answers 503 with Retry-After: 1 before any auth or quota Redis work.
+	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
+	// AGENTCC_MAX_IN_FLIGHT overrides it.
 	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
@@ -1894,6 +1899,14 @@ func DefaultConfig() *Config {
 	return cfg
 }
 
+// DefaultMaxInFlight is the admission gate's default: 64 concurrent requests
+// per usable CPU, and never fewer than 512. Without a gate, a burst past a few
+// thousand concurrent requests piles up on the Redis pool, and the auth and
+// quota lookups that time out there fail requests for valid keys.
+func DefaultMaxInFlight() int {
+	return max(runtime.GOMAXPROCS(0)*64, 512)
+}
+
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
 	return &Config{
@@ -1908,6 +1921,7 @@ func loadDefaults() *Config {
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
 			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
+			MaxInFlight:           DefaultMaxInFlight(),
 			DefaultRequestTimeout: 60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -2431,6 +2445,7 @@ func loadFromEnv(cfg *Config) {
 		cfg.MCP.Vendors.K2RuntimeURL = v
 	}
 	envInt("AGENTCC_PORT", &cfg.Server.Port)
+	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}

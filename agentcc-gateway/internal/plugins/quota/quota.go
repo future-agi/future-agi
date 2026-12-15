@@ -74,10 +74,11 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	if err != nil && err != redis.Nil {
 		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
 		return pipeline.ResultError(&models.APIError{
-			Status:  http.StatusServiceUnavailable,
-			Type:    models.ErrTypeServer,
-			Code:    "budget_state_unavailable",
-			Message: "Unable to verify organization quota and spend-cap state. Retry shortly.",
+			Status:     http.StatusServiceUnavailable,
+			Type:       models.ErrTypeServer,
+			Code:       "budget_state_unavailable",
+			Message:    "Unable to verify organization quota and spend-cap state. Retry shortly.",
+			RetryAfter: "1",
 		})
 	}
 

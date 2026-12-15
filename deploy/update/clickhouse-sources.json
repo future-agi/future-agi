@@ -385,7 +385,7 @@
     {
       "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "1433220333e203b5f56306923575850292ab86f097706c78f216d29f715242a1"
+      "sha256": "a33257be454606af256ebcec4c0be6d19feb413d98e87af6701063a153ac8c15"
     },
     {
       "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
@@ -465,7 +465,7 @@
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
       "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "81b8159b6b743121be2f682b01cd42e5303fb207bac2122216b6cd8d82afe03c"
+      "sha256": "74243876935b506b56f889a4c32274017929748c478a789fe2d50b0c960d0765"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",

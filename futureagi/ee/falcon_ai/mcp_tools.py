@@ -136,7 +136,7 @@ def check_connector_tool_attempt(
     caller: Any,
     workspace: Any = None,
     organization_id: Any = None,
-    expected_target: tuple[str, str] | None = None,
+    expected_target: tuple[str, str] | tuple[str, str, Any] | None = None,
 ) -> str | None:
     """Return an unavailable message if ``connector_id``, ``tool_name``, or
     ``caller`` access is no longer valid right now, else ``None``."""
@@ -154,11 +154,17 @@ def check_connector_tool_attempt(
     except MCPConnector.DoesNotExist:
         return f"Tool '{tool_name}' is no longer available"
 
-    if (
-        expected_target is not None
-        and (connector.server_url, connector.transport) != expected_target
-    ):
-        return f"Tool '{tool_name}' is no longer available"
+    if expected_target is not None:
+        if (connector.server_url, connector.transport) != expected_target[:2]:
+            return f"Tool '{tool_name}' is no longer available"
+        if len(expected_target) == 3:
+            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+
+            if (
+                MCPConnectorProxy._credential_fingerprint(connector)
+                != expected_target[2]
+            ):
+                return f"Tool '{tool_name}' is no longer available"
 
     if not (
         connector.is_active

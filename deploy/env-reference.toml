@@ -3233,7 +3233,7 @@ the `omega-gateway` sidecar; see `deploy/README.md`.
     keys = ["VITE_OMEGA_CONSOLE", "VITE_OMEGA_CONSOLE_URL"]
     default = "empty"
     setups = ["S", "D"]
-    text = 'Runtime UI toggle and optional Console iframe URL injected into `/config.js` on container start by `frontend/docker-entrypoint.sh` (no frontend image rebuild required). Leave `VITE_OMEGA_CONSOLE` empty to auto-detect from `GET /omega/api/healthz`; set `true`/`1` to force on or `false`/`0` to force off. Takes effect once the Omega UI ships; this release has none.'
+    text = 'Runtime UI toggle and optional Console iframe URL injected into `/config.js` on container start by `frontend/docker-entrypoint.sh` (no frontend image rebuild required). Leave `VITE_OMEGA_CONSOLE` empty to auto-detect from `GET /omega/api/healthz`; set `true`/`1` to force on or `false`/`0` to force off. Turns the Omega pages and the Agent infrastructure sidebar group on or off.'
 
     [[part.section.row]]
     keys = ["OMEGA_GATEWAY_UPSTREAM", "OMEGA_CONSOLE_UPSTREAM"]

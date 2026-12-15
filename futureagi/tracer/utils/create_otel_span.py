@@ -7,6 +7,7 @@ the row via PeerDB CDC after the PG transaction commits. There is no
 CH-write path by design; CHSpanReader cannot be applied here.
 """
 
+import json
 import re
 from collections.abc import Iterable, Sequence
 from typing import Any, cast
@@ -996,27 +997,51 @@ def _scrub_link_id(value: object, sign: IdSigner | None) -> object:
     return value if scrubbed == str(value) else scrubbed
 
 
+def _try_parse_json_link_container(value: str) -> list | dict | None:
+    """Decode JSON text carrying a link list or object; return None otherwise."""
+    stripped = value.strip()
+    if not stripped or stripped[0] not in "[{":
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except (ValueError, TypeError):
+        return None
+    return parsed if isinstance(parsed, (list, dict)) else None
+
+
 def _scrub_link_ids(link: object, sign: IdSigner | None) -> object:
     """*link*, one stored link, with each id of ``_LINK_ID_KEYS`` scrubbed
-    (``_scrub_link_id``); the dict is not edited. An entry that is not a dict
-    is left as it is."""
-    if not isinstance(link, dict):
-        return link
-    scrubbed = dict(link)
-    for key in _LINK_ID_KEYS:
-        if scrubbed.get(key) is not None:
-            scrubbed[key] = _scrub_link_id(scrubbed[key], sign)
-    return scrubbed
+    (``_scrub_link_id``); the dict is not edited. Non-dict entries (JSON
+    strings, nested lists, or opaque values) are parsed when JSON-structured
+    or scrubbed directly with ``_scrub_link_id``."""
+    if isinstance(link, dict):
+        scrubbed = dict(link)
+        for key in _LINK_ID_KEYS:
+            if scrubbed.get(key) is not None:
+                scrubbed[key] = _scrub_link_id(scrubbed[key], sign)
+        return scrubbed
+    if isinstance(link, list):
+        return [_scrub_link_ids(item, sign) for item in link]
+    if isinstance(link, str):
+        parsed = _try_parse_json_link_container(link)
+        if parsed is not None:
+            return json.dumps(_scrub_link_ids(parsed, sign))
+        return _scrub_link_id(link, sign)
+    return _scrub_link_id(link, sign) if link is not None else link
 
 
 def _scrub_stored_links(attributes: dict, sign: IdSigner | None) -> dict:
     """*attributes* with each link stored under ``_LINKS_ATTRIBUTE`` scrubbed
-    (``_scrub_link_ids``); neither the dict nor the list is edited. A value
-    there that is not a list is left as it is."""
-    links: object = attributes.get(_LINKS_ATTRIBUTE)
-    if not isinstance(links, list):
+    (``_scrub_link_ids``); neither the dict nor the list is edited. Non-list
+    values (such as JSON-encoded link arrays, single dicts, or opaque strings)
+    are parsed when JSON-structured or scrubbed directly so the same span-id
+    redaction rule applies on every path."""
+    if _LINKS_ATTRIBUTE not in attributes:
         return attributes
-    scrubbed: list = [_scrub_link_ids(link, sign) for link in links]
+    links: object = attributes.get(_LINKS_ATTRIBUTE)
+    if links is None:
+        return attributes
+    scrubbed = _scrub_link_ids(links, sign)
     return {**attributes, _LINKS_ATTRIBUTE: scrubbed}
 
 
@@ -1615,6 +1640,13 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
             trace.input = input_val
         if output_val:
             trace.output = output_val
+    span_tags = getattr(observation_span, "tags", None)
+    if span_tags:
+        from tracer.utils.trace_ingestion import _merge_trace_tags
+
+        merged_tags = _merge_trace_tags(getattr(trace, "tags", None), span_tags)
+        if merged_tags:
+            trace.tags = merged_tags
     trace.save()
 
     # CH-derived-dimensions P3b flip: NO PG ``TraceSession.get/create``. STAMP the

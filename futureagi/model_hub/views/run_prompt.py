@@ -1,3 +1,4 @@
+import ast
 import base64
 import json
 import re
@@ -97,6 +98,7 @@ from model_hub.utils.bounded_template_render import (
     NonSerializableContextError,
     render_jinja_bounded,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -871,6 +873,23 @@ def render_template(
         )
 
 
+def _is_list_literal(value: str) -> bool:
+    """True when ``value`` is written as a JSON or Python list.
+
+    Text that only the tolerant JSON repair turns into a list, such as
+    "{{ 7*7 }}", is not a list literal.
+    """
+    text = value.strip()
+    try:
+        return isinstance(json.loads(text), list)
+    except (TypeError, ValueError, RecursionError):
+        pass
+    try:
+        return isinstance(ast.literal_eval(text), list)
+    except (TypeError, ValueError, SyntaxError, MemoryError, RecursionError):
+        return False
+
+
 def populate_placeholders(
     messages: list[dict], dataset_id, row_id, col_id, model_name, template_format=None
 ):
@@ -920,9 +939,12 @@ def populate_placeholders(
                             is_valid
                             and isinstance(parsed_json, list)
                             and template_format in ("jinja", "jinja2")
+                            and _is_list_literal(cell_value)
                         ):
                             # Only parse lists for Jinja mode ({% for %} iteration).
                             # Mustache/default mode keeps the raw JSON string.
+                            # Only text written as a list becomes one: repaired
+                            # text such as "{{ 7*7 }}" stays as the user wrote it.
                             cell_value = parsed_json
 
                     # Create nested objects
@@ -1510,7 +1532,7 @@ class LitellmAPIView(CreateAPIView):
                 output_format=validated_data.get("output_format"),
                 dataset=dataset,
                 workspace=dataset.workspace,
-                concurrency=validated_data.get("concurrency"),
+                concurrency=bounded_concurrency(validated_data.get("concurrency")),
                 run_prompt_config=validated_data.get("run_prompt_config"),
                 status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
             )
@@ -1640,7 +1662,7 @@ class RunPrompts:
             wrapped_process_row = wrap_for_thread(self.process_row)
 
             with ThreadPoolExecutor(
-                max_workers=self.run_prompt_model.concurrency
+                max_workers=bounded_concurrency(self.run_prompt_model.concurrency)
             ) as executor:
                 futures = [
                     executor.submit(wrapped_process_row, row, column) for row in rows
@@ -2238,7 +2260,7 @@ class AddRunPromptColumnView(APIView):
                     ),  # Default to string if not specified
                     dataset=dataset,
                     run_prompt_config=run_prompt_config,
-                    concurrency=config.get("concurrency", 5),
+                    concurrency=bounded_concurrency(config.get("concurrency", 5)),
                     status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
                 )
                 column_order = dataset.column_order
@@ -2584,8 +2606,8 @@ class EditRunPromptColumnView(APIView):
                 run_prompter.output_format = config.get(
                     "output_format", run_prompter.output_format
                 )
-                run_prompter.concurrency = config.get(
-                    "concurrency", run_prompter.concurrency
+                run_prompter.concurrency = bounded_concurrency(
+                    config.get("concurrency", run_prompter.concurrency)
                 )
                 run_prompter.status = (
                     StatusType.RUNNING.value
