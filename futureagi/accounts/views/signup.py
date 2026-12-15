@@ -1793,17 +1793,58 @@ def accept_invitation_mail(request, uidb64, token):
             # UPDATE; re-read so the save below does not put the old config back.
             # An account that is already active (the signed-in invitee) keeps
             # its password; only a first activation sets it.
+            retired_refresh_ids: list = []
+            retired_access_ids: list = []
+            activated_password = False
             user.refresh_from_db()
             if not user.is_active:
+                invalidate_challenges(user)
                 user.password = make_password(new_password)
                 user.is_active = True
                 user.save()  # this consumes the token
+                activated_password = True
+
+                retired_refresh_ids = list(
+                    AuthToken.objects.filter(
+                        user=user,
+                        is_active=True,
+                        auth_type=AuthTokenType.REFRESH.value,
+                    ).values_list("id", flat=True)
+                )
+                AuthToken.objects.filter(id__in=retired_refresh_ids).update(
+                    is_active=False
+                )
+
+                retired_access_ids = list(
+                    AuthToken.objects.filter(
+                        user=user,
+                        is_active=True,
+                        auth_type=AuthTokenType.ACCESS.value,
+                    ).values_list("id", flat=True)
+                )
+                AuthToken.objects.filter(id__in=retired_access_ids).update(
+                    is_active=False
+                )
+
+                from sockets.membership import revalidate_user_sockets
+
+                revalidate_user_sockets(user.pk)
 
             user.update_config(
                 selected_organization_id=str(org.id),
                 currentOrganizationId=str(org.id),
             )
             tokens = issue_tokens(user, accept_invites=False)
+
+        if activated_password:
+            try:
+                for refresh_id in retired_refresh_ids:
+                    cache.delete(f"refresh_token_{refresh_id}")
+                for access_id in retired_access_ids:
+                    cache.delete(f"access_token_{access_id}")
+                invalidate_challenges(user)
+            except Exception:
+                pass
 
         # Determine if user has completed onboarding (role questionnaire).
         # Invited users who haven't set a role yet should be shown the
