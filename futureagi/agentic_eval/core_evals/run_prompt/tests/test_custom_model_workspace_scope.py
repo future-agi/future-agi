@@ -9,7 +9,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     resolve_scoped_custom_model,
 )
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.factory import (
-    HandlerFactory,
+    ModelHandlerFactory,
 )
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.custom_model_handler import (
     CustomModelHandler,
@@ -75,7 +75,7 @@ def test_resolve_scoped_custom_model_blocks_sibling_workspace(monkeypatch):
 
 
 def test_factory_and_custom_model_handler_enforce_workspace_scope(monkeypatch):
-    """HandlerFactory._is_custom_model and CustomModelHandler refuse sibling models."""
+    """ModelHandlerFactory._is_custom_model and CustomModelHandler refuse sibling models."""
     ws_b_model = SimpleNamespace(
         workspace_id="ws-b",
         organization_id="org-1",
@@ -100,9 +100,15 @@ def test_factory_and_custom_model_handler_enforce_workspace_scope(monkeypatch):
         _fake_resolve,
     )
 
-    assert HandlerFactory._is_custom_model("private-chat-b", "org-1", "ws-b") is True
-    assert HandlerFactory._is_custom_model("private-chat-b", "org-1", "ws-a") is False
-    assert HandlerFactory._is_custom_model("private-chat-b", "org-1", None) is False
+    assert (
+        ModelHandlerFactory._is_custom_model("private-chat-b", "org-1", "ws-b") is True
+    )
+    assert (
+        ModelHandlerFactory._is_custom_model("private-chat-b", "org-1", "ws-a") is False
+    )
+    assert (
+        ModelHandlerFactory._is_custom_model("private-chat-b", "org-1", None) is False
+    )
 
     handler_a = CustomModelHandler.__new__(CustomModelHandler)
     handler_a.context = SimpleNamespace(
