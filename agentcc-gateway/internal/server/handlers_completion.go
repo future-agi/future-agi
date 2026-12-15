@@ -258,9 +258,13 @@ func isLegacyCompletionModel(model string) bool {
 func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider nativeTextCompletionProvider, req *models.CompletionRequest) {
 	var nativeResp *models.CompletionResponse
 
-	// The provider gets req's prompt, not rc.Request, which the checks on
-	// the request read: a check's rewrite of rc.Request (a remediation) is
-	// written into req's prompt, or the request is refused when it cannot be.
+	// The provider gets req's prompt and suffix, not rc.Request, which the
+	// checks on the request read: a check's rewrite of rc.Request (a
+	// remediation) is written into req's prompt and suffix, or the request is
+	// refused when it cannot be.
+	if req.Suffix != "" && len(rc.Request.Messages) == 1 {
+		rc.Request.Messages = append(rc.Request.Messages[:1:1], textMessage("user", req.Suffix))
+	}
 	rc.PassThrough = requestview.Completion(req, rc.Request)
 
 	// The canonical request omits the native integer logprobs option. Carry
@@ -269,6 +273,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	// cache_* metadata is gateway-owned and cannot be supplied by a caller.
 	if req.Logprobs != nil {
 		rc.Metadata["cache_native_logprobs"] = strconv.Itoa(*req.Logprobs)
+	}
+	// Native completion suffixes become a second user message on rc.Request;
+	// isolate them in cacheNamespace so they never collide with 2-message chat.
+	if req.Suffix != "" {
+		rc.Metadata["cache_native_suffix"] = "1"
 	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {

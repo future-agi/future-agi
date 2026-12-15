@@ -78,3 +78,49 @@ func TestCompletion_ATokenIDPromptCannotBeRead(t *testing.T) {
 		}
 	}
 }
+
+func TestCompletion_WritesSuffixAndBodyAndPreservesOnError(t *testing.T) {
+	req := &models.CompletionRequest{
+		Model:  "m",
+		Prompt: json.RawMessage(`"hello"`),
+		Suffix: "contact alice@example.com",
+	}
+	chat := req.ToChatRequest()
+	chat.Messages = append(chat.Messages, models.Message{
+		Role:    "user",
+		Content: json.RawMessage(`"contact alice@example.com"`),
+	})
+	p := Completion(req, chat)
+
+	chat.Messages[1].Content = json.RawMessage(`"contact [REDACTED:email]"`)
+	if err := p.ApplyChecks(); err != nil {
+		t.Fatalf("ApplyChecks() error = %v", err)
+	}
+	if string(req.Prompt) != `"hello"` || req.Suffix != "contact [REDACTED:email]" {
+		t.Fatalf("prompt=%s suffix=%q", req.Prompt, req.Suffix)
+	}
+	if !strings.Contains(string(p.Body()), `"contact [REDACTED:email]"`) {
+		t.Fatalf("Body() missing rewritten suffix: %s", p.Body())
+	}
+
+	// Non-text suffix rewrite is rejected without mutating prompt or suffix.
+	reqErr := &models.CompletionRequest{
+		Model:  "m",
+		Prompt: json.RawMessage(`"old prompt"`),
+		Suffix: "old suffix",
+	}
+	chatErr := reqErr.ToChatRequest()
+	chatErr.Messages = append(chatErr.Messages, models.Message{
+		Role:    "user",
+		Content: json.RawMessage(`"old suffix"`),
+	})
+	pErr := Completion(reqErr, chatErr)
+	chatErr.Messages[0].Content = json.RawMessage(`"new prompt"`)
+	chatErr.Messages[1].Content = json.RawMessage(`{invalid`)
+	if err := pErr.ApplyChecks(); err == nil {
+		t.Fatal("expected error for non-text suffix rewrite")
+	}
+	if string(reqErr.Prompt) != `"old prompt"` || reqErr.Suffix != "old suffix" {
+		t.Fatalf("request mutated on error: prompt=%s suffix=%q", reqErr.Prompt, reqErr.Suffix)
+	}
+}

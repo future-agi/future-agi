@@ -302,14 +302,13 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 const passThroughNote = " (client's body was forwarded unchanged on this pass-through route)"
 
 // keyPolicyWritesWire says whether a key-policy rewrite of the request at
-// stage goes into the body the handler sends: the client's body is passed
-// through to the provider (rc.PassThrough with no rc.Request: /v1/responses,
-// native /v1/messages and GenAI, and the routes the handler sends from their
-// own type, such as embeddings), and the policy's checks read a projection
-// of it, not the request the provider gets. Native /v1/completions keeps its
-// earlier contract: its chat view holds the prompt but not the suffix.
+// stage goes into the body the handler sends: every route that attaches
+// rc.PassThrough (/v1/responses, native /v1/messages and GenAI, embeddings,
+// audio, native /v1/completions, ...) writes Pre rewrites through
+// rc.PassThrough.ApplyChecks(), while policies still read their projection
+// unchanged.
 func keyPolicyWritesWire(rc *models.RequestContext, stage Stage) bool {
-	return stage == StagePre && rc.PassThrough != nil && rc.Request == nil
+	return stage == StagePre && rc.PassThrough != nil && (rc.Request == nil || rc.GuardrailInspectionOnly)
 }
 
 // wireRewriter says whether g is a check whose rewrite of the request

@@ -740,38 +740,39 @@ class ErrorLocalizer:
         )
         agent.llm_client.max_iterations = 1
         agent.llm_client.output_type = "structured"
-        agent.llm_client.response_format = {
-            "type": "json_schema",
-            "json_schema": {
-                "name": "error_localizer_result",
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "entries": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "unit_key": {"type": "string"},
-                                    "rank": {"type": "string"},
-                                    "reason": {"type": "string"},
-                                    "improvement": {"type": "string"},
-                                    "rank_reason": {"type": "string"},
-                                },
-                                "required": [
-                                    "unit_key",
-                                    "rank",
-                                    "reason",
-                                    "improvement",
-                                    "rank_reason",
-                                ],
+        from agentic_eval.core.utils.llm_payloads import (
+            strict_json_schema_response_format,
+        )
+
+        agent.llm_client.response_format = strict_json_schema_response_format(
+            "error_localizer_result",
+            {
+                "type": "object",
+                "properties": {
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "unit_key": {"type": "string"},
+                                "rank": {"type": "string"},
+                                "reason": {"type": "string"},
+                                "improvement": {"type": "string"},
+                                "rank_reason": {"type": "string"},
                             },
-                        }
-                    },
-                    "required": ["entries"],
+                            "required": [
+                                "unit_key",
+                                "rank",
+                                "reason",
+                                "improvement",
+                                "rank_reason",
+                            ],
+                        },
+                    }
                 },
+                "required": ["entries"],
             },
-        }
+        )
 
         async def _run():
             async def _no_op(_):

@@ -388,11 +388,19 @@ func extractLastUserMessage(req *models.ChatCompletionRequest) string {
 
 // cacheNamespace is the x-agentcc-cache-namespace of the request, or "default".
 func cacheNamespace(rc *models.RequestContext) string {
-	if ns := rc.Metadata["cache_namespace"]; ns != "" {
-		return ns
+	ns := rc.Metadata["cache_namespace"]
+	if ns == "" {
+		ns = "default"
 	}
-	return "default"
+	if rc.Metadata[completionSuffixMetadata] != "" {
+		// Isolate suffixed native completions from chat requests with identical messages;
+		// NUL cannot appear in HTTP headers, so clients cannot collide with this partition.
+		ns += "\x00completion_suffix"
+	}
+	return ns
 }
+
+const completionSuffixMetadata = "cache_native_suffix"
 
 // keyPoliciesMetadata holds the key-policy fingerprint the request's cache key
 // was built with.

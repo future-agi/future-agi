@@ -3140,11 +3140,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "integrations.services.reencrypt": {
-        "_count_delivery_columns": filed(
+        "_count_prefixed_sql_columns": filed(
             NO_SPAN_TABLE,
             why=(
                 "integrations_reencrypt key-rotation service reading Postgres "
-                "EncryptedDeliveryField columns on alert monitors"
+                "EncryptedDeliveryField and EncryptedTokenField columns on alert "
+                "monitors and agent definitions"
             ),
             table="the Postgres model tables it is given",
         ),
@@ -3152,7 +3153,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why=(
                 "integrations_reencrypt key-rotation service reading Postgres "
-                "EncryptedDeliveryField columns on alert monitors"
+                "EncryptedDeliveryField and EncryptedTokenField columns on alert "
+                "monitors and agent definitions"
             ),
             table="the Postgres model tables it is given",
         ),
