@@ -56,9 +56,9 @@
     "@fontsource/inter": "^5.2.8",
     "@hookform/resolvers": "^5.2.2",
     "@iconify/react": "^4.1.1",
-    "@livekit/components-react": "^2.9.20",
+    "@livekit/components-react": "2.9.20",
     "@monaco-editor/react": "^4.6.0",
-    "@mui/lab": "^5.0.0-alpha.147",
+    "@mui/lab": "5.0.0-alpha.147",
     "@mui/material": "^5.14.12",
     "@mui/x-data-grid": "^6.18.1",
     "@mui/x-date-pickers": "^6.18.1",
@@ -166,7 +166,9 @@
     "nanoid": "^3.3.18",
     "prismjs": "^1.30.0",
     "qs": "^6.16.1",
-    "livekit-client": "2.18.1"
+    "livekit-client": "2.18.1",
+    "@mui/lab": "5.0.0-alpha.147",
+    "@livekit/components-react": "2.9.20"
   },
   "overrides": {
     "strip-ansi": "6.0.1",
@@ -187,7 +189,9 @@
     "nanoid": "^3.3.18",
     "prismjs": "^1.30.0",
     "qs": "^6.16.1",
-    "livekit-client": "2.18.1"
+    "livekit-client": "2.18.1",
+    "@mui/lab": "5.0.0-alpha.147",
+    "@livekit/components-react": "2.9.20"
   },
   "devDependencies": {
     "@sentry/vite-plugin": "^3.5.0",
