@@ -24,13 +24,16 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any, BinaryIO
+from tempfile import SpooledTemporaryFile
+from typing import Any, BinaryIO, cast
 
 import structlog
 from django.conf import settings as django_settings
 from django.core.exceptions import ImproperlyConfigured
 from minio import Minio
+from minio.datatypes import Object
 from minio.error import S3Error
+from urllib3.response import BaseHTTPResponse
 
 from tfc.utils import storage_client
 
@@ -56,31 +59,27 @@ def reset_private_storage_state() -> None:
 
 def _bool_setting(name: str, default: bool) -> bool:
     if django_settings.configured and hasattr(django_settings, name):
-        setting_val = bool(getattr(django_settings, name))
-        if setting_val != default:
-            return setting_val
+        return bool(getattr(django_settings, name))
     raw_env = os.getenv(name)
     if raw_env is not None and raw_env.strip() != "":
         return raw_env.strip().lower() in ("1", "true", "yes", "on")
     return default
 
 
+def _str_setting(name: str) -> str:
+    if django_settings.configured and hasattr(django_settings, name):
+        return str(getattr(django_settings, name) or "").strip()
+    return os.getenv(name, "").strip()
+
+
 def upload_bucket_name() -> str:
     """Return the configured public upload bucket name."""
-    if django_settings.configured:
-        val = str(getattr(django_settings, "UPLOAD_BUCKET_NAME", "") or "").strip()
-        if val:
-            return val
-    return os.getenv("UPLOAD_BUCKET_NAME", "").strip()
+    return _str_setting("UPLOAD_BUCKET_NAME")
 
 
 def configured_private_bucket() -> str:
     """Return the explicitly configured PRIVATE_STORAGE_BUCKET, or empty string."""
-    if django_settings.configured:
-        val = str(getattr(django_settings, "PRIVATE_STORAGE_BUCKET", "") or "").strip()
-        if val:
-            return val
-    return os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
+    return _str_setting("PRIVATE_STORAGE_BUCKET")
 
 
 def legacy_fallback_enabled() -> bool:
@@ -187,7 +186,7 @@ def _log_legacy_fallback(op: str, key: str, upload_bucket: str) -> None:
 
 def put_private_object(
     key: str,
-    data: BinaryIO,
+    data: BinaryIO | SpooledTemporaryFile[bytes],
     length: int,
     *,
     content_type: str = "application/octet-stream",
@@ -210,7 +209,7 @@ def put_private_object(
     kwargs: dict[str, Any] = {
         "bucket_name": bucket,
         "object_name": key,
-        "data": data,
+        "data": cast(BinaryIO, data),
         "length": length,
         "content_type": content_type,
     }
@@ -222,7 +221,7 @@ def put_private_object(
     return bucket
 
 
-def get_private_object(key: str, *, client: Minio | None = None) -> Any:
+def get_private_object(key: str, *, client: Minio | None = None) -> BaseHTTPResponse:
     """Read an object from the private bucket with optional legacy upload-bucket fallback."""
     bucket = resolve_private_bucket()
     upload_bucket = upload_bucket_name()
@@ -238,7 +237,7 @@ def get_private_object(key: str, *, client: Minio | None = None) -> Any:
         return storage.get_object(upload_bucket, key)
 
 
-def stat_private_object(key: str, *, client: Minio | None = None) -> Any:
+def stat_private_object(key: str, *, client: Minio | None = None) -> Object:
     """Stat an object in the private bucket with optional legacy upload-bucket fallback."""
     bucket = resolve_private_bucket()
     upload_bucket = upload_bucket_name()
@@ -256,20 +255,20 @@ def stat_private_object(key: str, *, client: Minio | None = None) -> Any:
 
 def fget_private_object(
     key: str, file_path: str, *, client: Minio | None = None
-) -> Any:
+) -> None:
     """Download an object to ``file_path`` from the private bucket with legacy fallback."""
     bucket = resolve_private_bucket()
     upload_bucket = upload_bucket_name()
     storage = client if client is not None else storage_client.get_storage_client()
     try:
-        return storage.fget_object(bucket, key, file_path)
+        storage.fget_object(bucket, key, file_path)
     except S3Error as exc:
         if not (
             _is_missing_object_error(exc) and _should_fallback(bucket, upload_bucket)
         ):
             raise
         _log_legacy_fallback("fget_object", key, upload_bucket)
-        return storage.fget_object(upload_bucket, key, file_path)
+        storage.fget_object(upload_bucket, key, file_path)
 
 
 def remove_private_object(key: str, *, client: Minio | None = None) -> None:
@@ -297,7 +296,7 @@ def remove_private_object(key: str, *, client: Minio | None = None) -> None:
 
 def list_private_objects(
     prefix: str, *, recursive: bool = True, client: Minio | None = None
-) -> Iterator[Any]:
+) -> Iterator[Object]:
     """Yield objects under ``prefix`` from the private bucket, unioned with legacy fallback."""
     bucket = resolve_private_bucket()
     upload_bucket = upload_bucket_name()
@@ -317,6 +316,7 @@ def list_private_objects(
             raise
 
     if _should_fallback(bucket, upload_bucket):
+        logged_fallback = False
         try:
             for obj in storage.list_objects(
                 upload_bucket, prefix=prefix, recursive=recursive
@@ -326,6 +326,9 @@ def list_private_objects(
                     continue
                 if name:
                     seen.add(name)
+                if not logged_fallback:
+                    _log_legacy_fallback("list_objects", prefix, upload_bucket)
+                    logged_fallback = True
                 yield obj
         except S3Error as exc:
             if getattr(exc, "code", None) != "NoSuchBucket":

@@ -324,18 +324,22 @@ class TestDualReadWriteDeleteList:
             ],
         ]
 
-        names = [
-            obj.object_name
-            for obj in private_storage.list_private_objects(
-                "knowledge-base/kb/", client=client
-            )
-        ]
+        with patch.object(private_storage.logger, "warning") as log_warn:
+            names = [
+                obj.object_name
+                for obj in private_storage.list_private_objects(
+                    "knowledge-base/kb/", client=client
+                )
+            ]
 
         assert names == [
             "knowledge-base/kb/a.pdf",
             "knowledge-base/kb/shared.pdf",
             "knowledge-base/kb/legacy.pdf",
         ]
+        log_warn.assert_called_once()
+        assert log_warn.call_args.args[0] == "private_storage_legacy_fallback"
+        assert log_warn.call_args.kwargs["op"] == "list_objects"
 
 
 class TestBucketedPresignedUrls:
@@ -506,7 +510,7 @@ class TestAuditFixesAndOssBoundary:
             "uploads-private", "knowledge-base/kb-9/f-1.pdf"
         )
 
-    def test_run_export_scrubs_private_bucket_urls(self, settings):
+    def test_run_export_scrubs_private_bucket_urls(self, settings, monkeypatch):
         from simulate.services.run_export import _is_private_storage_url
 
         settings.UPLOAD_BUCKET_NAME = "uploads"
@@ -514,6 +518,85 @@ class TestAuditFixesAndOssBoundary:
         assert _is_private_storage_url(
             "https://storage.googleapis.com/uploads-private/harness-trial-media/org/job/1.png"
         )
+
+        # Bundled MinIO default bucket (futureagi-private) is scrubbed even when
+        # PRIVATE_STORAGE_BUCKET is unset.
+        settings.PRIVATE_STORAGE_BUCKET = ""
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
+        assert _is_private_storage_url(
+            "http://localhost:9005/futureagi-private/harness-trial-media/org/job/1.png"
+        )
+
+    def test_harness_build_checkpoint_stores_under_private_prefix(
+        self, settings, monkeypatch
+    ):
+        from simulate.services import harness_build_checkpoint
+        from simulate.services.harness_versioning import archives
+
+        settings.UPLOAD_BUCKET_NAME = "uploads"
+        settings.PRIVATE_STORAGE_BUCKET = "uploads-private"
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "s3")
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
+
+        client = MagicMock()
+        client.bucket_exists.return_value = True
+        monkeypatch.setattr(archives, "get_storage_client", lambda: client)
+
+        job = SimpleNamespace(organization_id="org-1", id="job-1")
+        result = harness_build_checkpoint._store_checkpoint(job, b"checkpoint-bytes")
+
+        assert result is not None
+        object_key, _digest = result
+        assert object_key.startswith("harness-build-checkpoints/org-1/job-1/")
+        assert client.put_object.call_args.kwargs["bucket_name"] == "uploads-private"
+        assert client.put_object.call_args.kwargs["object_name"] == object_key
+
+    def test_ensure_bucket_tolerates_access_denied_and_minimal_fakes(self, monkeypatch):
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "s3")
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
+
+        restricted_client = MagicMock()
+        restricted_client.bucket_exists.side_effect = _s3_error("AccessDenied")
+        storage_client.ensure_bucket(restricted_client, "fi-content")
+        restricted_client.make_bucket.assert_not_called()
+
+        class _MinimalFake:
+            pass
+
+        # Must not raise AttributeError when a test double omits bucket_exists.
+        storage_client.ensure_bucket(_MinimalFake(), "fi-content")  # type: ignore[arg-type]
+        storage_client.ensure_private_bucket(
+            _MinimalFake(),
+            "fi-content-private",
+            upload_bucket="fi-content",  # type: ignore[arg-type]
+        )
+
+    def test_django_settings_override_wins_over_ambient_env(
+        self, settings, monkeypatch
+    ):
+        monkeypatch.setenv("PRIVATE_STORAGE_BUCKET", "env-private")
+        monkeypatch.setenv("PRIVATE_STORAGE_LEGACY_FALLBACK", "true")
+        settings.PRIVATE_STORAGE_BUCKET = ""
+        settings.PRIVATE_STORAGE_LEGACY_FALLBACK = False
+
+        assert private_storage.configured_private_bucket() == ""
+        assert private_storage.legacy_fallback_enabled() is False
+
+    def test_startup_ensure_bundled_private_bucket_avoids_upload_collision(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
+        monkeypatch.setenv("UPLOAD_BUCKET_NAME", "futureagi-private")
+        monkeypatch.delenv("PRIVATE_STORAGE_BUCKET", raising=False)
+
+        client = MagicMock()
+        client.bucket_exists.return_value = False
+        monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+
+        assert storage_client.ensure_bundled_private_bucket_on_startup() is True
+        client.make_bucket.assert_called_once_with("futureagi-private-private")
 
     def test_setup_checks_fails_closed_on_misconfigured_gcs_and_probes_private_bucket(
         self, settings, monkeypatch

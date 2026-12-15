@@ -95,7 +95,7 @@ def _suite(environment, scenarios):
         status="active",
         origin="manual",
         hash=f"sha256:{number:064x}",
-        archive_object_key=f"suite-{number}",
+        archive_object_key=f"harness-suites/suite-{number}",
         archive_sha256="0" * 64,
         archive_size=1,
         parent=environment.suite_version,

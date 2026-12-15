@@ -36,18 +36,24 @@ class TfcConfig(AppConfig):
 
     @staticmethod
     def _tighten_bundled_storage_policy():
+        import os
         import sys
 
-        if any(
-            arg in sys.argv
-            for arg in (
-                "pytest",
-                "test",
-                "migrate",
-                "makemigrations",
-                "collectstatic",
-                "check",
-                "spectacular",
+        if (
+            "pytest" in sys.modules
+            or "PYTEST_CURRENT_TEST" in os.environ
+            or any(
+                os.path.basename(arg)
+                in {
+                    "pytest",
+                    "test",
+                    "migrate",
+                    "makemigrations",
+                    "collectstatic",
+                    "check",
+                    "spectacular",
+                }
+                for arg in sys.argv
             )
         ):
             return

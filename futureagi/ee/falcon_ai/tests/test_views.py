@@ -370,6 +370,7 @@ class TestFileUploadView:
     def test_upload_uses_the_platform_storage_backend(
         self,
         auth_client,
+        settings,
         monkeypatch,
         storage,
         backend,
@@ -388,7 +389,9 @@ class TestFileUploadView:
         expected_bucket = UPLOAD_BUCKET_NAME
         if backend == "gcs":
             expected_bucket = "fi-content-private"
-            monkeypatch.setenv("PRIVATE_STORAGE_BUCKET", expected_bucket)
+            settings.PRIVATE_STORAGE_BUCKET = expected_bucket
+        else:
+            settings.PRIVATE_STORAGE_BUCKET = ""
         upload = SimpleUploadedFile(
             "falcon notes.txt",
             b"Falcon file upload text",

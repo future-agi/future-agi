@@ -88,7 +88,7 @@ def _ready(environment, agent_version_id, environment_version, suite_version):
     from tfc.utils import storage_client
 
     runtime = _runtime(agent_version_id)
-    object_key = f"bundles/{uuid.uuid4().hex}.tar.gz"
+    object_key = f"harness-bundles/{uuid.uuid4().hex}.tar.gz"
     # A ready bundle's archive is stored; readiness reads it before a run.
     storage_client._client.objects[object_key] = archives.pack_archive({})
     row, _ = HarnessAssembledBundle._base_manager.update_or_create(

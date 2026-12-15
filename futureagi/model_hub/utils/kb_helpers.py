@@ -91,7 +91,11 @@ def ingest_kb_files_impl(file_metadata, kb_id, org_id):
                 # KBIndexer downloads the object via the authenticated storage client.
                 file_urls[file_id] = object_key
                 pending_files.remove(file_id)
-                logger.info(f"File {file_id} found in storage: {object_key}")
+                logger.info(
+                    "kb_file_found_in_storage",
+                    file_id=file_id,
+                    object_key=object_key,
+                )
 
             except Exception as e:
                 # Log non-404 errors for debugging

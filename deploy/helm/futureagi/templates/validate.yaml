@@ -54,7 +54,7 @@ Renders nothing when the values are consistent.
 {{- if and (eq $v.objectStorage.backend "minio") (not $v.objectStorage.external.endpoint) -}}
 {{- $errors = append $errors "objectStorage.external.endpoint is required with objectStorage.backend=minio" -}}
 {{- end -}}
-{{- if and (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) (ne (lower (toString (dig "extraEnv" "ALLOW_INSECURE_GCS_SINGLE_BUCKET" "" $v.config))) "true") -}}
+{{- if and (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) (not (has (lower (trim (toString (dig "extraEnv" "ALLOW_INSECURE_GCS_SINGLE_BUCKET" "" $v.config)))) (list "1" "true" "yes" "on"))) -}}
 {{- $errors = append $errors "objectStorage.privateBucket is required with objectStorage.backend=gcs: GCS cannot deny anonymous reads by prefix on a public upload bucket" -}}
 {{- end -}}
 {{- end -}}

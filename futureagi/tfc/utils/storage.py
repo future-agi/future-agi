@@ -1265,8 +1265,6 @@ def upload_compare_json_to_s3(
         url = get_object_url(bucket_name, object_key)
         return url
 
-    except PrivateStorageConfigurationError:
-        raise
     except Exception as e:
         logger.exception(f"Error uploading file to S3: {str(e)}")
         raise ValueError(get_error_message("ERROR_FILE_UPLOAD").format(str(e))) from e
@@ -1521,14 +1519,26 @@ def list_kb_object_keys(kb_id, *, organization_id, workspace_id=None):
     private_bucket = resolve_private_bucket()
     legacy_bucket = upload_bucket_name()
     minio_client = get_storage_client()
-    if storage_client.STORAGE_BACKEND != "gcs":
-        has_private = minio_client.bucket_exists(private_bucket)
+    if storage_client.STORAGE_BACKEND != "gcs" and callable(
+        getattr(minio_client, "bucket_exists", None)
+    ):
+        from minio.error import S3Error
+
+        def _bucket_exists_or_forbidden(name: str) -> bool:
+            try:
+                return bool(minio_client.bucket_exists(name))
+            except S3Error as exc:
+                if exc.code in {"AccessDenied", "Forbidden"}:
+                    return True
+                raise
+
+        has_private = _bucket_exists_or_forbidden(private_bucket)
         has_legacy = (
             not has_private
             and legacy_fallback_enabled()
             and bool(legacy_bucket)
             and private_bucket.lower() != legacy_bucket.lower()
-            and minio_client.bucket_exists(legacy_bucket)
+            and _bucket_exists_or_forbidden(legacy_bucket)
         )
         if not has_private and not has_legacy:
             raise ValueError("Bucket does not exist")

@@ -1213,7 +1213,11 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
         except PrivateStorageConfigurationError as error:
             return _storage_configuration_error("PRIVATE_STORAGE_BUCKET", error)
         except S3Error as error:
-            if getattr(error, "code", None) in ("NoSuchKey", "NoSuchBucket"):
+            if getattr(error, "code", None) in (
+                "NoSuchKey",
+                "NoSuchObject",
+                "NoSuchBucket",
+            ):
                 return _gm.not_found("File not found")
             return _storage_unavailable(error)
         except (MinioException, StorageTransportError) as error:

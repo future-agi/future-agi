@@ -389,6 +389,7 @@ PRIVATE_PREFIXES = (
     "harness-bundle-uploads/",
     "harness-releases/",
     "harness-diagnostics/",
+    "harness-build-checkpoints/",
     # Source files and design documents chosen for an environment.
     "environment-source-imports/",
     "environment-source-snapshots/",
@@ -549,7 +550,22 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
     if STORAGE_BACKEND == "gcs":
         # GCS buckets are pre-created via Terraform with IAM — skip
         return
-    if not client.bucket_exists(bucket_name):
+    if not callable(getattr(client, "bucket_exists", None)):
+        return
+    try:
+        exists = client.bucket_exists(bucket_name)
+    except S3Error as exc:
+        # External S3 buckets pre-provisioned by operators may only grant
+        # object-level permissions without HeadBucket/ListBucket.
+        if exc.code in {"AccessDenied", "Forbidden"}:
+            logger.debug(
+                "storage_bucket_exists_check_forbidden",
+                bucket=bucket_name,
+                code=exc.code,
+            )
+            return
+        raise
+    if not exists:
         try:
             client.make_bucket(bucket_name)
         except S3Error as exc:
@@ -589,7 +605,7 @@ def _strip_anonymous_allow_from_private_bucket(client: Minio, bucket_name: str) 
     """Ensure a bundled private MinIO bucket has no anonymous Allow policy."""
     try:
         current = client.get_bucket_policy(bucket_name)
-    except Exception as exc:
+    except (S3Error, OSError, RuntimeError, ValueError) as exc:
         logger.debug(
             "private_bucket_policy_unreadable", bucket=bucket_name, error=str(exc)
         )
@@ -619,7 +635,7 @@ def _strip_anonymous_allow_from_private_bucket(client: Minio, bucket_name: str) 
             client.set_bucket_policy(
                 bucket_name, json.dumps({**policy, "Statement": []})
             )
-    except Exception as exc:
+    except (S3Error, OSError, RuntimeError, ValueError) as exc:
         logger.warning(
             "private_bucket_policy_strip_failed", bucket=bucket_name, error=str(exc)
         )
@@ -646,10 +662,12 @@ def ensure_private_bucket(
     """
     if STORAGE_BACKEND == "gcs":
         return
-    if upload_bucket and bucket_name == upload_bucket:
+    if upload_bucket and bucket_name.lower() == upload_bucket.lower():
         ensure_bucket(client, bucket_name)
         return
     if bucket_name in _ensured_private_buckets:
+        return
+    if not callable(getattr(client, "bucket_exists", None)):
         return
     try:
         exists = client.bucket_exists(bucket_name)
@@ -716,16 +734,20 @@ def ensure_bundled_private_bucket_on_startup(bucket_name: str | None = None) -> 
     Never raises on startup."""
     if not STORAGE_BUNDLED or STORAGE_BACKEND != "minio":
         return False
-    target_bucket = (
-        bucket_name
-        or os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
-        or "futureagi-private"
-    )
     upload_bucket = (
         os.getenv("UPLOAD_BUCKET_NAME", "").strip()
         or os.getenv("S3_BUCKET", "").strip()
         or "futureagi"
     )
+    explicit = bucket_name or os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
+    if explicit:
+        target_bucket = explicit
+    else:
+        target_bucket = (
+            f"{upload_bucket}-private"
+            if upload_bucket.lower() == "futureagi-private"
+            else "futureagi-private"
+        )
     if target_bucket.lower() == upload_bucket.lower():
         return False
     try:

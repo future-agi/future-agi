@@ -22,8 +22,10 @@ from simulate.services.run_results_v3_scoring import HARNESS_FAILED, HARNESS_PAS
 from simulate.utils.recording_visibility import run_test_recordings_kept, without_urls
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.private_storage import (
+    PrivateStorageConfigurationError,
     configured_private_bucket,
     get_private_object,
+    resolve_private_bucket,
 )
 from tfc.utils.storage import is_own_storage_url
 from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
@@ -60,7 +62,16 @@ def _private_object_path(lowered_url: str) -> bool:
     except ValueError:
         # A URL that cannot be parsed is matched on its text, as before.
         return any(prefix.lower() in lowered_url for prefix in PRIVATE_PREFIXES)
-    buckets = [b for b in (UPLOAD_BUCKET_NAME, configured_private_bucket()) if b]
+    buckets: list[str] = []
+    for bucket in (UPLOAD_BUCKET_NAME, configured_private_bucket()):
+        if bucket and bucket not in buckets:
+            buckets.append(bucket)
+    try:
+        resolved_bucket = resolve_private_bucket(log_deprecation=False)
+    except PrivateStorageConfigurationError:
+        resolved_bucket = ""
+    if resolved_bucket and resolved_bucket not in buckets:
+        buckets.append(resolved_bucket)
     bucket_paths = [f"/{b.lower()}/" for b in buckets]
     # The key starts the path only on our bucket's own host (S3 virtual-hosted).
     own_bucket_host = any(is_own_storage_url(lowered_url, b) for b in buckets)
