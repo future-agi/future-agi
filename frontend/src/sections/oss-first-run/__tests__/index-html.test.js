@@ -242,12 +242,14 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/console/mcp/authorize?request_id=a",
     "https://app.example.test/dashboard/settings/integrations?github=complete&state=a&installation_id=1",
     "https://app.example.test/dashboard/settings/workspace/ws-1/integrations?github=complete&state=a",
+    "https://app.example.test/auth/jwt/login",
+    "https://app.example.test/auth/jwt/sso",
+    "https://app.example.test/auth/jwt/two-factor",
   ])("does not load Tag Manager on %s", (url) => {
     expect(googleUrls({ VITE_GTM_ID: "GTM-TEST" }, url)).toEqual([]);
   });
 
   it.each([
-    "https://app.example.test/auth/jwt/login",
     "https://app.example.test/auth/jwt/verify",
     "https://app.example.test/dashboard/develop?utm_source=x",
     "https://app.example.test/sosx",

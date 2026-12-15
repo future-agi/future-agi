@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: unbounce
+version: 1.0.0
+name: Unbounce
+description: "Work with Unbounce landing pages and leads through the vendor's hosted MCP server."
+vendor:
+  name: Unbounce
+  domains: [unbounce.com]
+eeCategory: productivity
+group: other
+categories: [marketing]
+tags: [landing-pages, leads]
+docsUrl: https://mcp.unbounce.com/.well-known/oauth-protected-resource
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://mcp.unbounce.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-22

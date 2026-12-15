@@ -1,0 +1,37 @@
+// The gateway admin role check's level and label (useGatewayAdmin), in a
+// module with no imports, so a control can show the label without loading
+// the organization context.
+export const GATEWAY_ADMIN_LEVEL = 8;
+export const GATEWAY_ADMIN_ONLY = "Owner or Admin only";
+// The same reason as visible text under a config page's title
+// (GatewayAdminNotice), with who to ask: the members page is Owner or Admin
+// only, so there is no page a Member could be sent to instead.
+export const GATEWAY_ADMIN_ASK = "Ask an Owner or Admin of this organization.";
+export const GATEWAY_ADMIN_NOTICE = `Only an Owner or Admin can make changes here. ${GATEWAY_ADMIN_ASK}`;
+
+// The same reason for one locked setting on a card or in a footer: what it
+// is (`action`), where an Owner or Admin changes it (`place`), and the same
+// ask, by role, never a person.
+export function gatewayAdminWhere(action, place) {
+  return `Only an Owner or Admin can ${action}, ${place}. ${GATEWAY_ADMIN_ASK}`;
+}
+
+// The refusal code the server answers a Member's or a Viewer's gateway
+// config write with (403, error.code; agentcc/permissions.py). Its cause and
+// next step replace GATEWAY_ADMIN_NOTICE after a refused write.
+export const GATEWAY_ADMIN_REFUSAL_CODE = "GATEWAY_ADMIN_ONLY";
+
+// What GatewayAdminNotice copies for a Member to send to an Owner or Admin:
+// the page's name (its document title) and its address, ready to paste into
+// whatever the team already uses.
+export function gatewayAdminRequest(pageTitle, url) {
+  const page = pageTitle
+    ? `the AI Gateway ${pageTitle} page`
+    : "this AI Gateway page";
+  return `Could you make a change for me on ${page}? Only an Owner or Admin of our organization can change it there: ${url}`;
+}
+
+// The workspace write check's level and label (useWorkspaceWrite): Member and
+// above write to a workspace.
+export const WORKSPACE_WRITE_LEVEL = 3;
+export const WORKSPACE_WRITE_ONLY = "Owner, Admin or Member only";

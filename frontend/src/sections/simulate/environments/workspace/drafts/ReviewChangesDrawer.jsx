@@ -57,7 +57,16 @@ const cardSx = {
   borderRadius: "8px",
 };
 
-// A group longer than this shows its first few changes; the rest open on request.
+function decideErrorText(error) {
+  const known = error?.error && DRAFTS_COPY.errors[error.error];
+  if (known) return known;
+  // Axios sets transportCode (ERR_BAD_REQUEST / ERR_BAD_RESPONSE) on HTTP responses too,
+  // so absence of statusCode is what distinguishes an unreachable server from an API refusal.
+  if (error?.statusCode == null) {
+    return DRAFTS_COPY.decideNetworkError;
+  }
+  return refusalText(error, DRAFTS_COPY.decideError);
+}
 
 // What the group is, and where all of it came from when that is the same for every change.
 function GroupHeading({ children, source, check }) {
@@ -117,12 +126,14 @@ export default function ReviewChangesDrawer({
     enabled: open && Boolean(env?.versioning?.enabled),
   });
   const decide = useDecideChanges(env?.id);
+  const resetDecide = decide.reset;
   // The name as the person typed it; until they do, the field follows the suggestion.
   const [typedName, setTypedName] = useState(null);
   const [discarding, setDiscarding] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [announced, setAnnounced] = useState("");
   const [moreAnchor, setMoreAnchor] = useState(null);
-  // Groups opened past their first few changes.
+  const deciding = decide.isPending || retrying;
   const saveRef = useRef(null);
   // Validate or Save pressed while changes are still undecided: they are accepted first, then it runs.
   const afterAccept = useRef(null);
@@ -174,33 +185,45 @@ export default function ReviewChangesDrawer({
   useEffect(() => {
     if (!flow.open) setTypedName(null);
   }, [flow.open]);
+  // Clear a stale decision error once the drawer closes.
+  useEffect(() => {
+    if (!open) resetDecide?.();
+  }, [open, resetDecide]);
+  // Drop a queued Validate/Save if deciding failed so a later retry does not fire it unexpectedly.
+  useEffect(() => {
+    if (decide.isError) afterAccept.current = null;
+  }, [decide.isError]);
 
-  const sendDecisions = (decisions) => {
+  const sendDecisions = (decisions, targetReview = review) => {
     flow.clearRefusals();
-    decide.mutate(
-      {
-        expectedRevisions: Object.fromEntries(
-          Object.entries(review?.drafts ?? {}).map(([one, draft]) => [
-            one,
-            draft.revision,
-          ]),
-        ),
-        decisions,
-      },
-      {
-        onError: (error) => {
-          afterAccept.current = null;
-          enqueueSnackbar(
-            DRAFTS_COPY.errors[error?.error] ||
-              refusalText(error, DRAFTS_COPY.saveError),
-            {
-              variant: "error",
-            },
-          );
-          reviewQuery?.refetch();
-        },
-      },
-    );
+    decide.reset?.();
+    decide.mutate({
+      expectedRevisions: Object.fromEntries(
+        Object.entries(targetReview?.drafts ?? {}).map(([one, draft]) => [
+          one,
+          draft.revision,
+        ]),
+      ),
+      decisions,
+    });
+  };
+
+  const retryDecisions = async () => {
+    const decisions = decide.variables?.decisions;
+    if (retrying || !reviewQuery?.refetch) return;
+    setRetrying(true);
+    try {
+      // Check what the server holds first: a write may have committed even if its reply was lost.
+      const { data } = await reviewQuery.refetch();
+      if (!data || !decisions) return;
+      decide.reset?.();
+      const undecided =
+        data.counts?.undecided ?? reviewCounts(data.changes).undecided;
+      if (!undecided && decisions.every((one) => one.remaining)) return;
+      sendDecisions(decisions, data);
+    } finally {
+      setRetrying(false);
+    }
   };
 
   const decideChange = (change, decision) => {
@@ -356,7 +379,8 @@ export default function ReviewChangesDrawer({
         variant="contained"
         color="primary"
         reason={heldReason}
-        disabled={flow.pending}
+        disabled={flow.pending || deciding}
+        aria-busy={deciding || undefined}
         onClick={() => afterDecided("save")}
       >
         {COPY.save}
@@ -370,7 +394,8 @@ export default function ReviewChangesDrawer({
         variant="contained"
         color="primary"
         reason={heldReason}
-        disabled={flow.pending}
+        disabled={flow.pending || deciding}
+        aria-busy={deciding || undefined}
         onClick={() => afterDecided("validate")}
       >
         {COPY.validateCount(kept.length)}
@@ -426,7 +451,7 @@ export default function ReviewChangesDrawer({
                       size="small"
                       disabled={
                         flow.validating ||
-                        decide.isPending ||
+                        deciding ||
                         sourceFiles.every((file) => file.decision === decision)
                       }
                       onClick={() =>
@@ -465,8 +490,8 @@ export default function ReviewChangesDrawer({
                     indeterminate={
                       included > 0 && included < group.changes.length
                     }
-                    disabled={!canEdit || flow.validating}
-                    onChange={() => toggleGroup(group)}
+                    disabled={!canEdit || flow.validating || deciding}
+                    onChange={() => !deciding && toggleGroup(group)}
                     inputProps={{
                       "aria-label": COPY.includeGroup(group.label),
                     }}
@@ -483,6 +508,7 @@ export default function ReviewChangesDrawer({
                     change={change}
                     changes={changes}
                     canEdit={canEdit && !flow.validating}
+                    disabled={deciding}
                     showSource={!sharedSource}
                     onDecide={(decision) => decideChange(change, decision)}
                     onOpen={(link) =>
@@ -501,6 +527,32 @@ export default function ReviewChangesDrawer({
       </Stack>
     );
   };
+
+  const showFooter = canEdit && changes.length > 0;
+  const showDecideError = Boolean(decide.isError);
+  const showRefreshError =
+    !showDecideError && Boolean(reviewQuery?.isError && review);
+  const inlineAlert = (showDecideError || showRefreshError) && (
+    <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
+      <Typography
+        role="alert"
+        sx={{ typography: "s3", color: "status.danger.fg", flex: 1 }}
+      >
+        {showDecideError ? decideErrorText(decide.error) : COPY.refreshError}
+      </Typography>
+      <Button
+        size="small"
+        color="inherit"
+        disabled={deciding}
+        onClick={
+          showDecideError ? retryDecisions : () => reviewQuery?.refetch()
+        }
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      >
+        {COPY.retry}
+      </Button>
+    </Stack>
+  );
 
   return (
     <SideDrawer open={open} onClose={onClose} width={640} beside>
@@ -568,6 +620,9 @@ export default function ReviewChangesDrawer({
         </Box>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2, py: 2 }}>
           {children}
+          {!showFooter && inlineAlert && (
+            <Box sx={{ mb: 1.5 }}>{inlineAlert}</Box>
+          )}
           {sourceHold && (
             <Typography role="status" variant="body2" sx={{ mb: 2 }}>
               {sourceHold}
@@ -576,7 +631,7 @@ export default function ReviewChangesDrawer({
           {body()}
         </Box>
 
-        {canEdit && changes.length > 0 && (
+        {showFooter && (
           <Stack
             spacing={1}
             sx={{
@@ -610,6 +665,7 @@ export default function ReviewChangesDrawer({
                   />
                 </Box>
               </Collapse>
+              {inlineAlert && <Box sx={{ mt: 0.75 }}>{inlineAlert}</Box>}
             </Box>
             {(flow.droppedScenarios?.length > 0 ||
               flow.keptAsWrittenScenarios?.length > 0) && (

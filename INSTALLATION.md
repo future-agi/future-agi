@@ -941,6 +941,36 @@ URL, without `/mcp`. For MCP OAuth sign-in from another machine, that address
 must use HTTPS. HTTP is supported for sign-in only on `localhost` or
 `127.0.0.1`. The consent page stays on `FRONTEND_URL`.
 
+#### The sign-in cookie
+
+The UI keeps no refresh token in browser storage. The API sets it in an
+HttpOnly cookie, `fi_refresh`, at sign-in, and clears it at logout. The API
+sets and reads the cookie only for requests from a trusted UI origin:
+
+- the API's own host name, on any port (the UI on 3000 and the API on 8000);
+- `APP_URL` or `FRONTEND_URL`;
+- `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_REGEXES` or
+  `EXTRA_CSRF_ORIGINS`.
+
+Allowing any origin for CORS does not make an origin trusted. A UI on an
+origin that is not trusted cannot sign in: the browser reports a CORS error
+for the sign-in request, and the API answers 403. SDK, CLI and API clients are
+not affected: they keep the refresh token in the JSON body.
+
+These variables on the backend change the cookie:
+
+| Variable | Default | When to set it |
+| --- | --- | --- |
+| `FI_REFRESH_COOKIE_SAMESITE` | `Lax` | `None` when the UI and the API are on different sites (`app.example.com` and `api.example.net`). `None` makes the cookie Secure, so the API needs HTTPS. |
+| `FI_REFRESH_COOKIE_DOMAIN` | the API host only | A parent domain, to share the cookie between API hosts. |
+| `FI_REFRESH_COOKIE_PATH` | `/accounts/` as the browser requested it | A proxy in front of the API adds or removes a path prefix, such as `/api/accounts/`. |
+
+The cookie is Secure when the UI or the API is served over HTTPS. A plain-HTTP
+install gets a cookie without Secure. Serve both over HTTPS, and send
+`Strict-Transport-Security` (HSTS) from the TLS proxy in front; the images do
+not send it. The UI also sends a `Content-Security-Policy-Report-Only` header;
+violations show in the browser console.
+
 ---
 
 ## Telemetry and outbound connections
@@ -1224,6 +1254,15 @@ When you upgrade from an earlier release, note these changes:
 - `--from-source` writes `FUTURE_AGI_VERSION=local` (and, for Distributed, the
   other image tags) to `.env` only after the images are built, so a failed or
   interrupted build keeps the tags `.env` had.
+- `code-executor` runs a code eval only when the call carries its bearer
+  token, `CODE_EXECUTOR_API_TOKEN`, which the backend and the workers send.
+  Re-running the installer writes one to `.env`. An install updated another
+  way (`./bin/update`, or a `deploy/setup.sh` production install) has none
+  until you add it: until then every code eval fails with
+  [`Code executor refused the request`](#code-evals-fail-with-code-executor-refused-the-request).
+  Standalone without the `sandbox` profile makes one at every start and needs
+  nothing. Helm generates one in `<release>-secrets`; with
+  `secrets.existingSecret`, add the key to that Secret.
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
@@ -1326,6 +1365,21 @@ Then set `HARNESS_VERSIONING_ENABLED=true` in `.env` and run
 example for environments that were busy the first time. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
+
+**Agent provider keys.** Simulation agents now store their Vapi, Retell or
+Bland API key encrypted with `INTEGRATION_ENCRYPTION_KEY`. Keys saved before
+this release stay readable as they are. Once every service runs the new
+release, encrypt them (in Standalone, use `app` in place of `backend`):
+
+```bash
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py encrypt_agent_api_keys
+```
+
+Add `--dry-run` to only count the plaintext keys. The command is safe to run
+again and does nothing when every key is already encrypted. On Helm:
+`kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py encrypt_agent_api_keys`.
+Keep `INTEGRATION_ENCRYPTION_KEY` unchanged: a key encrypted with a lost
+value cannot be read back.
 
 **Pinning versions.** In Standalone, `FUTURE_AGI_VERSION` tags the app image.
 In Distributed each image is versioned on its own: `FUTURE_AGI_VERSION` for
@@ -1865,6 +1919,26 @@ The app then sends every code eval to it. See
 Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`, or a worker added in `docker-compose.override.yml` that is not on the `executor` network), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
 
 If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted: code evals that fall back run inside the worker, with the worker's access to Temporal and the data stores, and without the `executor` network isolation. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
+
+### Code evals fail with `Code executor refused the request`
+
+`code-executor` runs only calls that carry its bearer token,
+`CODE_EXECUTOR_API_TOKEN`. The message says which side is wrong:
+
+- `CODE_EXECUTOR_API_TOKEN is not set on the code executor`: `code-executor`
+  has no token, so it runs nothing.
+- `CODE_EXECUTOR_API_TOKEN is missing here or differs from the code
+  executor's`: the backend or the worker sent none, or another value.
+
+Give all of them the same value and recreate them. With Docker Compose, run
+`./bin/install` again (it writes one to `.env` when it is empty), or add
+`CODE_EXECUTOR_API_TOKEN=<openssl rand -hex 32>` to `.env`
+(`deploy/.env.production` for a production install) and run
+`docker compose up -d`. The nsjail sandbox (`COMPOSE_PROFILES=sandbox`) reads
+it from `.env` only. On Helm the chart generates it; with
+`secrets.existingSecret`, add the `CODE_EXECUTOR_API_TOKEN` key to that Secret
+and restart the pods. `GET /readyz` on `code-executor` answers 503 while it has
+no token.
 
 ### `temporal-server` keeps restarting
 

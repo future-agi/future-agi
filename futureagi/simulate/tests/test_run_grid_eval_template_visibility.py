@@ -209,10 +209,7 @@ def test_run_grid_fresh_column_order_omits_other_org_template_config(
     assert set(row["eval_metrics"]) == {str(own_eval.id), str(system_eval.id)}
 
     test_execution.refresh_from_db()
-    persisted_cols = _eval_columns_by_id(
-        test_execution.execution_metadata["column_order"]
-    )
-    assert set(persisted_cols) == {str(own_eval.id), str(system_eval.id)}
+    assert "column_order" not in (test_execution.execution_metadata or {})
     assert "other-org-private-prompt" not in json.dumps(
         test_execution.execution_metadata, default=str
     )
@@ -380,26 +377,10 @@ def test_run_grid_readback_strips_persisted_and_soft_deleted_other_org_configs(
     assert str(other_removed.id) not in row["eval_outputs"]
     assert str(other_removed.id) not in row["eval_metrics"]
 
+    # Read-back is strictly read-only on GET (never writes execution_metadata back)
+    # and leaves the underlying binding rows untouched (no bulk unbind).
     test_execution.refresh_from_db()
     assert test_execution.execution_metadata["result_sink"] == "platform"
-    persisted_cols = _eval_columns_by_id(
-        test_execution.execution_metadata["column_order"]
-    )
-    assert set(persisted_cols) == {
-        str(own_live.id),
-        str(own_removed.id),
-        str(system_live.id),
-    }
-    serialized_metadata = json.dumps(test_execution.execution_metadata, default=str)
-    for forbidden in (
-        "other-persisted-live-secret",
-        "other-live-v2-updated",
-        "other-persisted-removed-secret",
-        "other-removed-live-config",
-    ):
-        assert forbidden not in serialized_metadata
-
-    # Read-back leaves the underlying binding rows untouched (no bulk unbind).
     assert SimulateEvalConfig.all_objects.filter(pk=other_live.pk).exists()
     assert SimulateEvalConfig.all_objects.filter(pk=other_removed.pk).exists()
 
@@ -529,10 +510,9 @@ def test_run_grid_harness_output_does_not_retain_other_org_template_column(
     assert eval_cols[native_harness_id]["source"] == "harness"
     assert "other-harness-secret" not in response.content.decode("utf-8")
 
+    # GET repairs column_order in memory without mutating persisted execution_metadata.
     test_execution.refresh_from_db()
-    assert "other-harness-secret" not in json.dumps(
-        test_execution.execution_metadata, default=str
-    )
+    assert "column_order" in test_execution.execution_metadata
 
 
 def test_eval_column_helpers_enforce_template_organization_visibility():

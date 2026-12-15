@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hiver"
+version: "1.0.0"
+name: "Hiver"
+description: "Gmail and Outlook customer service helpdesk for shared inboxes, SLAs, and CSAT tracking."
+vendor:
+  name: "Hiver"
+  domains:
+    - "hiverhq.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "shared-inbox"
+  - "gmail-helpdesk"
+  - "customer-support"
+tags:
+  - "gmail"
+  - "shared-inbox"
+  - "csat"
+  - "sla"
+docsUrl: "https://developers.hiverhq.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.hiverhq.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

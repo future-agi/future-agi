@@ -154,6 +154,8 @@ class CallExecutionWorkflow:
         self._call_ended_status: str = ""
         self._call_ended_duration: int = 0
         self._call_ended_reason: str = ""
+        self._call_ended_room_sid: str = ""
+        self._active_room_sid: str = ""
 
         # Signal handlers
         self._slot_granted = False
@@ -347,9 +349,21 @@ class CallExecutionWorkflow:
                     self._phone_requested = True
 
                     # Wait for phone_number_granted signal or cancellation
-                    await workflow.wait_condition(
-                        lambda: self._phone_granted or self._cancelled
-                    )
+                    if workflow.patched("phone-wait-timeout"):
+                        try:
+                            await workflow.wait_condition(
+                                lambda: self._phone_granted or self._cancelled,
+                                timeout=timedelta(minutes=30),
+                            )
+                        except TimeoutError:
+                            return await self._fail(
+                                input,
+                                "Timed out waiting for an outbound phone number to become available.",
+                            )
+                    else:
+                        await workflow.wait_condition(
+                            lambda: self._phone_granted or self._cancelled
+                        )
 
                     if self._cancelled:
                         raise asyncio.CancelledError()
@@ -521,6 +535,12 @@ class CallExecutionWorkflow:
             monitor_provider_config: dict = {}
 
             if self._provider == ProviderChoices.LIVEKIT.value:
+                active_room_sid = str(
+                    (self._initiate_provider_data.get("livekit") or {}).get("room_sid")
+                    or self._initiate_provider_data.get("room_sid")
+                    or ""
+                ).strip()
+                self._prepare_livekit_monitoring(active_room_sid)
                 # LiveKit: signal-based monitoring (webhook → Temporal signal)
                 # Cap at 35 min — if the agent worker crashes and never sends
                 # call_ended, we don't want to wait for the full VAPI timeout.
@@ -1168,22 +1188,47 @@ class CallExecutionWorkflow:
         self._system_phone_number_id = phone_data.phone_number_id
         self._phone_granted = True
 
+    def _prepare_livekit_monitoring(self, room_sid: str) -> None:
+        """Bind monitoring to the active room and clear a stale pre-monitoring signal.
+
+        A signal is stale only when it names another room than the active one.
+        One that names no room (or arrives before the room is known) cannot be
+        told apart from this call's own end, so it is kept: dropping it would
+        leave the call unmeasured and unbilled until the monitoring cap.
+        """
+        self._active_room_sid = room_sid
+        if (
+            self._call_ended
+            and room_sid
+            and self._call_ended_room_sid
+            and self._call_ended_room_sid != room_sid
+        ):
+            self._call_ended = False
+            self._call_ended_status = ""
+            self._call_ended_duration = 0
+            self._call_ended_reason = ""
+            self._call_ended_room_sid = ""
+
     @workflow.signal
     async def call_ended(
         self,
         status: str,
         duration_seconds: int = 0,
         end_reason: str = "",
+        room_sid: str = "",
     ):
         """Signal from LiveKit webhook that the call has ended.
 
         Replaces polling-based monitoring for LiveKit provider.
         Webhook → API → Temporal signal → workflow continues.
         """
+        if self._active_room_sid and room_sid and room_sid != self._active_room_sid:
+            return
         self._call_ended = True
         self._call_ended_status = status
         self._call_ended_duration = duration_seconds
         self._call_ended_reason = end_reason
+        self._call_ended_room_sid = room_sid
 
     # ========================================
     # QUERIES
@@ -1421,6 +1466,18 @@ class CallExecutionWorkflow:
                 error=str(e),
             )
 
+    @staticmethod
+    def _is_cancellation_error(exc: BaseException) -> bool:
+        """Return True if ``exc`` represents a Temporal or asyncio cancellation."""
+        if isinstance(exc, asyncio.CancelledError):
+            return True
+        try:
+            from temporalio.exceptions import is_cancelled_exception
+
+            return bool(is_cancelled_exception(exc))
+        except ImportError:
+            return False
+
     async def _fail(
         self,
         input: CallExecutionInput,
@@ -1430,6 +1487,7 @@ class CallExecutionWorkflow:
     ) -> CallExecutionOutput:
         """Mark workflow as failed and update database."""
         self._status = CallExecutionModel.CallStatus.FAILED
+        cancelled_during_cleanup = False
 
         # After a storage failure, finalize both rows without redoing provider writes.
         try:
@@ -1445,10 +1503,15 @@ class CallExecutionWorkflow:
                 retry_policy=DB_RETRY_POLICY,
                 task_queue=QUEUE_S,
             )
-        except Exception as e:
-            workflow.logger.warning(
-                f"Failed to update call status to FAILED for {input.call_id}: {str(e)}"
-            )
+        except BaseException as e:
+            if self._is_cancellation_error(e):
+                cancelled_during_cleanup = True
+            elif isinstance(e, Exception):
+                workflow.logger.warning(
+                    f"Failed to update call status to FAILED for {input.call_id}: {str(e)}"
+                )
+            else:
+                raise
 
         # Release resources if acquired and not already released
         # Also release if slot was requested but not yet granted (removes from dispatcher pending queue)
@@ -1495,14 +1558,17 @@ class CallExecutionWorkflow:
         if release_tasks:
             results = await asyncio.gather(*release_tasks, return_exceptions=True)
             for result in results:
-                if isinstance(result, Exception):
-                    workflow.logger.warning(
-                        f"Failed to release resource for call {input.call_id}: {str(result)}"
-                    )
+                if isinstance(result, BaseException):
+                    if self._is_cancellation_error(result):
+                        cancelled_during_cleanup = True
+                    else:
+                        workflow.logger.warning(
+                            f"Failed to release resource for call {input.call_id}: {str(result)}"
+                        )
                     # Don't mark as released if it failed — stale slot reaper will clean up
 
             # Only mark released if no exceptions
-            if not any(isinstance(r, Exception) for r in results):
+            if not any(isinstance(r, BaseException) for r in results):
                 self._slot_released = True
                 self._phone_released = True
             else:
@@ -1523,9 +1589,9 @@ class CallExecutionWorkflow:
                     )
                     else -1
                 )
-                if slot_idx >= 0 and not isinstance(results[slot_idx], Exception):
+                if slot_idx >= 0 and not isinstance(results[slot_idx], BaseException):
                     self._slot_released = True
-                if phone_idx >= 0 and not isinstance(results[phone_idx], Exception):
+                if phone_idx >= 0 and not isinstance(results[phone_idx], BaseException):
                     self._phone_released = True
         else:
             self._slot_released = True
@@ -1572,9 +1638,15 @@ class CallExecutionWorkflow:
                     result_type=FetchAndPersistCallResultOutput,
                 )
             # Best-effort cleanup after a failure: the call is already failing, so a
-            # failed status write is logged and the workflow carries on, as before.
-            except Exception:  # noqa: BLE001
-                workflow.logger.warning("Failed to persist data for a failed call")
+            # failed status write is logged and the workflow carries on, as before,
+            # unless a cancellation arrived during cleanup.
+            except BaseException as persist_exc:
+                if self._is_cancellation_error(persist_exc):
+                    cancelled_during_cleanup = True
+                elif isinstance(persist_exc, Exception):
+                    workflow.logger.warning("Failed to persist data for a failed call")
+                else:
+                    raise
 
         # Persist explicit skipped outcomes for failed calls so UI can render
         # non-empty cells with reason (instead of blank/error ambiguity).
@@ -1606,10 +1678,18 @@ class CallExecutionWorkflow:
                     retry_policy=DB_RETRY_POLICY,
                     task_queue=QUEUE_S,
                 )
-            except Exception as outcome_error:
-                workflow.logger.warning(
-                    f"Failed to persist skipped outcomes for failed call {input.call_id}: {str(outcome_error)}"
-                )
+            except BaseException as outcome_error:
+                if self._is_cancellation_error(outcome_error):
+                    cancelled_during_cleanup = True
+                elif isinstance(outcome_error, Exception):
+                    workflow.logger.warning(
+                        f"Failed to persist skipped outcomes for failed call {input.call_id}: {str(outcome_error)}"
+                    )
+                else:
+                    raise
+
+        if cancelled_during_cleanup:
+            return await self._handle_cancellation(input)
 
         # Signal parent workflow that this call failed
         try:
@@ -1625,10 +1705,15 @@ class CallExecutionWorkflow:
                 retry_policy=SIGNAL_RETRY_POLICY,
                 task_queue=QUEUE_L,
             )
-        except Exception as e:
-            workflow.logger.warning(
-                f"Failed to signal parent for failed call {input.call_id}: {str(e)}"
-            )
+        except BaseException as e:
+            if self._is_cancellation_error(e):
+                return await self._handle_cancellation(input)
+            if isinstance(e, Exception):
+                workflow.logger.warning(
+                    f"Failed to signal parent for failed call {input.call_id}: {str(e)}"
+                )
+            else:
+                raise
 
         return CallExecutionOutput(
             status=CallExecutionModel.CallStatus.FAILED,
