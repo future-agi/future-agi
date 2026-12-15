@@ -17232,7 +17232,11 @@ class CreateKnowledgeBaseView(APIView):
 
         try:
             file_name = file_obj.name
-            extension = file_name.split(".")[-1].lower()
+            extension = (
+                file_name.rsplit(".", 1)[-1].lower()
+                if isinstance(file_name, str) and "." in file_name
+                else ""
+            )
 
             try:
                 file_obj.seek(0)
@@ -17314,6 +17318,12 @@ class CreateKnowledgeBaseView(APIView):
                         }
                 except Exception:
                     return {"status": False, "error": "Invalid RTF file"}
+
+            else:
+                return {
+                    "status": False,
+                    "error": "Unsupported file type. Supported types are: pdf, docx, txt, rtf",
+                }
 
             return {"status": True}
 
