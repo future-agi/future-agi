@@ -1631,3 +1631,24 @@ def test_a_javascript_eval_without_node_says_how_to_run_it(
         encoding="utf-8"
     )
     assert "nodejs" in base
+
+
+def test_the_boot_banner_names_the_trace_collector_fi_traces_url(
+    monkeypatch,
+) -> None:
+    """FI_BASE_URL is the API's address; the SDKs send traces to FI_TRACES_URL
+    (README Quickstart, INSTALLATION.md). The banner's Traces row must name
+    the variable that takes the collector's URL (OME-1711 item 3)."""
+    spec = importlib.util.spec_from_file_location(
+        "standalone_bootstrap_banner", STANDALONE / "bin" / "bootstrap.py"
+    )
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+    monkeypatch.setenv("FI_COLLECTOR_PUBLIC_URL", "http://traces.example:4318")
+
+    traces = [line for line in bootstrap.boot_summary() if "Traces" in line]
+
+    assert len(traces) == 1, traces
+    assert "http://traces.example:4318" in traces[0]
+    assert "FI_TRACES_URL" in traces[0]
+    assert "FI_BASE_URL" not in traces[0]
