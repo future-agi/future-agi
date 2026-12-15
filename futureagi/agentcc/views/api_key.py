@@ -1,19 +1,27 @@
 import structlog
 from django.http import Http404
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
+from agentcc.permissions import (
+    CanManageGatewayAPIKeys,
+    GatewaySettingsWritePermissionMixin,
+)
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
 )
 from agentcc.services import auth_bridge
+from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     for_request_organization,
@@ -23,29 +31,58 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
-    permission_classes = [IsAuthenticated]
+class AgentccAPIKeyViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
+    permission_classes = [IsAuthenticated, CanManageGatewayAPIKeys]
     serializer_class = AgentccAPIKeySerializer
     queryset = AgentccAPIKey.no_workspace_objects.all()
+    viewer_denied_action = "manage gateway API keys"
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
-        if self.action == "create":
-            # A session support started for the user may not mint a gateway key.
-            permission_classes.append(RefusesSupportSession)
-        return [permission() for permission in permission_classes]
+        permissions = list(super().get_permissions())
+        if self.action in (
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "revoke",
+            "sync",
+        ):
+            permissions.append(IsNotViewer())
+        if self.action in (
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "revoke",
+        ):
+            # A session support started for the user may not mint, change,
+            # revoke or delete a gateway key. Sync takes no input: it may
+            # retire, move, create or load keys, only to match stored state.
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
+        """The organization's API keys visible to this request's workspace.
+
+        A key with no workspace (and no workspace-scoped project) is
+        organization-level and readable from any workspace in the organization.
+        A key tagged with a workspace, or linked to a workspace-scoped project,
+        is readable only from that workspace. A request with no workspace
+        follows the base viewset's no-workspace rule
+        (``_no_workspace_read_allowed``): an organization Admin or Owner reads
+        every key of the organization, and anyone else reads none.
         """
-        API keys are org-scoped, not workspace-scoped.  Keys created via
-        provision_key() intentionally have workspace=NULL so they're
-        visible across all workspaces in the org.  Override the default
-        workspace filter to include workspace-NULL keys when browsing
-        from a non-default workspace.
-        """
+        request = getattr(self, "request", None)
         qs = AgentccAPIKey.no_workspace_objects.filter(deleted=False)
-        qs = for_request_organization(qs, getattr(self, "request", None))
+        qs = for_request_organization(qs, request)
+        qs = scope_api_keys_for_request(
+            qs,
+            request,
+            no_workspace_read_allowed=self._no_workspace_read_allowed,
+        )
         return qs.select_related("project", "user")
 
     def list(self, request, *args, **kwargs):
@@ -61,6 +98,8 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             instance = self.get_object()
             return self._gm.success_response(AgentccAPIKeySerializer(instance).data)
+        except Http404:
+            return self._gm.not_found("API key not found")
         except Exception as e:
             logger.exception("api_key_retrieve_error", error=str(e))
             return self._gm.not_found("API key not found")
@@ -102,7 +141,24 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 models=data.get("allowed_models"),
                 providers=data.get("allowed_providers"),
                 metadata=data.get("metadata"),
+                metadata_enforcement=data["metadata_enforcement"],
                 organization=org,
+            )
+
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.GATEWAY_KEY_CREATED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=api_key.id,
+                changes={"name": api_key.name},
+                metadata={
+                    "key_prefix": api_key.key_prefix,
+                    "gateway_key_id": api_key.gateway_key_id,
+                },
+                actor=request.user,
             )
 
             result = AgentccAPIKeySerializer(api_key).data
@@ -132,6 +188,25 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 return self._gm.bad_request(self._format_errors(serializer.errors))
 
             api_key = auth_bridge.update_key(api_key, **serializer.validated_data)
+            org = getattr(request, "organization", None) or api_key.organization
+            if org is not None:
+                from accounts.models.audit_log import AuditAction, AuditScope
+                from tfc.utils.audit import log_audit
+
+                log_audit(
+                    organization=org,
+                    action=AuditAction.GATEWAY_KEY_UPDATED,
+                    scope=AuditScope.ORGANIZATION,
+                    target_id=api_key.id,
+                    changes={
+                        "updated_fields": sorted(serializer.validated_data.keys())
+                    },
+                    metadata={
+                        "key_prefix": api_key.key_prefix,
+                        "gateway_key_id": api_key.gateway_key_id,
+                    },
+                    actor=request.user,
+                )
             return self._gm.success_response(AgentccAPIKeySerializer(api_key).data)
 
         except Http404:
@@ -143,11 +218,40 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    def destroy(self, request, *args, **kwargs):
+        # The gateway revokes the key first; if it cannot, the key is kept.
+        try:
+            auth_bridge.retire_key(self.get_object())
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except GatewayClientError as e:
+            logger.exception("api_key_destroy_gateway_error", error=str(e))
+            return self._gm.bad_request(f"Gateway error: {e}")
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
     @action(detail=True, methods=["post"])
     def revoke(self, request, pk=None):
         try:
             api_key = self.get_object()
             api_key, gateway_failed = auth_bridge.revoke_key(api_key)
+            org = getattr(request, "organization", None) or api_key.organization
+            if org is not None:
+                from accounts.models.audit_log import AuditAction, AuditScope
+                from tfc.utils.audit import log_audit
+
+                log_audit(
+                    organization=org,
+                    action=AuditAction.GATEWAY_KEY_REVOKED,
+                    scope=AuditScope.ORGANIZATION,
+                    target_id=api_key.id,
+                    changes={"status": api_key.status},
+                    metadata={
+                        "key_prefix": api_key.key_prefix,
+                        "gateway_key_id": api_key.gateway_key_id,
+                        "gateway_failed": gateway_failed,
+                    },
+                    actor=request.user,
+                )
             data = AgentccAPIKeySerializer(api_key).data
             if gateway_failed:
                 data["warning"] = (
@@ -155,6 +259,8 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "The gateway will be updated on next sync."
                 )
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("API key not found")
         except Exception as e:
             logger.exception("api_key_revoke_error", error=str(e))
             return self._gm.bad_request(str(e))

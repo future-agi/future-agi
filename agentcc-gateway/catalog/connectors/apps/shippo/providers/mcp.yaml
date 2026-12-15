@@ -1,0 +1,65 @@
+# Shippo's hosted MCP server uses per-user OAuth with a Shippo account.
+# Shippo's authorization server (https://goshippo.com) offers dynamic
+# registration only, with S256 PKCE and no client authentication; it does not
+# advertise CIMD and Shippo publishes no console for pre-registered clients.
+# So OSS cannot sign in and EE receives only pre-registered clients: both are
+# excluded. The only scope advertised is "*". Buying a label spends money.
+schema: "connector-manifest/v1#provider"
+app: shippo
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.shippo.com
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  help: "Signing in uses your Shippo account. Buying a label spends real money, so review each purchase."
+  oauth2:
+    authorizeUrl: https://goshippo.com/oauth/authorize
+    tokenUrl: https://goshippo.com/oauth/access_token
+    scopes: ["*"]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.goshippo.com/guides/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.shippo.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://docs.goshippo.com/guides/mcp-server-setup
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://docs.goshippo.com/guides/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://goshippo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://goshippo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.shippo.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://goshippo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://goshippo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

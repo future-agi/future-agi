@@ -113,10 +113,10 @@ export default function ScopeFilterBar({
           startIcon={
             filters.length ? (
               <Badge variant="dot" color="error" overlap="circular">
-                <Iconify icon="mdi:filter-outline" width={16} />
+                <Iconify icon="solar:filter-linear" width={16} />
               </Badge>
             ) : (
-              <Iconify icon="mdi:filter-outline" width={16} />
+              <Iconify icon="solar:filter-linear" width={16} />
             )
           }
           onClick={() => setPanelAnchor(filterButtonRef.current)}

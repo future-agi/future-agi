@@ -16,7 +16,7 @@ from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator, EvalLLMClient
 
 
 @pytest.fixture
-def media_server():
+def media_server(monkeypatch):
     """Serve synthetic media on loopback; no provider or external media calls."""
     video = (Path(__file__).parent / "fixtures" / "clip.mp4").read_bytes()
     image = io.BytesIO()
@@ -52,8 +52,20 @@ def media_server():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+
+    from tfc.utils import ssrf_guard
+
+    orig_reject = ssrf_guard._reject_unsafe_ip
+
+    def _allow_test_loopback(ip_str, host, allow_private=False):
+        if ip_str == "127.0.0.1" and host == "127.0.0.1":
+            return
+        return orig_reject(ip_str, host, allow_private)
+
+    monkeypatch.setattr(ssrf_guard, "_reject_unsafe_ip", _allow_test_loopback)
     try:
-        yield f"http://127.0.0.1:{server.server_port}", requests, png
+        yield base_url, requests, png
     finally:
         server.shutdown()
         thread.join()

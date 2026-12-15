@@ -24,7 +24,11 @@ export function buildSummaryRow(run, scores) {
   const total = run?.total ?? 0;
   return {
     id: run?.id,
-    executionId: run?.executionId ?? run?.id,
+    executionId: run?.adaptationJobId ? null : run?.executionId ?? run?.id,
+    adaptationJobId: run?.adaptationJobId,
+    compositionId: run?.compositionId,
+    statusLabel: run?.statusLabel,
+    canCancel: run?.canCancel,
     ordinal: run?.ordinal,
     label: run?.label,
     agentVersion: run?.agentVersion ?? null,
@@ -37,6 +41,7 @@ export function buildSummaryRow(run, scores) {
     status: run?.status,
     lifecycleState: run?.runState ?? null,
     runState: run?.runState ?? run?.status,
+    capacityQueue: run?.capacityQueue ?? null,
     statusReason: run?.statusReason ?? null,
     stop: run?.stop ?? null,
     stoppable: !!run?.stoppable,
@@ -44,7 +49,7 @@ export function buildSummaryRow(run, scores) {
     startedFrom: run?.startedFrom ?? null,
     startedBy: run?.startedBy ?? null,
     at: run?.finishedAt || run?.startedAt || null,
-    tasks: total,
+    tasks: run?.adaptationJobId ? null : total,
     scenarioCount: run?.scenarioCount ?? null,
     scenarioIds: run?.scenarioIds ?? [],
     trials: run?.trials ?? 1,
@@ -78,6 +83,7 @@ export function sameRunVersion(a, b, versionOf = versionKeyOf) {
 
 const NON_BASELINE_STATES = new Set([
   "queued",
+  "waiting_for_capacity",
   "booting",
   "running",
   "grading",
@@ -114,7 +120,9 @@ export function baselineForRow(row, pickedBaseline = null) {
   }
   const base = row.defaultBaseline;
   if (!base || base.id === row.id) return null;
-  return base.ordinal != null && row.ordinal != null && base.ordinal < row.ordinal
+  return base.ordinal != null &&
+    row.ordinal != null &&
+    base.ordinal < row.ordinal
     ? base
     : null;
 }
@@ -172,9 +180,7 @@ export function buildRunFilterFields(rows, activeFilters = {}) {
     activeFilters && typeof activeFilters === "object" ? activeFilters : {};
   const activeValuesFor = (key) => {
     const pos = Array.isArray(active[key]) ? active[key] : [];
-    const neg = Array.isArray(active[`${key}_not`])
-      ? active[`${key}_not`]
-      : [];
+    const neg = Array.isArray(active[`${key}_not`]) ? active[`${key}_not`] : [];
     return [...pos, ...neg];
   };
   const choicesFor = (key) => [

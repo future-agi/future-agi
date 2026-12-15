@@ -1714,8 +1714,11 @@ class TestRunSimulateEvaluationsActivity:
                 )
             )
 
+        from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
         assert result.success is False
-        assert "Evaluation failed" in result.error
+        assert result.error == EVALUATION_FAILED_REASON
+        assert "Evaluation failed" not in result.error
 
     @pytest.mark.asyncio
     async def test_run_simulate_evaluations_cancelled_before_starting(
@@ -1982,8 +1985,11 @@ class TestRunToolCallEvaluationActivity:
                 )
             )
 
+        from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
         assert result.success is False
-        assert "Tool evaluation failed" in result.error
+        assert result.error == EVALUATION_FAILED_REASON
+        assert "Tool evaluation failed" not in result.error
 
     @pytest.mark.asyncio
     async def test_run_tool_call_evaluation_cancelled_before_starting(
@@ -3876,7 +3882,7 @@ class TestVerifiedClientCallData:
             fetch_verified_client_call_data,
         )
 
-        # Ranking two candidates, one without an artifact, finds no match.
+        # Ranking two candidates, one with a null artifact, no longer fails.
         started = "2026-01-01T00:00:00Z"
         candidates = [
             {"id": "a", "type": "inboundPhoneCall", "startedAt": started},
@@ -3914,7 +3920,9 @@ class TestVerifiedClientCallData:
             match = VapiService(api_key="customer-key")._find_customer_vapi_call_id(
                 "customer-key", "customer-assistant", ours
             )
-        assert match is None
+        # A candidate whose artifact is null is scored like one without an
+        # artifact instead of failing the whole search: the best match wins.
+        assert match == "a"
 
         # A leg without an artifact is reported as a failed enrichment.
         http = _VapiHttp(_vapi_response(200, {"id": "sip-call", "artifact": None}))
@@ -3985,6 +3993,38 @@ class TestVerifiedDerivations:
         first, retry, rerun = (call.args[0].event_id for call in emit.call_args_list)
         assert first == retry
         assert rerun != first
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("duration_seconds", "minutes"),
+        [
+            (1, 10 / 60),
+            (10, 10 / 60),
+            (11, 11 / 60),
+            (59, 59 / 60),
+            (60, 1.0),
+            (61, 61 / 60),
+        ],
+    )
+    async def test_deduct_bills_voice_per_second_with_10s_minimum(
+        self, call_execution: CallExecution, duration_seconds: int, minutes: float
+    ) -> None:
+        """VOICE_CALL carries fractional minutes (per second, 10 s minimum),
+        never whole minutes."""
+        from simulate.temporal.types.activities import DeductCostInput
+
+        deduct = _ee_voice_large().deduct_call_cost
+        call_execution.duration_seconds = duration_seconds
+        await call_execution.asave(update_fields=["duration_seconds"])
+        arg = DeductCostInput(call_id=str(call_execution.pk), org_id="org", cost=0)
+        with patch("ee.usage.services.emitter.emit") as emit:
+            await _result_read_env(workflow_run_id="run-1").run(deduct, arg)
+
+        (call,) = emit.call_args_list
+        event = call.args[0]
+        assert event.amount == pytest.approx(minutes, abs=1e-6)
+        assert event.properties["duration_seconds"] == duration_seconds
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -4209,13 +4249,14 @@ class TestRecordingIdentityPerRun:
         # The observability (and Retell, Bland) callers pass no call id.
         storage = _StoredObjects()
         response = MagicMock()
+        response.content = b"audio"
         response.iter_content.return_value = [b"audio"]
         with ExitStack() as stack:
             for active in storage.patches():
                 stack.enter_context(active)
             stack.enter_context(
                 patch(
-                    "simulate.temporal.utils.async_storage.requests.get",
+                    "simulate.temporal.utils.async_storage.safe_fetch",
                     return_value=response,
                 )
             )
@@ -4942,12 +4983,12 @@ class TestCallResultTrustWorkflow:
                     "client_api_key": "customer-key",
                 },
                 False,
-                "fetch_client_call_data",
+                "fetch_verified_client_call_data",
                 id="bland-sip-outbound",
             ),
         ],
     )
-    async def test_non_vapi_result_keeps_its_current_handling(
+    async def test_non_vapi_result_enforces_call_result_trust(
         self,
         call_execution: CallExecution,
         prepare: dict[str, Any],
@@ -4962,6 +5003,7 @@ class TestCallResultTrustWorkflow:
                 message_count=2,
                 has_agent_message=True,
                 has_customer_message=True,
+                verified_provider_call_id=arg.provider_call_id,
             )
 
         with patch("ee.usage.services.emitter.emit"):
@@ -4973,11 +5015,12 @@ class TestCallResultTrustWorkflow:
         assert result.status == CallExecution.CallStatus.COMPLETED
         patched = [call.args[0] for call in runtime.patched.call_args_list]
         assert "call-result-trust-v1" in patched
-        assert "fetch_verified_client_call_data" not in names
+        assert "call-result-trust-all-providers-v1" in patched
+        assert "fetch_client_call_data" not in names
         if enrichment:
             assert enrichment in names
         metrics = calls[names.index("calculate_conversation_metrics")][1]
-        assert metrics.expected_provider_call_id is None
+        assert metrics.expected_provider_call_id == "vapi-call"
         read_options = calls[names.index("fetch_and_persist_call_result")][2]
         assert read_options["retry_policy"] == PROVIDER_RETRY_POLICY
         assert read_options["start_to_close_timeout"] == timedelta(minutes=5)

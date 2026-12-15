@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "angellist-stack"
+version: "1.0.0"
+name: "AngelList Venture"
+description: "Venture fund administration, SPV syndicates, capital calls, and startup cap table infrastructure."
+vendor:
+  name: "AngelList"
+  domains:
+    - "angellist.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "fund-admin"
+  - "venture"
+  - "equity"
+tags:
+  - "angellist"
+  - "spvs"
+  - "rolling-funds"
+  - "lp-ops"
+docsUrl: "https://docs.angellist.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.angellist.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

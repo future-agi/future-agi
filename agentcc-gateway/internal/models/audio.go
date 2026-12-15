@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"mime"
 )
 
@@ -39,16 +40,35 @@ type TranscriptionResponse struct {
 
 // NewTranscriptionResponse keeps an upstream body for pass-through. Its text is
 // the "text" field of a JSON body, or the whole body for text, srt and vtt.
+// When a JSON body carries a provider-measured audio length (usage.seconds or
+// top-level duration), AudioSeconds is populated from it.
 func NewTranscriptionResponse(body []byte, contentType string) (*TranscriptionResponse, error) {
 	resp := &TranscriptionResponse{Body: body, ContentType: contentType}
 	if mediaType, _, err := mime.ParseMediaType(contentType); err == nil && mediaType == "application/json" {
-		if err := json.Unmarshal(body, resp); err != nil {
+		var wire struct {
+			Text     string  `json:"text"`
+			Duration float64 `json:"duration"`
+			Usage    *struct {
+				Seconds float64 `json:"seconds"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal(body, &wire); err != nil {
 			return nil, err
+		}
+		resp.Text = wire.Text
+		if wire.Usage != nil && isPositiveFinite(wire.Usage.Seconds) {
+			resp.AudioSeconds = wire.Usage.Seconds
+		} else if isPositiveFinite(wire.Duration) {
+			resp.AudioSeconds = wire.Duration
 		}
 		return resp, nil
 	}
 	resp.Text = string(body)
 	return resp, nil
+}
+
+func isPositiveFinite(v float64) bool {
+	return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
 // TranslationRequest represents an OpenAI-compatible audio translation request.
@@ -71,7 +91,4 @@ type AudioStreamChunk struct {
 	ContentType string `json:"content_type"`
 	Data        string `json:"data"` // base64-encoded audio bytes
 	Done        bool   `json:"done,omitempty"`
-
-	// AgentccMetadata rides on the done chunk when x-agentcc-include-metadata asks for it.
-	AgentccMetadata *AgentccStreamMetadata `json:"agentcc_metadata,omitempty"`
 }
