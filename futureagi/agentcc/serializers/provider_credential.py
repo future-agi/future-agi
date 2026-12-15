@@ -180,9 +180,7 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     extra_config = serializers.DictField(required=False, default=dict)
 
     def validate_extra_config(self, value):
-        # Value checks first: they refuse text UTF-8 cannot hold before the
-        # secret check names any key path.
-        reason = extra_config_value_error(value) or extra_config_secret_error(value)
+        reason = extra_config_secret_error(value) or extra_config_value_error(value)
         if reason:
             raise serializers.ValidationError(reason)
         return value
@@ -1098,10 +1096,8 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
         # secret-named key a row saved earlier. It means "keep" (the view puts
         # the saved value back), so only a secret sent in plain text is
         # refused.
-        # Value checks run first so text UTF-8 cannot hold is refused before
-        # the secret check names any key path.
-        reason = extra_config_value_error(value)
-        reason = reason or extra_config_secret_error(with_saved_secrets(value, None))
+        reason = extra_config_secret_error(with_saved_secrets(value, None))
+        reason = reason or extra_config_value_error(value)
         if reason:
             raise serializers.ValidationError(reason)
         return value
