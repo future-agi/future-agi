@@ -2011,7 +2011,9 @@ def _account_has_deletion_dependents(target: User) -> bool:
 @transaction.atomic
 def _delete_organization_user(
     actor_id: str, user_id: str, organization: Organization
-) -> str | None:
+) -> tuple[str | None, list[dict[str, str]]]:
+    from accounts.services.gateway_key_refs import list_member_created_gateway_keys
+
     rows = (
         User.objects.select_for_update()
         .filter(Q(pk=actor_id) | Q(pk=user_id, organization=organization))
@@ -2020,13 +2022,17 @@ def _delete_organization_user(
     accounts = {str(row.pk): row for row in rows}
     actor = accounts.get(actor_id)
     if actor is None or not actor.is_active:
-        return IsOrganizationAdmin.message
+        return IsOrganizationAdmin.message, []
     target = accounts.get(user_id)
     if target is None:
-        return "User does not exist."
+        return "User does not exist.", []
     error = _account_deletion_error(actor, target, organization)
     if error:
-        return error
+        return error, []
+
+    # Capture org-shared gateway keys created by this user before target.delete()
+    # clears AgentccAPIKey.user via SET_NULL.
+    created_gateway_keys = list_member_created_gateway_keys(organization, target.pk)
 
     # Account deletion includes keys in every workspace, whether held directly
     # by the user or minted on their authority.
@@ -2041,7 +2047,7 @@ def _delete_organization_user(
     for api_key, secret_key in keys:
         revoke = partial(key_cache.publish_key_revocation, api_key, secret_key)
         transaction.on_commit(revoke)
-    return None
+    return None, created_gateway_keys
 
 
 @swagger_auto_schema(
@@ -2079,13 +2085,19 @@ def delete_users(request):
 
     for user_id in user_ids:
         try:
-            error = _delete_organization_user(actor_id, user_id, organization)
+            error, created_gateway_keys = _delete_organization_user(
+                actor_id, user_id, organization
+            )
             if error:
                 responses.append({"user_id": user_id, "error": error})
             else:
-                responses.append(
-                    {"user_id": user_id, "message": "User deleted successfully."}
-                )
+                item: dict[str, object] = {
+                    "user_id": user_id,
+                    "message": "User deleted successfully.",
+                }
+                if created_gateway_keys:
+                    item["created_gateway_keys"] = created_gateway_keys
+                responses.append(item)
         except Exception:
             logger.exception("Failed to delete user_id=%s", user_id)
             responses.append({"user_id": user_id, "error": "Failed to delete user."})
