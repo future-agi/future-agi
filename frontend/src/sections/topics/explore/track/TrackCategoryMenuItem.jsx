@@ -151,8 +151,10 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
   const navigate = useNavigate();
   const name = lensName || topicLens(lensId)?.name || lensId;
   const configId = config?.id || run?.config_id || null;
+  // A tracked topic is a live one: without `source=live` the topic page
+  // looks the id up in a report's sample instead.
   const topicHref = (lens, topicId) =>
-    paths.dashboard.insightsHub.topic(projectId, lens, topicId);
+    `${paths.dashboard.insightsHub.topic(projectId, lens, topicId)}?source=live`;
   const topicsHref = `${hubPath(projectId, HUB_TABS.TOPICS)}?${new URLSearchParams({ lens: lensId })}`;
 
   let tip = `Adds it to Topics · ${name}, counted on every new ${unitOne}`;

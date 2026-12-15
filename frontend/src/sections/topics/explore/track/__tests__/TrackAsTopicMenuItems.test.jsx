@@ -242,8 +242,11 @@ describe("Yes/No: the problem answer as a topic", () => {
     // A host's button reads the same once it renders again.
     expect(screen.getByTestId("done")).toHaveTextContent("Open topic");
 
+    // The live topic it added, not a report's sample.
     clickToastAction("Open topic");
-    expect(where()).toBe("/dashboard/insights/p1/topics/short/t-new");
+    expect(where()).toBe(
+      "/dashboard/insights/p1/topics/short/t-new?source=live",
+    );
   });
 
   it("opens the topic it added", async () => {
@@ -256,7 +259,9 @@ describe("Yes/No: the problem answer as a topic", () => {
     fireEvent.click(await choice(TRACK_LINE));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     fireEvent.click(topItem("Open topic"));
-    expect(where()).toBe("/dashboard/insights/p1/topics/short/t-new");
+    expect(where()).toBe(
+      "/dashboard/insights/p1/topics/short/t-new?source=live",
+    );
     expect(onDone).toHaveBeenCalledTimes(2);
   });
 
@@ -444,7 +449,7 @@ describe("Yes/No: a topic Topics already counts", () => {
     fireEvent.click(
       await choice("Open the existing topic “Issue not resolved”"),
     );
-    expect(where()).toBe("/dashboard/insights/p1/topics/short/t9");
+    expect(where()).toBe("/dashboard/insights/p1/topics/short/t9?source=live");
     expect(onDone).toHaveBeenCalled();
     expect(track.mutateAsync).toHaveBeenCalledTimes(1);
   });
@@ -476,14 +481,14 @@ describe("Yes/No: a topic Topics already counts", () => {
       expect.objectContaining({ force: true, name: NAME, lens: "short" }),
     );
     clickToastAction("Open topic");
-    expect(where()).toBe("/dashboard/insights/p1/topics/short/t10");
+    expect(where()).toBe("/dashboard/insights/p1/topics/short/t10?source=live");
   });
 
   it("can still open the existing topic instead", async () => {
     await openDuplicate();
     fireEvent.click(await choice(`Add anyway: ${TRACK_LINE}`));
     fireEvent.click(await choice("No, open “Issue not resolved” instead"));
-    expect(where()).toBe("/dashboard/insights/p1/topics/short/t9");
+    expect(where()).toBe("/dashboard/insights/p1/topics/short/t9?source=live");
     expect(track.mutateAsync).toHaveBeenCalledTimes(1);
   });
 
@@ -506,7 +511,7 @@ describe("Yes/No: a topic Topics already counts", () => {
     expect(invalidate).not.toHaveBeenCalled();
     expect(topItem("Open topic")).toBeInTheDocument();
     clickToastAction("Open topic");
-    expect(where()).toBe("/dashboard/insights/p1/topics/short/t5");
+    expect(where()).toBe("/dashboard/insights/p1/topics/short/t5?source=live");
   });
 });
 

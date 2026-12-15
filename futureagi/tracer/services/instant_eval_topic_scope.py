@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from django.db.models.functions import MD5
+
 from tracer.models.topics import Topic, TopicUnit
 from tracer.services.topics import gate, setup_preview, store
 
@@ -75,8 +77,11 @@ def resolve_topic_scope(
     window: tuple[datetime, datetime],
     limit: int,
 ) -> TopicScope:
-    """The topic's units that started in ``window``: how many, and the newest
-    ``limit`` of their ids (none read when ``limit`` is 0).
+    """The topic's units that started in ``window``: how many, and up to
+    ``limit`` of their ids (none read when ``limit`` is 0). When the topic
+    holds more than ``limit``, the ids kept are the first ``limit`` in order of
+    a hash of the unit id, not the newest, so a sample drawn from them spreads
+    over the whole window.
 
     Refused with ``TopicScopeError``: 404 while Topics is off for the
     organization or when the topic isn't the project's, 400 when the question
@@ -105,11 +110,21 @@ def resolve_topic_scope(
     if topic.deleted or str(topic.project_id) != str(project.id):
         raise _not_found()
     live_id = str(topic.pk)
-    count = store.assignments(
+    assigned = store.assignments(
         project, lens, window=window, topic_ids=[live_id], include_other=False
-    ).count()
+    )
+    count = assigned.count()
     unit_ids: list[str] = []
-    if limit > 0 and count:
+    if limit > 0 and count > limit:
+        # More units than a run keeps: keep those first in order of a stable
+        # hash of the unit id, which does not follow when a unit started.
+        kept = (
+            assigned.annotate(order_hash=MD5("unit_id"))
+            .order_by("order_hash", "unit_id")
+            .values_list("unit_id", flat=True)[:limit]
+        )
+        unit_ids = [str(unit_id) for unit_id in kept]
+    elif limit > 0 and count:
         newest, _more = store.unit_ids_for_topic(
             project, lens, live_id, window=window, limit=limit
         )

@@ -214,9 +214,10 @@ describe("TrackCategoryMenuItem", () => {
     const [text, options] = lastToast();
     expect(text).toBe("Already a topic in Where it falls short: Card declined");
     expect(options.variant).toBe("info");
+    // The live topic, not a report's sample.
     clickToastAction("Open topic");
     expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
-      "/dashboard/insights/p1/topics/short/t9",
+      "/dashboard/insights/p1/topics/short/t9?source=live",
     );
   });
 
@@ -232,7 +233,7 @@ describe("TrackCategoryMenuItem", () => {
     expect(lastToast()[0]).toBe("Already added to Topics · What users want");
     clickToastAction("Open topic");
     expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
-      "/dashboard/insights/p1/topics/want/t1",
+      "/dashboard/insights/p1/topics/want/t1?source=live",
     );
   });
 
@@ -270,6 +271,10 @@ describe("TrackCategoryMenuItem", () => {
     expect(track.mutateAsync).not.toHaveBeenCalled();
     expect(lastToast()[0]).toBe("Already added to Topics · What users want");
     expect(lastToast()[1].variant).toBe("info");
+    clickToastAction("Open topic");
+    expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
+      "/dashboard/insights/p1/topics/want/t1?source=live",
+    );
   });
 
   it("says a tracked category is in Topics once it is sorted", () => {

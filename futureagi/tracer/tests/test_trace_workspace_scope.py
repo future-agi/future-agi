@@ -23,6 +23,7 @@ from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.models.why import RESCORE_CONFIG_KEY
 
 
 def make_same_org_other_workspace_trace(organization, user, *, trace_type="experiment"):
@@ -290,6 +291,50 @@ class TestTraceWorkspaceScopeAPI:
                 }
             ],
         }
+
+    def test_eval_names_leave_out_a_rescore_copy(
+        self, auth_client, observe_project, eval_template, monkeypatch
+    ):
+        """A Why re-score's pinned copy of an eval has results in the project,
+        and still is not offered as one of the project's evals."""
+        eval_template.config = {"output": "Pass/Fail"}
+        eval_template.choices = ["Passed", "Failed"]
+        eval_template.save(update_fields=["config", "choices"])
+        own = CustomEvalConfig.objects.create(
+            name="Helpfulness", project=observe_project, eval_template=eval_template
+        )
+        copy = CustomEvalConfig.objects.create(
+            name="Helpfulness · old v2 · re-score 1a2b3c4d",
+            project=observe_project,
+            eval_template=eval_template,
+            config={RESCORE_CONFIG_KEY: {"side": "old"}},
+        )
+        catalog = Mock()
+        lookup = catalog.return_value.get_eval_config_ids_with_data_ch
+        # ClickHouse holds results for both, as a finished re-score leaves them.
+        lookup.return_value = [str(own.pk), str(copy.pk)]
+        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", catalog)
+
+        response = auth_client.get(
+            "/tracer/trace/get_eval_names/",
+            {"project_id": str(observe_project.pk)},
+        )
+        by_id = auth_client.get(
+            "/tracer/trace/get_eval_names/",
+            {"project_id": str(observe_project.pk), "eval_id": str(copy.pk)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert [row["id"] for row in response.json()["result"]] == [str(own.pk)]
+        # Asked for by id, the copy is not found either: ClickHouse is asked
+        # about the project's own eval only, once.
+        assert by_id.status_code == status.HTTP_200_OK, by_id.content
+        assert by_id.json()["result"] == []
+        lookup.assert_called_once_with(
+            str(observe_project.pk),
+            candidate_config_ids=[str(own.pk)],
+            window_days=None,
+        )
 
     def test_get_properties_returns_graph_property_catalog(self, auth_client):
         response = auth_client.get("/tracer/trace/get_properties/")

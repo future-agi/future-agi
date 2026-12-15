@@ -67,6 +67,7 @@ const section = { ...panel, p: 2 };
 const inner = { minWidth: 0, fontVariantNumeric: "tabular-nums" };
 const subtitle = { typography: "s1", color: "text.secondary" };
 const DAY = 86400000;
+const HOUR = 3600000;
 // The most sessions a report reads, so the most a topic hands it.
 const REPORT_HANDOVER = 1000;
 
@@ -1002,7 +1003,11 @@ function ScopedTopic({ cohort, filters, start, end }) {
     setError(null);
     // With no filters, Ask reads the whole topic in this date range: the
     // server finds its sessions, so no list of ids caps how many it reads.
+    // Ask reads "7D" or "30D" as the last 7 or 30 days, so they go only for
+    // a range that ends about now; any other range goes as its exact dates.
     if (ask && !cohort) {
+      const endsNow = Math.abs(Date.now() - Date.parse(range.end)) < HOUR;
+      const preset = days === 7 ? "7D" : days === 30 ? "30D" : null;
       navigate(
         askLink(
           projectId,
@@ -1014,7 +1019,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
               name: topic.name,
               total: topic.sessions,
             },
-            dateOption: days === 7 ? "7D" : days === 30 ? "30D" : "Custom",
+            dateOption: preset && endsNow ? preset : "Custom",
             window: [range.start, range.end],
             label: topic.name,
             source: "Topics",

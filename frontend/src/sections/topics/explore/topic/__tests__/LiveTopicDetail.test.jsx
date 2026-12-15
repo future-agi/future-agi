@@ -17,7 +17,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { createLiveCohorts } from "../../live/liveCohort";
@@ -388,6 +388,17 @@ beforeEach(() => {
   h.live.mockReturnValue({ data: { topics: LENS_TOPICS } });
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+// Sets the clock for a test. Only Date is faked, so waitFor's timers still
+// run; afterEach puts the real clock back.
+function clockAt(time) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(time));
+}
+
 const openMenu = () =>
   fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
 
@@ -565,8 +576,17 @@ describe("live topic page header", () => {
     expect(screen.queryByRole("heading")).toBeNull();
   });
 
+  // The fixture's range ends 2026-12-02. Ask reads "7D" and "30D" as the
+  // days up to now, so they go only while the range ends about now.
+  const JUST_AFTER = "2026-12-02T00:01:00.000Z";
+  const HOURS_AFTER = "2026-12-02T02:00:00.000Z";
+  const WEEK_AFTER = "2026-12-09T00:00:00.000Z";
+  const START_7D = "2026-11-25T00:00:00.000Z";
+  const START_30D = "2026-11-02T00:00:00.000Z";
+
   it("hands the whole topic to Ask by its date range when no filters narrow it", async () => {
-    const start = "2026-11-25T00:00:00.000Z";
+    const start = START_7D;
+    clockAt(JUST_AFTER);
     mount({ start });
     openMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Ask about it" }));
@@ -605,13 +625,20 @@ describe("live topic page header", () => {
     expect(seed).not.toHaveProperty("ids");
   });
 
+  // A 30-day range ending now goes as "30D". Any other range goes as its
+  // exact dates, a 7- or 30-day one opened later (a reload, a saved link)
+  // too, so Ask reads the sessions the page showed, not the days up to now.
   it.each([
-    ["30D", "a 30-day", "2026-11-02T00:00:00.000Z"],
-    ["Custom", "a 14-day", range.start],
-    ["Custom", "an uneven", "2026-11-20T00:00:00.000Z"],
+    ["30D", "a 30-day range ending now", START_30D, JUST_AFTER],
+    ["Custom", "a 14-day range", range.start, JUST_AFTER],
+    ["Custom", "an uneven range", "2026-11-20T00:00:00.000Z", JUST_AFTER],
+    ["Custom", "a 7-day range that ended a week ago", START_7D, WEEK_AFTER],
+    ["Custom", "a 30-day range that ended a week ago", START_30D, WEEK_AFTER],
+    ["Custom", "a 7-day range that ended 2 hours ago", START_7D, HOURS_AFTER],
   ])(
-    "hands the topic to Ask as %s on %s range",
-    async (dateOption, _, start) => {
+    "hands the topic to Ask as %s on %s",
+    async (dateOption, _, start, now) => {
+      clockAt(now);
       mount({ start });
       openMenu();
       fireEvent.click(screen.getByRole("menuitem", { name: "Ask about it" }));

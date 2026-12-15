@@ -11,6 +11,7 @@ names the topic instead of echoing its ids.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -272,9 +273,12 @@ def test_a_start_reads_a_sample_of_every_session_of_the_topic(
 
 
 @override_settings(INSTANT_EVAL_MAX_ROWS=8)
-def test_a_run_keeps_at_most_the_rows_one_run_reads_the_newest_first(
+def test_a_run_keeps_at_most_the_rows_one_run_reads_picked_by_hash_not_time(
     auth_client, observe_project, refunds, yes_no, started
 ):
+    """A topic past what one run reads keeps the ids first in order of a hash
+    of the unit id, not its newest units, so the run's sample spreads over
+    the whole window it is reported against."""
     refund, _old, _ids = refunds
     response = _start(auth_client, observe_project, refund, yes_no, sample_size=5)
     assert response.status_code == status.HTTP_200_OK, response.content
@@ -287,9 +291,10 @@ def test_a_run_keeps_at_most_the_rows_one_run_reads_the_newest_first(
         topic_ids=[str(refund.id)],
         include_other=False,
     )
-    ordered = assigned.order_by("-started_at", "unit_id")
-    newest = [str(unit_id) for unit_id in ordered.values_list("unit_id", flat=True)]
-    assert task.filters["instant_ids"] == newest[:8]
+    stored = [str(unit_id) for unit_id in assigned.values_list("unit_id", flat=True)]
+    by_hash = sorted(stored, key=lambda i: (hashlib.md5(i.encode()).hexdigest(), i))
+    assert len(stored) == 13
+    assert sorted(task.filters["instant_ids"]) == sorted(by_hash[:8])
     assert response.json()["result"]["population"] == 13
 
 

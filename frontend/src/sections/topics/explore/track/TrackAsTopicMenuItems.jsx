@@ -119,8 +119,10 @@ function unitWordsOf(config) {
 const countWords = (n, units) =>
   `${formatCount(n)} ${n === 1 ? units.one : units.many}`;
 const capitalised = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+// A tracked topic is a live one: without `source=live` the topic page looks
+// the id up in a report's sample instead.
 const topicPath = (projectId, lens, topicId) =>
-  paths.dashboard.insightsHub.topic(projectId, lens, topicId);
+  `${paths.dashboard.insightsHub.topic(projectId, lens, topicId)}?source=live`;
 const lensPath = (projectId, lensId) => {
   const topics = hubPath(projectId, HUB_TABS.TOPICS);
   return lensId ? `${topics}?${new URLSearchParams({ lens: lensId })}` : topics;

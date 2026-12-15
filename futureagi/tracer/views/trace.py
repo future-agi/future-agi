@@ -69,6 +69,7 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.renderers import TraceDetailJSONRenderer
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
@@ -272,6 +273,11 @@ ERROR_RESPONSES = {
     400: ApiErrorResponseSerializer,
     500: ApiErrorResponseSerializer,
 }
+
+# Leaves out a Why re-score's own pinned copies of an eval (configs holding
+# the re-score key), which the custom eval config views never show either: the
+# eval picker and the eval columns list the project's own evals only.
+_NOT_A_RESCORE_COPY = Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
 
 # All trace-list reads share a 9.5-second interactive ceiling.
 # Every candidate and enrichment statement receives only the request's
@@ -2824,6 +2830,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
     def get_eval_configs(self, project_id, base_query):
         eval_configs = CustomEvalConfig.objects.filter(
+            _NOT_A_RESCORE_COPY,
             id__in=EvalLogger.objects.filter(
                 trace_id__in=Trace.objects.filter(project_id=project_id).values("id")
             )
@@ -3053,7 +3060,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # table's leading sort key, so unbounded-in-time stays memory-safe
             # (no OOM) unlike the old trace-join discovery.
             project_configs = CustomEvalConfig.objects.filter(
-                project_id=project_id, deleted=False
+                _NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
             )
             if eval_id := query.get("eval_id"):
                 project_configs = project_configs.filter(pk=eval_id)
@@ -3898,6 +3905,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             # Get all eval configs from the project version
             eval_configs = CustomEvalConfig.objects.filter(
+                _NOT_A_RESCORE_COPY,
                 id__in=EvalLogger.objects.filter(
                     trace_id__in=Trace.objects.filter(
                         project_version_id=project_version_id
@@ -5415,6 +5423,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         eval_config_ids = []
         if org_scope:
             eval_configs = CustomEvalConfig.objects.filter(
+                _NOT_A_RESCORE_COPY,
                 project_id__in=org_project_ids,
                 deleted=False,
             ).select_related("eval_template")
@@ -5428,7 +5437,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # finite by trace IDs + this finite config set.
             eval_configs = list(
                 CustomEvalConfig.objects.filter(
-                    project_id=project_id, deleted=False
+                    _NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
                 ).select_related("eval_template")
             )
             eval_config_ids = [str(c.id) for c in eval_configs]
@@ -7920,7 +7929,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # without page data simply render empty cells.
         project_configs = list(
             CustomEvalConfig.objects.filter(
-                project_id=project_id, deleted=False
+                _NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
             ).select_related("eval_template")
         )
         eval_configs = project_configs
