@@ -21,6 +21,7 @@ import { rlTrainingKeys } from "./keys";
  * @typedef {{ maskedApiKey: string, scope: "environment" | "workspace",
  *   createdAt: string | null }} RlTrainerKey
  * @typedef {{ environmentId: string, locked: boolean, lock: RlLock | null,
+ *   rlAvailable: boolean | null, unavailableReason: string | null,
  *   trainerKey: RlTrainerKey | null, sessions: RlSession[] }} RlAccess
  */
 
@@ -77,6 +78,9 @@ export const accessFromApi = (data = {}) => ({
   environmentId: data.environment_id,
   locked: Boolean(data.locked),
   lock: lockFromApi(data.lock) ?? null,
+  // Whether this environment can train, and why not; null from a backend that doesn't say.
+  rlAvailable: data.rl_available ?? null,
+  unavailableReason: data.reason ?? null,
   trainerKey: trainerKeyFromApi(data.trainer_key),
   sessions: (data.sessions ?? []).map(sessionFromApi),
 });

@@ -35,6 +35,7 @@ import {
   RUN_WAYS,
   SNIPPETS,
   snippetValues,
+  RL_ROW_COPY,
 } from "./rl.constants";
 import RlKeyStep from "./RlKeyStep";
 
@@ -117,6 +118,11 @@ export default function RlTrainingGuide({
 
   const locked = Boolean(access?.locked);
   const lock = access?.lock ?? null;
+  // rl_available covers trainer sessions only (your agent outside); null is an older backend.
+  const outsideOff = access?.rlAvailable === false && {
+    supported: false,
+    reason: access.unavailableReason || RL_ROW_COPY.unavailable,
+  };
   // The unlock dialog names the lock's environment and scenario versions, from the versions read.
   const active = locked
     ? (versions?.lockedVersions || []).find((one) => one.id === lock?.id) ??
@@ -393,7 +399,7 @@ export default function RlTrainingGuide({
         ))}
       </Box>
 
-      <WaysToTrain support={support} />
+      <WaysToTrain support={support} outsideOff={outsideOff} />
 
       <LockConfirm
         target={lockTarget}
@@ -434,11 +440,15 @@ const wayStatus = (way) => {
   return way.reason ? `${WAYS.notSupported}. ${way.reason}` : WAYS.notSupported;
 };
 
-// What each way needs, and whether it works here, from support/.
-function WaysToTrain({ support }) {
+// What each way needs, and whether it works here, from support/; outsideOff (rl-access says
+// trainer sessions can't run) overrides support/'s outside agent.
+function WaysToTrain({ support, outsideOff }) {
   const [open, setOpen] = useState(false);
   const reduce = usePrefersReducedMotion();
-  const data = support.data;
+  const data = support.data && {
+    ...support.data,
+    ...(outsideOff && { outsideAgent: outsideOff }),
+  };
   const cell = { px: 1.5, py: 0.75, typography: "s3", minWidth: 0 };
   const status = (way) =>
     support.isPending ? <Bar width="70%" height={12} /> : wayStatus(data[way]);
@@ -560,4 +570,7 @@ function WaysToTrain({ support }) {
     </Box>
   );
 }
-WaysToTrain.propTypes = { support: PropTypes.object.isRequired };
+WaysToTrain.propTypes = {
+  support: PropTypes.object.isRequired,
+  outsideOff: PropTypes.oneOfType([PropTypes.object, PropTypes.bool]),
+};

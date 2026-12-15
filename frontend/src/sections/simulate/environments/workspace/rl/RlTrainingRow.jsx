@@ -7,27 +7,31 @@ import { RL_COPY, RL_ROW_COPY } from "./rl.constants";
 import { TextLink } from "./RlTrainingGuide";
 import useOpenRlSetup from "./useOpenRlSetup";
 
-// The locked-version card's line into RL training. Voice has none, so it only says why.
-export default function RlTrainingRow({ envId, surface }) {
-  const voice = surface === "voice";
-  const access = useRlAccess(envId, { enabled: !voice });
+// The locked-version card's line into RL training.
+export default function RlTrainingRow({ envId }) {
+  const access = useRlAccess(envId);
   const lock = access.data?.locked ? access.data.lock : null;
+  // null from an older backend that doesn't say: treated as available.
+  const unavailable = access.data?.rlAvailable === false;
   const runs = useTrainingRuns(envId, { enabled: Boolean(lock) });
   const openRlSetup = useOpenRlSetup();
   // Held until the count lands too, so it doesn't pop in after the label.
-  const loading = !voice && (access.isPending || (lock && runs.isPending));
+  const loading = access.isPending || (lock && runs.isPending);
   const count = runs.data?.namedCount;
-  const text = voice
-    ? RL_ROW_COPY.voice
-    : lock
-      ? [
-          RL_ROW_COPY.openOn(lock.label),
-          count ? RL_ROW_COPY.runs(count) : null,
-          lock.stale ? RL_ROW_COPY.stale : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : RL_ROW_COPY.notLocked;
+  const reason = unavailable
+    ? access.data.unavailableReason || RL_ROW_COPY.unavailable
+    : null;
+  // A lock is real even when trainers can't connect, so its label and runs still show.
+  const text = lock
+    ? [
+        RL_ROW_COPY.openOn(lock.label),
+        count ? RL_ROW_COPY.runs(count) : null,
+        lock.stale ? RL_ROW_COPY.stale : null,
+        reason,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : reason || RL_ROW_COPY.notLocked;
 
   return (
     <Stack
@@ -35,7 +39,14 @@ export default function RlTrainingRow({ envId, surface }) {
       alignItems="center"
       spacing={1}
       data-testid="rl-training-row"
-      sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}
+      // minHeight: the row's height with its small button, so it doesn't jump when the button shows.
+      sx={{
+        borderTop: 1,
+        borderColor: "divider",
+        px: 1.5,
+        py: 1.25,
+        minHeight: 49,
+      }}
     >
       <Typography
         sx={{
@@ -75,7 +86,8 @@ export default function RlTrainingRow({ envId, surface }) {
           </Typography>
         </OverflowTooltip>
       )}
-      {!voice && (
+      {/* rl-access only refuses trainer sessions; the drawer still explains locking and the hosted way. */}
+      {!access.isPending && (
         <Button
           size="small"
           variant="outlined"
@@ -91,5 +103,4 @@ export default function RlTrainingRow({ envId, surface }) {
 
 RlTrainingRow.propTypes = {
   envId: PropTypes.string.isRequired,
-  surface: PropTypes.string.isRequired,
 };

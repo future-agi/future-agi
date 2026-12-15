@@ -6,10 +6,6 @@ import { RUNS_PAGE_SIZE } from "src/api/rl-training/trainingRuns";
 // Opens the RL training drawer.
 export const RL_SETUP_PARAM = "rlSetup";
 
-// RL needs the detail's surface: unknown until it lands, and voice has no RL.
-export const rlAvailable = (env) =>
-  Boolean(env?.surface) && env.surface !== "voice";
-
 // The trainer's view of one lock: its names, each a placeholder until known, and key
 // placeholders until a key is made in the drawer (the guide fills those in).
 // envName serves "your agent outside"; modelEnvName serves "only your model outside".
@@ -410,7 +406,8 @@ export const RL_ROW_COPY = {
   openOn: (label) => `Open on ${label}`,
   stale: "lock is stale",
   runs: (count) => `${count.toLocaleString()} run${count === 1 ? "" : "s"}`,
-  voice: "Not for voice · sessions are text and tool calls",
+  // When rl-access says unavailable without a reason.
+  unavailable: "RL training isn't available for this environment.",
   loadError: "Couldn't load RL training.",
 };
 

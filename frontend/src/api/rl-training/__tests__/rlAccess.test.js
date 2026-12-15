@@ -6,6 +6,8 @@ describe("accessFromApi", () => {
     const access = accessFromApi({
       environment_id: "env-1",
       locked: true,
+      rl_available: true,
+      reason: null,
       lock: {
         id: "lock-1",
         label: "2026.12.1",
@@ -46,6 +48,10 @@ describe("accessFromApi", () => {
         },
       ],
     });
+    expect(access).toMatchObject({
+      rlAvailable: true,
+      unavailableReason: null,
+    });
     expect(access.lock).toMatchObject({
       id: "lock-1",
       lockedAt: "2026-12-13T09:00:00Z",
@@ -85,6 +91,9 @@ describe("accessFromApi", () => {
       environmentId: "env-1",
       locked: false,
       lock: null,
+      // An older backend sends no rl_available: null, read as available.
+      rlAvailable: null,
+      unavailableReason: null,
       trainerKey: null,
       sessions: [],
     });
