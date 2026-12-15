@@ -65,3 +65,25 @@ def test_startup_tighten_protects_existing_bundled_bucket(monkeypatch):
     )
     assert "startup-bucket" in storage_client._checked_bucket_policies
     client.set_bucket_policy.assert_called_once()
+
+
+def test_startup_tighten_never_raises_when_minio_is_unreachable(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from urllib3.exceptions import MaxRetryError
+
+    from tfc.utils import storage_client
+
+    storage_client._checked_bucket_policies.discard("down-bucket")
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+    monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
+
+    client = MagicMock()
+    client.bucket_exists.side_effect = MaxRetryError(None, "/down-bucket")
+    monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+
+    assert (
+        storage_client.tighten_bundled_bucket_policy_on_startup("down-bucket")
+        is False
+    )
+    assert "down-bucket" not in storage_client._checked_bucket_policies
