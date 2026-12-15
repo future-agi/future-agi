@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.orthanc-server.com/",
+    "sha256": "1123ea959c98f94a4dd6a6c937791b0f190fc32a28ce6762dffb1f5e0b81357a"
+  },
+  "tools": [
+    {
+      "name": "list_dicom_studies",
+      "title": "List Orthanc DICOM dicom studies",
+      "description": "Retrieve a paginated list of dicom studies from Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dicom studies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dicom_study",
+      "title": "Get Orthanc DICOM dicom study",
+      "description": "Fetch full details for one Orthanc DICOM dicom study by study_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studies/{study_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "description": "Orthanc DICOM dicom study identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "study_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dicom_study",
+      "title": "Delete Orthanc DICOM dicom study",
+      "description": "Permanently delete a dicom study from Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/studies/{study_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "description": "Orthanc DICOM dicom study identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "study_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dicom_series",
+      "title": "List Orthanc DICOM dicom series",
+      "description": "Retrieve a paginated list of dicom series from Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dicom series per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dicom_series_item",
+      "title": "Get Orthanc DICOM dicom series item",
+      "description": "Fetch full details for one Orthanc DICOM dicom series item by series_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/series/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "Orthanc DICOM dicom series item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dicom_series_item",
+      "title": "Delete Orthanc DICOM dicom series item",
+      "description": "Permanently delete a dicom series item from Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/series/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "Orthanc DICOM dicom series item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dicom_instances",
+      "title": "List Orthanc DICOM dicom instances",
+      "description": "Retrieve a paginated list of dicom instances from Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dicom instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dicom_instance",
+      "title": "Get Orthanc DICOM dicom instance",
+      "description": "Fetch full details for one Orthanc DICOM dicom instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Orthanc DICOM dicom instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dicom_instance",
+      "title": "Create Orthanc DICOM dicom instance",
+      "description": "Create a new dicom instance record in Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dicom_b64": {
+            "type": "string",
+            "description": "Base64 DICOM Part-10 file payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "dicom_b64"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dicom_instance",
+      "title": "Delete Orthanc DICOM dicom instance",
+      "description": "Permanently delete a dicom instance from Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Orthanc DICOM dicom instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pacs_modalities",
+      "title": "List Orthanc DICOM pacs modalities",
+      "description": "Retrieve a paginated list of pacs modalities from Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/modalities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pacs modalities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pacs_modality",
+      "title": "Get Orthanc DICOM pacs modality",
+      "description": "Fetch full details for one Orthanc DICOM pacs modality by modality_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/modalities/{modality_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modality_name": {
+            "type": "string",
+            "description": "Orthanc DICOM pacs modality identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "modality_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pacs_modality",
+      "title": "Create Orthanc DICOM pacs modality",
+      "description": "Create a new pacs modality record in Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/modalities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aet": {
+            "type": "string",
+            "description": "DICOM Application Entity Title"
+          },
+          "host": {
+            "type": "string",
+            "description": "Remote PACS hostname"
+          },
+          "port": {
+            "type": "integer",
+            "description": "DICOM port e.g. 4242"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "aet",
+          "host",
+          "port"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pacs_modality",
+      "title": "Update Orthanc DICOM pacs modality",
+      "description": "Update fields on an existing Orthanc DICOM pacs modality.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/modalities/{modality_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modality_name": {
+            "type": "string",
+            "description": "Orthanc DICOM pacs modality identifier"
+          },
+          "aet": {
+            "type": "string",
+            "description": "DICOM Application Entity Title"
+          },
+          "host": {
+            "type": "string",
+            "description": "Remote PACS hostname"
+          },
+          "port": {
+            "type": "integer",
+            "description": "DICOM port e.g. 4242"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "modality_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pacs_modality",
+      "title": "Delete Orthanc DICOM pacs modality",
+      "description": "Permanently delete a pacs modality from Orthanc DICOM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/modalities/{modality_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modality_name": {
+            "type": "string",
+            "description": "Orthanc DICOM pacs modality identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "modality_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "anonymize_dicom_study",
+      "title": "Anonymize DICOM study PHI",
+      "description": "De-identify patient PHI tags on a DICOM study for research export.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/studies/{study_id}/anonymize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "description": "Orthanc study UUID"
+          },
+          "keep_tags": {
+            "type": "array",
+            "description": "Optional DICOM tags to retain",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "study_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "route_study_to_pacs",
+      "title": "C-STORE DICOM study to PACS",
+      "description": "Push a DICOM imaging study over C-STORE to a configured PACS modality.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/modalities/{modality_name}/store"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modality_name": {
+            "type": "string",
+            "description": "Target PACS modality alias"
+          },
+          "resources": {
+            "type": "array",
+            "description": "Orthanc study or series UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "modality_name",
+          "resources"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "find_dicom_tags",
+      "title": "Query DICOM metadata tags",
+      "description": "Search indexed DICOM studies by Modality, StudyDate, or PatientID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/tools/find"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "type": "string",
+            "description": "Study, Series, or Instance"
+          },
+          "query": {
+            "type": "object",
+            "description": "DICOM tag match criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "level",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "render_dicom_preview",
+      "title": "Render DICOM slice PNG preview",
+      "description": "Fetch a window-leveled PNG image frame of a specific CT or MRI slice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instances/{instance_id}/preview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Orthanc instance UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.orthanc-server.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

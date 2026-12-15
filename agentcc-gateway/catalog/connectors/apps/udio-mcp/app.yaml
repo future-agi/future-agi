@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "udio-mcp"
+version: "1.0.0"
+name: "Udio MCP"
+description: "Compose multi-genre music tracks, remix stems, and extend audio clips on Udio MCP."
+vendor:
+  name: "Udio"
+  domains:
+    - "udio.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ai-audio"
+  - "music"
+  - "mcp"
+tags:
+  - "udio"
+  - "audio-generation"
+  - "stems"
+  - "mcp"
+docsUrl: "https://www.udio.com/guide"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.udio.com/guide"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
