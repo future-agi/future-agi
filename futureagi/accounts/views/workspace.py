@@ -393,6 +393,12 @@ class WorkspaceManagementView(APIView):
                 "Workspace detail POST is not supported; use /accounts/workspaces/ to create a workspace"
             )
 
+        # Inviting members with the new workspace is a member change; refuse
+        # organization API keys before any role, workspace, or name checks.
+        emails = request.validated_data.get("emails", [])
+        if emails:
+            refuse_org_api_key_change(request)
+
         # A bound key acts only in its own workspace, so it creates none.
         if _is_workspace_bound_key(request):
             return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
@@ -446,11 +452,7 @@ class WorkspaceManagementView(APIView):
         enforce_workspace_plan_limit(organization)
 
         # Validate emails and role
-        emails = request.validated_data.get("emails", [])
         role = request.validated_data.get("role", "")
-        if emails:
-            # Inviting members with the new workspace is a member change.
-            refuse_org_api_key_change(request)
 
         if not isinstance(emails, list):
             return self._gm.bad_request("Emails must be a list")
