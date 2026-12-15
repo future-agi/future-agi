@@ -941,8 +941,9 @@ const piiReadChunk = 1000
 //     live.
 //   - hidden simulation project (simulation_agent_id set): a live source
 //     project of its agent has the flag on, or a live project with that
-//     source's organization, workspace (NULL matching NULL) and name has it
-//     on. The sources are the agent's production project and the project of
+//     source's organization, workspace (NULL matching NULL, plus the
+//     organization's active default workspace when the source has no
+//     workspace) and name has it on. The sources are the agent's production project and the project of
 //     its observability provider. The name-wide set of a live source
 //     includes the source row, so the source's own flag counts.
 //

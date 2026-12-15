@@ -79,7 +79,8 @@ func readPII(t *testing.T, r *PGResolver, ids ...string) map[string]PIIRead {
 
 // The setting of a project is that of its name: on when any live project of
 // that name in the same organization and workspace, of any trace_type, has
-// it on. A NULL workspace matches only a NULL workspace.
+// it on. A NULL workspace matches a NULL workspace and the organization's
+// active default workspace.
 func TestPostgresPIINameWideAcrossTraceTypes(t *testing.T) {
 	pool := routingDatabase(t)
 	f := routingFixture{t: t, pool: pool}
