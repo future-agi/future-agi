@@ -3770,6 +3770,22 @@ def require_rl_usage(
     )
 
 
+_VOICE_RL_REFUSAL = (
+    "RL sessions run chat environments only; this environment is a voice environment."
+)
+
+
+def rl_availability(environment: HostedHarnessJob) -> tuple[bool, str | None]:
+    """Whether ``environment`` can be trained with RL, and a plain reason when not."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    if _resolve_scenario_modality(environment, {}) == "voice":
+        return False, _VOICE_RL_REFUSAL
+    if (refusal := rl_built.cua_rl_refusal(environment)) is not None:
+        return False, refusal.message
+    return True, None
+
+
 def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
     """RL episodes are chat: a voice environment is refused, as train-my-model refuses it, so a
     session is only ever checked and charged on the chat rail. The modality is read the way the
@@ -3777,12 +3793,7 @@ def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
     if lock is not None and _resolve_scenario_modality(lock.environment, {}) == "voice":
-        raise _refuse(
-            "environment_not_chat",
-            "RL sessions run chat environments only; this environment is a voice"
-            " environment.",
-            422,
-        )
+        raise _refuse("environment_not_chat", _VOICE_RL_REFUSAL, 422)
 
 
 def _valid_usage_record(session: RlSession, record: Any) -> dict | None:
@@ -4112,12 +4123,15 @@ def rl_access(
         .order_by("-locked_at")
         .first()
     )
+    available, reason = rl_availability(environment)
     body: dict[str, Any] = {
         "environment_id": str(environment.id),
         "locked": lock is not None,
         "lock": None,
         "surface": env_surface,
         "trainer_key": trainer_key_of(environment),
+        "rl_available": available,
+        "reason": reason,
         "sessions": [],
     }
     if lock is None:
