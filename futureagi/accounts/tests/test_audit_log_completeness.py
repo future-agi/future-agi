@@ -593,7 +593,11 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
 
     # Reactivate soft-deleted membership
     deleted_mem = SimpleNamespace(
-        deleted=True, is_active=False, role="member", invited_by=None, save=MagicMock()
+        deleted=True,
+        is_active=False,
+        role="workspace_member",
+        invited_by=None,
+        save=MagicMock(),
     )
     with (
         patch(
@@ -606,7 +610,7 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
     ):
         mock_active.return_value.first.return_value = None
         mock_deleted.return_value.first.return_value = deleted_mem
-        view._add_user_to_workspace(target, ws, "member", owner)
+        view._add_user_to_workspace(target, ws, "workspace_member", owner)
 
     assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_REACTIVATED
     assert mock_log.call_args.kwargs["target_id"] == target.id
@@ -624,7 +628,7 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
     ):
         mock_active.return_value.first.return_value = None
         mock_deleted.return_value.first.return_value = None
-        view._add_user_to_workspace(target, ws, "member", owner)
+        view._add_user_to_workspace(target, ws, "workspace_member", owner)
 
     assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_ADDED
     assert mock_log.call_args.kwargs["target_id"] == target.id

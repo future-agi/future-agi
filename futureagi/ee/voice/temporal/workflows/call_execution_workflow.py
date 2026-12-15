@@ -83,6 +83,8 @@ with workflow.unsafe.imports_passed_through():
 _REQUIRE_CALL_DATA_PATCH = "require-fetched-call-data"
 # A Vapi call result counts only when the read returned the initiated call id.
 _CALL_RESULT_TRUST_PATCH = "call-result-trust-v1"
+# Extend the verified-result rule to non-Vapi providers (LiveKit, Bland, Retell).
+_ALL_PROVIDER_RESULT_TRUST_PATCH = "call-result-trust-all-providers-v1"
 # A poll the provider refused for good bills the duration the monitor verified.
 _MONITOR_UNREADABLE_BILL_PATCH = "monitor-unreadable-bill-v1"
 
@@ -105,9 +107,10 @@ def _is_unavailable_result_read(error: ActivityError) -> bool:
     cause = error.cause
     if isinstance(cause, ActivityTimeoutError):
         return True
-    return (
-        isinstance(cause, ApplicationError) and cause.type == "VapiCallDataFetchError"
-    )
+    return isinstance(cause, ApplicationError) and cause.type in {
+        "VapiCallDataFetchError",
+        "CallDataFetchError",
+    }
 
 
 @workflow.defn
@@ -787,8 +790,11 @@ class CallExecutionWorkflow:
                 fetch_persist_result = FetchAndPersistCallResultOutput(success=False)
 
             trust = workflow.patched(_CALL_RESULT_TRUST_PATCH)
-            if trust and vapi_result:
-                # A Vapi result counts only when this run's read returned the
+            trust_result = trust and (
+                vapi_result or workflow.patched(_ALL_PROVIDER_RESULT_TRUST_PATCH)
+            )
+            if trust_result:
+                # A call result counts only when this run's read returned the
                 # initiated call id. Anything else is unavailable: billed on the
                 # monitored duration, with nothing derived from it.
                 expected_id = self._provider_call_id or ""
