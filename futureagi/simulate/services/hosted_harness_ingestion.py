@@ -2814,7 +2814,7 @@ def _ingest_hosted_visual_artifacts(
 def parse_hosted_tool_trace_rows(
     artifact: HostedHarnessArtifact,
 ) -> list[dict[str, Any]]:
-    """Read raw JSONL dict rows from a sealed tool_trace artifact."""
+    """Read tool calls from a sealed tool_trace, excluding the kit's stray_calls summary."""
     response = None
     try:
         response = get_storage_client().get_object(
@@ -2829,7 +2829,7 @@ def parse_hosted_tool_trace_rows(
                 value = _load_artifact_json(line, field="tool trace artifact")
             except json.JSONDecodeError:
                 continue
-            if isinstance(value, dict):
+            if isinstance(value, dict) and value.keys() != {"stray_calls"}:
                 rows.append(value)
         return rows
     finally:
