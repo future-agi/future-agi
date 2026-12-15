@@ -1931,6 +1931,12 @@ class MemberRemoveAPIView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
+        from accounts.services.gateway_key_refs import (
+            list_member_created_gateway_keys,
+        )
+
+        created_gateway_keys = list_member_created_gateway_keys(organization, user_id)
+
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(
             organization=organization,
@@ -1947,6 +1953,7 @@ class MemberRemoveAPIView(APIView):
             {
                 "message": "Member removed from organization.",
                 "user_id": str(user_id),
+                "created_gateway_keys": created_gateway_keys,
             }
         )
 

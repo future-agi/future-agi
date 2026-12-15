@@ -551,6 +551,8 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
+        if not isinstance(dataset.dataset_config, dict):
+            dataset.dataset_config = {}
         dataset.dataset_config.update(
             {
                 "eval_recommendations": recommend_evals,
@@ -678,7 +680,10 @@ def create_synthetic_dataset(
 
 def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
     """Mark running synthetic columns/cells as failed and record the error on dataset_config."""
-    reason = str(error_message or "Synthetic dataset generation failed")
+    reason = (
+        str(error_message or "Synthetic dataset generation failed.").strip()
+        or "Synthetic dataset generation failed."
+    )
     try:
         Column.no_workspace_objects.filter(
             dataset_id=dataset_id,
@@ -700,7 +705,8 @@ def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
                 if isinstance(dataset.dataset_config, dict)
                 else {}
             )
-            config["synthetic_generation_error"] = reason
+            config["synthetic_generation_status"] = "failed"
+            config["synthetic_generation_error"] = reason[:1000]
             dataset.dataset_config = config
             dataset.save(update_fields=["dataset_config", "updated_at"])
     except Exception:

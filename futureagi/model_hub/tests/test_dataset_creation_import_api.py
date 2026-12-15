@@ -1090,6 +1090,7 @@ def test_synthetic_config_rejects_other_workspace_before_usage_or_mutation(
 def test_update_synthetic_invalid_regenerate_does_not_mutate_dataset(
     auth_client, organization, workspace, user, monkeypatch
 ):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     original_config = _synthetic_create_payload("Active Synthetic Dataset")
     dataset = Dataset.objects.create(
         name="Active Synthetic Dataset",
@@ -1143,6 +1144,7 @@ def test_update_synthetic_invalid_regenerate_does_not_mutate_dataset(
 def test_update_synthetic_row_limit_refusal_does_not_mutate_dataset(
     auth_client, organization, workspace, user, monkeypatch
 ):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     original_config = _synthetic_create_payload(
         "Limited Synthetic Dataset",
         columns=[
@@ -1252,6 +1254,7 @@ def test_update_synthetic_row_limit_refusal_does_not_mutate_dataset(
 def test_add_synthetic_data_accepts_columns_without_skip_or_is_new(
     auth_client, organization, workspace, user, monkeypatch
 ):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     dataset = Dataset.objects.create(
         name="Minimal Column Payload Dataset",
         organization=organization,
