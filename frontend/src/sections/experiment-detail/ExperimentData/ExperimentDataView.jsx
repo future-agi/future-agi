@@ -1,5 +1,6 @@
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -15,6 +16,8 @@ import {
 } from "@mui/material";
 import { useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import axios, { endpoints } from "src/utils/axios";
 import EvaluationDrawer from "src/sections/common/EvaluationDrawer/EvaluationDrawer";
 import {
@@ -145,6 +148,10 @@ function useEvaluationToastFloor(hostRef, open, experimentId, ready) {
  */
 function ExperimentDataView() {
   const { experimentId } = useParams();
+  const role = useContext(AuthContext)?.role;
+  const canEditExperiment = role
+    ? Boolean(RolePermission.PROTOTYPING[PERMISSIONS.CREATE_EXP][role])
+    : true;
   const queryClient = useQueryClient();
   const { evaluateOpen, setEvaluateOpen } = useExperimentDetailContext();
   const url = useResultsUrlState();
@@ -308,6 +315,7 @@ function ExperimentDataView() {
         mode="experiment"
         experimentId={experimentId}
         initialRuns={runs}
+        readOnly={!canEditExperiment}
         onBaselineChange={(id) =>
           url.patch({ baseline: id === defaultBaseline ? null : id })
         }

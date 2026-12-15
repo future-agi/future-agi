@@ -7,12 +7,14 @@ import {
   IconButton,
   Skeleton,
   Stack,
+  Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
 import React, {
   lazy,
   Suspense,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -38,6 +40,9 @@ import axiosInstance, { endpoints } from "src/utils/axios";
 import { useMuteAlertsMutation } from "../../useMuteAlerMutation";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAlertStore } from "../../store/useAlertStore";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
 import { useAlertSheetView } from "../../store/useAlertSheetView";
 import { AlertTableSkeleton } from "../AlertSkeletons";
 import { isAlertMuted } from "../../common";
@@ -53,6 +58,10 @@ const AlertDetails = lazy(() => import("./AlertDetails"));
 export default function AlertsSheetView() {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
+  const role = useContext(AuthContext)?.role;
+  const canManageAlerts = role
+    ? Boolean(RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role])
+    : true;
   const {
     openCreateAlerts,
     openSheetView,
@@ -449,31 +458,40 @@ export default function AlertsSheetView() {
                 gap={1.5}
                 sx={{ flexWrap: { xs: "wrap", md: "nowrap" } }}
               >
-                <Button
-                  variant="outlined"
-                  size="small"
-                  data-alert-sheet-action={alertIsMuted ? "unmute" : "mute"}
-                  startIcon={
-                    alertIsMuted ? (
-                      <SvgColor src="/assets/icons/ic_mute.svg" />
-                    ) : (
-                      <SvgColor src="/assets/icons/ic_unmute.svg" />
-                    )
-                  }
-                  disabled={isMutingAlerts}
-                  onClick={handleToggleMute}
-                >
-                  {alertIsMuted ? "Unmute" : "Mute"}
-                </Button>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  data-alert-sheet-action="duplicate"
-                  startIcon={<SvgColor src="/assets/icons/ic_duplicate.svg" />}
-                  onClick={() => setDuplicateModal(true)}
-                >
-                  Duplicate
-                </Button>
+                <Tooltip title={!canManageAlerts ? VIEWER_CANT_CREATE_ALERTS : ""}>
+                  <span>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      data-alert-sheet-action={alertIsMuted ? "unmute" : "mute"}
+                      startIcon={
+                        alertIsMuted ? (
+                          <SvgColor src="/assets/icons/ic_mute.svg" />
+                        ) : (
+                          <SvgColor src="/assets/icons/ic_unmute.svg" />
+                        )
+                      }
+                      disabled={isMutingAlerts || !canManageAlerts}
+                      onClick={handleToggleMute}
+                    >
+                      {alertIsMuted ? "Unmute" : "Mute"}
+                    </Button>
+                  </span>
+                </Tooltip>
+                <Tooltip title={!canManageAlerts ? VIEWER_CANT_CREATE_ALERTS : ""}>
+                  <span>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      data-alert-sheet-action="duplicate"
+                      startIcon={<SvgColor src="/assets/icons/ic_duplicate.svg" />}
+                      disabled={!canManageAlerts}
+                      onClick={() => setDuplicateModal(true)}
+                    >
+                      Duplicate
+                    </Button>
+                  </span>
+                </Tooltip>
                 <Button
                   variant="outlined"
                   size="small"
@@ -484,16 +502,20 @@ export default function AlertsSheetView() {
                 >
                   View Trace
                 </Button>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  data-alert-sheet-action="edit"
-                  startIcon={<SvgColor src="/assets/icons/ic_edit.svg" />}
-                  disabled={!hasLoadedAlertDetails}
-                  onClick={handleEditClick}
-                >
-                  Edit Rule
-                </Button>
+                <Tooltip title={!canManageAlerts ? VIEWER_CANT_CREATE_ALERTS : ""}>
+                  <span>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      data-alert-sheet-action="edit"
+                      startIcon={<SvgColor src="/assets/icons/ic_edit.svg" />}
+                      disabled={!hasLoadedAlertDetails || !canManageAlerts}
+                      onClick={handleEditClick}
+                    >
+                      Edit Rule
+                    </Button>
+                  </span>
+                </Tooltip>
               </Stack>
             </Stack>
           </Stack>

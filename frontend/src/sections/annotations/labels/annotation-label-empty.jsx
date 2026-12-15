@@ -5,9 +5,13 @@ import Iconify from "src/components/iconify";
 
 AnnotationLabelEmpty.propTypes = {
   onCreateClick: PropTypes.func.isRequired,
+  canWrite: PropTypes.bool,
 };
 
-export default function AnnotationLabelEmpty({ onCreateClick }) {
+export default function AnnotationLabelEmpty({
+  onCreateClick,
+  canWrite = true,
+}) {
   return (
     <EmptyState
       icon="solar:tag-linear"
@@ -19,10 +23,16 @@ export default function AnnotationLabelEmpty({ onCreateClick }) {
           variant="contained"
           color="primary"
           startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          disabled={!canWrite}
           onClick={onCreateClick}
         >
           Create label
         </Button>
+      }
+      actionDisabledReason={
+        !canWrite
+          ? "Viewers can't create annotation labels. Ask a workspace admin for Member access."
+          : undefined
       }
       docsHref="https://docs.futureagi.com/docs/annotations/concepts/labels"
     />
