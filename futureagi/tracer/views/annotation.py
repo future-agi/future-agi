@@ -1342,13 +1342,20 @@ class BulkAnnotationView(APIView):
                 )  # BulkAnnotationView only handles observation_span
                 key = (source_type, source_obj.pk if source_obj else None)
                 if key not in source_groups:
-                    source_groups[key] = {"source_obj": source_obj, "label_ids": []}
+                    source_groups[key] = {
+                        "source_obj": source_obj,
+                        "label_ids": [],
+                        "organization": score.organization,
+                    }
                 source_groups[key]["label_ids"].append(score.label_id)
 
             for (source_type, _), group in source_groups.items():
                 try:
                     _auto_create_queue_items_for_default_queues(
-                        source_type, group["source_obj"], group["label_ids"]
+                        source_type,
+                        group["source_obj"],
+                        group["label_ids"],
+                        organization=group["organization"],
                     )
                     _auto_complete_queue_items(source_type, group["source_obj"], user)
                 except Exception:
