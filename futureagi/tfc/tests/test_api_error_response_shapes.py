@@ -19,10 +19,6 @@ PROTOCOL_COMPATIBILITY_ALLOWLIST = {
         "The B8 deployment run-event intake implements the "
         "omega-deploy-run-event/v1 conformance envelope ({error: {code, message}})."
     ),
-    Path("futureagi/accounts/views/omega_trigger_admission.py"): (
-        "The internal Omega trigger admission route answers Omega EE in the "
-        "exact {error} machine shape it parses."
-    ),
 }
 
 RAW_ERROR_DEBT_BY_FILE = {
