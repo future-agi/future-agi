@@ -970,6 +970,9 @@ _STRUCTURED_EVENTS = (
     "vapi_api_error",
     "insight_stage_failed",
     "model_check_failed",
+    "retell_poll_backoff",
+    "retell_store_incomplete",
+    "retell_watermark_stale",
     # Sign-in callback failures (saml2_auth.views), titled by stage.
     "oauth_callback_failed",
     "oauth_token_exchange_failed",
@@ -1574,6 +1577,36 @@ def _profiles_sampler(sampling_context: dict) -> float:
     return 0.0 if forced_request(sampling_context) else PROFILES_SAMPLE_RATE
 
 
+_SENTRY_RELEASE_ENV_VARS = (
+    "SENTRY_RELEASE",
+    "APP_VERSION",
+    "FUTURE_AGI_VERSION",
+    "SERVICE_VERSION",
+    "GIT_SHA",
+)
+_SENTRY_RELEASE_PLACEHOLDERS = frozenset({"", "unknown", "latest"})
+
+
+def _resolve_sentry_release() -> str:
+    """Resolve the Sentry release tag from runtime or image metadata env vars.
+
+    Skips empty values and non-release placeholders (``unknown``, ``latest``),
+    and prefers a concrete release/SHA over the unversioned ``dev`` default.
+    """
+    dev_fallback: str | None = None
+    for name in _SENTRY_RELEASE_ENV_VARS:
+        value = (os.getenv(name) or "").strip()
+        lowered = value.lower()
+        if lowered in _SENTRY_RELEASE_PLACEHOLDERS:
+            continue
+        if lowered == "dev":
+            if dev_fallback is None:
+                dev_fallback = value
+            continue
+        return value
+    return dev_fallback or "unknown"
+
+
 def init_sentry(
     component: str = "django",
     tags: dict | None = None,
@@ -1679,7 +1712,7 @@ def init_sentry(
             integrations=integrations,
             # Environment and release
             environment=ENV_TYPE,
-            release=os.getenv("APP_VERSION", os.getenv("GIT_SHA", "unknown")),
+            release=_resolve_sentry_release(),
             # Tracing configuration
             enable_tracing=True,
             traces_sampler=_get_traces_sampler(),
@@ -1785,6 +1818,8 @@ def capture_message(
     level: str = "info",
     context: dict | None = None,
     tags: dict | None = None,
+    fingerprint: list[str] | None = None,
+    extra: dict | None = None,
 ) -> str | None:
     """
     Capture a message to Sentry.
@@ -1794,6 +1829,8 @@ def capture_message(
         level: Log level ("debug", "info", "warning", "error", "fatal")
         context: Additional context data
         tags: Additional tags for filtering
+        fingerprint: Optional custom Sentry issue grouping fingerprint
+        extra: Optional additional key/value metadata attached to the scope
 
     Returns:
         The Sentry event ID if captured, None otherwise
@@ -1811,6 +1848,11 @@ def capture_message(
             if tags:
                 for key, value in tags.items():
                     scope.set_tag(key, value)
+            if fingerprint is not None:
+                scope.fingerprint = list(fingerprint)
+            if extra:
+                for key, value in extra.items():
+                    scope.set_extra(key, value)
             return sentry_sdk.capture_message(message, level=level)
     except Exception:
         return None

@@ -121,6 +121,8 @@ export const paths = {
           `${ROOTS.DASHBOARD}/simulate/environments/design/${draftId}`,
         workspaceTab: (envId, tab) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}?tab=${tab}`,
+        adaptation: (jobId) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/${jobId}?view=adaptation`,
         execution: (envId, testId, executionId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/runs/${testId}/${executionId}`,
         improvement: (envId, fixId) =>
@@ -162,6 +164,12 @@ export const paths = {
       overview: `${ROOTS.DASHBOARD}/gateway`,
       keys: `${ROOTS.DASHBOARD}/gateway/keys`,
       providers: `${ROOTS.DASHBOARD}/gateway/providers`,
+      accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
+      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
+      integrations: `${ROOTS.DASHBOARD}/gateway/connectors`,
+      models: `${ROOTS.DASHBOARD}/gateway/models`,
+      playground: `${ROOTS.DASHBOARD}/gateway/playground`,
+      capabilities: `${ROOTS.DASHBOARD}/gateway/capabilities`,
       guardrails: {
         root: `${ROOTS.DASHBOARD}/gateway/guardrails`,
         overview: `${ROOTS.DASHBOARD}/gateway/guardrails`,
@@ -173,18 +181,67 @@ export const paths = {
         logs: `${ROOTS.DASHBOARD}/gateway/guardrails/logs`,
       },
       budgets: `${ROOTS.DASHBOARD}/gateway/budgets`,
+      billing: {
+        root: `${ROOTS.DASHBOARD}/gateway/billing`,
+        credits: `${ROOTS.DASHBOARD}/gateway/billing/credits`,
+        history: `${ROOTS.DASHBOARD}/gateway/billing/history`,
+        usage: `${ROOTS.DASHBOARD}/gateway/billing/usage`,
+      },
       monitoring: `${ROOTS.DASHBOARD}/gateway/monitoring`,
       logs: `${ROOTS.DASHBOARD}/gateway/logs`,
       analytics: `${ROOTS.DASHBOARD}/gateway/analytics`,
       webhooks: `${ROOTS.DASHBOARD}/gateway/webhooks`,
       sessions: `${ROOTS.DASHBOARD}/gateway/sessions`,
+      runs: `${ROOTS.DASHBOARD}/gateway/runs`,
+      runDetail: (runId) =>
+        `${ROOTS.DASHBOARD}/gateway/runs/${encodeURIComponent(runId)}`,
       customProperties: `${ROOTS.DASHBOARD}/gateway/custom-properties`,
       fallbacks: `${ROOTS.DASHBOARD}/gateway/fallbacks`,
+      policies: {
+        root: `${ROOTS.DASHBOARD}/gateway/policies`,
+        access: `${ROOTS.DASHBOARD}/gateway/policies/access`,
+        data: `${ROOTS.DASHBOARD}/gateway/policies/data`,
+        presets: `${ROOTS.DASHBOARD}/gateway/policies/presets`,
+        versions: `${ROOTS.DASHBOARD}/gateway/policies/versions`,
+        rollout: `${ROOTS.DASHBOARD}/gateway/policies/rollout`,
+      },
+      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
       mcp: `${ROOTS.DASHBOARD}/gateway/mcp`,
       experiments: `${ROOTS.DASHBOARD}/gateway/experiments`,
       settings: `${ROOTS.DASHBOARD}/gateway/settings`,
     },
     agents: `${ROOTS.DASHBOARD}/agents`,
     falconAI: `${ROOTS.DASHBOARD}/falcon-ai`,
+    // Agent workspace & infrastructure routes (registered when VITE_OMEGA_CONSOLE=1).
+    studio: `${ROOTS.DASHBOARD}/studio`,
+    deployments: {
+      root: `${ROOTS.DASHBOARD}/deployments`,
+      new: `${ROOTS.DASHBOARD}/deployments/new`,
+      detail: (id, tab) =>
+        `${ROOTS.DASHBOARD}/deployments/${encodeURIComponent(id)}${
+          tab ? `/${encodeURIComponent(tab)}` : ""
+        }`,
+      agents: {
+        root: `${ROOTS.DASHBOARD}/deployments/agents`,
+        detail: (source, id) =>
+          `${ROOTS.DASHBOARD}/deployments/agents/${encodeURIComponent(
+            source,
+          )}/${encodeURIComponent(id)}`,
+      },
+    },
+    sandboxes: {
+      root: `${ROOTS.DASHBOARD}/sandboxes`,
+      detail: (id, tab) =>
+        `${ROOTS.DASHBOARD}/sandboxes/${encodeURIComponent(id)}${
+          tab ? `/${encodeURIComponent(tab)}` : ""
+        }`,
+    },
+    console: {
+      root: `${ROOTS.DASHBOARD}/console`,
+    },
+    omegaLanding: `${ROOTS.DASHBOARD}/home`,
+    hub: {
+      root: `${ROOTS.DASHBOARD}/hub`,
+    },
   },
 };

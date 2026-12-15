@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "recurly"
+version: "1.0.0"
+name: "Recurly"
+description: "Manage Recurly subscriber accounts, subscription plans, and invoices via Recurly REST API v3."
+vendor:
+  name: "Recurly"
+  domains:
+    - "recurly.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "billing"
+  - "finance"
+tags:
+  - "billing"
+  - "finance"
+docsUrl: "https://recurly.com/developers/api/v2021-02-25/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://recurly.com/developers/api/v2021-02-25/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://recurly.com/developers/api/v2021-02-25/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

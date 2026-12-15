@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: scrapingbee
+version: 1.0.0
+name: ScrapingBee
+description: "Scrape web pages, with proxies and JavaScript rendering, through ScrapingBee."
+vendor:
+  name: ScrapingBee
+  domains: [scrapingbee.com]
+eeCategory: research
+group: other
+categories: [web-scraping, data]
+tags: [scraping, proxies]
+docsUrl: https://mcp.scrapingbee.com/
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://mcp.scrapingbee.com/
+    fetchedAt: 2026-11-20

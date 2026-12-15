@@ -239,12 +239,13 @@ class InternalAPIView(AsyncAPIView):
         if not getattr(settings, self.legacy_secret_setting):
             raise _forbidden("Invalid token")
 
+        from tfc.utils.internal_secret import matches_internal_api_secret
+
         secret = settings.INTERNAL_API_SECRET
         if not secret:
             raise _forbidden("INTERNAL_API_SECRET not configured")
 
-        # Compare as UTF-8 bytes: compare_digest refuses non-ASCII str input.
-        if not secrets.compare_digest(token.encode("utf-8"), secret.encode("utf-8")):
+        if not matches_internal_api_secret(token):
             raise _forbidden("Invalid token")
         logger.info("livekit_api_legacy_secret_accepted", route=type(self).__name__)
 
@@ -1604,6 +1605,17 @@ async def _handle_room_finished(event) -> None:
     lk_data = provider_data.get(ProviderChoices.LIVEKIT, {})
     workflow_id = lk_data.get("workflow_id", "")
 
+    stored_room_sid = str(lk_data.get("room_sid") or "").strip()
+    event_room_sid = str(getattr(event.room, "sid", "") or "").strip()
+    if stored_room_sid and event_room_sid and event_room_sid != stored_room_sid:
+        logger.info(
+            "livekit_webhook_room_finished_sid_mismatch",
+            call_id=call_id,
+            event_room_sid=event_room_sid,
+            stored_room_sid=stored_room_sid,
+        )
+        return
+
     # Use agent worker's ended_reason if already written, otherwise default
     ended_reason = config.get("ended_reason", "") or "call_completed"
 
@@ -1650,7 +1662,9 @@ async def _handle_room_finished(event) -> None:
     )
 
     # Signal Temporal workflow
-    await _signal_temporal(call_id, workflow_id, duration_seconds, ended_reason)
+    await _signal_temporal(
+        call_id, workflow_id, duration_seconds, ended_reason, room_sid=event_room_sid
+    )
 
 
 async def _handle_egress_ended(event) -> None:
@@ -1688,6 +1702,8 @@ async def _signal_temporal(
     workflow_id: str,
     duration_seconds: int,
     ended_reason: str,
+    *,
+    room_sid: str = "",
 ) -> None:
     """Send call_ended signal to the Temporal workflow."""
     from simulate.models.test_execution import CallExecution
@@ -1707,14 +1723,14 @@ async def _signal_temporal(
 
         client = await get_client()
         handle = client.get_workflow_handle(workflow_id=workflow_id)
-        await handle.signal(
-            "call_ended",
-            args=[
-                CallExecution.CallStatus.COMPLETED,
-                duration_seconds,
-                ended_reason,
-            ],
-        )
+        signal_args: list = [
+            CallExecution.CallStatus.COMPLETED,
+            duration_seconds,
+            ended_reason,
+        ]
+        if room_sid:
+            signal_args.append(room_sid)
+        await handle.signal("call_ended", args=signal_args)
         logger.info(
             "livekit_webhook_temporal_signal_sent",
             call_id=call_id,

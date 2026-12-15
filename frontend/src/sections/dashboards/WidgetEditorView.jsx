@@ -1,5 +1,6 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
 import { copyToClipboard } from "src/utils/copyToClipboard";
+import { replayBlockProps } from "src/utils/replay-block";
 import { statusColors } from "src/utils/runStatus";
 import React, {
   useState,
@@ -302,7 +303,7 @@ const CHART_TYPES = [
   {
     label: "Distribution",
     value: "distribution",
-    icon: "mdi:chart-histogram",
+    icon: "solar:chart-2-linear",
     group: "other",
   },
 ];
@@ -354,7 +355,7 @@ const METRIC_CATEGORIES = [
   },
   {
     key: "simulation",
-    label: "Simulate",
+    label: "Environments",
     icon: "solar:bot-linear",
     source: "simulation",
   },
@@ -516,7 +517,7 @@ export function WidgetCatalogOption({ option, onSelect }) {
     both: "Traces, Datasets",
     traces: "Traces",
     datasets: "Datasets",
-    simulation: "Simulate",
+    simulation: "Environments",
     users: "Users",
     sessions: "Sessions",
     prompts: "Prompts",
@@ -2438,6 +2439,7 @@ export function FilterValuePickerPopup({
         {canSpecifyExactValue && (
           <ButtonBase
             component="div"
+            {...replayBlockProps()}
             data-widget-filter-exact-value={exactSearchValue}
             onClick={() => toggleValue(exactSearchValue, exactValueType)}
             sx={{

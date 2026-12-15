@@ -1,0 +1,716 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.idenfy.com/",
+    "sha256": "edd733697e73a77981ce6302e01a7ef3cf738aa90588b3f333202beafec4c69e"
+  },
+  "tools": [
+    {
+      "name": "list_idenfy_verifs",
+      "title": "List iDenfy idenfy verifs",
+      "description": "Retrieve a paginated list of idenfy verifs from iDenfy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/verifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/DENIED/SUSPECTED/EXPIRED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum idenfy verifs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_idenfy_verif",
+      "title": "Get iDenfy idenfy verif",
+      "description": "Fetch full details for one iDenfy idenfy verif by idenfy_verif_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/verifications/{idenfy_verif_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/DENIED/SUSPECTED/EXPIRED"
+          },
+          "idenfy_verif_id": {
+            "type": "string",
+            "description": "iDenfy idenfy verif identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "idenfy_verif_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_idenfy_verifs",
+      "title": "Search iDenfy idenfy verifs",
+      "description": "Search and filter iDenfy idenfy verifs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/verifications/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/DENIED/SUSPECTED/EXPIRED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for idenfy verifs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_idenfy_verif",
+      "title": "Create iDenfy idenfy verif",
+      "description": "Create a new idenfy verif record in iDenfy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/verifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/DENIED/SUSPECTED/EXPIRED"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "External user key"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Applicant first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Applicant last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "client_id",
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_idenfy_verif",
+      "title": "Update iDenfy idenfy verif",
+      "description": "Update fields on an existing iDenfy idenfy verif.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/verifications/{idenfy_verif_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "APPROVED/DENIED/SUSPECTED/EXPIRED"
+          },
+          "idenfy_verif_id": {
+            "type": "string",
+            "description": "iDenfy idenfy verif identifier"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "External user key"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Applicant first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Applicant last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "idenfy_verif_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_idenfy_kyb_checks",
+      "title": "List iDenfy idenfy kyb checks",
+      "description": "Retrieve a paginated list of idenfy kyb checks from iDenfy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/kyb/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "VERIFIED/PENDING/REJECTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum idenfy kyb checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_idenfy_kyb_check",
+      "title": "Get iDenfy idenfy kyb check",
+      "description": "Fetch full details for one iDenfy idenfy kyb check by idenfy_kyb_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/kyb/companies/{idenfy_kyb_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "VERIFIED/PENDING/REJECTED"
+          },
+          "idenfy_kyb_check_id": {
+            "type": "string",
+            "description": "iDenfy idenfy kyb check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "idenfy_kyb_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_idenfy_kyb_check",
+      "title": "Create iDenfy idenfy kyb check",
+      "description": "Create a new idenfy kyb check record in iDenfy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/kyb/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "VERIFIED/PENDING/REJECTED"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Applicant business name"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "registration_code": {
+            "type": "string",
+            "description": "Company registry number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "company_name",
+          "country",
+          "registration_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_idenfy_kyb_check",
+      "title": "Update iDenfy idenfy kyb check",
+      "description": "Update fields on an existing iDenfy idenfy kyb check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/kyb/companies/{idenfy_kyb_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "VERIFIED/PENDING/REJECTED"
+          },
+          "idenfy_kyb_check_id": {
+            "type": "string",
+            "description": "iDenfy idenfy kyb check identifier"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Applicant business name"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "registration_code": {
+            "type": "string",
+            "description": "Company registry number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "idenfy_kyb_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_idenfy_aml_screens",
+      "title": "List iDenfy idenfy aml screens",
+      "description": "Retrieve a paginated list of idenfy aml screens from iDenfy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/aml/screens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "CLEAR/MATCH/FALSE_POSITIVE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum idenfy aml screens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_idenfy_aml_screen",
+      "title": "Get iDenfy idenfy aml screen",
+      "description": "Fetch full details for one iDenfy idenfy aml screen by idenfy_aml_screen_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/aml/screens/{idenfy_aml_screen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "CLEAR/MATCH/FALSE_POSITIVE"
+          },
+          "idenfy_aml_screen_id": {
+            "type": "string",
+            "description": "iDenfy idenfy aml screen identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "idenfy_aml_screen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_idenfy_aml_screens",
+      "title": "Search iDenfy idenfy aml screens",
+      "description": "Search and filter iDenfy idenfy aml screens by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/aml/screens/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match_status": {
+            "type": "string",
+            "description": "CLEAR/MATCH/FALSE_POSITIVE"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for idenfy aml screens"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_idenfy_fraud_tags",
+      "title": "List iDenfy idenfy fraud tags",
+      "description": "Retrieve a paginated list of idenfy fraud tags from iDenfy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/fraud/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum idenfy fraud tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_idenfy_fraud_tag",
+      "title": "Get iDenfy idenfy fraud tag",
+      "description": "Fetch full details for one iDenfy idenfy fraud tag by idenfy_fraud_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/fraud/tags/{idenfy_fraud_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "idenfy_fraud_tag_id": {
+            "type": "string",
+            "description": "iDenfy idenfy fraud tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "idenfy_fraud_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_idenfy_fraud_tag",
+      "title": "Create iDenfy idenfy fraud tag",
+      "description": "Create a new idenfy fraud tag record in iDenfy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/fraud/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "scan_ref": {
+            "type": "string",
+            "description": "Verification scan ref"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Fraud indicator tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "scan_ref",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_idenfy_fraud_tag",
+      "title": "Delete iDenfy idenfy fraud tag",
+      "description": "Permanently delete a idenfy fraud tag from iDenfy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/fraud/tags/{idenfy_fraud_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "idenfy_fraud_tag_id": {
+            "type": "string",
+            "description": "iDenfy idenfy fraud tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "idenfy_fraud_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mint_idenfy_token",
+      "title": "Generate iDenfy Verification Token",
+      "description": "Mint a short-lived SDK auth token for document and selfie capture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/token"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "External user key"
+          },
+          "locale": {
+            "type": "string",
+            "description": "UI language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_idenfy_scan",
+      "title": "Purge iDenfy Verification PII",
+      "description": "Delete biometric images and ID scans for GDPR right-to-erasure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/verifications/{scan_ref}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_ref": {
+            "type": "string",
+            "description": "iDenfy scan reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ivs.idenfy.com",
+        "required": [
+          "scan_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

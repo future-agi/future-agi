@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sketch-cloud"
+version: "1.0.0"
+name: "Sketch"
+description: "Access Sketch workspace documents, shared symbol libraries, prototypes, and inspect specs."
+vendor:
+  name: "Sketch B.V."
+  domains:
+    - "sketch.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ui-design"
+  - "vector-design"
+  - "collaboration"
+tags:
+  - "sketch"
+  - "workspaces"
+  - "symbols"
+  - "prototypes"
+docsUrl: "https://developer.sketch.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.sketch.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

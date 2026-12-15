@@ -6,9 +6,18 @@ for one port, and forwards with the provider's own headers, which never reach th
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import json
+import socket
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import quote
 
+import requests
+import urllib3
 from django.http.request import RawPostDataException
 
 from simulate.services import hosted_sandbox
@@ -17,6 +26,7 @@ from simulate.services.hosted_sandbox import SandboxPreview
 
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+READ_CHUNK_BYTES = 64 * 1024
 HOP_BY_HOP_HEADERS = frozenset(
     {
         "connection",
@@ -34,6 +44,14 @@ RESPONSE_HEADERS_TO_SKIP = HOP_BY_HOP_HEADERS | {
     "content-encoding",
     "set-cookie",
 }
+
+
+class RelayDeadlineExceededError(Exception):
+    """Raised when an upstream sandbox relay call exceeds its whole-call time budget."""
+
+
+class RelayResponseTooLargeError(Exception):
+    """Raised when an upstream sandbox reply exceeds MAX_RESPONSE_BYTES."""
 
 
 def target_url(base_url: str, target_path: str, query_string: str) -> str:
@@ -72,3 +90,183 @@ def sandbox_preview(
     if not preview.url.startswith("https://"):
         raise ValueError("sandbox callback target is not HTTPS")
     return preview
+
+
+def _declared_content_length(upstream: Any) -> int:
+    headers = getattr(upstream, "headers", None)
+    if not headers:
+        return 0
+    try:
+        return int(headers.get("Content-Length") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _set_raw_socket_timeout(upstream: Any, remaining: float) -> None:
+    raw = getattr(upstream, "raw", None)
+    if raw is None:
+        return
+    conn = getattr(raw, "_connection", None)
+    sock = getattr(conn, "sock", None)
+    if sock is None:
+        fp = getattr(raw, "_fp", None)
+        sock = getattr(getattr(getattr(fp, "fp", None), "raw", None), "_sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        with contextlib.suppress(OSError):
+            sock.settimeout(max(0.001, remaining))
+
+
+@contextlib.contextmanager
+def relay_deadline_guard(
+    http: requests.Session,
+    deadline: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+):
+    """Enforce one monotonic whole-call deadline across connect, TLS, headers, and body
+    by shutting down any active connection socket the moment ``deadline`` expires."""
+    remaining = deadline - clock()
+    if remaining <= 0:
+        raise RelayDeadlineExceededError("upstream response timed out")
+    aborted = threading.Event()
+    lock = threading.Lock()
+    conns: list[Any] = []
+    restores: list[tuple[Any, str, Any]] = []
+
+    def _abort() -> None:
+        aborted.set()
+        with lock:
+            snapshot = list(conns)
+        for conn in snapshot:
+            sock = getattr(conn, "sock", None)
+            if sock is not None:
+                with contextlib.suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+                with contextlib.suppress(OSError):
+                    sock.close()
+
+    wrapped_pools: set[int] = set()
+
+    def _wrap_pool(pool: Any) -> Any:
+        if id(pool) in wrapped_pools:
+            return pool
+        wrapped_pools.add(id(pool))
+        orig_get_conn = pool._get_conn
+
+        def _tracked_get_conn(timeout: Any = None) -> Any:
+            if aborted.is_set():
+                raise RelayDeadlineExceededError("upstream response timed out")
+            conn = orig_get_conn(timeout=timeout)
+            with lock:
+                conns.append(conn)
+            if aborted.is_set():
+                _abort()
+                raise RelayDeadlineExceededError("upstream response timed out")
+            return conn
+
+        pool._get_conn = _tracked_get_conn
+        restores.append((pool, "_get_conn", orig_get_conn))
+        return pool
+
+    for adapter in http.adapters.values():
+        if hasattr(adapter, "get_connection_with_tls_context"):
+            orig_get_pool = adapter.get_connection_with_tls_context
+
+            def _tracked_get_pool(
+                *args: Any, _orig: Any = orig_get_pool, **kwargs: Any
+            ) -> Any:
+                return _wrap_pool(_orig(*args, **kwargs))
+
+            adapter.get_connection_with_tls_context = _tracked_get_pool
+            restores.append((adapter, "get_connection_with_tls_context", orig_get_pool))
+
+    timer = threading.Timer(remaining, _abort)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield aborted
+    finally:
+        timer.cancel()
+        for obj, attr, orig in reversed(restores):
+            setattr(obj, attr, orig)
+
+
+def read_bounded_response(
+    upstream: Any,
+    *,
+    method: str,
+    max_bytes: int,
+    deadline: float,
+    aborted: threading.Event | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> bytes:
+    """Stream an upstream response while enforcing both ``max_bytes`` and a hard
+    whole-call ``deadline`` on every socket read."""
+    status_code = getattr(upstream, "status_code", None)
+    if (
+        method.upper() != "HEAD"
+        and status_code not in (204, 304)
+        and _declared_content_length(upstream) > max_bytes
+    ):
+        raise RelayResponseTooLargeError("upstream response is too large")
+
+    if (aborted is not None and aborted.is_set()) or clock() >= deadline:
+        raise RelayDeadlineExceededError("upstream response timed out")
+
+    raw = getattr(upstream, "raw", None)
+    if isinstance(raw, urllib3.response.HTTPResponse) and callable(
+        getattr(raw, "read1", None)
+    ):
+        chunks: list[bytes] = []
+        received = 0
+        while True:
+            remaining = deadline - clock()
+            if remaining <= 0 or (aborted is not None and aborted.is_set()):
+                raise RelayDeadlineExceededError("upstream response timed out")
+            _set_raw_socket_timeout(upstream, remaining)
+            read_size = min(READ_CHUNK_BYTES, max_bytes + 1 - received)
+            try:
+                chunk = raw.read1(read_size, decode_content=True)
+            except (
+                requests.RequestException,
+                urllib3.exceptions.HTTPError,
+                http.client.HTTPException,
+                TimeoutError,
+                OSError,
+            ) as exc:
+                if (aborted is not None and aborted.is_set()) or clock() >= deadline:
+                    raise RelayDeadlineExceededError(
+                        "upstream response timed out"
+                    ) from exc
+                raise
+            if (aborted is not None and aborted.is_set()) or clock() >= deadline:
+                raise RelayDeadlineExceededError("upstream response timed out")
+            if not chunk:
+                break
+            received += len(chunk)
+            if received > max_bytes:
+                raise RelayResponseTooLargeError("upstream response is too large")
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    iter_content = getattr(upstream, "iter_content", None)
+    if callable(iter_content):
+        chunks = []
+        received = 0
+        for chunk in iter_content(chunk_size=READ_CHUNK_BYTES):
+            if not chunk:
+                continue
+            received += len(chunk)
+            if received > max_bytes:
+                raise RelayResponseTooLargeError("upstream response is too large")
+            if (aborted is not None and aborted.is_set()) or clock() > deadline:
+                raise RelayDeadlineExceededError("upstream response timed out")
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    content: bytes = upstream.content
+    if len(content) > max_bytes:
+        raise RelayResponseTooLargeError("upstream response is too large")
+    if (aborted is not None and aborted.is_set()) or clock() > deadline:
+        raise RelayDeadlineExceededError("upstream response timed out")
+    return content

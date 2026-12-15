@@ -39,7 +39,7 @@ vi.mock("src/utils/axios", () => ({
       service: (provider, onboardingToken, { selectAccount = false } = {}) =>
         `/saml2_auth/login/?provider=${provider}` +
         (onboardingToken ? `&onboarding_token=${onboardingToken}` : "") +
-        (selectAccount ? "&select_account=1" : ""),
+        (selectAccount ? "&select_account=true" : ""),
       login: "/accounts/login/",
       gcpSignUp: "/accounts/gcp-signup/",
       awsSignUp: "/accounts/aws-signup/",
@@ -64,7 +64,7 @@ vi.mock("src/auth/hooks", () => ({
 }));
 vi.mock("src/auth/context/jwt/utils", () => ({
   setSession: vi.fn(),
-  setRefreshToken: vi.fn(),
+  adoptRefreshCookie: vi.fn(),
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => mocks.mode,
@@ -862,7 +862,7 @@ describe("work-email refusal recovery and up-front notice on the login page", ()
     );
 
     expect(mocks.get).toHaveBeenCalledWith(
-      "/saml2_auth/login/?provider=google&select_account=1",
+      "/saml2_auth/login/?provider=google&select_account=true",
       { withCredentials: true },
     );
   });

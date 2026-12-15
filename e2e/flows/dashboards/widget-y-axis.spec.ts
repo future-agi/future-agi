@@ -361,10 +361,13 @@ function clippedAboveGrid(chart: Chart): number {
 }
 
 /**
- * Wait for the axis to reach `ticks`, then let the marker animation finish.
+ * Wait for the axis to reach `ticks`, then let the bar/marker animation finish.
  *
  * Polling the ticks is what proves the widget's query resolved and re-rendered;
- * everything else is read from the single settled snapshot the caller gets back.
+ * after the initial settle, waiting until two snapshots 250 ms apart report the
+ * same ticks, markers and bar heights ensures slow CI frame pacing cannot catch
+ * a staggered bar mid-animation while keeping the caller's clipping/height
+ * checks on a single settled snapshot.
  */
 async function chartWithTicks(page: Page, ticks: number[][]): Promise<Chart> {
   await expect
@@ -373,9 +376,24 @@ async function chartWithTicks(page: Page, ticks: number[][]): Promise<Chart> {
     })
     .toEqual(ticks);
   await page.waitForTimeout(ANIMATION_SETTLE);
-  const chart = await readChart(page);
-  if (!chart) throw new Error('chart disappeared after its axis settled');
-  return chart;
+  let settled: Chart | null = null;
+  await expect
+    .poll(async () => {
+      const first = await readChart(page);
+      if (!first || JSON.stringify(first.axes.map((a) => a.ticks)) !== JSON.stringify(ticks)) {
+        return false;
+      }
+      await page.waitForTimeout(250);
+      const second = await readChart(page);
+      if (!second) return false;
+      const same = JSON.stringify(first.axes) === JSON.stringify(second.axes) &&
+        JSON.stringify(first.series) === JSON.stringify(second.series);
+      if (same) settled = second;
+      return same;
+    }, { timeout: UI_READY, message: 'chart geometry did not settle' })
+    .toBe(true);
+  if (!settled) throw new Error('chart disappeared after its axis settled');
+  return settled;
 }
 
 interface QueryEnvelope {

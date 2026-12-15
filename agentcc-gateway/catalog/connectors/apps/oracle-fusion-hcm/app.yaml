@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "oracle-fusion-hcm"
+version: "1.0.0"
+name: "Oracle Fusion Cloud HCM"
+description: "Enterprise Oracle Fusion Cloud HCM workers, payroll assignments, and talent profiles."
+vendor:
+  name: "Oracle"
+  domains:
+    - "oracle.com"
+    - "oraclecloud.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "enterprise-hcm"
+  - "hris"
+  - "payroll"
+tags:
+  - "oracle-hcm"
+  - "workers"
+  - "absences"
+  - "talent"
+docsUrl: "https://docs.oracle.com/en/cloud/saas/human-resources"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.oracle.com/en/cloud/saas/human-resources"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

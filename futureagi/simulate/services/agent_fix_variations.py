@@ -390,10 +390,14 @@ def _ask_builder(fix_run: AgentFixRun) -> None:
 
     # Before the message: a platform without a callback address cannot run the builder.
     base_url = _public_base_url(None)
+    targets = failing_targets(fix_run)
+    per_case = FixRequest.model_validate(fix_run.request).variations_per_case
     conversation, _command, created = enqueue_message(
         fix_run.environment,
         content=_message(
-            failing_targets(fix_run), documents=_parent_documents(fix_run)
+            targets,
+            documents=_parent_documents(fix_run),
+            per_case=per_case,
         ),
         client_request_id=_client_request_id(fix_run),
         payload={"from_platform": True, "land_on_turn_complete": True},
@@ -527,11 +531,10 @@ def _message(
     parents: Mapping[str, list[str]],
     *,
     documents: Mapping[str, Mapping[str, Any]] | None = None,
+    per_case: int = VARIATIONS_PER_CASE,
 ) -> str:
     count = len(parents)
-    keys = ", ".join(
-        f"<parent key>-var{number}" for number in range(1, VARIATIONS_PER_CASE + 1)
-    )
+    keys = ", ".join(f"<parent key>-var{number}" for number in range(1, per_case + 1))
     rows: list[str] = []
     for number, (key, names) in enumerate(parents.items(), start=1):
         line = f"{number}. {key}: {', '.join(names)}"
@@ -545,7 +548,7 @@ def _message(
         rows.append(f"{line}\n{_parent_json(doc)}" if doc else line)
     listed = "\n".join(rows)
     return (
-        f"Add {count * VARIATIONS_PER_CASE} new scenarios: {VARIATIONS_PER_CASE}"
+        f"Add {count * per_case} new scenarios: {per_case}"
         f" variations of each of the {count} scenarios listed below. These {count}"
         " failed on the current agent. Each variation must test the same behaviour as"
         " its parent, so that the same failure can show again.\n\n"
@@ -758,7 +761,9 @@ def _private_suite(
     source_run = _source_run(fix_run)
     suite = archives.split_authoring(files).suite
     base = drafts.piece_files(environment, "suite", source_run.suite_version)
-    parents = {_scenario_token(key): key for key in failing_targets(fix_run)}
+    targets = failing_targets(fix_run)
+    per_case = FixRequest.model_validate(fix_run.request).variations_per_case
+    parents = {_scenario_token(key): key for key in targets}
     sub_goals = {
         _scenario_token(one.get("scenario_key") or one.get("name")): one.get(
             "sub_goals"
@@ -790,7 +795,7 @@ def _private_suite(
         number = int(match["number"])
         parent = parents[match["parent"]]
         key = f"{parent[:240]}-fix{tag}-v{number}"
-        if not 1 <= number <= VARIATIONS_PER_CASE or key in variations:
+        if not 1 <= number <= per_case or key in variations:
             continue
         folder = PurePosixPath(str(document.get("folder") or written_key)).name
         folder = f"scenarios/{folder}/"

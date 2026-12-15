@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "unleash-mcp"
+version: "1.0.0"
+name: "Unleash Toggles MCP"
+description: "Remote MCP server for Unleash feature toggles, activation strategies, and stale flag audits."
+vendor:
+  name: "Unleash"
+  domains:
+    - "getunleash.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "feature-flags"
+  - "open-source"
+  - "mcp"
+tags:
+  - "unleash"
+  - "toggles"
+  - "strategies"
+  - "mcp"
+docsUrl: "https://docs.getunleash.io/reference/api/unleash"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getunleash.io/reference/api/unleash"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
