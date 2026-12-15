@@ -67,6 +67,12 @@ class ToolContext:
     support_session: bool | None = field(default=None, kw_only=True)
     # True only when dispatched from a live interactive Falcon AI WebSocket turn.
     interactive_falcon_socket: bool = field(default=False, kw_only=True)
+    # Server-controlled per-run map {(project_id, trace_id): analysis_id} so
+    # parallel submit_trace_finding calls in one turn share one analysis while
+    # deliberate reruns in a new run still create separate records.
+    trace_analysis_ids: dict[tuple[str, str], UUID] = field(
+        default_factory=dict, kw_only=True, repr=False
+    )
 
     def require_foreground_execution(self) -> None:
         # An assignment (even without its captured credential) is not an

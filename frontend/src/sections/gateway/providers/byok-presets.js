@@ -1,4 +1,4 @@
-import { SYSTEMONE_API_FORMAT } from "./utils";
+import { DEEPGRAM_API_FORMAT, SYSTEMONE_API_FORMAT } from "./utils";
 
 // Only non-secret saved metadata or a standard Bedrock runtime hostname can
 // identify a region. An unknown legacy endpoint must never imply us-east-1.
@@ -13,9 +13,11 @@ export function bedrockRegionFromConfig(config = {}) {
   try {
     const url = new URL(config.base_url ?? config.baseUrl ?? "");
     if (url.protocol !== "https:") return "";
-    return url.hostname.match(
-      /^bedrock-runtime(?:-fips)?\.([a-z]{2}(?:-[a-z0-9]+)+-\d+)\.amazonaws\.com(?:\.cn)?$/,
-    )?.[1] || "";
+    return (
+      url.hostname.match(
+        /^bedrock-runtime(?:-fips)?\.([a-z]{2}(?:-[a-z0-9]+)+-\d+)\.amazonaws\.com(?:\.cn)?$/,
+      )?.[1] || ""
+    );
   } catch {
     return "";
   }
@@ -49,6 +51,17 @@ export const REGISTRY_HOSTS = Object.freeze([
     apiPathPrefix: "/v1",
     endpoints: [],
     docsUrl: "https://docs.anyscale.com/llm/serving",
+    status: "preset",
+  },
+  {
+    id: "api-route",
+    displayName: "API Route",
+    apiFormat: "openai",
+    extraFormats: [],
+    baseUrl: "https://global.api-route.com",
+    apiPathPrefix: "/v1",
+    endpoints: ["chat"],
+    docsUrl: "https://www.api-route.com/integrations",
     status: "preset",
   },
   {
@@ -164,6 +177,18 @@ export const REGISTRY_HOSTS = Object.freeze([
     status: "preset",
   },
   {
+    id: "telnyx",
+    displayName: "Telnyx",
+    apiFormat: "openai",
+    extraFormats: [],
+    baseUrl: "https://api.telnyx.com/v2/ai",
+    apiPathPrefix: "/openai",
+    endpoints: ["chat"],
+    docsUrl:
+      "https://developers.telnyx.com/docs/inference/openai-compatibility",
+    status: "preset",
+  },
+  {
     id: "together",
     displayName: "Together AI",
     apiFormat: "openai",
@@ -231,9 +256,10 @@ function registryPreset(host) {
       ...host.extraFormats.map((format) => format.apiFormat),
     ],
     docsUrl: host.docsUrl,
-    modelIdHelp: host.id === "azure"
-      ? "Use the deployment names configured in your Azure resource."
-      : undefined,
+    modelIdHelp:
+      host.id === "azure"
+        ? "Use the deployment names configured in your Azure resource."
+        : undefined,
     source: "registry",
   };
 }
@@ -279,7 +305,8 @@ const NATIVE_PRESETS = {
     authType: "gcp",
     supportedFormats: ["gemini"],
     docsUrl: "https://cloud.google.com/vertex-ai/generative-ai/docs",
-    modelIdHelp: "Use model IDs available to your Google Cloud project and location.",
+    modelIdHelp:
+      "Use model IDs available to your Google Cloud project and location.",
     source: "native",
   },
   bedrock: {
@@ -289,7 +316,8 @@ const NATIVE_PRESETS = {
     authType: "aws",
     supportedFormats: ["bedrock"],
     docsUrl: "https://docs.aws.amazon.com/bedrock/",
-    modelIdHelp: "Use model or inference profile IDs enabled for your AWS account in the selected region.",
+    modelIdHelp:
+      "Use model or inference profile IDs enabled for your AWS account in the selected region.",
     source: "native",
   },
   cohere: {
@@ -299,6 +327,17 @@ const NATIVE_PRESETS = {
     keyPlaceholder: "Enter your Cohere API key",
     supportedFormats: ["openai"],
     docsUrl: "https://docs.cohere.com/docs/compatibility-api",
+    source: "native",
+  },
+  // The gateway's native Deepgram adapter (speech-to-text and text-to-speech).
+  // Its host-root base URL takes no OpenAI path prefix.
+  deepgram: {
+    label: "Deepgram",
+    baseUrl: "https://api.deepgram.com",
+    apiFormat: DEEPGRAM_API_FORMAT,
+    keyPlaceholder: "Enter your Deepgram API key",
+    supportedFormats: [DEEPGRAM_API_FORMAT],
+    docsUrl: "https://developers.deepgram.com/docs/introduction",
     source: "native",
   },
 };
@@ -369,11 +408,19 @@ export const PROVIDER_GROUPS = Object.freeze([
       "groq",
       "huggingface",
       "mistral",
+      "telnyx",
       "together",
       "xai",
     ],
   },
-  { label: "Routers and gateways", ids: ["openrouter", "vercel-ai-gateway"] },
+  {
+    label: "Speech and audio providers",
+    ids: ["deepgram"],
+  },
+  {
+    label: "Routers and gateways",
+    ids: ["api-route", "openrouter", "vercel-ai-gateway"],
+  },
   {
     label: "Decision-model providers",
     ids: ["typesafe", "perplexity-decider", "custom-systemone"],

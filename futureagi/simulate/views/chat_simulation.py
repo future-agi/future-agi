@@ -126,16 +126,28 @@ def _is_moved_retry_claim(call_execution) -> bool:
     return pending and None not in (call_execution.started_at, call_execution.ended_at)
 
 
-def exclude_platform_owned_calls(queryset):
+def exclude_platform_owned_calls(queryset, *, exclude_prompt: bool = True):
     """Narrow ``queryset`` to calls not owned or placed by the platform.
 
-    Platform-owned calls include calls queued through ``CreateCallExecution`` as
-    well as calls or executions carrying a platform ``result_sink`` marker.
+    Platform-owned calls include calls queued through ``CreateCallExecution``,
+    prompt-sourced executions, older hosted-harness executions carrying
+    ``environment_job_id`` or ``harness_executions`` metadata, and calls or
+    executions carrying a platform ``result_sink`` marker.
     """
     placed_by_platform = Exists(
         CreateCallExecution._base_manager.filter(call_execution_id=OuterRef("pk"))
     )
     queryset = queryset.filter(~placed_by_platform)
+    if exclude_prompt:
+        queryset = queryset.exclude(
+            test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT
+        )
+    queryset = queryset.exclude(
+        test_execution__execution_metadata__has_key="environment_job_id"
+    )
+    queryset = queryset.exclude(
+        test_execution__execution_metadata__has_key="harness_executions"
+    )
     for sink in PLATFORM_RESULT_SINKS:
         platform_sink = {RESULT_SINK_KEY: sink}
         queryset = queryset.exclude(call_metadata__contains=platform_sink)
@@ -143,6 +155,20 @@ def exclude_platform_owned_calls(queryset):
             test_execution__execution_metadata__contains=platform_sink
         )
     return queryset
+
+
+def _is_platform_owned_execution(test_execution: TestExecution) -> bool:
+    """Return True if ``test_execution`` is owned/run by the platform."""
+    metadata = test_execution.execution_metadata or {}
+    if metadata.get(RESULT_SINK_KEY) in PLATFORM_RESULT_SINKS:
+        return True
+    if test_execution.run_test.source_type == RunTest.SourceTypes.PROMPT:
+        return True
+    if metadata.get("environment_job_id") or metadata.get("harness_executions"):
+        return True
+    return CreateCallExecution._base_manager.filter(
+        call_execution__test_execution_id=test_execution.id
+    ).exists()
 
 
 class RunTestNameView(APIView):
@@ -344,6 +370,10 @@ class TestExecutionChatBatchView(APIView):
                     run_test__deleted=False,
                 )
             except TestExecution.DoesNotExist:
+                return self.gm.bad_request("Test execution not found")
+
+            is_internal_runner = getattr(request.user, "is_internal_service", False)
+            if not is_internal_runner and _is_platform_owned_execution(test_execution):
                 return self.gm.bad_request("Test execution not found")
 
             run_test = test_execution.run_test
@@ -656,10 +686,14 @@ class ChatSendMessageView(APIView):
                 return self.gm.not_found("Organization not found for the user.")
 
             is_internal_runner = getattr(request.user, "is_internal_service", False)
+            asks_initiate = (request.validated_data or {}).get("initiate_chat") is True
             calls_qs = (
                 CallExecution.objects.all()
                 if is_internal_runner
-                else exclude_platform_owned_calls(CallExecution.objects.all())
+                else exclude_platform_owned_calls(
+                    CallExecution.objects.all(),
+                    exclude_prompt=not asks_initiate,
+                )
             )
             call_execution = get_object_or_404(
                 calls_qs,
