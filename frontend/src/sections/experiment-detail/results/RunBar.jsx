@@ -65,7 +65,7 @@ const RunBarChip = ({
         menu={[
           {
             label: "Remove from comparison",
-            icon: "solar:close-linear",
+            icon: "mdi:close",
             onClick: onRemove,
             disabled: !canRemove,
           },
@@ -78,7 +78,7 @@ const RunBarChip = ({
       label: isBaseline
         ? "Baseline run for this view"
         : "Use as baseline run for this view",
-      icon: "solar:flag-linear",
+      icon: "mdi:flag-outline",
       onClick: onUseAsBaseline,
       disabled: isBaseline,
     },
@@ -87,13 +87,13 @@ const RunBarChip = ({
           run.is_dataset_baseline
             ? {
                 label: "Unpin dataset baseline",
-                icon: "solar:book-bookmark-linear",
+                icon: "mdi:pin-off-outline",
                 onClick: () => unpin.mutate(),
                 disabled: readOnly || !actions.can.edit,
               }
             : {
                 label: "Pin as dataset baseline",
-                icon: "solar:book-bookmark-linear",
+                icon: "mdi:pin-outline",
                 onClick: () => pin.mutate(run.run_id),
                 disabled: readOnly || !actions.can.edit,
               },
@@ -101,7 +101,7 @@ const RunBarChip = ({
       : []),
     {
       label: "Show run details",
-      icon: "solar:info-circle-linear",
+      icon: "mdi:information-outline",
       onClick: () => onShowDetails(boxRef.current),
       // dataset integration FE-0: `How to run` (generated runners, connect commands)
       // is removed from the chip menu until the SDK command is real (FE-1).
@@ -113,7 +113,7 @@ const RunBarChip = ({
       ? [
           {
             label: "Test a fix on this run…",
-            icon: "solar:git-branch-linear",
+            icon: "mdi:source-branch",
             onClick: () =>
               navigate(
                 `${pathname}${iterateHref(search, { runId: run.run_id, scope: "all" })}`,
@@ -127,7 +127,7 @@ const RunBarChip = ({
       ? [
           {
             label: "Compare configs…",
-            icon: "solar:documents-linear",
+            icon: "mdi:file-compare",
             onClick: () =>
               navigate(
                 `${compareSummaryHref({
@@ -141,7 +141,7 @@ const RunBarChip = ({
       : []),
     {
       label: "Same config on other datasets",
-      icon: "solar:database-linear",
+      icon: "mdi:database-search-outline",
       onClick: () =>
         navigate(
           byDatasetHref({
@@ -157,7 +157,7 @@ const RunBarChip = ({
       ? [
           {
             label: openExperimentLabel(run),
-            icon: "solar:arrow-right-up-linear",
+            icon: "mdi:arrow-top-right",
             onClick: () =>
               navigate(
                 `/dashboard/develop/experiment/${run.experiment_id}/data`,
@@ -171,7 +171,7 @@ const RunBarChip = ({
       ? [
           {
             label: `Stop ${run.label}`,
-            icon: "solar:stop-circle-linear",
+            icon: "mdi:stop-circle-outline",
             onClick: () => actions.stop(),
             danger: true,
             ...(actions.runControlOff
@@ -192,7 +192,7 @@ const RunBarChip = ({
               "Resume",
               `Resume ${run.label}`,
             ),
-            icon: "solar:play-circle-linear",
+            icon: "mdi:play-circle-outline",
             onClick: () => actions.resume(),
             ...(actions.runControlOff
               ? {
@@ -215,8 +215,8 @@ const RunBarChip = ({
               label: stand?.label ?? "Simulate the upload",
               icon:
                 stand && stand.label !== "Simulate the upload"
-                  ? "solar:play-linear"
-                  : "solar:upload-linear",
+                  ? "mdi:play-outline"
+                  : "mdi:upload-outline",
               onClick: () =>
                 stand && stand.label !== "Simulate the upload"
                   ? axios
@@ -234,7 +234,7 @@ const RunBarChip = ({
       ? [
           {
             label: "Remove from comparison",
-            icon: "solar:close-linear",
+            icon: "mdi:close",
             onClick: onRemove,
             disabled: !canRemove,
             divider: true,

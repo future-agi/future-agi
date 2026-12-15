@@ -46,7 +46,9 @@ _EXTRA_SECRET_NAMES = frozenset(
 
 # Field names that hold an address: a URL, or a host and port. Compared with
 # separators and case dropped; any name ending in "url" is one too.
-_ADDRESS_NAMES = frozenset({"address", "addresses", "endpoint"})
+_ADDRESS_NAMES = frozenset(
+    {"address", "addresses", "endpoint", "apibase", "uri", "uris", "target"}
+)
 
 # A query or fragment parameter whose name, lowercased, contains one of these
 # holds a credential.
@@ -253,7 +255,7 @@ def _is_address_name(key):
     if not isinstance(key, str):
         return False
     name = _compact(key)
-    return name.endswith(("url", "urls")) or name in _ADDRESS_NAMES
+    return name.endswith(("url", "urls", "uri", "uris")) or name in _ADDRESS_NAMES
 
 
 # ---------------------------------------------------------------------------
@@ -951,8 +953,6 @@ def mask_mcp_diff_pair(old, new, shown_old, shown_new):
 
 
 def _is_guardrail_secret_key(key: object) -> bool:
-    if isinstance(key, str) and key.lower().replace("_", "-") == "secret-detection":
-        return False
     if not isinstance(key, str):
         return False
     if key in SENSITIVE_KEYS or is_secret_name(key):
@@ -979,24 +979,13 @@ def _is_plaintext_secret_value(value: object) -> bool:
     return True
 
 
-def contains_plaintext_guardrail_secret(
-    node: object, *, _parent_key: object = None
-) -> bool:
+def contains_plaintext_guardrail_secret(node: object) -> bool:
     """Return True if ``node`` contains any non-sentinel plaintext secret value."""
     if isinstance(node, dict):
         for key, item in node.items():
-            # Keys directly under checks/rules are check names (e.g. "secret-detection"),
-            # not credential fields; still scan their nested config dicts for secrets.
-            is_named_entry = _parent_key in ("checks", "rules") and isinstance(
-                item, dict
-            )
-            if (
-                not is_named_entry
-                and _is_guardrail_secret_key(key)
-                and _is_plaintext_secret_value(item)
-            ):
+            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(item):
                 return True
-            if contains_plaintext_guardrail_secret(item, _parent_key=key):
+            if contains_plaintext_guardrail_secret(item):
                 return True
         return False
     if isinstance(node, list):
@@ -1004,18 +993,11 @@ def contains_plaintext_guardrail_secret(
     return False
 
 
-def _mask_guardrail_node(node: object, *, _parent_key: object = None) -> object:
+def _mask_guardrail_node(node: object) -> object:
     if isinstance(node, dict):
         masked: dict[object, object] = {}
         for key, item in node.items():
-            is_named_entry = _parent_key in ("checks", "rules") and isinstance(
-                item, dict
-            )
-            if (
-                not is_named_entry
-                and _is_guardrail_secret_key(key)
-                and _has_secret_value(item)
-            ):
+            if _is_guardrail_secret_key(key) and _has_secret_value(item):
                 if isinstance(item, dict):
                     # Preserve nested dict shape while masking every non-empty leaf.
                     masked[key] = {
@@ -1025,7 +1007,7 @@ def _mask_guardrail_node(node: object, *, _parent_key: object = None) -> object:
                 else:
                     masked[key] = ENCRYPTED_SENTINEL
             else:
-                masked[key] = _mask_guardrail_node(item, _parent_key=key)
+                masked[key] = _mask_guardrail_node(item)
         return masked
     if isinstance(node, list):
         return [_mask_guardrail_node(item) for item in node]

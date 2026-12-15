@@ -20,6 +20,7 @@ from evaluations.engine.refusals import (
 from tfc.temporal.common.client import get_workflow_result_sync
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
+from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 
 logger = structlog.get_logger(__name__)
 
@@ -75,7 +76,6 @@ def serialize_evaluator_config(
     organization: Optional[Any] = None,
     workspace: Optional[Any] = None,
     eval_source: str = "fix_your_agent",
-    member: Any | None = None,
 ) -> Dict[str, Any]:
     """Serialize evaluator configuration for Temporal activities."""
     serialized_configs = [serialize_eval_config(ec) for ec in (eval_configs or [])]
@@ -95,8 +95,6 @@ def serialize_evaluator_config(
         "organization_id": str(organization.id) if organization else None,
         "workspace_id": str(workspace.id) if workspace else None,
         "eval_source": eval_source,
-        # The run's member; the rebuilt evaluator checks the membership again.
-        "member_id": str(member.id) if member is not None else None,
     }
 
 
@@ -182,12 +180,6 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
             workspace = Workspace.objects.get(id=config["workspace_id"])
         except Exception:
             pass
-    member = None
-    if config.get("member_id"):
-        from accounts.models import User
-
-        # A member who is gone leaves the evaluator acting as no one.
-        member = User.objects.filter(id=config["member_id"]).first()
 
     return SimulationEvaluator(
         user_eval_configs=eval_config_proxies,
@@ -205,7 +197,6 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
         workspace=workspace,
         eval_source=config.get("eval_source", "fix_your_agent"),
         use_temporal_evaluation=False,  # Prevent recursive Temporal calls
-        member=member,
     )
 
 
@@ -293,7 +284,7 @@ def evaluate_scenario_task(
             "agent_prompt": scenario.get("agent_prompt", ""),
             "denial": denial.as_dict(),
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - sanitize errors at the activity boundary
         refusal = input_too_large_refusal(e)
         if refusal is not None:
             # Every eval of the scenario was refused before anything was sent:
@@ -304,12 +295,12 @@ def evaluate_scenario_task(
                 "agent_prompt": scenario.get("agent_prompt", ""),
                 "refused": {"code": INPUT_TOO_LARGE_NOT_SENT, "message": str(refusal)},
             }
-        logger.exception(f"[EVAL_TASK] Scenario evaluation failed: {e}")
+        logger.error("Scenario activity failed", **error_log_fields(e))
         return {
             "call_execution_id": scenario.get("call_execution_id", ""),
             "agent_prompt": scenario.get("agent_prompt", ""),
             "score": 0.0,
-            "reason": f"Evaluation failed: {str(e)}",
+            "reason": neutral_provider_error_reason(e, default="evaluation failed"),
             "transcript": "",
             "component_evals": {},
         }
@@ -353,7 +344,7 @@ def _cancel_running_scenario_workflows(
             except Exception as e:
                 # Best effort - log but don't fail
                 logger.warning(
-                    f"[EVAL_CLEANUP] Failed to cancel workflow {workflow_id}: {e}"
+                    "Failed to cancel scenario workflow", **error_log_fields(e)
                 )
 
         logger.info(
@@ -362,7 +353,7 @@ def _cancel_running_scenario_workflows(
 
     except Exception as e:
         # Best effort cleanup - don't raise
-        logger.error(f"[EVAL_CLEANUP] Cleanup failed: {e}")
+        logger.error("Scenario cleanup failed", **error_log_fields(e))
 
 
 def evaluate_scenarios_parallel(
@@ -436,7 +427,7 @@ def evaluate_scenarios_parallel(
                 raise
             except Exception as e:
                 logger.error(
-                    f"[EVAL_PARALLEL] Failed to get result for scenario {i}: {e}"
+                    "Scenario result unavailable", index=i, **error_log_fields(e)
                 )
                 # Add a failed result to maintain order
                 results.append(
@@ -444,7 +435,9 @@ def evaluate_scenarios_parallel(
                         "call_execution_id": scenarios[i].get("call_execution_id", ""),
                         "agent_prompt": scenarios[i].get("agent_prompt", ""),
                         "score": 0.0,
-                        "reason": f"Failed to get result: {str(e)}",
+                        "reason": neutral_provider_error_reason(
+                            e, default="evaluation failed"
+                        ),
                         "transcript": "",
                         "component_evals": {},
                     }

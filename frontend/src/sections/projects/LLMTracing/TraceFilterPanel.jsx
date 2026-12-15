@@ -5,6 +5,7 @@
  *   - Basic tab: dashboard-style property picker + checkbox value picker
  *   - Query tab: inline token builder (shared FilterPanel's QueryInput)
  */
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   Checkbox,
   Radio,
@@ -147,10 +148,23 @@ const filterValueAdapterMetricName = (source, propertyId, metricType) => {
   );
 };
 
-const filterValueTransportSource = (source, metricType) =>
-  source === "sessions" && metricType === "custom_attribute"
-    ? "traces"
-    : source;
+// eslint-disable-next-line react-refresh/only-export-components
+export const filterValueTransportSource = (source, metricType, registryId) => {
+  if (
+    (source === "sessions" || source === "users") &&
+    typeof registryId === "string" &&
+    registryId.startsWith("system_attribute:traces:")
+  ) {
+    return "traces";
+  }
+  if (
+    (source === "sessions" || source === "users") &&
+    metricType === "custom_attribute"
+  ) {
+    return "traces";
+  }
+  return source;
+};
 
 const defaultPropertyNamespace = (tab, source) => {
   if (tab === "voiceCalls") return "voice_calls";
@@ -205,8 +219,6 @@ const BASE_TRACE_FILTER_FIELDS = [
     choices: SpanTypes.map((s) => s.value),
   },
   { value: "service_name", label: "Service Name", type: "string" },
-  { value: "environment", label: "Environment", type: "string" },
-  { value: "release", label: "Release", type: "string" },
   { value: "provider", label: "Provider", type: "string" },
   { value: "tag", label: "Tag", type: "string" },
 ];
@@ -3408,7 +3420,11 @@ function ValuePicker({
 
   const isSessionFreeTextField =
     !hasStaticChoices && SESSION_FREE_TEXT_FIELDS.has(propertyId);
-  const filterValueSource = filterValueTransportSource(source, metricType);
+  const filterValueSource = filterValueTransportSource(
+    source,
+    metricType,
+    property?.registryId,
+  );
   const filterValueMetricName = filterValueAdapterMetricName(
     filterValueSource,
     propertyId,
@@ -3663,6 +3679,24 @@ function ValuePicker({
     },
     [anchorEl],
   );
+
+  // ValuePicker renders in a Popper portal instead of a nested Modal/Popover.
+  // Capture Escape at the document level while open so Escape always closes
+  // only the value picker (and restores focus inside the filter panel) even if
+  // focus moved outside the Popper paper, rather than dismissing the outer
+  // TraceFilterPanel Popover.
+  useEffect(() => {
+    if (!anchorEl) return undefined;
+    const doc = anchorEl.ownerDocument || document;
+    const handleEscape = (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePicker({ restoreFocus: true });
+    };
+    doc.addEventListener("keydown", handleEscape, true);
+    return () => doc.removeEventListener("keydown", handleEscape, true);
+  }, [anchorEl, closePicker]);
 
   return (
     <>
@@ -3980,6 +4014,7 @@ function ValuePicker({
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
+                {...replayBlockProps()}
                 data-filter-value-option={String(optionValue)}
                 role={singleSelect ? "radio" : "checkbox"}
                 aria-checked={isSelected}
@@ -4043,7 +4078,12 @@ function ValuePicker({
             <>
               {filtered.length > 0 && <Divider />}
               <Box
+                {...replayBlockProps()}
                 data-filter-value-option={customSearchValue}
+                // Match regular options: keep focus in the search input on
+                // pointer press so picking a custom value does not drop focus
+                // out of the picker before Escape is pressed.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   // singleSelect: replace the selection. Otherwise: append
                   // (but skip if the value is already selected).
@@ -5366,6 +5406,7 @@ const TraceFilterPanel = ({
   const queryValueSource = filterValueTransportSource(
     source === "dataset" ? "dataset_column" : source,
     queryMetricType,
+    queryFieldProp?.registryId,
   );
   const queryValueMetricName = filterValueAdapterMetricName(
     queryValueSource,

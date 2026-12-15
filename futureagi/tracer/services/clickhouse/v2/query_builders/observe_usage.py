@@ -93,27 +93,11 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
             raise ValueError("Usage sorting requires one project and an explicit sort")
         if any(item.get("column_id") not in USAGE_COLUMNS for item in sort_params):
             raise ValueError("Only cost and token sorting is supported")
-
-        def _is_io_filter(item: dict) -> bool:
-            col = item.get("column_id") or item.get("columnId")
-            cfg = item.get("filter_config") or item.get("filterConfig") or {}
-            col_type = str(
-                cfg.get("col_type")
-                or cfg.get("colType")
-                or item.get("filter_category")
-                or ""
-            ).upper()
-            return col in ("input", "output") and col_type in ("", "SYSTEM_METRIC")
-
         if any(
-            not self.is_datetime_filter(item)
-            and not usage_column(item)
-            and not _is_io_filter(item)
+            not self.is_datetime_filter(item) and not usage_column(item)
             for item in self.filters
         ):
-            raise ValueError(
-                "Usage sorting supports only date, usage, and input/output filters"
-            )
+            raise ValueError("Usage sorting supports only date and usage filters")
         # Reuse strict list-window semantics, including half-open exclusions and
         # microsecond equality. The general span compiler uses inclusive BETWEEN
         # and must not reinterpret these time leaves. Freeze defaults across the
@@ -152,20 +136,6 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                 if self.simulation_filter == SIMULATION_FILTER_EXCLUDE
                 else " AND countIf(live.is_sim_marked = 1) > 0"
             )
-        io_filters = [item for item in self.filters if _is_io_filter(item)]
-        io_select = ""
-        io_having = ""
-        if io_filters:
-            io_compiler = ClickHouseFilterBuilderV2(
-                table=self.TABLE, query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
-            )
-            io_predicate, io_params = io_compiler.translate(io_filters)
-            if io_predicate:
-                params.update(io_params)
-                io_select = (
-                    f",\n                        toUInt8({io_predicate}) AS is_io_match"
-                )
-                io_having = " AND countIf(live.is_io_match = 1) > 0"
         root_condition = f"""(parent_span_id IS NULL OR parent_span_id = '')
             AND {time_condition} AND ({exclusion or "1 = 1"})"""
         fields = [
@@ -208,7 +178,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     {usage_aggregate_sql(prefix="live.", coverage="live.usage_coverage")}
                 FROM (
                     SELECT {source_columns},
-                        {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage{sim_select}{io_select}
+                        {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage{sim_select}
                     FROM spans FINAL
                     PREWHERE {self.project_filter_sql()}
                         AND trace_id IN (
@@ -220,7 +190,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     WHERE is_deleted = 0
                 ) AS live
                 GROUP BY project_id, trace_id
-                HAVING countIf({root_condition}) > 0{sim_having}{io_having}
+                HAVING countIf({root_condition}) > 0{sim_having}
             ) AS usage_roots
             WHERE {predicate or "1 = 1"}
         """

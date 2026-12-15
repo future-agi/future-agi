@@ -25,7 +25,6 @@ import ast
 import json
 import math
 import os
-import re
 import uuid
 from collections import defaultdict
 from enum import StrEnum
@@ -38,6 +37,11 @@ from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
 from simulate.models.scenarios import run_test_scenario_scope
 from simulate.services.call_provider import record_hosted_voice_target
+from simulate.services.phone_telephony import E164_PATTERN as _E164
+from simulate.temporal.constants import (
+    HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS,
+    HOSTED_RUNNER_PARENT_SLACK_SECONDS,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -70,6 +74,26 @@ def _fixed_overhead_seconds() -> float:
 def _leased_overhead_seconds() -> float:
     """A leased-room case also pays the room drain's connect timeout."""
     return _fixed_overhead_seconds() + _CONNECT_TIMEOUT_SECONDS
+
+
+# One chat case is a synthetic-user conversation of at most the environment's
+# ``max_turns`` exchanges; this is its share of the run's wall-clock budget.
+_CHAT_CASE_SECONDS = 180.0
+# The kit's own default outer deadline (``TimeoutPolicy.run_seconds``).
+_CHAT_MIN_RUN_SECONDS = 300.0
+
+
+def _chat_run_seconds(case_count: int) -> int:
+    """The chat child's outer run deadline.
+
+    The kit runs a chat spec's cases one after another inside a single
+    ``wait_for(run_seconds)``, so the deadline has to grow with the number of
+    cases. It stays inside the parent activity's fixed chat budget, less the
+    slack the parent keeps for spawning, uploads and finalizing.
+    """
+    ceiling = HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS - HOSTED_RUNNER_PARENT_SLACK_SECONDS
+    wanted = max(_CHAT_MIN_RUN_SECONDS, max(1, case_count) * _CHAT_CASE_SECONDS)
+    return int(min(wanted, ceiling))
 
 
 def _leased_room_run_seconds(case_count: int, max_seconds: float) -> float:
@@ -152,12 +176,6 @@ def _require(value, label: str):
     return value
 
 
-# Duplicated from the SDK's source of truth (agent-learning-kit
-# src/fi/simulate/agent/definition.py:7) so a malformed number is caught here,
-# before any DID is leased, rather than only at SDK hydration.
-_E164 = re.compile(r"^\+[1-9]\d{6,14}$")
-
-
 def _require_e164(value, label: str):
     value = _require(value, label)
     # fullmatch (not match) so a trailing newline can't sneak past "$"; isinstance
@@ -212,15 +230,7 @@ def _provider_profile(provider: str) -> dict[str, Any]:
 
 
 class HostedRunnerBuildError(Exception):
-    """Raised when a runner job cannot be assembled from the run test.
-
-    ``public_message``, when set, is safe to show the user and is recorded on the
-    run as its ``error_reason``.
-    """
-
-    def __init__(self, message: str, *, public_message: str | None = None) -> None:
-        super().__init__(message)
-        self.public_message = public_message
+    """Raised when a runner job cannot be assembled from the run test."""
 
 
 def resolve_runner_mode(agent_definition, agent_version=None) -> str:
@@ -375,16 +385,12 @@ def build_start_runner_job(
         return job
 
     adapter, world_kind = _MODE_TO_ENVIRONMENT[mode]
-
-    try:
-        target = _build_target(agent_definition, run_id=run_id)
-    except HostedRunnerBuildError as error:
-        # A failure meant for the user is shown on the run, not only logged.
-        if error.public_message:
-            TestExecution.no_workspace_objects.filter(id=test_execution.id).update(
-                error_reason=error.public_message
-            )
-        raise
+    dataset = _personas_for_scenarios(
+        scenarios,
+        selected_keys=selected_keys,
+        row_order=row_order,
+        run_persona=_saved_run_persona(test_execution),
+    )
 
     spec = {
         "schema_version": _SPEC_SCHEMA_VERSION,
@@ -396,7 +402,7 @@ def build_start_runner_job(
             "config": {"max_turns": 6, "min_turns": 2, "modality": "text"},
             "secret_refs": {},
         },
-        "target": target,
+        "target": _build_target(agent_definition, run_id=run_id),
         "simulator": {
             "adapter": "synthetic_user",
             "adapter_version": "1",
@@ -405,10 +411,9 @@ def build_start_runner_job(
         },
         "scenario": {
             "name": run_test.name or "hosted-run",
-            "dataset": _personas_for_scenarios(
-                scenarios, selected_keys=selected_keys, row_order=row_order
-            ),
+            "dataset": dataset,
         },
+        "execution": {"timeout": {"run_seconds": _chat_run_seconds(len(dataset))}},
         "evidence": {"sources": [], "required_capabilities": []},
         "metadata": {
             "run_test_id": str(run_test.id),
@@ -440,6 +445,13 @@ def build_start_runner_job(
     return job
 
 
+def _saved_run_persona(test_execution: Any) -> dict[str, Any] | None:
+    """The saved persona a run was started with, as create_selected_harness_run stores it."""
+    metadata = getattr(test_execution, "execution_metadata", None)
+    persona = metadata.get("persona") if isinstance(metadata, dict) else None
+    return persona if isinstance(persona, dict) and persona else None
+
+
 def _load_scenarios(scenario_ids: list[str], run_test) -> list[Scenarios]:
     """The named scenarios of the run test's organization and workspace, in
     the given order; any other id is left out."""
@@ -465,6 +477,7 @@ def _personas_for_scenarios(
     scenarios: list[Scenarios],
     selected_keys: set[tuple[str, str | None]] | None = None,
     row_order: list[str] | None = None,
+    run_persona: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Expand dataset scenarios into one SDK test case per platform row.
 
@@ -524,6 +537,16 @@ def _personas_for_scenarios(
             "selected call executions could not be mapped one-to-one to runner "
             f"cases (matched {len(personas)} of {len(selected_keys)})"
         )
+    if isinstance(run_persona, dict) and run_persona:
+        overlay = {
+            k: v
+            for k, v in run_persona.items()
+            if k not in ("id", "simulation_type") and v not in (None, "", [])
+        }
+        for case in personas:
+            base = dict(case.get("persona") or {})
+            base.update(overlay)
+            case["persona"] = base
     return personas
 
 
@@ -566,13 +589,6 @@ _TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
 
 def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
     credentials = _chat_target_credentials(agent_definition)
-    if getattr(credentials, "https_required", False):
-        from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
-
-        raise HostedRunnerBuildError(
-            "the chat endpoint is not https, so its stored key is not sent",
-            public_message=STORED_KEY_NEEDS_HTTPS,
-        )
     server_url = getattr(credentials, "server_url", None) if credentials else None
     if server_url:
         from tracer.services.simulation_mark import simulation_request_headers
@@ -619,16 +635,11 @@ def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, A
 def _chat_target_credentials(agent_definition):
     """The stored row naming the http chat endpoint and its key, if any.
 
+    Voice provider rows (Vapi, Retell, LiveKit) are NEVER read here so a text
+    agent cannot accidentally send a voice provider's key to a voice server.
     Only an explicit HTTP / OpenAI-compatible chat endpoint (``provider="others"``
     and ``agent_type="text"`` with an ``http://`` or ``https://`` ``websocket_url``)
-    returns a chat target credential object. Its key is the agent's own stored
-    row's; a save that switches the agent away from a voice provider (Vapi,
-    Retell, LiveKit) does not carry that provider's key onto the row, and a save
-    that moves the endpoint URL needs the key typed again.
-
-    A stored key is only ever sent over https. For an ``http://`` endpoint the
-    object carries no key and sets ``https_required``, so the build refuses the
-    run rather than send the key in clear text.
+    returns a chat target credential object.
     """
     from types import SimpleNamespace
 
@@ -646,29 +657,19 @@ def _chat_target_credentials(agent_definition):
         getattr(latest_version, "credentials", None),
         getattr(agent_definition, "credentials_legacy", None),
     ):
-        if candidate is not None:
+        if candidate is None:
+            continue
+        cand_provider = str(getattr(candidate, "provider", "") or "").strip().lower()
+        if cand_provider in ("others", ""):
             cred_row = candidate
             break
 
     api_key = str(getattr(cred_row, "api_key", "") or "").strip() if cred_row else ""
     cred_id = getattr(cred_row, "id", None) if cred_row else None
-    if cred_id is None:
-        api_key = ""
-    https_required = bool(api_key) and not endpoint_url.startswith("https://")
-    if https_required:
-        # Neither the key nor the URL is logged.
-        logger.warning(
-            "hosted_chat_target_key_withheld",
-            reason="endpoint_not_https",
-            agent_definition_id=str(getattr(agent_definition, "id", "") or ""),
-            credential_id=str(cred_id),
-        )
-        api_key = ""
     return SimpleNamespace(
         id=cred_id,
         server_url=endpoint_url,
-        api_key=api_key,
-        https_required=https_required,
+        api_key=api_key if cred_id is not None else "",
     )
 
 
@@ -1125,6 +1126,13 @@ def _voice_agent_definition(
                 }
             secret_env.append(_credential_or_env(env_var, credentials, "api_key"))
     elif transport_kind == "sip_outbound":
+        sip_call_to = _require_e164(field("contact_number"), "agent contact_number")
+        from simulate.services.phone_telephony import dial_destination_error
+
+        if destination_error := dial_destination_error(sip_call_to):
+            raise HostedRunnerBuildError(
+                f"voice runner job disallowed agent contact_number: {destination_error}"
+            )
         agent_def["transport"] = {
             "kind": "sip_outbound",
             "sip_trunk_id": _require(
@@ -1133,7 +1141,7 @@ def _voice_agent_definition(
             "sip_number": _require(
                 _voice_setting("PSTN_CALLER_NUMBER"), "PSTN_CALLER_NUMBER"
             ),
-            "sip_call_to": _require(field("contact_number"), "agent contact_number"),
+            "sip_call_to": sip_call_to,
             "participant_identity": "sip-caller-{invocation_id}-{test_case_id}",
             "answer_timeout_seconds": 60,
         }

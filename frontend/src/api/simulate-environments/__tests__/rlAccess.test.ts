@@ -1,68 +1,75 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { openRewardExample } from "src/sections/simulate/environments/workspace/runFromCode/runFromCode";
+const postMock = vi.hoisted(() => vi.fn());
+const getMock = vi.hoisted(() => vi.fn());
 
-import { mintRlTrainerKey } from "../rlAccess";
-
-const mocks = vi.hoisted(() => ({ post: vi.fn() }));
-
-vi.mock("src/utils/axios", () => ({
-  default: { post: mocks.post, get: vi.fn() },
-}));
-
-describe("RL trainer key mint", () => {
-  beforeEach(() => mocks.post.mockReset());
-
-  it("names the environment with the field the key serializer accepts", async () => {
-    mocks.post.mockResolvedValue({
-      data: { result: { api_key: "k", secret_key: "s" } },
-    });
-    await mintRlTrainerKey({ keyName: "rl-trainer", environmentId: "env-1" });
-    expect(mocks.post).toHaveBeenCalledWith(
-      "/accounts/key/generate_secret_key/",
-      {
-        key_name: "rl-trainer",
-        type: "rl_trainer",
-        simulation_environment_id: "env-1",
-      },
-    );
-    const body = mocks.post.mock.calls[0][1];
-    expect(body).not.toHaveProperty("environment_id");
-  });
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("src/utils/axios")>();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: getMock,
+      post: postMock,
+    },
+  };
 });
 
-describe("Open Reward example", () => {
-  const code = openRewardExample({
-    baseUrl: "https://api.example.com/simulate/api/rl/v1/",
-    envName: "orders",
+import { getRlAccess, mintRlTrainerKey } from "../rlAccess";
+
+describe("rlAccess API client", () => {
+  beforeEach(() => {
+    getMock.mockReset();
+    postMock.mockReset();
   });
 
-  it("calls only routes the RL front door serves", () => {
-    expect(code).toContain(
-      'BASE = "https://api.example.com/simulate/api/rl/v1"',
+  it("mints an rl_trainer key using simulation_environment_id (never environment_id)", async () => {
+    postMock.mockResolvedValueOnce({
+      data: {
+        result: {
+          api_key: "fi_api_123",
+          secret_key: "fi_sec_456",
+          key_name: "rl-trainer-env1",
+        },
+      },
+    });
+
+    const key = await mintRlTrainerKey({
+      keyName: "rl-trainer-env1",
+      environmentId: "11111111-2222-3333-4444-555555555555",
+    });
+
+    expect(postMock).toHaveBeenCalledTimes(1);
+    const [url, payload] = postMock.mock.calls[0];
+    expect(url).toBe("/accounts/key/generate_secret_key/");
+    expect(payload).toEqual({
+      key_name: "rl-trainer-env1",
+      type: "rl_trainer",
+      simulation_environment_id: "11111111-2222-3333-4444-555555555555",
+    });
+    expect(payload).not.toHaveProperty("environment_id");
+    expect(key).toEqual({
+      api_key: "fi_api_123",
+      secret_key: "fi_sec_456",
+      key_name: "rl-trainer-env1",
+      type: "rl_trainer",
+    });
+  });
+
+  it("fetches RL access metadata via the contracted rl-access route", async () => {
+    getMock.mockResolvedValueOnce({
+      data: {
+        environment_id: "11111111-2222-3333-4444-555555555555",
+        locked: true,
+        lock: null,
+        sessions: [],
+      },
+    });
+
+    const resp = await getRlAccess("11111111-2222-3333-4444-555555555555");
+    expect(getMock).toHaveBeenCalledWith(
+      "/simulate/api/rl-access/11111111-2222-3333-4444-555555555555/",
     );
-    for (const route of [
-      "/create_session",
-      "/tasks",
-      "/create",
-      "/task_tools",
-      "/call",
-      "/delete",
-      "/delete_session",
-    ])
-      expect(code).toContain(`f"{BASE}${route}"`);
-    for (const missing of [
-      "/environments/",
-      "/sessions/",
-      "/finish",
-      "tools/call",
-    ])
-      expect(code).not.toContain(missing);
-  });
-
-  it("carries the session and environment headers the front door reads", () => {
-    expect(code).toContain('"X-Session-ID": session_id');
-    expect(code).toContain('"X-Deployment": ENV_NAME');
-    expect(code).toContain('json={"split": "train"}');
+    expect(resp.locked).toBe(true);
   });
 });

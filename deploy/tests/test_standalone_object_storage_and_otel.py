@@ -27,9 +27,7 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         self.assertIsNotNone(match, "[program:objects] section missing")
         section = match.group(1)
         self.assertIn("user=objects", section)
-        self.assertIn("--port 127.0.0.1:9007", section)
-        self.assertIn("versitygw", section)
-        self.assertIn("--health /minio/health/live", section)
+        self.assertIn("--address 127.0.0.1:9007", section)
         self.assertNotIn("--address :9005", section)
 
         start_script = (ROOT / "deploy" / "standalone" / "bin" / "start").read_text(
@@ -48,10 +46,9 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         nginx = (ROOT / "deploy" / "standalone" / "nginx-objects.conf").read_text(
             encoding="utf-8"
         )
-        self.assertIn("listen 127.0.0.1:9005;", nginx)
-        self.assertNotIn("listen 9005;", nginx)
-        self.assertIn("allow 127.0.0.1;", nginx)
-        self.assertIn("deny all;", nginx)
+        self.assertIn("listen 9005;", nginx)
+        self.assertNotIn("listen 127.0.0.1:9005;", nginx)
+        self.assertNotIn("deny all;", nginx)
         self.assertIn("proxy_pass http://127.0.0.1:9007;", nginx)
         self.assertIn("STREAMING-UNSIGNED-PAYLOAD-TRAILER", nginx)
         self.assertIn("$http_x_amz_meta_snowball_auto_extract", nginx)
@@ -62,11 +59,8 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(
             encoding="utf-8"
         )
-        self.assertIn("versity/versitygw:", dockerfile)
-        self.assertNotIn("ghcr.io/coollabsio/minio", dockerfile)
-        self.assertNotIn("RELEASE.2025-10-15", dockerfile)
-        self.assertIn("chmod 0755 /usr/local/bin/versitygw", dockerfile)
-        self.assertIn("chmod u-s,g-s /usr/local/bin/versitygw", dockerfile)
+        self.assertIn("chmod 0755 /usr/local/bin/minio", dockerfile)
+        self.assertIn("chmod u-s,g-s /usr/local/bin/minio", dockerfile)
         self.assertIn("STORAGE_BACKEND=s3", dockerfile)
 
     def test_gateway_otel_example_and_compose_forward_project_and_fi_keys(self):

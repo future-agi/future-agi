@@ -88,11 +88,6 @@ def completion(text=COMPLETED):
 
 @pytest.fixture
 def provider(monkeypatch):
-    # No managed gateway client here so outbound completions hit the mocked LiteLLM path.
-    monkeypatch.setattr(
-        "ee.usage.services.gateway_llm_client.get_gateway_client",
-        lambda *args, **kwargs: None,
-    )
     mock = MagicMock(return_value=completion())
     monkeypatch.setattr(litellm, "completion", mock)
     return mock

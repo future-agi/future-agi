@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -445,14 +446,15 @@ const MaxRuntimeTokenTTL = 15 * time.Minute
 // heartbeats use Redis as the primary store with automatic in-memory fallback
 // via a circuit breaker when Redis is unavailable.
 type RedisStateConfig struct {
-	Enabled  bool          `yaml:"enabled" json:"enabled"`
-	Address  string        `yaml:"address" json:"address"`
-	Password string        `yaml:"password" json:"-"`
-	DB       int           `yaml:"db" json:"db"`
-	PoolSize int           `yaml:"pool_size" json:"pool_size"`
-	Timeout  time.Duration `yaml:"timeout" json:"timeout"`
-	Prefix   string        `yaml:"prefix" json:"prefix"`     // global key prefix, default "agentcc:"
-	FileTTL  time.Duration `yaml:"file_ttl" json:"file_ttl"` // retention TTL for Redis-backed Files API; default 168h (7d)
+	Enabled        bool          `yaml:"enabled" json:"enabled"`
+	Address        string        `yaml:"address" json:"address"`
+	Password       string        `yaml:"password" json:"-"`
+	DB             int           `yaml:"db" json:"db"`
+	PoolSize       int           `yaml:"pool_size" json:"pool_size"`
+	Timeout        time.Duration `yaml:"timeout" json:"timeout"`
+	Prefix         string        `yaml:"prefix" json:"prefix"`     // global key prefix, default "agentcc:"
+	FileTTL        time.Duration `yaml:"file_ttl" json:"file_ttl"` // retention TTL for Redis-backed Files API; default 168h (7d)
+	RequireDurable bool          `yaml:"require_durable" json:"require_durable"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -922,6 +924,39 @@ type CapOverrideConfig struct {
 type AuthConfig struct {
 	Enabled bool            `yaml:"enabled" json:"enabled"`
 	Keys    []AuthKeyConfig `yaml:"keys" json:"keys"`
+
+	// KeySyncNewKeyGraceSeconds keeps a key this gateway added shortly
+	// before a key sync started through a response that says the control
+	// plane holds no keys, so a key the control plane has not stored yet is
+	// not dropped at once. nil means DefaultKeySyncNewKeyGraceSeconds; the
+	// value must be from 0 to MaxKeySyncNewKeyGraceSeconds. Set only from the
+	// environment, by EnvKeySyncNewKeyGraceSeconds.
+	KeySyncNewKeyGraceSeconds *int `yaml:"-" json:"-"`
+
+	// envErrors are auth settings in the environment that do not parse;
+	// Validate refuses them.
+	envErrors []string
+}
+
+// Bounds of AuthConfig.KeySyncNewKeyGraceSeconds and the environment
+// variable that sets it.
+const (
+	EnvKeySyncNewKeyGraceSeconds     = "KEY_SYNC_NEW_KEY_GRACE_SECONDS"
+	DefaultKeySyncNewKeyGraceSeconds = 5
+	MaxKeySyncNewKeyGraceSeconds     = 300
+)
+
+// validateKeySyncGrace refuses a new-key grace that does not parse or is out
+// of bounds, rather than running with a grace nobody chose.
+func (a AuthConfig) validateKeySyncGrace() error {
+	if len(a.envErrors) > 0 {
+		return fmt.Errorf("%s", strings.Join(a.envErrors, "; "))
+	}
+	if g := a.KeySyncNewKeyGraceSeconds; g != nil && (*g < 0 || *g > MaxKeySyncNewKeyGraceSeconds) {
+		return fmt.Errorf("%s must be from 0 to %d, got %d",
+			EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, *g)
+	}
+	return nil
 }
 
 type LicenseAuthConfig struct {
@@ -979,15 +1014,19 @@ type KeyGuardrailOverride struct {
 }
 
 type ServerConfig struct {
-	Port                  int           `yaml:"port" json:"port"`
-	Host                  string        `yaml:"host" json:"host"`
-	ReadHeaderTimeout     time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
-	ReadTimeout           time.Duration `yaml:"read_timeout" json:"read_timeout"`
-	WriteTimeout          time.Duration `yaml:"write_timeout" json:"write_timeout"`
-	IdleTimeout           time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
-	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
-	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
-	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	Port               int           `yaml:"port" json:"port"`
+	Host               string        `yaml:"host" json:"host"`
+	ReadHeaderTimeout  time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
+	ReadTimeout        time.Duration `yaml:"read_timeout" json:"read_timeout"`
+	WriteTimeout       time.Duration `yaml:"write_timeout" json:"write_timeout"`
+	IdleTimeout        time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
+	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
+	MaxRequestBodySize int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
+	MaxHeaderBytes     int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	// MaxInFlight caps concurrent data-plane requests; past it the gateway
+	// answers 503 with Retry-After: 1 before any auth or quota Redis work.
+	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
+	// AGENTCC_MAX_IN_FLIGHT overrides it.
 	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
@@ -1180,38 +1219,17 @@ type RateLimitConfig struct {
 
 // CacheConfig controls response caching.
 type CacheConfig struct {
-	Enabled            bool                `yaml:"enabled" json:"enabled"`
-	ExplicitlyDisabled bool                `yaml:"-" json:"-"`
-	Backend            string              `yaml:"backend" json:"backend"` // "memory" (default), "disk", "s3", "azure-blob", "gcs", "redis"
-	DefaultTTL         time.Duration       `yaml:"default_ttl" json:"default_ttl"`
-	MaxEntries         int                 `yaml:"max_entries" json:"max_entries"`
-	Semantic           SemanticCacheConfig `yaml:"semantic" json:"semantic"`
-	Edge               CacheEdgeConfig     `yaml:"edge" json:"edge"`
-	Disk               DiskCacheConfig     `yaml:"disk" json:"disk"`
-	S3                 S3CacheConfig       `yaml:"s3" json:"s3"`
-	AzureBlob          AzBlobCacheConfig   `yaml:"azure_blob" json:"azure_blob"`
-	GCS                GCSCacheConfig      `yaml:"gcs" json:"gcs"`
-	Redis              RedisCacheConfig    `yaml:"redis" json:"redis"`
-}
-
-// UnmarshalYAML records whether an operator explicitly set cache.enabled: false
-// so standalone gateways without a cache block can still wire org-level caching
-// while honoring an explicit operator opt-out.
-func (c *CacheConfig) UnmarshalYAML(value *yaml.Node) error {
-	type rawCacheConfig CacheConfig
-	type rawWithEnabled struct {
-		Enabled *bool `yaml:"enabled"`
-	}
-	raw := (*rawCacheConfig)(c)
-	if err := value.Decode(raw); err != nil {
-		return err
-	}
-	var probe rawWithEnabled
-	if err := value.Decode(&probe); err != nil {
-		return err
-	}
-	c.ExplicitlyDisabled = probe.Enabled != nil && !*probe.Enabled
-	return nil
+	Enabled    bool                `yaml:"enabled" json:"enabled"`
+	Backend    string              `yaml:"backend" json:"backend"` // "memory" (default), "disk", "s3", "azure-blob", "gcs", "redis"
+	DefaultTTL time.Duration       `yaml:"default_ttl" json:"default_ttl"`
+	MaxEntries int                 `yaml:"max_entries" json:"max_entries"`
+	Semantic   SemanticCacheConfig `yaml:"semantic" json:"semantic"`
+	Edge       CacheEdgeConfig     `yaml:"edge" json:"edge"`
+	Disk       DiskCacheConfig     `yaml:"disk" json:"disk"`
+	S3         S3CacheConfig       `yaml:"s3" json:"s3"`
+	AzureBlob  AzBlobCacheConfig   `yaml:"azure_blob" json:"azure_blob"`
+	GCS        GCSCacheConfig      `yaml:"gcs" json:"gcs"`
+	Redis      RedisCacheConfig    `yaml:"redis" json:"redis"`
 }
 
 // SemanticCacheConfig controls semantic similarity caching.
@@ -1714,6 +1732,10 @@ type AdminConfig struct {
 	PreviousToken               string `yaml:"previous_token" json:"-"`
 	TriggerAdminTokenSHA256     string `yaml:"trigger_admin_token_sha256" json:"-"`
 	TriggerAdminTokenSHA256Next string `yaml:"trigger_admin_token_sha256_next" json:"-"`
+	// ListenAddr binds admin routes (/-/*) to a dedicated internal listener
+	// when non-empty (for example "127.0.0.1:8081" or ":8081"). When empty,
+	// admin routes are mounted on the main gateway listener.
+	ListenAddr string `yaml:"listen_addr" json:"listen_addr,omitempty"`
 	// AllowInsecureToken lets the gateway start with an empty, short, default
 	// or placeholder admin token. Set only from AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN,
 	// never from a config file. Local development only.
@@ -1757,12 +1779,11 @@ type EdgeConfig struct {
 
 // ControlPlaneConfig configures the connection to the Django control plane.
 type ControlPlaneConfig struct {
-	URL            string        `yaml:"url" json:"url"`                           // e.g. "http://localhost:8000"
-	LogsWebhookURL string        `yaml:"logs_webhook_url" json:"logs_webhook_url"` // optional dedicated webhook service URL
-	AdminToken     string        `yaml:"admin_token" json:"-"`                     // shared secret for gateway ↔ Django auth
-	WebhookSecret  string        `yaml:"webhook_secret" json:"-"`                  // shared secret sent as X-Webhook-Secret header
-	SyncOnStartup  bool          `yaml:"sync_on_startup" json:"sync_on_startup"`   // pull all org configs on boot
-	SyncInterval   time.Duration `yaml:"sync_interval" json:"sync_interval"`       // periodic re-sync; with a URL, clamped to (0, 60s]
+	URL           string        `yaml:"url" json:"url"`                         // e.g. "http://localhost:8000"
+	AdminToken    string        `yaml:"admin_token" json:"-"`                   // shared secret for gateway ↔ Django auth
+	WebhookSecret string        `yaml:"webhook_secret" json:"-"`                // shared secret sent as X-Webhook-Secret header
+	SyncOnStartup bool          `yaml:"sync_on_startup" json:"sync_on_startup"` // pull all org configs on boot
+	SyncInterval  time.Duration `yaml:"sync_interval" json:"sync_interval"`     // periodic re-sync; with a URL, clamped to (0, 60s]
 
 	// KeySyncGrace is how long after a key is created through the admin API
 	// (POST /-/keys) a key sync whose list lacks it still keeps it. The app
@@ -1878,6 +1899,14 @@ func DefaultConfig() *Config {
 	return cfg
 }
 
+// DefaultMaxInFlight is the admission gate's default: 64 concurrent requests
+// per usable CPU, and never fewer than 512. Without a gate, a burst past a few
+// thousand concurrent requests piles up on the Redis pool, and the auth and
+// quota lookups that time out there fail requests for valid keys.
+func DefaultMaxInFlight() int {
+	return max(runtime.GOMAXPROCS(0)*64, 512)
+}
+
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
 	return &Config{
@@ -1892,6 +1921,7 @@ func loadDefaults() *Config {
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
 			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
+			MaxInFlight:           DefaultMaxInFlight(),
 			DefaultRequestTimeout: 60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -2415,6 +2445,7 @@ func loadFromEnv(cfg *Config) {
 		cfg.MCP.Vendors.K2RuntimeURL = v
 	}
 	envInt("AGENTCC_PORT", &cfg.Server.Port)
+	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2433,6 +2464,11 @@ func loadFromEnv(cfg *Config) {
 	}
 	if v, ok := os.LookupEnv("AGENTCC_TRIGGER_ADMIN_TOKEN_SHA256_NEXT"); ok {
 		cfg.Admin.TriggerAdminTokenSHA256Next = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_LISTEN_ADDR"); ok {
+		cfg.Admin.ListenAddr = strings.TrimSpace(v)
+	} else {
+		cfg.Admin.ListenAddr = strings.TrimSpace(cfg.Admin.ListenAddr)
 	}
 	if v := os.Getenv(EnvAllowInsecureAdminToken); v != "" {
 		if allow, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(v))); err == nil {
@@ -2510,6 +2546,17 @@ func loadFromEnv(cfg *Config) {
 			})
 		}
 	}
+	// A grace that does not parse fails startup rather than being ignored:
+	// ignoring it would run with a grace the operator did not choose.
+	if v := os.Getenv(EnvKeySyncNewKeyGraceSeconds); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			cfg.Auth.KeySyncNewKeyGraceSeconds = &n
+		} else {
+			cfg.Auth.envErrors = append(cfg.Auth.envErrors, fmt.Sprintf(
+				"%s must be a whole number of seconds from 0 to %d, got %q",
+				EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, v))
+		}
+	}
 
 	// Redis state env overrides.
 	if v := os.Getenv("AGENTCC_REDIS_ADDRESS"); v != "" {
@@ -2521,6 +2568,14 @@ func loadFromEnv(cfg *Config) {
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
 	envDuration("AGENTCC_REDIS_FILE_TTL", &cfg.Redis.FileTTL)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes":
+			cfg.Redis.RequireDurable = true
+		case "0", "false", "no":
+			cfg.Redis.RequireDurable = false
+		}
+	}
 
 	loadCatalogueFamiliesEnv(cfg)
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
@@ -2626,6 +2681,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.validateAdmin(); err != nil {
 		return err
 	}
 	if err := c.Server.SecurityHeaders.validate(); err != nil {
@@ -2743,6 +2801,10 @@ func (c *Config) Validate() error {
 		if !isHTTPURL(u) || err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(u, "#") || strings.HasSuffix(u, "/") || strings.TrimSpace(u) != u {
 			return fmt.Errorf("server.connector_trigger_public_url must be an absolute http(s) URL with no credentials, query, fragment or trailing slash")
 		}
+	}
+
+	if err := c.Auth.validateKeySyncGrace(); err != nil {
+		return err
 	}
 
 	validLevels := map[string]bool{"debug": true, "info": true, "warn": true, "error": true}
@@ -3445,6 +3507,30 @@ func validateLicenseRSAPublicKey(raw string) error {
 	}
 	if _, ok := parsed.(*rsa.PublicKey); !ok {
 		return fmt.Errorf("public key is not RSA")
+	}
+	return nil
+}
+
+func (c *Config) validateAdmin() error {
+	addr := strings.TrimSpace(c.Admin.ListenAddr)
+	if addr == "" {
+		return nil
+	}
+	_, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("admin.listen_addr %q must be a valid host:port address: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("admin.listen_addr %q port must be between 0 and 65535", addr)
+	}
+	if port > 0 {
+		if c.Server.HTTPOn() && port == c.Server.Port {
+			return fmt.Errorf("admin.listen_addr %q uses server.port %d: the admin and public HTTP listeners need distinct ports", addr, c.Server.Port)
+		}
+		if c.Server.TLS.Enabled && port == c.Server.TLS.Port {
+			return fmt.Errorf("admin.listen_addr %q uses server.tls.port %d: the admin and HTTPS listeners need distinct ports", addr, c.Server.TLS.Port)
+		}
 	}
 	return nil
 }

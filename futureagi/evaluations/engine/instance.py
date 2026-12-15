@@ -297,7 +297,9 @@ def _get_credentials_and_model(model, organization_id, workspace_id=None):
         credential_provider = "openrouter"
 
     if not api_key:
-        raise ValueError(f"No API key found for organization {organization_id}")
+        raise MissingProviderKeyError(
+            credential_provider or model_manager.credential_provider or ""
+        )
     if not credential_provider:
         # Saved credentials with no provider can't be sent to a known provider.
         raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
@@ -467,7 +469,8 @@ def prepare_eval_config(
         if eval_template.choice_scores and raw_output != "Pass/Fail":
             config["output_type"] = "choices"
         else:
-            config["output_type"] = raw_output
+            # An unset output reads as Pass/Fail, as the generic path does.
+            config["output_type"] = raw_output or "Pass/Fail"
         config["choices"] = eval_template.choices or (
             list(eval_template.choice_scores.keys())
             if eval_template.choice_scores
@@ -612,7 +615,6 @@ def _get_decision_api_key(model, organization_id, workspace_id):
         LiteLLMModelManager,
         MissingProviderKeyError,
     )
-
     from ee.decisions.errors import DecisionGatewayError
     from ee.jev.client import JevGatewayError
     from evaluations.decision_models import get_decision_model
@@ -753,13 +755,9 @@ def create_eval_instance(
     is_futureagi=False,
     use_working_copy=False,
     resolved_version=_UNSET_VERSION,
-    actor_user_id=None,
 ):
     """
     Create an evaluator instance ready to call .run().
-
-    actor_user_id is the authenticated or recorded user the run acts as; an
-    agent evaluator's tool scope uses it and nothing from the caller's config.
 
     This is the single entry point for evaluator instantiation. It:
     1. Resolves the template version and applies the rollout switch
@@ -960,15 +958,7 @@ def create_eval_instance(
 
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
-    if eval_type_id == "AgentEvaluator" and isinstance(config, dict):
-        # Tool scope: the acting user, in the run's own organization and
-        # workspace, then the template's (its workspace only within the same
-        # organization). Values in the caller's config never set the scope.
-        config["user_id"] = str(actor_user_id) if actor_user_id else None
-        config["organization_id"], config["workspace_id"] = _resolve_eval_tenant_ids(
-            effective_template, organization_id, workspace_id
-        )
-    elif eval_type_id == "DeterministicEvaluator":
+    if eval_type_id == "DeterministicEvaluator":
         if config is None:
             config = {}
         template_org = getattr(effective_template, "organization", None)

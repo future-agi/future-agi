@@ -1,8 +1,3 @@
-import {
-  KB_SUPPORTED_ACCEPT,
-  KB_SUPPORTED_FORMATS_LABEL,
-  KB_UNSUPPORTED_FILE_MESSAGE,
-} from "../supportedFormats";
 import { Box, Button } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
@@ -58,7 +53,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         );
       } else if (isInvalidType) {
         enqueueSnackbar(
-          KB_UNSUPPORTED_FILE_MESSAGE,
+          "Unsupported file type. Please upload a TXT, MD or RTF file.",
           { variant: "error" },
         );
       } else if (isTooLarge) {
@@ -105,7 +100,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         heading="Choose a file or drag & drop it here"
         description={[
           "Add documents up to 5 MB each (1 GB total storage).",
-          `File formats supported: ${KB_SUPPORTED_FORMATS_LABEL}`,
+          "File formats supported: TXT, MD, RTF",
         ]}
         actionButton={
           <Button
@@ -124,7 +119,12 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         }
         multiple={true}
         showIllustration={false}
-        accept={KB_SUPPORTED_ACCEPT}
+        accept={{
+          // v2.1 g8 (kb:page): the formats whose text is read.
+          "text/plain": [".txt"],
+          "text/markdown": [".md"],
+          "text/rtf": [".rtf"],
+        }}
         maxSize={MAX_FILE_SIZE}
         minSize={1}
         sx={{ paddingY: 3 }}

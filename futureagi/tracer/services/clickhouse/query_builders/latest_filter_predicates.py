@@ -689,6 +689,7 @@ def _comparison(
     coerce: Callable[[object], object],
     value_type: str,
     index: int,
+    case_insensitive: bool = True,
 ) -> tuple[str, dict[str, Any]]:
     operation, value = _normalize_value(config, coerce)
     if operation == "is_null":
@@ -697,7 +698,11 @@ def _comparison(
         return (exists_alias or f"{alias} IS NOT NULL"), {}
 
     lhs = alias
-    if value_type == "text" and operation in {"equals", "not_equals", "in", "not_in"}:
+    if (
+        case_insensitive
+        and value_type == "text"
+        and operation in {"equals", "not_equals", "in", "not_in"}
+    ):
         lhs = f"lowerUTF8(toString({alias}))"
         if isinstance(value, tuple):
             value = tuple(str(item).lower() for item in value)
@@ -723,7 +728,7 @@ def _comparison(
             alias,
             param,
             operation,
-            case_insensitive=True,
+            case_insensitive=case_insensitive,
         )
     elif operation in {"between", "not_between"}:
         low_param = f"{param}_low"
@@ -2134,6 +2139,113 @@ def _expression_plan(
     )
 
 
+# Environment and release are planned in the latest-state election with the
+# v2 filter builder's read expressions: the stored column when it holds a
+# value, else the OTEL attributes (rows stored with the 028 constants keep
+# matching after 039).
+_ENVIRONMENT_RELEASE_SYSTEM_METRICS = frozenset({"environment", "release"})
+
+
+def _reads_v2_spans(
+    filter_builder_cls: type[ClickHouseFilterBuilder], *, trace_mode: bool
+) -> bool:
+    """Whether the plan's SQL runs against the v2 spans table.
+
+    Span plans are consumed only by v2 readers (the Observe span list always
+    builds SpanListQueryBuilderV2; exact graph reads rewrite to v2). Trace
+    plans carry the caller's filter builder, so a legacy (v1) trace reader
+    keeps the legacy single-key fallback rather than a v2 column it does not
+    have.
+    """
+    if not trace_mode:
+        return True
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ClickHouseFilterBuilderV2,
+    )
+
+    return issubclass(filter_builder_cls, ClickHouseFilterBuilderV2)
+
+
+def _environment_release_column_plan(
+    item: dict[str, Any],
+    *,
+    index: int,
+    column: str,
+    trace_mode: bool,
+) -> LatestFilterPredicate:
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ENVIRONMENT_READ_SQL,
+        RELEASE_READ_SQL,
+    )
+
+    expression = ENVIRONMENT_READ_SQL if column == "environment" else RELEASE_READ_SQL
+    _, config = _parts(item)
+    filter_type = str(
+        config.get("filter_type") or config.get("filterType") or ""
+    ).lower()
+    if filter_type not in {"text", "string", "categorical"}:
+        raise UnsupportedFilterShapeError("text column requires a text filter")
+    alias = f"latest_column_value_{index}"
+    operation = normalize_filter_op(
+        str(config.get("filter_op") or config.get("filterOp") or "")
+    )
+    if operation == "is_null":
+        # As in the filter builder, an unset value is "" (and "default" for
+        # environment); a comparison still sees "default" as a value.
+        if column == "environment":
+            predicate = f"({alias} = '' OR {alias} = 'default')"
+            seed_predicate = f"({expression} = '' OR {expression} = 'default')"
+        else:
+            predicate = f"({alias} = '')"
+            seed_predicate = f"({expression} = '')"
+        params: dict[str, Any] = {}
+    elif operation == "is_not_null":
+        if column == "environment":
+            predicate = f"({alias} != '' AND {alias} != 'default')"
+            seed_predicate = f"({expression} != '' AND {expression} != 'default')"
+        else:
+            predicate = f"({alias} != '')"
+            seed_predicate = f"({expression} != '')"
+        params = {}
+    else:
+        predicate, params = _comparison(
+            alias=alias,
+            exists_alias=None,
+            config=config,
+            coerce=str,
+            value_type="text",
+            index=index,
+            case_insensitive=False,
+        )
+        seed_predicate, seed_params = _comparison(
+            alias=expression,
+            exists_alias=None,
+            config=config,
+            coerce=str,
+            value_type="text",
+            index=index,
+            case_insensitive=False,
+        )
+        if seed_params != params:
+            raise AssertionError("latest and seed predicates must share bound values")
+    return LatestFilterPredicate(
+        aggregates=(f"argMax({expression}, _peerdb_version) AS {alias}",),
+        predicate=predicate,
+        seed_predicate=seed_predicate,
+        params=params,
+        scope="any" if trace_mode else "span",
+        raw_witness_predicate=(
+            seed_predicate if operation in _POSITIVE_RAW_WITNESS_OPS else None
+        ),
+        raw_witness_rank=(
+            {"equals": 0, "in": 0}.get(operation, 10)
+            if operation in _POSITIVE_RAW_WITNESS_OPS
+            else None
+        ),
+        source_metric=column,
+    )
+
+
 _NUMERIC_SYSTEM_COLUMNS = {
     "latency_ms",
     "cost",
@@ -2164,6 +2276,12 @@ def _system_metric_plan(
     if key in filter_builder_cls._ENDUSER_STRING_COLUMNS:
         raise UnsupportedFilterShapeError(
             "end-user string metric needs residual lookup"
+        )
+    if key in _ENVIRONMENT_RELEASE_SYSTEM_METRICS and _reads_v2_spans(
+        filter_builder_cls, trace_mode=trace_mode
+    ):
+        return _environment_release_column_plan(
+            item, index=index, column=key, trace_mode=trace_mode
         )
 
     filter_type = str(
@@ -2229,41 +2347,6 @@ def _system_metric_plan(
             item,
             index=index,
             expression=filter_builder_cls.VOICE_SYSTEM_METRIC_STR_EXPRS[key],
-            value_type="text",
-            nullable=True,
-            scope="any" if trace_mode else "span",
-        )
-
-    if key in ("input", "output"):
-        io_expr = (
-            f"if(startsWith({key}, '\"') "
-            f"AND endsWith({key}, '\"') "
-            f"AND JSONType({key}) = 'String', "
-            f"JSONExtractString({key}), {key})"
-        )
-        return _expression_plan(
-            item,
-            index=index,
-            expression=io_expr,
-            value_type="text",
-            nullable=True,
-            scope="any" if trace_mode else "span",
-        )
-
-    if key in ("environment", "release"):
-        from tracer.services.clickhouse.v2.query_builders.filters import (
-            ClickHouseFilterBuilderV2,
-        )
-
-        env_rel_expr = (
-            ClickHouseFilterBuilderV2._environment_expr()
-            if key == "environment"
-            else ClickHouseFilterBuilderV2._release_expr()
-        )
-        return _expression_plan(
-            item,
-            index=index,
-            expression=env_rel_expr,
             value_type="text",
             nullable=True,
             scope="any" if trace_mode else "span",

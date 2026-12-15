@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import AnonymousUser
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.audit_log import AuditAction, AuditScope
@@ -52,10 +53,7 @@ def _fake_user(email: str = "owner@example.com") -> SimpleNamespace:
 
 def test_get_current_actor_falls_back_to_workspace_context_user_after_drf_auth():
     """DRF JWT/API-key auth binds workspace_context after AuditMiddleware ran with AnonymousUser."""
-    from tfc.constants.levels import Level
-
     owner = _fake_user()
-    owner.get_membership_level = lambda _org: Level.OWNER
     clear_workspace_context()
     captured = {}
 
@@ -172,6 +170,7 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
     invite.level = 3
     invite.workspace_access = []
     invite.target_email = invitee.email
+    invite.created_at = timezone.now()
     invite._state = SimpleNamespace(db="default", adding=False)
 
     org = invitee.organization
@@ -181,7 +180,7 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
     mock_atomic.__enter__.return_value = None
     mock_atomic.__exit__.return_value = None
 
-    mock_org_membership = MagicMock()
+    mock_org_membership = MagicMock(deleted=False, is_active=True)
 
     with (
         patch.object(OrganizationInvite, "organization", org, create=True),
@@ -498,11 +497,9 @@ def test_two_factor_views_emit_audit_logs():
 def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     """Gateway API key create, update, and revoke emit AuditLog entries without raw secret values."""
     from agentcc.views.api_key import AgentccAPIKeyViewSet
-    from tfc.constants.levels import Level
 
     factory = APIRequestFactory()
     owner = _fake_user()
-    owner.get_membership_level = lambda _org: Level.OWNER
     key_id = uuid.uuid4()
     fake_key = SimpleNamespace(
         id=key_id,
@@ -596,7 +593,11 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
 
     # Reactivate soft-deleted membership
     deleted_mem = SimpleNamespace(
-        deleted=True, is_active=False, role="member", invited_by=None, save=MagicMock()
+        deleted=True,
+        is_active=False,
+        role="workspace_member",
+        invited_by=None,
+        save=MagicMock(),
     )
     with (
         patch(
@@ -609,7 +610,7 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
     ):
         mock_active.return_value.first.return_value = None
         mock_deleted.return_value.first.return_value = deleted_mem
-        view._add_user_to_workspace(target, ws, "member", owner)
+        view._add_user_to_workspace(target, ws, "workspace_member", owner)
 
     assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_REACTIVATED
     assert mock_log.call_args.kwargs["target_id"] == target.id
@@ -627,7 +628,7 @@ def test_workspace_member_add_and_reactivate_emit_audit_logs():
     ):
         mock_active.return_value.first.return_value = None
         mock_deleted.return_value.first.return_value = None
-        view._add_user_to_workspace(target, ws, "member", owner)
+        view._add_user_to_workspace(target, ws, "workspace_member", owner)
 
     assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_ADDED
     assert mock_log.call_args.kwargs["target_id"] == target.id

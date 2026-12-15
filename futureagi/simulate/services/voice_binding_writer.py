@@ -17,10 +17,7 @@ from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_definition import (
     SERVER_URL_CHANGE_NEEDS_SECRETS,
     CredentialsNeedReentry,
-    clear_moved_endpoint_keys,
-    fresh_endpoint_key,
     is_masked,
-    refuse_moved_endpoint_key,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
@@ -170,11 +167,6 @@ class WritePlan:
     legacy_compat: bool = False
     legacy_base: ProviderCredentials | None = field(default=None, repr=False)
     retell_copy_base: int | None = None
-    # The credential row ``apply`` wrote, if any.
-    written_row: ProviderCredentials | None = field(default=None, repr=False)
-    # The save switches the agent away from a voice provider: once written, every
-    # key the agent stores is cleared but one typed in the save.
-    leaving_voice: bool = False
 
     def apply(self, version):
         if self.successor is not None:
@@ -200,7 +192,6 @@ class WritePlan:
             for key, value in self.row_values.items():
                 setattr(row, key, value)
             row.save()
-            self.written_row = row
             version.credentials = row
             if self.stamp:
                 target = row.agent_name or self.assistant
@@ -220,28 +211,21 @@ def _is_source(agent):
     return agent_is_source(agent)
 
 
-def _unbound_plan(
-    plan, source, data, authored, *, key, label, copy, leaving_voice=False
-):
+def _unbound_plan(plan, source, data, authored, *, key, label, copy, moved=False):
     """Today's write for a provider with no voice binding: an unstamped row, which
-    no voice reader accepts, so it never authorizes a voice destination.
-
-    A switch away from a voice provider never carries that provider's stored key,
-    on the row or on the definition: only a key typed in the same save is kept.
-    """
+    no voice reader accepts, so it never authorizes a voice destination."""
     if not (data.provider_was_provided or authored):
         return plan
     row = source.row
     owned = row and source.version and row.agent_version_id == source.version.pk
-    base = row if owned and (not copy or (key and is_masked(key))) else None
+    same_owner = owned and not moved and (not copy or (key and is_masked(key)))
+    base = row if same_owner else None
     if base is not None and base.provider_type != "vapi":
         base = None  # A provider change starts from an empty row, as before.
     if _fresh(key):
         raw_key = key
     elif key and not is_masked(key):
         refuse(Reason.UNREADABLE)
-    elif leaving_voice:
-        raw_key = ""
     else:
         raw_key = base.api_key if base else ""
     typed = _value(data.assistant_id)
@@ -257,11 +241,9 @@ def _unbound_plan(
         or (base.max_concurrency if base else None)
         or settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY,
     }
-    plan.reuse = base if not copy else None
+    plan.reuse = row if owned and not copy else None
     plan.stamp = False
-    if leaving_voice:
-        plan.clear_fallback = True
-        plan.leaving_voice = True
+    plan.clear_fallback = bool(moved and source.agent.api_key)
     if data.provider_was_provided or "assistant_id" in authored:
         kept = source.assistant if logical(label) == source.provider else ""
         plan.assistant = typed if "assistant_id" in authored else kept
@@ -298,15 +280,11 @@ def plan_write(
     *,
     copying=False,
     keep_unstamped=False,
-    endpoint_moved=False,
 ):
     """Never turn a mask, a mutable label or an omitted field into provenance.
 
     ``keep_unstamped`` is for harness version copies, which carried the parent's
     own stored key before bindings; with re-entry off they still do.
-    ``endpoint_moved`` marks a save whose endpoint move was approved (a key typed,
-    or none): a provider outside voice storage then takes its typed key, since
-    every other stored key is cleared once the save is written.
     """
     row = source.row
     authored = data.model_fields_set - {"provider", "provider_was_provided"}
@@ -417,25 +395,24 @@ def plan_write(
     )
     if provider not in STORAGE:
         # Non-voice providers keep their compatibility fields on the definition;
-        # they do not have a version-owned binding to authenticate. A provider
-        # switch away from a voice destination with a key still needs re-entry.
+        # they do not have a version-owned binding to authenticate. Leaving a
+        # provider with stored secrets cannot carry those secrets to a new one.
         supplied_key = (
             key or _value(data.livekit_api_key) or _value(data.livekit_api_secret)
         )
-        # The agent's own label counts too: a version whose snapshot names no
-        # provider still holds the key its voice provider was saved with.
-        leaving_voice = moved_provider and (
-            old_provider in STORAGE or logical(source.agent.provider) in STORAGE
+        leaving_voice = (
+            old_provider in STORAGE
+            or logical(source.agent.provider) in STORAGE
+            or bool(row and row.provider_type in {"retell", "livekit"})
         )
-        if bound_move or (
-            reentry_enforced() and leaving_voice and (has_secrets or supplied_key)
-        ):
+        leaving_keyed = leaving_voice and has_secrets
+        enforced_leave = reentry_enforced() and leaving_voice and supplied_key
+        switched_keyed = moved_provider and has_secrets and not _fresh(key)
+        if bound_move or leaving_keyed or enforced_leave or switched_keyed:
             refuse(Reason.MOVED)
         # Until a key is typed, the save is today's: a resent mask keeps the
-        # stored row, and nothing written here is read as a voice binding. A
-        # voice provider's key is never carried to the new provider. A key typed
-        # with an approved endpoint move is written too: it is the only key left.
-        if endpoint_moved or not (reentry_enforced() and _fresh(supplied_key)):
+        # stored row, and nothing written here is read as a voice binding.
+        if not (reentry_enforced() and _fresh(supplied_key)):
             return _unbound_plan(
                 plan,
                 source,
@@ -444,7 +421,7 @@ def plan_write(
                 key=key,
                 label=provider_label,
                 copy=copying,
-                leaving_voice=leaving_voice,
+                moved=moved_provider,
             )
         # The definition's own key may be re-submitted as is (creation writes it
         # before the version row is synced); a different key would replace a
@@ -718,50 +695,29 @@ def merge_definition_identity(agent, values, plan):
             values["assistant_id"] = plan.assistant
 
 
-def provider_change_clears(before, after) -> bool:
-    """Whether a provider change makes the agent's stored keys reach another
-    reader: the logical provider changes and either side is not a voice provider.
-
-    A key saved for one provider never goes to another. A change between voice
-    providers keeps the binding rules above (a pinned run keeps its version's
-    key); any change to or from a non-voice provider, whatever its label, clears
-    every stored key but one typed in the same save."""
-    old, new = logical(before), logical(after)
-    return old != new and not (old in STORAGE and new in STORAGE)
-
-
-def keys_typed_in(values):
-    """The keys typed in this save: the API key, or a LiveKit API key."""
-    typed = {fresh_endpoint_key(values)}
-    typed.add(fresh_endpoint_key({"api_key": values.get("livekit_api_key")}))
-    typed.discard("")
-    return typed
-
-
 @contextmanager
 def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     """Validate before the definition save; publish from its edited fields afterward."""
+    from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    # An edit can rewrite the current version's provider row in place, which would
+    # change the environment's checked version without a new one.
+    if environment_owned(agent.pk):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
     source = writer_source(agent, selection, workspace=workspace, lock_siblings=True)
     if selection is not CURRENT and source.version != locked_version(agent):
         refuse(Reason.MOVED)
-    # Both edit surfaces pass through here, so a stored key never follows the
-    # endpoint URL to a new destination without being typed again. Only an agent
-    # that is not a voice provider after this save sends its key to the endpoint
-    # URL: a voice provider's key goes to its provider's API, or to a LiveKit
-    # row's own server URL, so its endpoint URL can change freely.
-    provider_before = agent.provider
-    provider_after = values["provider"] if "provider" in values else agent.provider
-    endpoint_keyed = logical(provider_after) not in STORAGE
-    moved = endpoint_keyed and refuse_moved_endpoint_key(
-        agent, values, provider_after=provider_after
-    )
-    typed_keys = keys_typed_in(values)
     identity = source.provenance(repair=True)
     fallback = identity[0] if isinstance(identity, tuple) else source.provider
     if not source.version:
         fallback = agent.provider or ""
     data = ProviderCredentialsInput.from_request(values, submitted, fallback)
-    plan = plan_write(source, data, endpoint_moved=moved)
+    plan = plan_write(source, data)
     merge_definition_identity(agent, values, plan)
     yield
     version = source.version
@@ -775,36 +731,6 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
         )
     if version is not None:
         plan.apply(version)
-    # Read after the save: the provider the agent now has, against the one before.
-    changed = provider_change_clears(provider_before, agent.provider)
-    if moved or plan.leaving_voice or changed:
-        clear_superseded_keys(
-            agent,
-            plan,
-            values,
-            typed_keys,
-            providers=(provider_before, agent.provider),
-        )
-
-
-def clear_superseded_keys(agent, plan, values, typed_keys, *, providers):
-    """Once a save that moves the endpoint, changes the provider to or from a
-    non-voice one, or leaves a voice provider is written, clear every key the
-    agent stores, in the same transaction, on every version (drafts included),
-    its legacy row and the definition. Only a key typed in this save
-    (``typed_keys``) stays, on the row and the definition that took it. The run
-    reads the newest version, which an edit of the active one may not be.
-    ``providers`` are the provider before the save and the one after.
-    """
-    written_key = plan.row_values.get("api_key")
-    kept_row = plan.written_row if written_key and written_key in typed_keys else None
-    definition_key = str(values.get("api_key") or "").strip()
-    clear_moved_endpoint_keys(
-        agent,
-        providers=providers,
-        keep_row_id=kept_row.pk if kept_row is not None else None,
-        keep_definition_key=bool(definition_key) and definition_key in typed_keys,
-    )
 
 
 @primary_required

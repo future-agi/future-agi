@@ -52,9 +52,7 @@ class CapabilitiesView(APIView):
                     admission=admission,
                 )
             else:
-                decision = service.check(
-                    feature_id, org_id=org_id, workspace_id=workspace_id
-                )
+                decision = service.check(feature_id, org_id=org_id)
             features[feature_id] = {
                 "display_name": feature_def.display_name,
                 "allowed": decision.allowed,

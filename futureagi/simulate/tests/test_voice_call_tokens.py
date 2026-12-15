@@ -771,7 +771,7 @@ def test_a_token_write_of_the_wrong_type_is_refused_as_invalid(body):
 def test_a_token_writes_usage_up_to_the_bound():
     usage = {
         "llm": {"model": "gpt-4o-mini", "prompt_tokens": 1_000_000_000},
-        "tts": [{"characters": 12.5, "cached": True}],
+        "tts": {"characters": 12.5, "cached": True},
     }
 
     response, repo = _patch_call(_livekit_write(usage=usage))
@@ -1246,10 +1246,16 @@ def test_a_call_token_works_when_the_legacy_setting_is_off():
 
 
 def _skip_without_voice():
-    """Skip, before anything imports from ee, where ee or its LiveKit extra is
-    not installed."""
-    pytest.importorskip("ee.voice.services.livekit.service")
-    pytest.importorskip("livekit.api")
+    """Skip only when the optional ee.voice package or livekit extra is not
+    installed; fail loudly if ee.voice is installed but its import breaks."""
+    import importlib
+    import importlib.util
+
+    if importlib.util.find_spec("livekit.api") is None:
+        pytest.skip("livekit.api extra is not installed")
+    if importlib.util.find_spec("ee.voice") is None:
+        pytest.skip("ee.voice is not installed (OSS lane)")
+    importlib.import_module("ee.voice.services.livekit.service")
 
 
 def _livekit_service():
@@ -2200,3 +2206,287 @@ def test_a_route_naming_a_missing_switch_fails_instead_of_defaulting_on():
         )
 
     repo.get_call_config.assert_not_awaited()
+
+
+# ============================================================================
+# Residual follow-up tests
+# ============================================================================
+
+
+def test_room_patch_cannot_switch_to_different_sip_room_after_bridge_bound():
+    """Once service_provider_call_id is bound to SIP room A, a later PATCH
+    cannot set livekit.room_name to a different SIP room B."""
+    sip_room_b = "sip__+15550002222_c3d4"
+    binding = _stored(
+        livekit=dict(STORED_LIVEKIT),
+        service_provider_call_id=SIP_ROOM_A,
+    )
+    response, repo = _patch_call(
+        _livekit_write(room_name=sip_room_b),
+        binding=binding,
+        own_sip_room=lambda call_id, room: True,
+    )
+    assert response.status_code == 403
+    repo.update_lifecycle.assert_not_awaited()
+
+
+def test_bridge_room_sid_is_stored_and_enforced_against_recreated_rooms():
+    """Binding a SIP room stores its LiveKit room SID, and later egress or room
+    updates whose LiveKit room SID differs are refused."""
+    with patch(
+        "simulate.views.livekit_api._bridge_room_sid_for",
+        new_callable=AsyncMock,
+        return_value="RM_bridge_1",
+    ):
+        response, repo = _patch_call(
+            {"service_provider_call_id": SIP_ROOM_A},
+            own_sip_room=lambda call_id, room: True,
+        )
+    assert response.status_code == 200
+    saved_pdata = repo.update_lifecycle.await_args.kwargs["provider_call_data"]
+    assert saved_pdata["livekit"]["bridge_room_sid"] == "RM_bridge_1"
+
+    # Now with bridge_room_sid already stored, an egress recording a recreated
+    # room with the same sip_ name but a different SID is refused.
+    bound_lk = {
+        **STORED_LIVEKIT,
+        "bridge_room_sid": "RM_bridge_1",
+    }
+    binding = _stored(
+        livekit=bound_lk,
+        service_provider_call_id=SIP_ROOM_A,
+    )
+    with patch(
+        "simulate.views.livekit_api._egress_room_sid",
+        new_callable=AsyncMock,
+        return_value="RM_recreated_2",
+    ):
+        denied_response, denied_repo = _patch_call(
+            _livekit_write(egress_id="EG_recreated"),
+            binding=binding,
+            egress_room=SIP_ROOM_A,
+        )
+    assert denied_response.status_code == 403
+    denied_repo.update_lifecycle.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("stored_bridge_sid", "status_code"),
+    [
+        pytest.param(None, 200, id="rerun-dispatch-cleared-the-sid"),
+        pytest.param("RM_first_run", 403, id="stale-sid-refuses-the-new-room"),
+    ],
+)
+def test_a_rerun_binds_its_own_sip_room_once_dispatch_clears_the_bridge_sid(
+    stored_bridge_sid, status_code
+):
+    """Rerun dispatch clears the earlier run's livekit.bridge_room_sid (with
+    egress_id and service_provider_call_id), so the rerun's worker can bind its
+    new SIP room. A SID left behind would refuse it."""
+    rerun_lk = dict(STORED_LIVEKIT)
+    if stored_bridge_sid is not None:
+        rerun_lk["bridge_room_sid"] = stored_bridge_sid
+    binding = _stored(livekit=rerun_lk, service_provider_call_id="")
+    with patch(
+        "simulate.views.livekit_api._bridge_room_sid_for",
+        new_callable=AsyncMock,
+        return_value="RM_rerun",
+    ):
+        response, repo = _patch_call(
+            {"service_provider_call_id": SIP_ROOM_A},
+            binding=binding,
+            own_sip_room=lambda call_id, room: True,
+        )
+    assert response.status_code == status_code
+    if status_code == 200:
+        kwargs = repo.update_lifecycle.await_args.kwargs
+        assert kwargs["provider_call_data"]["livekit"]["bridge_room_sid"] == "RM_rerun"
+    else:
+        repo.update_lifecycle.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "bad_usage",
+    [
+        pytest.param({"stt": 5}, id="stt-scalar"),
+        pytest.param({"llm": "100"}, id="llm-string"),
+        pytest.param({"tts": [{"characters": 10}]}, id="tts-list"),
+        pytest.param({"models": "gpt-4o"}, id="models-string"),
+        pytest.param({"models": {"llm": 42}}, id="models-non-string-value"),
+        pytest.param({"stt": {"duration": -5}}, id="stt-negative"),
+        pytest.param({"llm": {"prompt_tokens": -1}}, id="llm-negative"),
+        pytest.param({"llm": {"prompt_tokens": "500"}}, id="llm-numeric-string"),
+        pytest.param({"tts": {"characters": True}}, id="tts-bool-count"),
+    ],
+)
+def test_usage_shape_and_non_negative_numbers_enforced_for_token_and_legacy(bad_usage):
+    response, repo = _patch_call(_livekit_write(usage=bad_usage))
+    assert response.status_code == 400
+    repo.update_lifecycle.assert_not_awaited()
+
+    # Legacy secret callers must also reject malformed usage payloads.
+    legacy_response, legacy_repo = _patch_call(
+        _livekit_write(usage=bad_usage), bearer=SECRET
+    )
+    assert legacy_response.status_code == 400
+    legacy_repo.update_lifecycle.assert_not_awaited()
+
+
+def test_unknown_egress_twirp_not_found_returns_403_not_503():
+    """LiveKit returning not_found (404) for an unknown egress produces 403
+    rather than a retryable 503."""
+    from simulate.views.livekit_api import _egress_room
+
+    class _TwirpNotFound(Exception):
+        code = "not_found"
+        status = 404
+
+    module, _ = _fake_livekit([], _TwirpNotFound("egress not found"))
+    with (
+        override_settings(
+            LIVEKIT_URL="wss://livekit.example",
+            LIVEKIT_API_KEY="test-key",
+            LIVEKIT_API_SECRET="test-secret",
+        ),
+        patch("tfc.utils.lazy_extras.load_extra", return_value=module),
+    ):
+        assert asyncio.run(_egress_room("EG_unknown")) is None
+
+    response, repo = _patch_call(
+        _livekit_write(egress_id="EG_unknown"), egress_room=None
+    )
+    assert response.status_code == 403
+    repo.update_lifecycle.assert_not_awaited()
+
+
+def test_phone_resolution_view_level_tokens_off_guard_returns_401():
+    """A vct1 token sent to phone resolution while VOICE_CALL_TOKEN_KEY is unset
+    hits the view-level tokens-off guard and returns 401 (before scope 403)."""
+    request = _request(
+        "post",
+        "/simulate/api/livekit/resolve-phone/",
+        "vct1.dummy-payload",
+        {"phone_number": "+15550001111"},
+    )
+    with override_settings(VOICE_CALL_TOKEN_KEY=""):
+        response = _send(PhoneResolutionView, request)
+    assert response.status_code == 401
+
+
+def test_whitespace_only_call_token_key_disables_tokens_at_runtime():
+    with override_settings(VOICE_CALL_TOKEN_KEY="   "):
+        assert call_tokens_enabled() is False
+        with pytest.raises(CallTokenError):
+            verify_call_token("vct1.anything")
+
+
+def test_token_signed_with_django_secret_key_is_refused_while_call_token_key_is_set():
+    payload = {"c": CALL_A, "o": ORG, "w": WORKFLOW}
+    wrong_key_token = CALL_TOKEN_PREFIX + signing.dumps(
+        payload, key=settings.SECRET_KEY, salt=SALT
+    )
+    with override_settings(VOICE_CALL_TOKEN_KEY="dedicated-call-signing-key"):
+        with pytest.raises(CallTokenError):
+            verify_call_token(wrong_key_token)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["VOICE_CALL_TOKEN_KEY", "VOICE_CALL_TOKEN_KEY_FALLBACKS"],
+)
+def test_call_token_key_must_differ_from_django_secret_key(name):
+    from tfc.settings.settings import _not_django_secret_key
+
+    assert (
+        _not_django_secret_key(name, "distinct-key", "django-secret") == "distinct-key"
+    )
+    for bad in ("django-secret", " django-secret ", "django-secret\n"):
+        with pytest.raises(
+            ImproperlyConfigured, match=f"{name} must differ from SECRET_KEY"
+        ):
+            _not_django_secret_key(name, bad, "django-secret")
+
+
+@pytest.mark.parametrize(
+    ("legacy_on", "phone_secret", "starts"),
+    [
+        (True, "", True),
+        (True, "phone-secret", True),
+        (False, "phone-secret", True),
+        (False, "", False),
+        (False, "   ", False),
+    ],
+)
+def test_phone_resolution_legacy_switch_requires_phone_resolution_secret(
+    legacy_on, phone_secret, starts
+):
+    from tfc.settings.settings import _voice_phone_resolution_credential
+
+    if starts:
+        assert _voice_phone_resolution_credential(legacy_on, phone_secret) is legacy_on
+    else:
+        with pytest.raises(ImproperlyConfigured, match="VOICE_PHONE_RESOLUTION_SECRET"):
+            _voice_phone_resolution_credential(legacy_on, phone_secret)
+
+
+def test_settings_module_wiring_enforces_voice_env_rules_on_fresh_import():
+    """Re-import tfc.settings.settings in isolated subprocesses with patched env
+    vars to verify module-level startup checks (not just helper unit tests)."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    base_env = {
+        **os.environ,
+        "SECRET_KEY": "test-django-secret-key-xyz",
+        "INTERNAL_API_SECRET": "test-internal-shared-secret-xyz",
+        "VOICE_CALL_TOKEN_KEY": "",
+        "VOICE_CALL_TOKEN_KEY_FALLBACKS": "",
+        "VOICE_INTERNAL_LEGACY_SECRET": "true",
+        "VOICE_PHONE_RESOLUTION_SECRET": "",
+        "VOICE_PHONE_RESOLUTION_LEGACY_SECRET": "true",
+    }
+    futureagi_dir = str(Path(__file__).resolve().parents[2])
+
+    def _run_import(extra_env: dict[str, str], expr: str = "print('OK')"):
+        env = {**base_env, **extra_env}
+        return subprocess.run(
+            [sys.executable, "-c", f"import tfc.settings.settings as s; {expr}"],
+            cwd=futureagi_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    # 1. Whitespace-only VOICE_CALL_TOKEN_KEY is stripped to "" at load.
+    res_ws = _run_import(
+        {"VOICE_CALL_TOKEN_KEY": "   "},
+        "assert s.VOICE_CALL_TOKEN_KEY == '', repr(s.VOICE_CALL_TOKEN_KEY); print('WS_OK')",
+    )
+    assert res_ws.returncode == 0, res_ws.stderr
+    assert "WS_OK" in res_ws.stdout
+
+    # 2. VOICE_INTERNAL_LEGACY_SECRET=false without key refuses startup.
+    res_worker = _run_import(
+        {"VOICE_INTERNAL_LEGACY_SECRET": "false", "VOICE_CALL_TOKEN_KEY": "  "}
+    )
+    assert res_worker.returncode != 0
+    assert "VOICE_CALL_TOKEN_KEY" in res_worker.stderr
+
+    # 3. VOICE_PHONE_RESOLUTION_LEGACY_SECRET=false without phone secret refuses startup.
+    res_phone = _run_import(
+        {
+            "VOICE_PHONE_RESOLUTION_LEGACY_SECRET": "false",
+            "VOICE_PHONE_RESOLUTION_SECRET": "   ",
+        }
+    )
+    assert res_phone.returncode != 0
+    assert "VOICE_PHONE_RESOLUTION_SECRET" in res_phone.stderr
+
+    # 4. VOICE_CALL_TOKEN_KEY equal to SECRET_KEY refuses startup.
+    res_sep = _run_import({"VOICE_CALL_TOKEN_KEY": "test-django-secret-key-xyz"})
+    assert res_sep.returncode != 0
+    assert "SECRET_KEY" in res_sep.stderr

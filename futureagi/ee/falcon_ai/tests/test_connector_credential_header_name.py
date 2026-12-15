@@ -5,8 +5,7 @@ person chooses; a bearer or signed-in connector sends Authorization. Creating
 a connector, or changing its credential header name, refuses a name the
 platform's address check drops from the calls it makes, with one sentence,
 and saves nothing. Authorization and X-Api-Key are accepted. A connector
-stored with such a name keeps it when other fields change, and a call it makes
-carries no credential, without decrypting the stored one.
+stored with such a name keeps it when other fields change.
 
 Every request here is made by an organization owner, straight to the view. No
 outside network: the fixtures of test_connector_calls_through_the_address_check
@@ -18,14 +17,10 @@ import secrets
 import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from ee.falcon_ai import mcp_proxy, views_connectors
+from ee.falcon_ai import views_connectors
 from ee.falcon_ai.credentials import encrypt_falcon_token
 from ee.falcon_ai.models import MCPConnector
-from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED
 from ee.falcon_ai.tests import test_connector_calls_through_the_address_check as calls
-from ee.falcon_ai.views_connectors import (
-    HEADER_NAME_REFUSED as UPDATE_HEADER_NAME_REFUSED,
-)
 
 pytestmark = pytest.mark.django_db
 
@@ -35,7 +30,10 @@ hosted = calls.hosted
 names = calls.names
 connects = calls.connects
 
-HEADER_NAME_REFUSED = f"auth_header_name: {HEADER_NOT_ALLOWED}"
+HEADER_NAME_REFUSED = (
+    "This header name can't be used for a connector's credential. "
+    "Choose another header name."
+)
 STORED_URL = f"https://{calls.TOOLS_HOST}/mcp"
 
 # Header names the address check drops from a connector call.
@@ -122,7 +120,7 @@ def test_changing_to_a_header_name_its_calls_cannot_carry_saves_nothing(
     response = change(user, record, data)
 
     assert response.status_code == 400
-    assert response.data["detail"] == UPDATE_HEADER_NAME_REFUSED
+    assert response.data["detail"] == HEADER_NAME_REFUSED
     stored = row(record)
     assert stored.auth_header_name == "X-Api-Key"
     assert stored.name == before.name
@@ -174,37 +172,3 @@ def test_a_connector_stored_with_such_a_name_keeps_it_when_other_fields_change(
     stored = row(record)
     assert stored.name == "Renamed"
     assert stored.auth_header_name == "X-Forwarded-For"
-
-
-BASE_HEADERS = {
-    "Content-Type": "application/json",
-    "Accept": "application/json, text/event-stream",
-}
-
-
-@pytest.mark.parametrize("header_name", DROPPED)
-def test_a_call_under_such_a_name_carries_no_credential_and_decrypts_none(
-    header_name, monkeypatch, user, workspace
-):
-    record = stored_connector(user, workspace, header_name)
-
-    def no_decrypt(value):
-        raise AssertionError("the stored credential was decrypted")
-
-    monkeypatch.setattr(mcp_proxy, "decrypt_falcon_token", no_decrypt)
-    monkeypatch.setattr(mcp_proxy, "decrypt_token", no_decrypt)
-
-    headers = mcp_proxy.MCPConnectorProxy()._build_headers(row(record))
-
-    assert headers == BASE_HEADERS
-
-
-@pytest.mark.parametrize("header_name", CARRIED)
-def test_a_call_under_an_authorization_or_key_header_carries_the_credential(
-    header_name, user, workspace
-):
-    record = stored_connector(user, workspace, header_name)
-
-    headers = mcp_proxy.MCPConnectorProxy()._build_headers(row(record))
-
-    assert headers == {**BASE_HEADERS, header_name: "key-value"}

@@ -516,16 +516,16 @@ def test_open_session_org_list_accepts_pending_invite(multi_user):
     )
     assert response.status_code == status.HTTP_200_OK
     result = response.json().get("result", response.json())
-    assert str(other.id) not in {org["id"] for org in result["organizations"]}
+    assert str(other.id) in {org["id"] for org in result["organizations"]}
 
     membership.refresh_from_db()
     invite.refresh_from_db()
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=multi_user, workspace=other_ws
     )
-    assert membership.is_active is False
-    assert workspace_membership.is_active is False
-    assert invite.status == InviteStatus.PENDING
+    assert membership.is_active is True
+    assert workspace_membership.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED
 
 
 @pytest.mark.django_db

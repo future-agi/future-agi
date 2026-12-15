@@ -1726,39 +1726,11 @@ const AddProviderDialog = ({
                   </Typography>
                 )}
               </Typography>
-              <Stack direction="row" spacing={1} alignItems="center">
-                {PROVIDER_MODEL_DISCOVERY_ENABLED &&
-                  !isAwsAuth &&
-                  !isVertexAuth &&
-                  !isSystemOne &&
-                  (Boolean(apiKey.trim()) ||
-                    (isEditMode && Boolean(provider?.name))) && (
-                    <Button
-                      size="small"
-                      disabled={modelsLoading}
-                      onClick={() =>
-                        doFetchModels({
-                          providerName:
-                            isEditMode && !apiKey.trim()
-                              ? provider?.name
-                              : undefined,
-                          url: baseUrl.trim(),
-                          key: apiKey.trim() || undefined,
-                          format: apiFormat,
-                          prefix: apiPathPrefix.trim(),
-                        })
-                      }
-                      data-testid="refresh-provider-models-btn"
-                    >
-                      Refresh models
-                    </Button>
-                  )}
-                {modelOptions.length > 0 && (
-                  <Button onClick={handleSelectAll}>
-                    {allSelected ? "Deselect all" : "Select all"}
-                  </Button>
-                )}
-              </Stack>
+              {modelOptions.length > 0 && (
+                <Button onClick={handleSelectAll}>
+                  {allSelected ? "Deselect all" : "Select all"}
+                </Button>
+              )}
             </Stack>
 
             {!PROVIDER_MODEL_DISCOVERY_ENABLED && (

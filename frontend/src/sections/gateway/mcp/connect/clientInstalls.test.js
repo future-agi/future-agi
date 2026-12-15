@@ -41,7 +41,7 @@ describe("MCP client installs", () => {
       "http",
     );
     expect(rows.omega.note).toContain(
-      `omega mcp add futureagi --url ${endpoint} --auth-token-env AGENTCC_API_KEY`,
+      `omega mcp add futureagi --transport http ${endpoint} --auth-token-env FUTUREAGI_KEY`,
     );
     expect(rows.omega.note).toContain("omega mcp test futureagi");
     expect(rows.omega.note).not.toContain("omega mcp connect");

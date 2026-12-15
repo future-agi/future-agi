@@ -581,6 +581,7 @@ def test_the_evidence_statement_and_the_candidate_probe_share_one_candidate_test
                 simulation_recordings, "evidence_candidate_aliases", lambda: sentinel
             )
             evidence = simulation_recordings.evidence_statement(cap)
+            aliases = simulation_recordings.evidence_aliases_sql()
             probe = simulation_recordings.candidate_probe_statement()
     finally:
         # Neither statement built from the stand-in is kept for later tests.
@@ -588,7 +589,11 @@ def test_the_evidence_statement_and_the_candidate_probe_share_one_candidate_test
             function.cache_clear()
 
     head = "WITH\n    1 = 1 AS ev_c_sentinel,\n    ev_c_sentinel AS ev_cand"
-    assert evidence.startswith(head + ",\n    if(ev_cand, "), evidence[:200]
+    assert aliases.startswith(
+        "1 = 1 AS ev_c_sentinel,\n    ev_c_sentinel AS ev_cand,\n    if(ev_cand, "
+    )
+    assert "1 = 1 AS ev_c_sentinel" in evidence
+    assert "toUInt8(ev_c_sentinel) AS ev_cand" in evidence
     assert probe.startswith(head + "\nSELECT "), probe[:200]
     assert "AS ev_c_keys" not in evidence
     assert "AS ev_c_keys" not in probe
@@ -596,12 +601,13 @@ def test_the_evidence_statement_and_the_candidate_probe_share_one_candidate_test
 
 def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> None:
     # Pin of the shared test: fails where the evidence statement no longer
-    # opens with the candidate aliases, verbatim and in order, before its own.
-    # Fails on revert D (the probe no longer reads the statement's columns),
-    # on revert E (the probe no longer returns its overflow modes), on revert
-    # F (the probe no longer returns ``final`` and its table filters), on
-    # revert A, and on revert B where the probe's statement goes with the
-    # probe; passes on revert C, which keeps the count column.
+    # builds its candidate stages from the candidate aliases, verbatim and in
+    # order, before its own decoding. Fails on revert D (the probe no longer
+    # reads the statement's columns), on revert E (the probe no longer returns
+    # its overflow modes), on revert F (the probe no longer returns ``final``
+    # and its table filters), on revert A, and on revert B where the probe's
+    # statement goes with the probe; passes on revert C, which keeps the count
+    # column.
     candidates = simulation_recordings.evidence_candidate_aliases()
     assert tuple(name for name, _ in candidates) == _CANDIDATE_ALIASES
     candidate_text = ",\n    ".join(
@@ -615,9 +621,22 @@ def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> N
         "tupleElement(ev_out, 2) AS ev_element"
     )
     cap = simulation_recordings.EVIDENCE_CAP
-    assert simulation_recordings.evidence_statement(cap).startswith(
-        f"WITH\n    {aliases}\nSELECT "
+    statement = simulation_recordings.evidence_statement(cap)
+    leaf_text = ",\n    ".join(
+        f"{expression} AS {name}"
+        for name, expression in candidates
+        if name not in ("ev_a_cand", "ev_cand")
     )
+    candidate_map = dict(candidates)
+    a_cand_clause = f"toUInt8({candidate_map['ev_a_cand']}) AS ev_a_cand"
+    cand_clause = f"toUInt8({candidate_map['ev_cand']}) AS ev_cand"
+    assert leaf_text in statement
+    assert a_cand_clause in statement
+    assert cand_clause in statement
+    # Staged inner SELECTs nest from outer decode down to the leaf scan:
+    # ev_cand wraps ev_a_cand which wraps the leaf candidate expressions.
+    assert statement.index(cand_clause) < statement.index(a_cand_clause)
+    assert statement.index(a_cand_clause) < statement.index(leaf_text)
     # The probe opens with the same aliases, and only those, counts the rows,
     # reads every column of the evidence statement whole and returns the
     # overflow modes, ``final`` and the table filters (as text) it runs

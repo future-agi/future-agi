@@ -121,6 +121,8 @@ function gatewayValues({ gateway, controlPlane }: MockTopology) {
 export function validateEnvironmentEntries(service: string, env: Record<string, string>, topology: MockTopology,
   strict: boolean, mounts: Container['Mounts'] = []): void {
   const { allowed, wiring } = gatewayValues(topology);
+  const adminListenAddr = topology.gateway === 'http://127.0.0.1:8080' ? '127.0.0.1:8081' : ':8081';
+  const adminPortUrl = topology.gateway.replace(':8080', ':8081');
   for (const [key, value] of Object.entries(env)) {
     if (!value) continue;
     requireSafe(!PROXY_OR_PRELOAD.test(key), `${service} has a proxy/preload override`);
@@ -132,6 +134,8 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
       (key === 'AGENTCC_GATEWAY_PORT' && (value === '28090' || value === '28091')) ||
       (key === 'AGENTCC_GOMEMLIMIT' && value === '768MiB') ||
       (key === 'AGENTCC_BASE_URL' && value === topology.gateway) ||
+      (key === 'AGENTCC_ADMIN_URL' && (value === topology.gateway || value === adminPortUrl)) ||
+      (key === 'AGENTCC_ADMIN_LISTEN_ADDR' && value === adminListenAddr) ||
       (key === 'AGENTCC_HARNESS_API_KEY' && value === MOCK_KEY) ||
       ((key === 'AGENTCC_LOG_FLUSH_INTERVAL' || key === 'AGENTCC_OTLP_FLUSH_INTERVAL') && value === '250ms'),
     `${service} has an unsupported gateway override (${key})`);

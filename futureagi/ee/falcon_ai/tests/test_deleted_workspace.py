@@ -13,12 +13,12 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from asgiref.sync import async_to_sync
+from pydantic import BaseModel as PydanticBaseModel
 
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import OrgApiKey, User
+from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from ai_tools.base import ToolContext
-from ai_tools.registry import registry
+from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE, FalconAIConsumer
 from ee.falcon_ai.models import Conversation, Message
@@ -185,8 +185,36 @@ def _model_that_calls(tool_name, arguments, times=1):
     return stream
 
 
+WRITE_TOOL = "write_synthetic_record"
+
+
+class _SyntheticWriteInput(PydanticBaseModel):
+    name: str
+
+
+class _SyntheticWriteTool(BaseTool):
+    """Unregistered write tool. It records each workspace it writes to and
+    returns text for the requesting user to see once."""
+
+    name = WRITE_TOOL
+    description = "Writes a synthetic record in the current workspace."
+    category = "test"
+    input_model = _SyntheticWriteInput
+
+    def __init__(self):
+        self.writes = []
+
+    def execute(self, params, context):
+        self.writes.append(context.workspace.id)
+        return ToolResult(
+            content=f"Record {params.name} written.",
+            data={"name": params.name},
+            one_time_display=f"Record {params.name} written. Shown once.",
+        )
+
+
 def _socket_agent(admin, organization, side, monkeypatch):
-    """The agent a chat socket on ``side`` builds, and a spy on the key tool."""
+    """The agent a chat socket on ``side`` builds, and a spy on a write tool."""
     consumer = FalconAIConsumer()
     consumer.user = admin
     consumer.organization = organization
@@ -204,25 +232,24 @@ def _socket_agent(admin, organization, side, monkeypatch):
         _conversation(admin, organization, side),
         workspace_check=consumer._workspace_still_allowed,
     )
-    tool = registry.get("create_api_key")
-    assert tool is not None
+    tool = _SyntheticWriteTool()
     spy = Mock(wraps=tool.run)
     monkeypatch.setattr(tool, "run", spy)
     monkeypatch.setattr(
         agent.llm_client,
         "stream_completion",
-        _model_that_calls("create_api_key", {"name": "synthetic key"}),
+        _model_that_calls(WRITE_TOOL, {"name": "synthetic record"}),
     )
     return agent, tool, spy
 
 
 def _run(agent, tool, send_callback=None, **kwargs):
     return async_to_sync(agent.run)(
-        "Create a user API key",
+        "Write a synthetic record",
         [],
         send_callback or AsyncMock(),
         tools_override=[tool],
-        system_prompt_override="Use the key tool.",
+        system_prompt_override="Use the write tool.",
         raise_on_stream_error=True,
         **kwargs,
     )
@@ -239,10 +266,10 @@ def test_tool_in_a_deleted_workspace_is_refused(
     result = _run(agent, tool)
 
     [call] = result["tool_calls"]
-    assert (call["tool_name"], call["status"]) == ("create_api_key", "error")
+    assert (call["tool_name"], call["status"]) == (WRITE_TOOL, "error")
     assert "Access denied to this workspace" in call["result_full"]
     spy.assert_not_called()
-    assert not OrgApiKey.no_workspace_objects.filter(workspace=side).exists()
+    assert tool.writes == []
 
 
 def test_tool_in_a_live_workspace_still_runs(
@@ -255,9 +282,9 @@ def test_tool_in_a_live_workspace_still_runs(
     result = _run(agent, tool)
 
     [call] = result["tool_calls"]
-    assert (call["tool_name"], call["status"]) == ("create_api_key", "completed")
+    assert (call["tool_name"], call["status"]) == (WRITE_TOOL, "completed")
     spy.assert_called_once()
-    assert OrgApiKey.no_workspace_objects.filter(workspace=side).count() == 1
+    assert tool.writes == [side.id]
 
 
 def test_refused_tool_ends_the_reply_without_another_model_call(
@@ -296,7 +323,7 @@ def test_failing_workspace_check_is_a_refusal(
     result = _run(agent, tool, send_callback=send_callback)
 
     [call] = result["tool_calls"]
-    assert (call["tool_name"], call["status"]) == ("create_api_key", "error")
+    assert (call["tool_name"], call["status"]) == (WRITE_TOOL, "error")
     assert "Access denied to this workspace" in call["result_full"]
     assert agent.workspace_ended is True
     assert len(turns) == 1, "the model was called after the failed check"
@@ -308,16 +335,16 @@ def test_failing_workspace_check_is_a_refusal(
 def test_one_time_output_is_withheld_once_its_batch_is_refused(
     user, organization, workspace, monkeypatch
 ):
-    """Two key calls in one batch: one passes the check and runs, the other is
-    refused. Access had ended before the results went out, so the new key's
-    one-time text is not sent."""
+    """Two write calls in one batch: one passes the check and runs, the other
+    is refused. Access had ended before the results went out, so the one-time
+    text of the call that ran is not sent."""
     side = _side_workspace(organization, user)
     admin = _admin(organization)
     agent, tool, spy = _socket_agent(admin, organization, side, monkeypatch)
     monkeypatch.setattr(
         agent.llm_client,
         "stream_completion",
-        _model_that_calls("create_api_key", {"name": "synthetic key"}, times=2),
+        _model_that_calls(WRITE_TOOL, {"name": "synthetic record"}, times=2),
     )
     agent.workspace_check = AsyncMock(side_effect=[True, False])
     one_time = AsyncMock()
@@ -383,6 +410,7 @@ def _socket_on(admin, organization, side):
     consumer.organization = organization
     consumer.organization_id = str(organization.id)
     consumer.workspace = side
+    consumer.channel_layer = None
     consumer.close = AsyncMock()
     consumer.send_json = AsyncMock()
     return consumer
@@ -424,6 +452,8 @@ def _with_refused_reply(start):
             return_value=Mock(allowed=True, reason=""),
         ),
     ):
+        buffers.return_value.is_stop_requested.return_value = False
+        buffers.return_value.append_event.return_value = 1
         outcome = async_to_sync(start)()
     return outcome, buffers.return_value, usage
 

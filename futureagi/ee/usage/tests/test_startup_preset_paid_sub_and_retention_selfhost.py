@@ -1,4 +1,4 @@
-"""OME-1608: Startup preset must not touch paid Stripe subscriptions; self-hosted
+"""Startup preset must not touch paid Stripe subscriptions; self-hosted
 retention reads must not report unenforced windows as effective."""
 
 from __future__ import annotations
@@ -54,6 +54,14 @@ def _admin_request():
 
 
 class TestStartupPresetPreservesPaidSubscription:
+    @pytest.fixture(autouse=True)
+    def _enable_cloud_scoped_credit_netting(self):
+        with patch(
+            "ee.usage.services.scoped_credits.scoped_credit_netting_available",
+            return_value=True,
+        ):
+            yield
+
     def test_paid_stripe_sub_is_not_canceled_or_overwritten(self):
         org = Organization.objects.create(name="PaidCo")
         sub = _paid_sub(org)
@@ -194,4 +202,93 @@ class TestSelfHostedRetentionEffectiveDays:
         ):
             assert (
                 retention_svc.get_effective_retention_days(str(org.pk), "traces") == 90
+            )
+
+
+class TestStartupPresetCloudOnlyGuard:
+    def test_refuses_startup_preset_when_cloud_billing_absent(self):
+        org = Organization.objects.create(name="SelfHostStartupBlocked")
+        sub = _paid_sub(org, plan=PlanChoices.FREE, stripe_id="")
+
+        with patch(
+            "ee.usage.services.scoped_credits.scoped_credit_netting_available",
+            return_value=False,
+        ):
+            res = apply_startup_plan_preset(org)
+
+        assert res["applied"] is False
+        assert res["skipped_reason"] == "cloud_billing_unavailable"
+        assert res["contract"] is None
+        assert res["grant"] is None
+        sub.refresh_from_db()
+        assert sub.plan == PlanChoices.FREE
+        assert not OrganizationBillingContract.objects.filter(organization=org).exists()
+        assert not ScopedCreditGrant.objects.filter(organization=org).exists()
+
+    def test_admin_hides_and_refuses_startup_grant_without_cloud_billing(self):
+        from ee.usage.admin import OrganizationBillingContractAdmin
+
+        org = Organization.objects.create(name="SelfHostAdminBlocked")
+        sub = _paid_sub(org, plan=PlanChoices.FREE, stripe_id="")
+        req = _admin_request()
+        sub_admin = OrganizationSubscriptionAdmin(OrganizationSubscription, admin.site)
+        contract_admin = OrganizationBillingContractAdmin(
+            OrganizationBillingContract, admin.site
+        )
+
+        with patch(
+            "ee.usage.services.scoped_credits.scoped_credit_netting_available",
+            return_value=False,
+        ):
+            assert "action_grant_startup_plan" not in sub_admin.get_actions(req)
+            assert "action_apply_startup_preset" not in contract_admin.get_actions(req)
+            sub_admin.action_grant_startup_plan(
+                req, OrganizationSubscription.objects.filter(pk=sub.pk)
+            )
+
+        assert not OrganizationBillingContract.objects.filter(organization=org).exists()
+        rendered = [str(m) for m in req._messages]
+        assert any("Cloud deployments" in m for m in rendered)
+
+
+class TestContractRetentionEffectiveDaysFallback:
+    def test_active_contract_retention_used_when_no_policy_row_exists(self):
+        from datetime import date, timedelta
+
+        from ee.usage.models.custom_billing import ContractStatusChoices
+
+        org = Organization.objects.create(name="EnterpriseContractRetentionOrg")
+        contract = OrganizationBillingContract.objects.create(
+            organization=org,
+            plan_key="enterprise",
+            status=ContractStatusChoices.ACTIVE,
+            contract_start_date=date.today() - timedelta(days=5),
+            contract_end_date=date.today() + timedelta(days=360),
+            observe_retention_days=180,
+        )
+        with patch.object(
+            retention_svc, "_retention_deletion_worker_available", return_value=True
+        ):
+            assert (
+                retention_svc.get_effective_retention_days(str(org.pk), "traces") == 180
+            )
+            assert (
+                retention_svc.get_effective_retention_days(str(org.pk), "gateway_logs")
+                == 180
+            )
+
+            # Expired or paused contracts must not grant extended retention.
+            contract.status = ContractStatusChoices.PAUSED
+            contract.save(update_fields=["status"])
+            assert (
+                retention_svc.get_effective_retention_days(str(org.pk), "traces")
+                is None
+            )
+
+            contract.status = ContractStatusChoices.ACTIVE
+            contract.contract_end_date = date.today() - timedelta(days=1)
+            contract.save(update_fields=["status", "contract_end_date"])
+            assert (
+                retention_svc.get_effective_retention_days(str(org.pk), "traces")
+                is None
             )

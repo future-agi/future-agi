@@ -1,5 +1,7 @@
 import copy
 import uuid
+from collections.abc import Mapping
+from typing import Any
 
 import structlog
 from rest_framework import serializers
@@ -9,12 +11,21 @@ from agentcc.guardrail_config_validation import (
     builtin_config_error,
     colliding_check_names,
     duplicate_check_identity,
+    guardrails_remediation_error,
+    remediation_error,
+)
+from agentcc.guardrail_settings import (
+    DESTINATION_FINGERPRINT_KEY,
+    ambiguous_check_names,
+    destination_fingerprint,
+    destination_fingerprint_matches,
+    same_destination,
 )
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
-    SENSITIVE_KEYS,
     guardrail_env_reference_error,
     guardrail_settings_error,
 )
@@ -27,51 +38,63 @@ logger = structlog.get_logger(__name__)
 _ORG_CONFIG_EDITOR_CONTEXT = object()
 
 
-def _extract_node_secrets(node, check_secrets, prefix=""):
-    """Recursively extract secret-named fields from a check dict/list."""
-    from agentcc.services.org_config_secrets import (
-        _is_guardrail_secret_key,
-        _is_plaintext_secret_value,
-    )
+def _is_secret_key(key):
+    from agentcc.services.org_config_secrets import _is_guardrail_secret_key
 
-    if isinstance(node, dict):
-        for key in list(node.keys()):
-            val = node[key]
-            path = f"{prefix}.{key}" if prefix else str(key)
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(val):
-                if isinstance(val, dict):
-                    nested = {}
-                    for nk, nv in list(val.items()):
-                        if _is_plaintext_secret_value(nv):
-                            nested[nk] = nv
-                            val[nk] = ENCRYPTED_SENTINEL
-                    if nested:
-                        check_secrets[path] = nested
-                else:
-                    check_secrets[path] = val
-                    node[key] = ENCRYPTED_SENTINEL
-            else:
-                _extract_node_secrets(val, check_secrets, prefix=path)
-    elif isinstance(node, list):
-        for idx, item in enumerate(node):
-            _extract_node_secrets(item, check_secrets, prefix=f"{prefix}[{idx}]")
+    return _is_guardrail_secret_key(key)
+
+
+def _extract_mapping_secrets(mapping, check_secrets):
+    stack = [(mapping, "")]
+    while stack:
+        current, prefix = stack.pop()
+        for key in list(current.keys()):
+            value = current[key]
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                stack.append((value, path))
+            elif _is_secret_key(key) and value and value != ENCRYPTED_SENTINEL:
+                check_secrets[path] = value
+                current[key] = ENCRYPTED_SENTINEL
+
+
+def _collect_sentinel_paths(mapping):
+    paths = set()
+    stack = [(mapping, "")]
+    while stack:
+        current, prefix = stack.pop()
+        for key, value in current.items():
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                stack.append((value, path))
+            elif _is_secret_key(key) and value == ENCRYPTED_SENTINEL:
+                paths.add(path)
+    return paths
+
+
+def _lookup_secret_path(secret_bucket, path):
+    if not isinstance(secret_bucket, dict):
+        return False, None
+    if path in secret_bucket:
+        return True, secret_bucket[path]
+    current = secret_bucket
+    for part in path.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return False, None
+        current = current[part]
+    return True, current
 
 
 def _extract_secrets(checks):
     """
-    Recursively extract sensitive values from check configs (including nested
-    and misplaced partner-key fields at any depth).
+    Extract sensitive values from check configs (including nested dicts and
+    name-matched credential keys).
 
     Returns:
         (sanitized_checks, secrets_map)
         sanitized_checks: checks with sensitive values replaced by sentinel
-        secrets_map: {check_name: {key_or_path: real_value, ...}}
+        secrets_map: {check_name: {dotted_key: real_value, ...}}
     """
-    from agentcc.services.org_config_secrets import (
-        _is_guardrail_secret_key,
-        _is_plaintext_secret_value,
-    )
-
     sanitized = copy.deepcopy(checks)
     secrets = {}
     for check in sanitized:
@@ -80,44 +103,24 @@ def _extract_secrets(checks):
         name = check.get("name")
         if not name:
             continue
-        check_secrets = {}
+        check_secrets: dict[str, Any] = {}
         cfg = check.get("config")
         if isinstance(cfg, dict):
-            for key in list(cfg.keys()):
-                val = cfg[key]
-                if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(val):
-                    if isinstance(val, dict):
-                        nested = {}
-                        for nk, nv in list(val.items()):
-                            if _is_plaintext_secret_value(nv):
-                                nested[nk] = nv
-                                val[nk] = ENCRYPTED_SENTINEL
-                        if nested:
-                            check_secrets[key] = nested
-                    else:
-                        check_secrets[key] = val
-                        cfg[key] = ENCRYPTED_SENTINEL
-                else:
-                    _extract_node_secrets(val, check_secrets, prefix=f"config.{key}")
+            _extract_mapping_secrets(cfg, check_secrets)
         for key in list(check.keys()):
             if key == "config":
                 continue
-            val = check[key]
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(val):
-                if isinstance(val, dict):
-                    nested = {}
-                    for nk, nv in list(val.items()):
-                        if _is_plaintext_secret_value(nv):
-                            nested[nk] = nv
-                            val[nk] = ENCRYPTED_SENTINEL
-                    if nested:
-                        check_secrets[key] = nested
-                else:
-                    check_secrets[key] = val
-                    check[key] = ENCRYPTED_SENTINEL
-            else:
-                _extract_node_secrets(val, check_secrets, prefix=str(key))
+            value = check[key]
+            if (
+                _is_secret_key(key)
+                and value
+                and value != ENCRYPTED_SENTINEL
+                and not isinstance(value, dict)
+            ):
+                check_secrets[key] = value
+                check[key] = ENCRYPTED_SENTINEL
         if check_secrets:
+            check_secrets[DESTINATION_FINGERPRINT_KEY] = destination_fingerprint(cfg)
             secrets[name] = check_secrets
     return sanitized, secrets
 
@@ -169,10 +172,70 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Read-only: a stored remediation the gateway does not support, described
+        # the same way a save refuses it, so a policy saved before stays loadable.
+        data["guardrail_remediation_error"] = guardrails_remediation_error(
+            {"checks": data.get("checks")}, path="checks"
+        )
+        return data
+
     def validate_name(self, value):
         if value.startswith("__"):
             raise serializers.ValidationError("Names starting with __ are reserved")
         return value
+
+    def _preserved_out_of_scope_key_ids(self, org, request):
+        """Stored live org key IDs on this policy that the caller cannot see.
+
+        Guardrail policies are organization-scoped, while the API key list is
+        scoped to the caller's workspace. Merging back live out-of-scope IDs on
+        update prevents a save from workspace A from silently dropping guardrail
+        coverage on keys in workspace B.
+        """
+        if self.instance is None or org is None or request is None:
+            return []
+        initial_data = getattr(self, "initial_data", None)
+        initial_scope = (
+            initial_data.get("scope") if isinstance(initial_data, Mapping) else None
+        )
+        effective_scope = (
+            initial_scope if initial_scope is not None else self.instance.scope
+        )
+        if effective_scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
+            return []
+
+        stored = []
+        for key_id in getattr(self.instance, "applied_keys", None) or []:
+            try:
+                parsed = str(uuid.UUID(key_id)) if isinstance(key_id, str) else None
+            except (ValueError, AttributeError):
+                parsed = None
+            if parsed is not None and parsed not in stored:
+                stored.append(parsed)
+        if not stored:
+            return []
+
+        stored_org_keys = AgentccAPIKey.no_workspace_objects.filter(
+            organization=org, deleted=False, id__in=stored
+        )
+        live_ids = {
+            str(key_id) for key_id in stored_org_keys.values_list("id", flat=True)
+        }
+        if not live_ids:
+            return []
+        visible_ids = {
+            str(key_id)
+            for key_id in scope_api_keys_for_request(
+                stored_org_keys, request
+            ).values_list("id", flat=True)
+        }
+        return [
+            key_id
+            for key_id in stored
+            if key_id in live_ids and key_id not in visible_ids
+        ]
 
     def validate_applied_keys(self, value):
         if not isinstance(value, list):
@@ -189,19 +252,24 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             elif parsed not in normalized:
                 normalized.append(parsed)
         org = self.context.get("organization")
-        known = set()
+        request = self.context.get("request")
+        preserved = self._preserved_out_of_scope_key_ids(org, request)
+        known = set(preserved)
         if org is not None and normalized:
-            known = {
-                str(key_id)
-                for key_id in AgentccAPIKey.no_workspace_objects.filter(
-                    organization=org, deleted=False, id__in=normalized
-                ).values_list("id", flat=True)
-            }
+            keys = AgentccAPIKey.no_workspace_objects.filter(
+                organization=org, deleted=False, id__in=normalized
+            )
+            if request is not None:
+                keys = scope_api_keys_for_request(keys, request)
+            known |= {str(key_id) for key_id in keys.values_list("id", flat=True)}
         invalid = malformed + [key_id for key_id in normalized if key_id not in known]
         if invalid:
             raise serializers.ValidationError(
                 f"Unknown or unauthorized key IDs: {invalid}"
             )
+        for key_id in preserved:
+            if key_id not in normalized:
+                normalized.append(key_id)
         return normalized
 
     def validate(self, attrs):
@@ -274,7 +342,13 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reason)}
             )
-        if self._is_org_config_row() or scope != AgentccGuardrailPolicy.SCOPE_KEY:
+        if self._is_org_config_row():
+            return
+        if scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
+            # The global sync pushes these checks as stored, and the checks
+            # below run for key policies only.
+            self._validate_stored_remediation(instance.checks)
+        if scope != AgentccGuardrailPolicy.SCOPE_KEY:
             return
         try:
             self.validate_checks(instance.checks, stored=True)
@@ -289,6 +363,25 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reasons)}
             ) from e
+
+    def _validate_stored_remediation(self, checks):
+        # A remediation the gateway does not read leaves detected content as
+        # is. A check turned off does not run, so it is not checked.
+        if not isinstance(checks, list):
+            return
+        for i, check in enumerate(checks):
+            if not isinstance(check, dict) or not check.get("enabled", True):
+                continue
+            config = check.get("config")
+            if isinstance(config, list):
+                try:
+                    config = dict(config)  # The push reads key/value pairs as a map.
+                except (TypeError, ValueError):
+                    continue
+            name = check.get("name")
+            if isinstance(name, str) and (reason := remediation_error(name, config)):
+                message = self._stored_checks_message(f"Check at index {i}: {reason}")
+                raise serializers.ValidationError({"checks": message})
 
     def _validate_one_entry_per_global_check(self, attrs):
         # The global sync merges checks by their raw name, so a later entry of
@@ -433,6 +526,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         if not isinstance(value, list):
             raise serializers.ValidationError("checks must be a JSON array")
         data = getattr(self, "initial_data", {})
+        inactive = False
         if not stored:
             # An inactive policy's checks do not run. A save that makes the
             # policy active again checks its stored checks then. Secret keys
@@ -484,6 +578,14 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     f"Check at index {i} has invalid enabled"
                 )
+            # Skipped for a save that leaves the policy inactive. A later save that
+            # makes it run checks the stored value, so turning off is never blocked.
+            if (
+                not inactive
+                and check.get("enabled", True)
+                and (reason := remediation_error(check["name"], check.get("config")))
+            ):
+                raise serializers.ValidationError(f"Check at index {i}: {reason}")
             # Defer selected builtin config to effective-state validation so
             # malformed config cannot block deactivation/disable recovery. Keep
             # nonselected public envelope rules (and the existing keyword rule).
@@ -537,23 +639,59 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             # this BEFORE _extract_secrets, which sanitizes everything to
             # sentinel and would otherwise make every key look preserved.
             preserve = {}  # {check_name: set(keys)}
+            # A kept secret stays with the destination it was saved for: a
+            # check whose destination changes must send its credential again.
+            # A name used more than once, before or after the edit, is
+            # ambiguous and keeps no secret.
+            ambiguous = ambiguous_check_names(instance.checks)
+            ambiguous |= ambiguous_check_names(checks)
+            saved = {
+                check.get("name"): check.get("config")
+                for check in (instance.checks or [])
+                if isinstance(check, dict) and check.get("name")
+            }
             for check in checks:
                 name = check.get("name")
                 cfg = check.get("config")
-                if not name or not isinstance(cfg, dict):
+                if not name or not isinstance(cfg, dict) or name in ambiguous:
                     continue
-                for key, value in cfg.items():
-                    if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL:
-                        preserve.setdefault(name, set()).add(key)
+                if not same_destination(cfg, saved.get(name)):
+                    continue
+                if name in existing_secrets and not destination_fingerprint_matches(
+                    cfg, existing_secrets[name]
+                ):
+                    continue
+                preserved = _collect_sentinel_paths(cfg)
+                for key, value in check.items():
+                    if (
+                        key != "config"
+                        and _is_secret_key(key)
+                        and value == ENCRYPTED_SENTINEL
+                    ):
+                        preserved.add(key)
+                if preserved:
+                    preserve.setdefault(name, set()).update(preserved)
 
             sanitized, new_secrets = _extract_secrets(checks)
+            by_name_cfg = {
+                check.get("name"): check.get("config")
+                for check in checks
+                if isinstance(check, dict) and check.get("name")
+            }
 
             for name, keys in preserve.items():
+                existing_bucket = existing_secrets.get(name)
                 for key in keys:
-                    if name in existing_secrets and key in existing_secrets[name]:
-                        new_secrets.setdefault(name, {})[key] = existing_secrets[name][
-                            key
-                        ]
+                    found, existing_val = _lookup_secret_path(existing_bucket, key)
+                    if found:
+                        new_secrets.setdefault(name, {})[key] = existing_val
+                if (
+                    name in new_secrets
+                    and DESTINATION_FINGERPRINT_KEY not in new_secrets[name]
+                ):
+                    new_secrets[name][DESTINATION_FINGERPRINT_KEY] = (
+                        destination_fingerprint(by_name_cfg.get(name))
+                    )
 
             validated_data["checks"] = sanitized
             instance.encrypted_check_configs = (

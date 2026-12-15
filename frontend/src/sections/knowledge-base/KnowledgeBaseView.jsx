@@ -1,5 +1,4 @@
-import { KB_SUPPORTED_FORMATS_PROSE } from "./supportedFormats";
-import { Box, Button } from "@mui/material";
+import { Alert, Box, Button } from "@mui/material";
 import React, { useRef, useState } from "react";
 import PageHeadings from "../develop-detail/Common/PageHeadings";
 import EmptyState from "src/components/empty-state";
@@ -10,6 +9,7 @@ import { handleOnDocsClicked } from "src/utils/Mixpanel";
 import InfoKnowledgeModal from "./help/InfoKnowledgeModal";
 import CreateKnowledgeBaseDrawer from "./CreateKnowledgeBase/CreateKnowledgeBaseDrawer";
 import KnowledgeBaseData from "./KnowledgeBaseData/KnowledgeBaseData";
+import { useKnowledgeBaseReadiness } from "src/api/knowledge-base/readiness";
 
 const KnowledgeBaseView = () => {
   const { role } = useAuthContext();
@@ -18,6 +18,8 @@ const KnowledgeBaseView = () => {
   const [showHelp, setShowHelp] = useState(false);
   const [hasData, setHasData] = useState(true);
   const gridRef = useRef();
+  const { data: readiness } = useKnowledgeBaseReadiness();
+  const indexingUnavailable = readiness && readiness.ready === false;
 
   return (
     <Box
@@ -42,8 +44,14 @@ const KnowledgeBaseView = () => {
           description="Upload documents to ground your agents and generate synthetic data from them."
         />
       </Box>
+      {indexingUnavailable && (
+        <Alert severity="warning" data-testid="kb-indexing-readiness-notice">
+          {readiness.message}
+        </Alert>
+      )}
       <Box sx={{ display: hasData ? "block" : "none", flex: 1 }}>
         <KnowledgeBaseData
+          isVisible={hasData}
           setHasData={setHasData}
           setShowHelp={setShowHelp}
           setCreateKnowledgeBase={setCreateKnowledgeBase}
@@ -59,7 +67,7 @@ const KnowledgeBaseView = () => {
             {
               title: "Upload documents",
               description:
-                `${KB_SUPPORTED_FORMATS_PROSE}, here or with the SDK.`,
+                "PDF, DOCX, TXT or RTF, here or with the SDK.",
             },
             {
               title: "Wait for processing",

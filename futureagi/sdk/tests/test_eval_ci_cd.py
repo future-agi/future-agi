@@ -317,9 +317,12 @@ class TestCICDEvaluationsStartAfterCommit:
         from unittest.mock import patch
 
         from model_hub.models.evaluation import Evaluation
+        from sdk.utils.async_evaluations import EVAL_BATCH_MAX_CONCURRENT
 
         with (
-            patch("tfc.temporal.evaluations.start_evaluation_workflow") as mock_start,
+            patch(
+                "tfc.temporal.evaluations.start_evaluation_batch_workflow"
+            ) as mock_start,
             django_capture_on_commit_callbacks(execute=True) as callbacks,
         ):
             response = self._post(auth_client, observe_project, eval_template)
@@ -328,9 +331,12 @@ class TestCICDEvaluationsStartAfterCommit:
             assert Evaluation.objects.filter(eval_template=eval_template).count() == 2
             mock_start.assert_not_called()
 
-        assert len(callbacks) == 2
-        assert mock_start.call_count == 2
-        started = {c.kwargs["evaluation_id"] for c in mock_start.call_args_list}
+        assert len(callbacks) == 1
+        mock_start.assert_called_once()
+        assert (
+            mock_start.call_args.kwargs["max_concurrent"] == EVAL_BATCH_MAX_CONCURRENT
+        )
+        started = set(mock_start.call_args.kwargs["evaluation_ids"])
         assert started == {
             str(pk)
             for pk in Evaluation.objects.filter(
@@ -352,10 +358,9 @@ class TestCICDEvaluationsStartAfterCommit:
 
         with (
             patch(
-                "tfc.temporal.evaluations.start_evaluation_workflow",
+                "tfc.temporal.evaluations.start_evaluation_batch_workflow",
                 side_effect=RuntimeError("temporal down"),
             ),
-            patch("sdk.utils.async_evaluations.workflow_state", return_value="absent"),
             django_capture_on_commit_callbacks(execute=True),
         ):
             response = self._post(auth_client, observe_project, eval_template)
@@ -423,3 +428,91 @@ class TestCICDEvaluationsGetAPI:
         )
         # Returns 400 because version doesn't exist, but auth succeeded
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_deleted_project_runs_do_not_answer_for_a_reused_name(
+        self, auth_client, user, workspace, eval_template
+    ):
+        """A recreated project's v1 is returned alone, with its own score."""
+        from unittest.mock import patch
+
+        from tracer.models.project import Project
+        from tracer.services.project_deletion import soft_delete_projects
+
+        url = "/sdk/api/v1/evaluate-pipeline/?project_name=checkout&versions=v1"
+        old_project = _observe_project(user, workspace, "checkout")
+        _completed_ci_run(old_project, user, workspace, eval_template, 1.0)
+
+        with patch("tracer.services.project_deletion.publish_project_invalidation"):
+            soft_delete_projects(Project.objects.filter(pk=old_project.pk), "observe")
+
+        response = auth_client.get(url)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+        new_project = _observe_project(user, workspace, "checkout")
+        new_run = _completed_ci_run(new_project, user, workspace, eval_template, 0.0)
+
+        response = auth_client.get(url)
+        assert response.status_code == status.HTTP_200_OK
+        runs = response.json()["result"]["evaluation_runs"]
+        assert [run["id"] for run in runs] == [str(new_run.id)]
+        assert runs[0]["results_summary"] == {eval_template.name: 0.0}
+
+
+def _observe_project(user, workspace, name):
+    from tracer.models.project import Project
+
+    return Project.objects.create(
+        name=name,
+        organization=user.organization,
+        workspace=workspace,
+        trace_type="observe",
+        model_type="GenerativeLLM",
+    )
+
+
+def _completed_ci_run(project, user, workspace, eval_template, score, version="v1"):
+    """Store a finished CI run whose single score eval returned *score*."""
+    from model_hub.models.evaluation import Evaluation, StatusChoices
+    from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
+
+    run = EvaluationRun.objects.create(
+        project=project,
+        version=version,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    evaluation = Evaluation.objects.create(
+        user=user,
+        organization=user.organization,
+        workspace=workspace,
+        eval_template=eval_template,
+        status=StatusChoices.COMPLETED,
+        output_float=score,
+    )
+    EvaluationResult.objects.create(
+        evaluation_run=run,
+        evaluation=evaluation,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    return run
+
+
+@pytest.mark.integration
+def test_run_summaries_are_keyed_by_run_not_version(user, workspace, eval_template):
+    """Two runs sharing a version each keep their own score."""
+    from sdk.utils.cicd_evaluations import get_evaluation_runs_summaries
+
+    passing = _completed_ci_run(
+        _observe_project(user, workspace, "ci-a"), user, workspace, eval_template, 1.0
+    )
+    failing = _completed_ci_run(
+        _observe_project(user, workspace, "ci-b"), user, workspace, eval_template, 0.0
+    )
+
+    summaries = get_evaluation_runs_summaries([passing, failing])
+
+    assert summaries == {
+        passing.id: {eval_template.name: 100.0},
+        failing.id: {eval_template.name: 0.0},
+    }

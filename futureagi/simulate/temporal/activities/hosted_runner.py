@@ -22,7 +22,9 @@ import json
 import os
 import shutil
 import tempfile
-from typing import Any
+import time
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -35,9 +37,12 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from simulate.temporal.types.hosted_runner import (
+    AcquireRunnerSlotInput,
+    AcquireRunnerSlotOutput,
     BuildRunnerJobInput,
     BuildRunnerJobOutput,
     FinalizeRunnerInput,
+    ReleaseRunnerSlotInput,
     RunHostedJobInput,
     RunHostedJobOutput,
 )
@@ -48,6 +53,16 @@ logger = structlog.get_logger(__name__)
 # units per §9.2) lands in Slice 4; this is a simple safety ceiling.
 _MAX_CONCURRENCY = int(os.getenv("ALK_RUNNER_MAX_CONCURRENCY", "4"))
 _child_semaphore = asyncio.Semaphore(_MAX_CONCURRENCY)
+_active_job_ids: set[str] = set()
+
+# Retention bounds for preserved failed-run artifact roots on shared runner disk.
+_FAILED_RUN_RETENTION_SECONDS = float(
+    os.getenv("ALK_RUNNER_FAILED_RETENTION_SECONDS", str(24 * 3600))
+)
+_FAILED_RUN_MAX_BYTES = int(
+    os.getenv("ALK_RUNNER_FAILED_MAX_BYTES", str(512 * 1024 * 1024))
+)
+_FAILED_RUN_MAX_DIRS = int(os.getenv("ALK_RUNNER_FAILED_MAX_DIRS", "100"))
 
 # Each sink purpose has one worker source and one child destination.
 _SINK_ENV_BY_PURPOSE = {
@@ -74,20 +89,26 @@ _CHILD_SLOT_HEARTBEAT_SECONDS = float(
 )
 
 
-async def _run_db(fn, /, *args, **kwargs):
+_T = TypeVar("_T")
+
+
+async def _run_db(fn: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
     """Recycle the ORM connection and run ``fn`` on the query's own thread.
 
-    ``close_old_connections()`` must fire INSIDE the ``thread_sensitive``
+    ``close_old_connections()`` must fire INSIDE the worker
     executor thread that issues the query: Django connections are thread-local,
     so recycling from the async activity body heals the wrong thread and leaves
     the executor's stale (server-closed) handle in place.
     """
 
-    def _call():
+    def _call() -> _T:
         close_old_connections()
-        return fn(*args, **kwargs)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            close_old_connections()
 
-    return await sync_to_async(_call, thread_sensitive=True)()
+    return await sync_to_async(_call, thread_sensitive=False)()
 
 
 @activity.defn(name="build_runner_job")
@@ -151,17 +172,30 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     # _resolve_voice_secret_env repeat the check for their own callers.
     _refuse_denied_secret_env_sources(job)
     _sink_env_bindings(job)
-    # Wait for child capacity before creating scratch state or leasing a scarce
-    # DID. Heartbeats keep the Temporal activity alive while all local child
-    # slots are occupied.
-    await _acquire_child_slot()
+    # Patched workflows admit via the global/per-org slot ledger before dispatch
+    # and pass requeue_on_busy=True so a busy worker yields immediately instead
+    # of burning this activity's start_to_close budget while another worker sits
+    # idle. Legacy unpatched histories keep the local blocking wait.
+    if input.requeue_on_busy:
+        if not await _try_acquire_child_slot():
+            return RunHostedJobOutput(
+                phase="worker_busy",
+                return_code=0,
+                detail="worker_at_child_capacity",
+            )
+    else:
+        await _acquire_child_slot()
 
     # SIP is the only mode that touches the DID pool (mirrors the native
     # _needs_phone gate). Lease before spawning, inject the slot into the job,
     # release in finally. Web/chat never lease.
     did_slot = None
     work_dir: str | None = None
+    run_root: str | None = None
     proc: asyncio.subprocess.Process | None = None
+    return_code: int | None = None
+    last_slot_renew = time.monotonic()
+    _active_job_ids.add(input.job_id)
     try:
         # Scratch + run-root setup can fail (disk full, bad ALK_RUNNER_RUN_ROOT).
         # Keep it INSIDE the try so the finally still releases the child slot
@@ -261,6 +295,15 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                 if parsed is not None:
                     last = parsed
                     activity.heartbeat(parsed.get("phase"))
+                    if input.org_id and time.monotonic() - last_slot_renew >= 30.0:
+                        from simulate.services.hosted_runner_slots import (
+                            renew_runner_slot,
+                        )
+
+                        await asyncio.to_thread(
+                            renew_runner_slot, input.job_id, input.org_id
+                        )
+                        last_slot_renew = time.monotonic()
                 else:
                     # Surface the SDK child's engine logs + tracebacks (stderr is
                     # merged into stdout). These were previously dropped, hiding
@@ -273,13 +316,18 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
             await _terminate(proc)
             raise
         finally:
-            # Keep the scratch on failure for debugging; the run root is durable.
+            # Remove both scratch and run-root artifacts on a clean exit so
+            # finished runs do not accumulate on the shared runner disk.
+            # On non-zero exit, keep the run root for diagnostics (bounded by
+            # the retention sweeper below) and clean up scratch.
             if return_code == 0:
                 shutil.rmtree(work_dir, ignore_errors=True)
+                shutil.rmtree(run_root, ignore_errors=True)
             else:
+                shutil.rmtree(work_dir, ignore_errors=True)
                 activity.logger.warning(
                     f"hosted job {input.job_id} exited {return_code}; "
-                    f"artifacts preserved at {run_root} (scratch {work_dir})"
+                    f"artifacts preserved at {run_root}"
                 )
     finally:
         # A typed raise above (the DID guard, or credential resolution) exits
@@ -289,10 +337,22 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         # child was started, so nothing else could still be reading work_dir.
         if proc is None and work_dir is not None:
             shutil.rmtree(work_dir, ignore_errors=True)
-            with contextlib.suppress(OSError):
-                os.rmdir(run_root)
+            if run_root is not None:
+                with contextlib.suppress(OSError):
+                    os.rmdir(run_root)
+        _active_job_ids.discard(input.job_id)
+        exclude_ids = set(_active_job_ids)
+        if proc is not None and return_code != 0:
+            exclude_ids.add(input.job_id)
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(_sweep_run_roots, _runs_base(), exclude=exclude_ids)
         if did_slot is not None:
             await _release_did_slot(did_slot)
+        if input.org_id:
+            from simulate.services.hosted_runner_slots import release_runner_slot
+
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(release_runner_slot, input.job_id, input.org_id)
         _child_semaphore.release()
 
     return RunHostedJobOutput(
@@ -302,6 +362,14 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         submission_status=last.get("submission_status"),
         detail=last.get("detail"),
     )
+
+
+async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
+    try:
+        await asyncio.wait_for(_child_semaphore.acquire(), timeout=timeout)
+        return True
+    except TimeoutError:
+        return False
 
 
 async def _acquire_child_slot() -> None:
@@ -314,6 +382,31 @@ async def _acquire_child_slot() -> None:
             return
         except TimeoutError:
             activity.heartbeat("waiting_for_child_slot")
+
+
+@activity.defn(name="acquire_hosted_runner_slot")
+async def acquire_hosted_runner_slot(
+    input: AcquireRunnerSlotInput,
+) -> AcquireRunnerSlotOutput:
+    from simulate.services.hosted_runner_slots import try_acquire_runner_slot
+
+    admitted, reason = await asyncio.to_thread(
+        try_acquire_runner_slot, input.job_id, input.org_id
+    )
+    if admitted:
+        await _run_db(_record_status_reason, input.test_execution_id, None)
+    else:
+        await _run_db(
+            _record_status_reason, input.test_execution_id, "waiting_for_capacity"
+        )
+    return AcquireRunnerSlotOutput(admitted=admitted, reason=reason)
+
+
+@activity.defn(name="release_hosted_runner_slot")
+async def release_hosted_runner_slot(input: ReleaseRunnerSlotInput) -> None:
+    from simulate.services.hosted_runner_slots import release_runner_slot
+
+    await asyncio.to_thread(release_runner_slot, input.job_id, input.org_id)
 
 
 STATUS_REASON_KEY = "status_reason"
@@ -448,6 +541,96 @@ def _runs_base() -> str:
     return os.getenv("ALK_RUNNER_RUN_ROOT") or os.path.join(
         tempfile.gettempdir(), "alk-runner-runs"
     )
+
+
+def _dir_tree_size_and_mtime(path: str) -> tuple[int, float]:
+    """Return ``(total_bytes, newest_mtime)`` for a directory tree without following symlinks."""
+    total_bytes = 0
+    try:
+        newest_mtime = os.lstat(path).st_mtime
+    except OSError:
+        return 0, 0.0
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs:
+            entry_path = os.path.join(root, name)
+            try:
+                st = os.lstat(entry_path)
+                if st.st_mtime > newest_mtime:
+                    newest_mtime = st.st_mtime
+            except OSError:
+                continue
+        for name in files:
+            entry_path = os.path.join(root, name)
+            try:
+                st = os.lstat(entry_path)
+                total_bytes += st.st_size
+                if st.st_mtime > newest_mtime:
+                    newest_mtime = st.st_mtime
+            except OSError:
+                continue
+    return total_bytes, newest_mtime
+
+
+def _sweep_run_roots(
+    base_dir: str,
+    *,
+    exclude: set[str] | None = None,
+    now: float | None = None,
+    max_age_seconds: float | None = None,
+    max_bytes: int | None = None,
+    max_dirs: int | None = None,
+) -> int:
+    """Enforce age, count, and total-byte bounds on preserved run roots.
+
+    Active job directories passed in ``exclude`` are never removed.
+    Returns the number of directories deleted.
+    """
+    if not os.path.isdir(base_dir):
+        return 0
+
+    excluded = exclude or set()
+    now_ts = time.time() if now is None else now
+    age_limit = (
+        _FAILED_RUN_RETENTION_SECONDS if max_age_seconds is None else max_age_seconds
+    )
+    byte_limit = _FAILED_RUN_MAX_BYTES if max_bytes is None else max_bytes
+    dir_limit = _FAILED_RUN_MAX_DIRS if max_dirs is None else max_dirs
+
+    removed = 0
+    retained: list[tuple[float, int, str]] = []
+    try:
+        entries = list(os.scandir(base_dir))
+    except OSError:
+        return 0
+
+    for entry in entries:
+        if entry.name in excluded:
+            continue
+        try:
+            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
+            continue
+        size_bytes, mtime = _dir_tree_size_and_mtime(entry.path)
+        if age_limit >= 0 and (now_ts - mtime) > age_limit:
+            shutil.rmtree(entry.path, ignore_errors=True)
+            removed += 1
+        else:
+            retained.append((mtime, size_bytes, entry.path))
+
+    # Evict oldest directories first until both count and byte budgets are satisfied.
+    retained.sort(key=lambda item: item[0])
+    total_bytes = sum(item[1] for item in retained)
+    while retained and (
+        (dir_limit >= 0 and len(retained) > dir_limit)
+        or (byte_limit >= 0 and total_bytes > byte_limit)
+    ):
+        _mtime, size_bytes, path = retained.pop(0)
+        shutil.rmtree(path, ignore_errors=True)
+        total_bytes -= size_bytes
+        removed += 1
+
+    return removed
 
 
 # Worker env names the child inherits. Everything else in the worker env is
@@ -991,8 +1174,7 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
     or an empty stored key fails the job instead of falling back to any value
     in the worker environment. Each row must also belong to the job's
     organization (``metadata.organization_id``); a job without one cannot be
-    checked and is refused. The row's agent must still have the endpoint the
-    target was built for (``spec.target.config.url``).
+    checked and is refused.
     """
     refs = _target_secret_refs(job)
     if not refs:
@@ -1005,11 +1187,8 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             type="target_credential_scope_refused",
             non_retryable=True,
         )
-    target = (job.get("spec") or {}).get("target") or {}
-    endpoint_url = str((target.get("config") or {}).get("url") or "")
 
     def _resolve() -> dict[str, str]:
-        close_old_connections()
         resolved: dict[str, str] = {}
         cache: dict[str, Any] = {}
         for ref in refs:
@@ -1017,13 +1196,13 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             if not key:
                 continue
             value = _resolve_provider_credential(
-                ref, cache, organization_id=organization_id, endpoint_url=endpoint_url
+                ref, cache, organization_id=organization_id
             )
             if value:
                 resolved[str(key)] = str(value)
         return resolved
 
-    return await sync_to_async(_resolve, thread_sensitive=True)()
+    return await _run_db(_resolve)
 
 
 def _sink_env_bindings(job: dict[str, Any]) -> list[tuple[str, str]]:
@@ -1118,7 +1297,7 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
                 resolved[str(key)] = str(value)
         return resolved
 
-    return await sync_to_async(_resolve, thread_sensitive=True)()
+    return await _run_db(_resolve)
 
 
 def _resolve_provider_credential(
@@ -1126,13 +1305,11 @@ def _resolve_provider_credential(
     cache: dict[str, Any],
     *,
     organization_id: str | None = None,
-    endpoint_url: str | None = None,
 ) -> str | None:
     """Decrypt one provider_credentials ref.
 
     With ``organization_id`` set (the target path), the row must belong to
-    that organization before any secret is decrypted. With ``endpoint_url`` set
-    (the chat target's URL), the row's agent must still have that endpoint.
+    that organization before any secret is decrypted.
     """
     from simulate.models.agent_definition import ProviderCredentials
 
@@ -1156,8 +1333,6 @@ def _resolve_provider_credential(
         cache[credential_id] = credentials
     if organization_id is not None:
         _require_credential_organization(credentials, credential_id, organization_id)
-    if endpoint_url is not None:
-        _require_current_endpoint(credentials, endpoint_url)
     field = ref.get("field")
     value = (
         credentials.get_api_secret()
@@ -1195,33 +1370,6 @@ def _require_credential_organization(
             f"provider credential {credential_id} does not belong to this "
             "job's organization",
             type="target_credential_scope_refused",
-            non_retryable=True,
-        )
-
-
-def _require_current_endpoint(credentials: Any, endpoint_url: str) -> None:
-    """Refuse a chat target key whose agent no longer has the job's endpoint.
-
-    The job names the URL its target was built for. If the agent's endpoint
-    moved since (another scheme, host or port), the stored key now belongs to
-    the new endpoint and must not reach the old one. Checked before the key is
-    read; the error names neither the key nor a URL.
-    """
-    from simulate.services.agent_definition import same_endpoint
-
-    definitions: list[Any] = []
-    if credentials.agent_version is not None:
-        definitions.append(credentials.agent_version.agent_definition)
-    if credentials.agent_definition is not None:
-        definitions.append(credentials.agent_definition)
-    if not definitions or not all(
-        same_endpoint(endpoint_url, definition.websocket_url)
-        for definition in definitions
-    ):
-        raise ApplicationError(
-            "the chat target's endpoint changed after this run was built; "
-            "start the run again",
-            type="target_endpoint_changed",
             non_retryable=True,
         )
 

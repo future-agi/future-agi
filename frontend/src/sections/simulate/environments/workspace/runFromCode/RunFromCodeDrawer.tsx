@@ -24,6 +24,7 @@ import {
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 
 import SideDrawer from "../../components/SideDrawer";
 import {
@@ -148,6 +149,34 @@ function AgentPrompt({ prompt }: { prompt: string }) {
   );
 }
 
+// Key names are unique per organization, so each mint gets its own suffix:
+// a second mint for the same environment (a lost secret, a teammate) must not
+// collide with the first.
+function rlTrainerKeyName(envId: string): string {
+  const stamp = Date.now().toString(36);
+  const random = Math.random().toString(36).slice(2, 6);
+  return `rl-trainer-${envId.slice(0, 8)}-${stamp}${random}`;
+}
+
+// The API client rejects with the response's error body ({ message, result, ... }).
+function mintErrorMessage(error: unknown): string {
+  const body = (error ?? {}) as { message?: unknown; result?: unknown };
+  const server =
+    typeof body.message === "string" && body.message
+      ? body.message
+      : typeof body.result === "string" && body.result
+        ? body.result
+        : "";
+  return server
+    ? `Could not mint an RL trainer key: ${server}`
+    : "Could not mint an RL trainer key.";
+}
+
+interface TabBodyProps {
+  tab: RunFromCodeTab;
+  input: RunFromCodeInput;
+}
+
 
 function RlTrainPanelContent({
   input,
@@ -166,13 +195,14 @@ function RlTrainPanelContent({
 
   const apiOrigin = sdkUrls?.apiUrl || "https://api.futureagi.com";
   const baseUrl =
-    rlAccess?.lock?.base_url || `${apiOrigin.replace(/\/+$/, "")}/simulate/api/rl/v1`;
-  const envName =
-    rlAccess?.lock?.env_name ||
-    rlAccess?.lock?.model_env_name ||
-    input.envName ||
-    input.envId;
+    rlAccess?.lock?.base_url ||
+    `${apiOrigin.replace(/\/+$/, "")}/simulate/api/rl/v1`;
   const locked = rlAccess?.locked ?? false;
+  const served = Boolean(
+    rlAccess?.lock?.served_to_trainers && rlAccess?.lock?.env_name,
+  );
+  const envName = rlAccess?.lock?.env_name ?? null;
+  const exampleEnvName = envName ?? "<env-name>";
   const trainTasks = rlAccess?.lock?.train_tasks ?? 0;
   const testTasks = rlAccess?.lock?.test_tasks ?? 0;
 
@@ -181,16 +211,24 @@ function RlTrainPanelContent({
     setMintError(null);
     try {
       const key = await mintRlTrainerKey({
-        keyName: `rl-trainer-${input.envId.slice(0, 8)}`,
+        keyName: rlTrainerKeyName(input.envId),
         environmentId: input.envId,
       });
       setMintedKey(key);
-    } catch {
-      setMintError("Could not mint an RL trainer key. You can also create one in Settings → API Keys.");
+    } catch (error) {
+      setMintError(mintErrorMessage(error));
     } finally {
       setMinting(false);
     }
   };
+
+  const lockChipLabel = loading
+    ? "Checking lock..."
+    : !locked
+      ? "Unlocked — lock environment to train"
+      : served
+        ? "Locked for training"
+        : "Locked — not served to trainers yet";
 
   return (
     <Stack spacing={2}>
@@ -202,14 +240,8 @@ function RlTrainPanelContent({
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
         <Chip
           size="small"
-          label={
-            loading
-              ? "Checking lock..."
-              : locked
-                ? "Locked for training"
-                : "Unlocked — lock environment to train"
-          }
-          color={locked ? "success" : "warning"}
+          label={lockChipLabel}
+          color={locked && served ? "success" : "warning"}
           variant="outlined"
         />
         {rlAccess?.lock && (
@@ -221,19 +253,42 @@ function RlTrainPanelContent({
         )}
       </Stack>
 
+      {locked && !served && !loading && (
+        <Alert severity="warning">
+          This locked environment is not yet served to external trainers (ensure
+          the locked release has at least one servable train-split task).
+        </Alert>
+      )}
+
       <Section title="Open Reward base URL">
-        <CodeBlock code={baseUrl} ariaLabel="Copy: Open Reward base URL" quietScrollbar />
+        <CodeBlock
+          code={baseUrl}
+          ariaLabel="Copy: Open Reward base URL"
+          quietScrollbar
+        />
       </Section>
 
-      <Section title="Environment name">
-        <CodeBlock code={envName} ariaLabel="Copy: RL environment name" quietScrollbar />
+      <Section title="Environment name (X-Deployment)">
+        {envName ? (
+          <CodeBlock
+            code={envName}
+            ariaLabel="Copy: RL environment name"
+            quietScrollbar
+          />
+        ) : (
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {locked
+              ? "Not served to trainers yet — no deployment name is available."
+              : "Lock this environment to generate its trainer deployment name."}
+          </Typography>
+        )}
       </Section>
 
       <Section title="RL trainer API key">
         <Stack spacing={1}>
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            Mint an <code>rl_trainer</code> key scoped to this environment so your
-            external trainer can access the train split only.
+            Mint an <code>rl_trainer</code> key scoped to this environment so
+            your external trainer can access the train split only.
           </Typography>
           <Box>
             <Button
@@ -247,7 +302,7 @@ function RlTrainPanelContent({
           </Box>
           {mintError && <Alert severity="error">{mintError}</Alert>}
           {mintedKey && (
-            <Stack spacing={1}>
+            <Stack spacing={1} className={REPLAY_BLOCK_CLASS} data-sentry-block>
               <Alert severity="success">
                 Save these credentials now — the secret key is shown once.
               </Alert>
@@ -264,15 +319,18 @@ export FI_RL_SECRET_KEY="${mintedKey.secret_key ?? ""}"`}
 
       <Section title="Open Reward client example (Python)">
         <CodeBlock
-          code={openRewardExample({ baseUrl, envName })}
+          code={openRewardExample({ baseUrl, envName: exampleEnvName })}
           ariaLabel="Copy: Open Reward client example"
           quietScrollbar
         />
       </Section>
 
-      <Section title="Inspect RL access from CLI">
+      <Section title="Inspect RL access via REST API">
         <CodeBlock
-          code={rlAccessLookupCommand({ apiUrl: apiOrigin, envId: input.envId })}
+          code={rlAccessLookupCommand({
+            apiUrl: apiOrigin,
+            envId: input.envId,
+          })}
           ariaLabel="Copy: RL access lookup command"
           wrap
         />
@@ -280,8 +338,8 @@ export FI_RL_SECRET_KEY="${mintedKey.secret_key ?? ""}"`}
 
       <Alert severity="info">
         <strong>Checkpoints &amp; deployment ownership:</strong> Your external
-        trainer owns model weights, checkpoints, and deployment. Future AGI hosts
-        the locked environment, tool execution, and reward scoring.
+        trainer owns model weights, checkpoints, and deployment. Future AGI
+        hosts the locked environment, tool execution, and reward scoring.
       </Alert>
     </Stack>
   );
@@ -326,11 +384,6 @@ function RlTrainPanelWithQuery({
   );
 }
 
-interface TabBodyProps {
-  tab: RunFromCodeTab;
-  input: RunFromCodeInput;
-}
-
 // The open tab's code, with the SDK URLs it was given.
 function TabBody({
   tab,
@@ -355,7 +408,7 @@ function TabBody({
     case "prompt":
       return <AgentPrompt prompt={tab.prompt(withUrls)} />;
     case "rl_access":
-      return <RlTrainPanel input={withUrls} sdkUrls={sdkUrls} />;
+      return <RlTrainPanel input={input} sdkUrls={sdkUrls} />;
   }
 }
 

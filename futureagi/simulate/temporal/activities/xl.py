@@ -38,6 +38,9 @@ from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
 from simulate.services.evaluation_denials import record_evaluation_denial
+from simulate.services.execution_metadata import (
+    append_tool_columns_to_execution_metadata,
+)
 from simulate.services.harness_evals import effective_simulation_mapping
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
@@ -917,15 +920,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         # Batch-fetch cells for scenario columns
         cells_by_column = {}
         metadata = call_execution.call_metadata or {}
-        detached_template = metadata.get("persona_attribution") in (
-            "mapped",
-            "unknown",
-        )
-        row_id = (
-            None
-            if detached_template
-            else (getattr(call_execution, "row_id", None) or metadata.get("row_id"))
-        )
+        row_id = getattr(call_execution, "row_id", None) or metadata.get("row_id")
         if row_id and cell_column_ids:
             for cell in Cell.objects.filter(
                 row=row_id, column__in=cell_column_ids, deleted=False
@@ -1606,9 +1601,11 @@ async def _inject_client_tool_calls(call: CallExecution, client_raw_data: dict) 
 
     from simulate.models.test_execution import CallTranscript
 
-    artifact = client_raw_data.get("artifact", {})
-    messages = artifact.get("messages", [])
-    if not messages:
+    artifact = client_raw_data.get("artifact")
+    if not isinstance(artifact, dict):
+        return
+    messages = artifact.get("messages") or []
+    if not isinstance(messages, list) or not messages:
         return
 
     transcript_records = []
@@ -1817,23 +1814,25 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
             return
 
         # PHASE 1: Build column_order
-        if not test_execution.execution_metadata:
-            test_execution.execution_metadata = {}
-
-        test_column_order = list(
-            test_execution.execution_metadata.get("column_order", [])
+        stored_meta = (
+            test_execution.execution_metadata
+            if isinstance(test_execution.execution_metadata, dict)
+            else {}
         )
+        stored_order = stored_meta.get("column_order")
+        test_column_order = list(stored_order) if isinstance(stored_order, list) else []
         # Build lookup for existing tool_evaluation columns by name.
         # Handle both new snake_case and legacy camelCase stored records.
         existing_tool_cols = {
             (col.get("column_name") or col.get("columnName")): col
             for col in test_column_order
-            if col.get("type") == "tool_evaluation"
+            if isinstance(col, dict)
+            and col.get("type") == "tool_evaluation"
             and (col.get("column_name") or col.get("columnName"))
         }
         call_column_order = []
         tool_eval_ids_map = {}
-        columns_updated = False
+        new_tool_columns: list[dict[str, object]] = []
         tool_name_counts = {}
 
         for idx, tool_call in enumerate(tool_calls_data):
@@ -1865,7 +1864,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                         "type": "tool_evaluation",
                     }
                     test_column_order.append(column_def)
-                    columns_updated = True
+                    new_tool_columns.append(column_def)
                 else:
                     column_def = existing_col
 
@@ -1893,9 +1892,8 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                 )
                 traceback.print_exc()
 
-        if columns_updated:
-            test_execution.execution_metadata["column_order"] = test_column_order
-            test_execution.save(update_fields=["execution_metadata"])
+        if new_tool_columns:
+            append_tool_columns_to_execution_metadata(test_execution, new_tool_columns)
 
         if not call_execution.evaluation_data:
             call_execution.evaluation_data = {}

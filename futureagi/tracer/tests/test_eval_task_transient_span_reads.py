@@ -339,7 +339,10 @@ def test_run_entry_does_not_terminalize_transient_span_read(monkeypatch):
         status=EvalEntryStatus.RUNNING,
         updated_at=timezone.now(),
     )
-    config = SimpleNamespace(id="config-1")
+    config = SimpleNamespace(
+        id="config-1",
+        eval_template=SimpleNamespace(template_type="composite"),
+    )
     filtered = SimpleNamespace(first=lambda: fresh, update=lambda **_kwargs: 1)
     monkeypatch.setattr(
         run_entry_module,

@@ -63,6 +63,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "bootstrap_postgres",
         "createcachetable",
         "drop_legacy_observation_span",
+        # Converts plaintext agent provider keys to ciphertext after a deploy.
+        "encrypt_agent_api_keys",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
@@ -413,10 +415,7 @@ class ModelHubConfig(AppConfig):
                     f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}. "
                     "For operator account and rollout tasks without a shell, "
                     "use `manage.py create_user --staff --superuser` and "
-                    "`manage.py omega_rollout`. "
-                    "For break-glass self-hosted operator recovery (never allowed on Cloud), "
-                    "run `manage.py shell` with NO_STARTUP_DB_MUTATIONS=false and "
-                    "ALLOW_OPERATOR_SHELL=true."
+                    "`manage.py omega_rollout`."
                 )
             if command == "migrate":
                 post_migrate.connect(
@@ -426,8 +425,12 @@ class ModelHubConfig(AppConfig):
                 )
         logger.info("Mutation-free startup; no implicit seed or schema setup")
         from evaluations.engine.version_switch import log_eval_version_switch_state
+        from model_hub.utils.bedrock_auth_guard import (
+            install_bedrock_bearer_auth_guard,
+        )
 
         log_eval_version_switch_state()
+        install_bedrock_bearer_auth_guard()
 
 
 ##################################################

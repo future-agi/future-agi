@@ -1,5 +1,6 @@
 eval_id: 200
 name: conversation_hallucination
+display_name: "Conversation Hallucination"
 description: "Detects fabricated attributions, false dialogue history, material contradictions, and misrepresentation of supplied factual context."
 criteria: |-
   Evaluate fabricated or misrepresented information in the agent's statements against the conversation and relevant supplied context.

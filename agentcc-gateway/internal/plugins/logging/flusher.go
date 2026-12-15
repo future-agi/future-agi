@@ -29,15 +29,13 @@ import (
 const (
 	maxFlushRetries = 3 // drop records after this many consecutive failures
 
-	// defaultMaxWebhookBatch caps each webhook HTTP POST by record count, and
-	// defaultMaxWebhookBatchBytes caps each POST by estimated payload bytes so
-	// Django ingestion never rejects oversized payloads or times out under load.
-	defaultMaxWebhookBatch      = 1000
-	defaultMaxWebhookBatchBytes = 4 * 1024 * 1024 // 4 MiB (below Django's 10 MiB DATA_UPLOAD_MAX_MEMORY_SIZE)
-	defaultMaxConcurrentPosts   = 4
-	minBatchTimeout             = 15 * time.Second
-	maxBatchTimeout             = 60 * time.Second
-	timeoutPerRecord            = 15 * time.Millisecond
+	// maxWebhookBatchSize caps each webhook HTTP POST so Django ingestion never
+	// times out on 5k-10k record payloads under high concurrency (OME-1912).
+	defaultMaxWebhookBatch    = 1000
+	defaultMaxConcurrentPosts = 4
+	minBatchTimeout           = 15 * time.Second
+	maxBatchTimeout           = 60 * time.Second
+	timeoutPerRecord          = 15 * time.Millisecond
 )
 
 // Enqueue refuses records while the buffer holds twice maxBuffer, and warns
@@ -71,7 +69,6 @@ type LogFlusher struct {
 	interval         time.Duration
 	maxBuffer        int
 	maxBatchSize     int
-	maxBatchBytes    int
 	maxConcurrent    int
 	client           *http.Client
 	consecutiveFails int
@@ -287,11 +284,8 @@ func NewLogFlusher(webhookURL, webhookSecret string, interval time.Duration, max
 		interval:      interval,
 		maxBuffer:     maxBuffer,
 		maxBatchSize:  defaultMaxWebhookBatch,
-		maxBatchBytes: defaultMaxWebhookBatchBytes,
 		maxConcurrent: defaultMaxConcurrentPosts,
-		// Leave Client.Timeout unset (0) so batchContext's scaled per-batch
-		// deadline [minBatchTimeout, maxBatchTimeout] governs each POST.
-		client: &http.Client{},
+		client:        &http.Client{Timeout: minBatchTimeout},
 	}
 }
 
@@ -805,7 +799,7 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 		StatusCode:         rec.StatusCode,
 		LatencyMs:          rec.LatencyMs,
 		IsStream:           rec.IsStream,
-		IsError:            rec.StatusCode >= 400,
+		IsError:            rec.StatusCode >= 400 && rec.StatusCode != 499,
 		ErrorMessage:       rec.ErrorMessage,
 		ErrorCode:          errorCode,
 		ErrorCategory:      rec.ErrorCategory,
@@ -827,56 +821,16 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 	}
 }
 
-// estimateRecordBytes returns a conservative upper-bound estimate of the JSON
-// payload bytes a single TraceRecord will occupy in a webhook POST batch.
-func estimateRecordBytes(rec TraceRecord) int {
-	// Base JSON metadata overhead per entry (~512 bytes) plus raw JSON bodies/headers.
-	size := 512 + len(rec.RequestBodyJSON) + len(rec.ResponseBodyJSON) + len(rec.ErrorMessage)
-	if len(rec.RequestBodyJSON) == 0 && rec.RequestBody != nil {
-		size += 4096
-	}
-	if len(rec.ResponseBodyJSON) == 0 && rec.ResponseBody != nil {
-		size += 4096
-	}
-	for k, v := range rec.Metadata {
-		size += len(k) + len(v) + 8
-	}
-	for k, v := range rec.RequestHeaders {
-		size += len(k) + len(v) + 8
-	}
-	return size
-}
-
 func splitRecordChunks(records []TraceRecord, maxChunk int) [][]TraceRecord {
-	return splitRecordChunksBySize(records, maxChunk, 0)
-}
-
-func splitRecordChunksBySize(records []TraceRecord, maxChunk, maxBytes int) [][]TraceRecord {
 	if len(records) == 0 {
 		return nil
 	}
-	if maxChunk <= 0 && maxBytes <= 0 {
+	if maxChunk <= 0 || len(records) <= maxChunk {
 		return [][]TraceRecord{records}
 	}
-	var chunks [][]TraceRecord
-	start := 0
-	chunkBytes := 0
-	for i := range records {
-		recBytes := 0
-		if maxBytes > 0 {
-			recBytes = estimateRecordBytes(records[i])
-		}
-		countExceeded := maxChunk > 0 && (i-start) >= maxChunk
-		bytesExceeded := maxBytes > 0 && i > start && (chunkBytes+recBytes) > maxBytes
-		if countExceeded || bytesExceeded {
-			chunks = append(chunks, records[start:i])
-			start = i
-			chunkBytes = 0
-		}
-		chunkBytes += recBytes
-	}
-	if start < len(records) {
-		chunks = append(chunks, records[start:])
+	chunks := make([][]TraceRecord, 0, (len(records)+maxChunk-1)/maxChunk)
+	for start := 0; start < len(records); start += maxChunk {
+		chunks = append(chunks, records[start:min(start+maxChunk, len(records))])
 	}
 	return chunks
 }
@@ -896,46 +850,19 @@ func (f *LogFlusher) flush() {
 	if batchSize <= 0 {
 		batchSize = defaultMaxWebhookBatch
 	}
-	batchBytes := f.maxBatchBytes
-	if batchBytes <= 0 {
-		batchBytes = defaultMaxWebhookBatchBytes
-	}
-	chunks := splitRecordChunksBySize(records, batchSize, batchBytes)
+	chunks := splitRecordChunks(records, batchSize)
 	if len(chunks) == 0 {
 		// Events only.
 		f.flushBatch(nil, events)
 		return
 	}
-	concurrency := f.maxConcurrent
-	if concurrency <= 1 || len(chunks) == 1 {
-		for i, chunk := range chunks {
-			var chunkEvents []json.RawMessage
-			if i == 0 {
-				chunkEvents = events
-			}
-			f.flushBatch(chunk, chunkEvents)
-		}
-		return
-	}
-	if concurrency > len(chunks) {
-		concurrency = len(chunks)
-	}
-	sem := make(chan struct{}, concurrency)
-	var wg sync.WaitGroup
 	for i, chunk := range chunks {
 		var chunkEvents []json.RawMessage
 		if i == 0 {
 			chunkEvents = events
 		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(c []TraceRecord, ev []json.RawMessage) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			f.flushBatch(c, ev)
-		}(chunk, chunkEvents)
+		f.flushBatch(chunk, chunkEvents)
 	}
-	wg.Wait()
 }
 
 func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage) {
@@ -962,27 +889,20 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage)
 		if err == nil {
 			cause = slog.Int("status", status)
 		}
-		f.mu.Lock()
 		f.consecutiveFails++
-		fails := f.consecutiveFails
-		f.mu.Unlock()
-		if fails > maxFlushRetries && !f.closing() {
+		if f.consecutiveFails > maxFlushRetries && !f.closing() {
 			if f.spoolRecords(records, events) {
 				slog.Warn("log flusher: webhook unavailable, spooled records for later delivery",
-					cause, "count", len(records), "consecutive_failures", fails)
-				f.mu.Lock()
+					cause, "count", len(records), "consecutive_failures", f.consecutiveFails)
 				f.consecutiveFails = 0
-				f.mu.Unlock()
 				return
 			}
 			slog.Error("log flusher: max retries exceeded, dropping records",
 				cause,
 				"count", len(records),
-				"consecutive_failures", fails,
+				"consecutive_failures", f.consecutiveFails,
 			)
-			f.mu.Lock()
 			f.consecutiveFails = 0
-			f.mu.Unlock()
 			f.droppedRecords.Add(int64(len(records)))
 			f.drop(records)
 			f.countLostEvents(len(events))
@@ -991,7 +911,7 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage)
 		slog.Error("log flusher: send failed, re-enqueuing records",
 			cause,
 			"count", len(records),
-			"retry", fails,
+			"retry", f.consecutiveFails,
 		)
 		f.reEnqueue(records)
 		f.requeueEvents(events)
@@ -1003,9 +923,7 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage)
 		if !permanentRefusal(status, code) && f.spoolRecords(records, events) {
 			slog.Warn("log flusher: webhook refused the batch, spooled it for later delivery",
 				"status", status, "count", len(records))
-			f.mu.Lock()
 			f.consecutiveFails = 0
-			f.mu.Unlock()
 			return
 		}
 		// Client error — retrying won't help, drop immediately.
@@ -1013,9 +931,7 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage)
 			"status", status,
 			"count", len(records),
 		)
-		f.mu.Lock()
 		f.consecutiveFails = 0
-		f.mu.Unlock()
 		f.droppedRecords.Add(int64(len(records)))
 		f.drop(records)
 		f.countLostEvents(len(events))
@@ -1023,9 +939,7 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage)
 	}
 
 	// Success — reset retry counter.
-	f.mu.Lock()
 	f.consecutiveFails = 0
-	f.mu.Unlock()
 	f.forget(records)
 	// The webhook takes batches again: deliver any the spool holds.
 	f.requestDrain()
@@ -1399,7 +1313,6 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 			f.spill = append(f.spill, records...) // spooled at the next flush
 			return
 		}
-		f.droppedRecords.Add(int64(len(records)))
 		slog.Warn("log flusher: buffer full, dropping records",
 			"dropped", len(records),
 		)
@@ -1410,7 +1323,6 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 		if f.spool != nil {
 			f.spill = append(f.spill, records[capacity:]...)
 		} else {
-			f.droppedRecords.Add(int64(len(records) - capacity))
 			slog.Warn("log flusher: partial re-enqueue, dropping excess",
 				"re_enqueued", capacity,
 				"dropped", len(records)-capacity,
@@ -1629,36 +1541,6 @@ func (f *LogFlusher) noteStats(stats logspool.Stats) {
 	}
 }
 
-// FlusherMetrics exposes Prometheus telemetry for the in-memory request-log
-// webhook flusher (dropped records, buffered records, and spill queue depth)
-// regardless of whether the Redis spool is enabled.
-func (f *LogFlusher) FlusherMetrics() []metrics.Family {
-	f.mu.Lock()
-	bufLen := len(f.buffer)
-	spillLen := len(f.spill)
-	f.mu.Unlock()
-	return []metrics.Family{
-		{
-			Name:    "agentcc_log_flusher_dropped_records_total",
-			Type:    "counter",
-			Help:    "Total request-log records dropped by the webhook flusher due to overflow, marshal errors, 4xx refusals, or retry exhaustion",
-			Samples: []metrics.Sample{{Value: float64(f.droppedRecords.Load())}},
-		},
-		{
-			Name:    "agentcc_log_flusher_buffer_records",
-			Type:    "gauge",
-			Help:    "Current number of request-log records buffered in memory awaiting webhook flush",
-			Samples: []metrics.Sample{{Value: float64(bufLen)}},
-		},
-		{
-			Name:    "agentcc_log_flusher_spill_records",
-			Type:    "gauge",
-			Help:    "Current number of overflow request-log records waiting to be spooled",
-			Samples: []metrics.Sample{{Value: float64(spillLen)}},
-		},
-	}
-}
-
 // SpoolMetrics are the spool's gauges and counters (a metrics collector):
 // batches waiting, their bytes, the oldest one's age, batches spooled, and
 // batches dropped by reason. Read from the last drain, never from Redis at
@@ -1689,11 +1571,7 @@ func (f *LogFlusher) SpoolMetrics() []metrics.Family {
 }
 
 func FormatLogsWebhookURL(controlPlaneURL string) string {
-	base := strings.TrimRight(strings.TrimSpace(controlPlaneURL), "/")
-	if strings.HasSuffix(base, "/agentcc/webhook/logs") {
-		return base + "/"
-	}
-	return fmt.Sprintf("%s/agentcc/webhook/logs/", base)
+	return fmt.Sprintf("%s/agentcc/webhook/logs/", controlPlaneURL)
 }
 
 // refusedConnection reports whether err indicates a refused TCP connection.

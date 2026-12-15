@@ -8,7 +8,7 @@ vi.mock("src/hooks/useCapabilities", () => ({
   useFeatureAllowed: () => ({ allowed: true }),
 }));
 
-vi.mock("../../store/useFalconStore", () => ({
+vi.mock("../store/useFalconStore", () => ({
   default: (selector) =>
     selector({
       isSidebarOpen: false,
@@ -25,7 +25,7 @@ vi.mock("src/components/falcon-icon", () => ({
 }));
 
 describe("FalconAIFab placement", () => {
-  it("positions the FAB in the lower-right corner (bottom: 16px) clear of page footer buttons", () => {
+  it("positions the FAB in the lower-right corner (bottom: 84px) clear of page footer buttons", () => {
     render(
       <MemoryRouter initialEntries={["/dashboard/evaluations/123"]}>
         <FalconAIFab />
@@ -35,7 +35,7 @@ describe("FalconAIFab placement", () => {
     const button = screen.getByRole("button");
     const styles = window.getComputedStyle(button);
     expect(styles.position).toBe("fixed");
-    expect(styles.bottom).toBe("16px");
+    expect(styles.bottom).toBe("84px");
     expect(styles.right).toBe("16px");
   });
 });

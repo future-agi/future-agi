@@ -2,7 +2,7 @@ from datetime import timedelta
 from typing import Any
 
 import structlog
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.db.models import Exists, OuterRef
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -22,6 +22,8 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.models.hosted_harness import HostedHarnessJob
+from simulate.models.run_test import CreateCallExecution
 from simulate.pydantic_schemas.chat import ChatSendMessageViewResponse, SendChatRequest
 from simulate.serializers.chat_simulation import (
     ChatSDKCodeResponseSerializer,
@@ -33,6 +35,8 @@ from simulate.serializers.chat_simulation import (
 )
 from simulate.services.alk_simulate_ingestion import (
     FINISHED_CALL_WRITE_REFUSAL,
+    PLATFORM_RESULT_SINKS,
+    RESULT_SINK_KEY,
     is_terminal_call,
 )
 from simulate.services.chat_sim import (
@@ -123,6 +127,61 @@ def _is_moved_retry_claim(call_execution) -> bool:
     return pending and None not in (call_execution.started_at, call_execution.ended_at)
 
 
+def exclude_platform_owned_calls(queryset, *, exclude_prompt: bool = True):
+    """Narrow ``queryset`` to calls not owned or placed by the platform.
+
+    Platform-owned calls include calls queued through ``CreateCallExecution``,
+    executions linked to a ``HostedHarnessJob``, prompt-sourced executions,
+    older hosted-harness executions carrying ``environment_job_id`` or
+    ``harness_executions`` metadata, and calls or executions carrying a
+    platform ``result_sink`` marker.
+    """
+    placed_by_platform = Exists(
+        CreateCallExecution._base_manager.filter(call_execution_id=OuterRef("pk"))
+    )
+    owned_by_harness = Exists(
+        HostedHarnessJob._base_manager.filter(
+            test_execution_id=OuterRef("test_execution_id")
+        )
+    )
+    queryset = queryset.filter(~placed_by_platform, ~owned_by_harness)
+    if exclude_prompt:
+        queryset = queryset.exclude(
+            test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT
+        )
+    queryset = queryset.exclude(
+        test_execution__execution_metadata__has_key="environment_job_id"
+    )
+    queryset = queryset.exclude(
+        test_execution__execution_metadata__has_key="harness_executions"
+    )
+    for sink in PLATFORM_RESULT_SINKS:
+        platform_sink = {RESULT_SINK_KEY: sink}
+        queryset = queryset.exclude(call_metadata__contains=platform_sink)
+        queryset = queryset.exclude(
+            test_execution__execution_metadata__contains=platform_sink
+        )
+    return queryset
+
+
+def _is_platform_owned_execution(test_execution: TestExecution) -> bool:
+    """Return True if ``test_execution`` is owned/run by the platform."""
+    metadata = test_execution.execution_metadata or {}
+    if metadata.get(RESULT_SINK_KEY) in PLATFORM_RESULT_SINKS:
+        return True
+    if test_execution.run_test.source_type == RunTest.SourceTypes.PROMPT:
+        return True
+    if metadata.get("environment_job_id") or metadata.get("harness_executions"):
+        return True
+    if HostedHarnessJob._base_manager.filter(
+        test_execution_id=test_execution.id
+    ).exists():
+        return True
+    return CreateCallExecution._base_manager.filter(
+        call_execution__test_execution_id=test_execution.id
+    ).exists()
+
+
 class RunTestNameView(APIView):
     """
     API View to get the id of a run test by name
@@ -164,16 +223,9 @@ class RunTestNameView(APIView):
                     organization_id=str(organization.id),
                     count=count,
                 )
-                # With no workspace selected, an Admin or Owner reads every
-                # workspace of the organization (run_test_workspace_filter).
-                scope = (
-                    "workspace"
-                    if getattr(request, "workspace", None) is not None
-                    else "organization"
-                )
                 return self.gm.bad_request(
                     f"{count} run tests are named '{run_test_name}' in your "
-                    f"{scope}. Rename one or run it by id."
+                    "workspace. Rename one or run it by id."
                 )
             run_test = qs.first()
             if not run_test:
@@ -329,6 +381,10 @@ class TestExecutionChatBatchView(APIView):
                     run_test__deleted=False,
                 )
             except TestExecution.DoesNotExist:
+                return self.gm.bad_request("Test execution not found")
+
+            is_internal_runner = getattr(request.user, "is_internal_service", False)
+            if not is_internal_runner and _is_platform_owned_execution(test_execution):
                 return self.gm.bad_request("Test execution not found")
 
             run_test = test_execution.run_test
@@ -640,8 +696,18 @@ class ChatSendMessageView(APIView):
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
 
+            is_internal_runner = getattr(request.user, "is_internal_service", False)
+            asks_initiate = (request.validated_data or {}).get("initiate_chat") is True
+            calls_qs = (
+                CallExecution.objects.all()
+                if is_internal_runner
+                else exclude_platform_owned_calls(
+                    CallExecution.objects.all(),
+                    exclude_prompt=not asks_initiate,
+                )
+            )
             call_execution = get_object_or_404(
-                CallExecution,
+                calls_qs,
                 run_test_workspace_filter(request, "test_execution__run_test"),
                 id=call_execution_id,
                 deleted=False,
@@ -660,7 +726,6 @@ class ChatSendMessageView(APIView):
             # written. The trusted internal runner is not refused, and neither
             # is an initiate of a start that failed (see
             # _is_retryable_failed_start): it may be initiated again.
-            is_internal_runner = getattr(request.user, "is_internal_service", False)
             asks_initiate = (request.validated_data or {}).get("initiate_chat") is True
             retries_failed_start = asks_initiate and _is_retryable_failed_start(
                 call_execution
@@ -761,14 +826,26 @@ class ChatSendMessageView(APIView):
                 claim: dict[str, Any] = {"started_at": claimed_at}
                 if moved:
                     claim["status"] = CallExecution.CallStatus.PENDING
-                claimed = CallExecution.objects.filter(
+                claim_qs = CallExecution.objects.filter(
                     ~Exists(_messages_since(OuterRef("started_at"))),
                     id=call_execution.id,
                     status=call_execution.status,
                     started_at=started_at,
                     completed_at=call_execution.completed_at,
-                ).update(**claim)
+                )
+                if not is_internal_runner:
+                    claim_qs = exclude_platform_owned_calls(claim_qs)
+                claimed = claim_qs.update(**claim)
                 if not claimed:
+                    if (
+                        not is_internal_runner
+                        and not exclude_platform_owned_calls(
+                            CallExecution.objects.filter(
+                                id=call_execution.id, deleted=False
+                            )
+                        ).exists()
+                    ):
+                        return self.gm.not_found("Call execution not found")
                     return self.gm.custom_error_response(
                         409, "This chat has already started."
                     )
@@ -830,6 +907,31 @@ class ChatSendMessageView(APIView):
                         role=msg.role if hasattr(msg, "role") else "unknown",
                     )
                     return self.gm.bad_request("Empty messages are not allowed")
+
+            if not is_internal_runner:
+                # Recheck platform ownership and terminal status under a lock on
+                # the call row only, so a send never waits on run-level work.
+                with transaction.atomic():
+                    locked_call = (
+                        exclude_platform_owned_calls(
+                            CallExecution.objects.select_for_update(of=("self",))
+                        )
+                        .filter(
+                            id=call_execution.id,
+                            deleted=False,
+                            test_execution__run_test__organization=user_organization,
+                            test_execution__run_test__deleted=False,
+                        )
+                        .first()
+                    )
+                    if locked_call is None:
+                        return self.gm.not_found("Call execution not found")
+                    if is_terminal_call(locked_call) or _is_moved_retry_claim(
+                        locked_call
+                    ):
+                        return self.gm.custom_error_response(
+                            409, FINISHED_CALL_WRITE_REFUSAL
+                        )
 
             response = send_message_to_chat(
                 call_execution=call_execution,

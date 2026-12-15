@@ -49,8 +49,6 @@ BACKEND_READS = (
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
-    # tests/test_vercel_csp_headers.py reads its Content-Security-Policy header.
-    "frontend/vercel.json",
 )
 # What every backend test loads or runs on: a change here reaches every test.
 # ci_impact.py reads this tuple too.
@@ -149,8 +147,6 @@ UPDATE_CI_PATHS = (
     "futureagi/scripts/property_catalog_oss/**",
     "futureagi/tracer/services/clickhouse/v2/observed_catalog/**",
     ".gitattributes",
-    "release/security/qualifications/omega-2.0-hosted-mcp-qualification.json",
-    "release/security/qualifications/omega-2.0-hosted-tools-qualification.json",
 )
 # What a pull request selects Update CI's ordinary jobs on: what those jobs
 # read. The push list without its whole-language and whole-product globs, plus
@@ -253,10 +249,7 @@ futureagi/tracer/views/_license.py futureagi/tfc/licensing/types.py futureagi/ee
 """.split()
 
 # The settings and conflict dialogs run inside the scoped UI and its project picker.
-ERROR_FEED_PATHS = (
-    ERROR_FEED_SOURCE
-    + ERROR_FEED_ACTORS
-    + """
+ERROR_FEED_PATHS = ERROR_FEED_SOURCE + ERROR_FEED_ACTORS + """
 frontend/src/pages/dashboard/error-feed/** frontend/src/api/errorFeed/**
 frontend/src/components/ComplexFilter/numeric-input.ts
 frontend/src/routes/** frontend/src/components/capability-gate/** frontend/src/hooks/useCapabilities.*
@@ -279,7 +272,6 @@ e2e/lib/** e2e/drivers/** e2e/scripts/*error-feed* e2e/stack/**
 e2e/package.json e2e/yarn.lock e2e/playwright.config.ts e2e/tsconfig.json
 .github/scripts/ci_scope.py .github/workflows/e2e-ci.yml
 """.split()
-)
 
 # Shared code the Error Feed legs also exercise: the tracer models and
 # ClickHouse services, accounts and tfc plumbing, the frontend shell and the
@@ -327,9 +319,7 @@ fi-collector/** agentcc-gateway/** futureagi/code-executor/**
 # the files that register the feature (URLs, its capability, its Temporal
 # schedule, pool and activities) and what a stack boot installs (BOOT_INPUTS
 # and BOOT_FILES: the ClickHouse schema and catalogs, the bootstrap).
-ERROR_FEED_PR_PATHS = (
-    [p for p in ERROR_FEED_PATHS if p not in ERROR_FEED_SHARED]
-    + """
+ERROR_FEED_PR_PATHS = [p for p in ERROR_FEED_PATHS if p not in ERROR_FEED_SHARED] + """
 futureagi/tfc/capabilities/registry.py futureagi/tfc/capabilities/compat.py
 futureagi/tfc/temporal/schedules/tracer.py futureagi/tfc/temporal/common/activity_pools.py
 futureagi/tfc/temporal/common/registry.py
@@ -338,7 +328,6 @@ futureagi/tracer/services/clickhouse/v2/apply_schema*.py futureagi/tracer/servic
 futureagi/tracer/services/clickhouse/oss_cdc_install.py futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py
 futureagi/tracer/services/clickhouse/oss_native_bootstrap.py futureagi/tracer/services/clickhouse/oss_outbox_cdc.py
 """.split()
-)
 
 
 def update_ci_relevant(paths):
@@ -487,16 +476,7 @@ def own_diff(start, head):
     files is byte-identical on both sides, and the set of paths is the same.
     """
     return hashlib.sha256(
-        git(
-            "diff-tree",
-            "-r",
-            "-z",
-            "--raw",
-            "--full-index",
-            "--no-renames",
-            start,
-            head,
-        )
+        git("diff-tree", "-r", "-z", "--raw", "--full-index", "--no-renames", start, head)
     ).hexdigest()
 
 
@@ -829,7 +809,6 @@ def plan(
             paths | landed_paths
         ):
             flags["ordinary_update"] = False
-
     def touches(patterns):
         return any(
             glob_match(pattern, path.decode("utf-8", "surrogateescape"))

@@ -2,6 +2,7 @@ package sessionlease
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"strings"
 	"testing"
@@ -10,6 +11,22 @@ import (
 
 func fixturePolicy() Policy {
 	return Policy{Sessions: Limits{4, 2, 1}, Calls: Limits{4, 2, 1}, Streams: Limits{4, 2, 1}, MaxIdle: time.Minute, MaxAbsolute: time.Hour, Version: "synthetic-policy-v1"}
+}
+
+// fixtureIDKey is a synthetic id key, derived at run time.
+func fixtureIDKey() []byte {
+	k := sha256.Sum256([]byte("synthetic-sessionlease-id-key"))
+	return k[:]
+}
+
+// fixtureID is an id minted under fixtureIDKey now.
+func fixtureID(t *testing.T) string {
+	t.Helper()
+	id, err := mintID(fixtureIDKey(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 func fixtureRequest(id string) Request {
 	return Request{Binding: Binding{ID: id, Scope: Scope{"synthetic-org", "synthetic-workspace"}, Actor: Actor{"gateway_key", "synthetic-person", "synthetic-key"}, SessionHash: "synthetic-session", Purpose: Session}, Limits: Limits{4, 2, 1}, TTL: time.Second, Idle: time.Minute, Absolute: time.Hour}
@@ -61,7 +78,7 @@ func TestLengthFramingAndSameOrgClusterSlot(t *testing.T) {
 }
 func TestReleaseFencesUnknownAndAcquireUsesSingleBudget(t *testing.T) {
 	calls := 0
-	s := &Store{policy: fixturePolicy(), eval: func(ctx context.Context, script string, keys []string, args ...any) (any, error) {
+	s := &Store{policy: fixturePolicy(), idKey: fixtureIDKey(), eval: func(ctx context.Context, script string, keys []string, args ...any) (any, error) {
 		calls++
 		if _, ok := ctx.Deadline(); !ok {
 			t.Fatal("missing operation deadline")
@@ -71,7 +88,7 @@ func TestReleaseFencesUnknownAndAcquireUsesSingleBudget(t *testing.T) {
 		}
 		return nil, errors.New("synthetic-redis-detail")
 	}}
-	r := fixtureRequest("synthetic-id")
+	r := fixtureRequest(fixtureID(t))
 	if err := s.Release(context.Background(), r.Binding); err != nil {
 		t.Fatal(err)
 	}
@@ -89,13 +106,13 @@ func TestNoLeaseOnMalformedOrLateReply(t *testing.T) {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Store{policy: fixturePolicy(), eval: func(_ context.Context, _ string, _ []string, args ...any) (any, error) { cancel(); return args[1], nil }}
-	if _, err := s.Acquire(ctx, fixtureRequest("synthetic-id")); err != ErrUnavailable {
+	s := &Store{policy: fixturePolicy(), idKey: fixtureIDKey(), eval: func(_ context.Context, _ string, _ []string, args ...any) (any, error) { cancel(); return args[1], nil }}
+	if _, err := s.Acquire(ctx, fixtureRequest(fixtureID(t))); err != ErrUnavailable {
 		t.Fatal("post-RPC cancellation ignored")
 	}
 }
 func TestBorrowedClientMustBeQualified(t *testing.T) {
-	if _, err := New(nil, fixturePolicy()); err == nil {
+	if _, err := New(nil, fixturePolicy(), fixtureIDKey()); err == nil {
 		t.Fatal("nil client accepted")
 	}
 }

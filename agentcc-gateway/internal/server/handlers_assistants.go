@@ -213,11 +213,10 @@ func (h *Handlers) writeAssistantsAnswer(w http.ResponseWriter, rc *models.Reque
 	forwardAssistantsHeaders(w, rc, respHeaders)
 
 	// A failed run, run step or vector store file carries the upstream's
-	// last_error: served with its credentials removed, the request's own
-	// provider credentials and every registered value included.
+	// last_error: served with its URL credentials removed.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	w.Write(redactAnswerErrors(respBody, rc.ProviderSecrets()...))
+	w.Write(redactAnswerErrors(respBody))
 }
 
 // withheldErrorBody is an upstream error body that carries only
@@ -309,7 +308,11 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 
 	h.setAgentccHeaders(w, rc)
 	if statusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
+		body, truncated := readBoundedErrorBody(stream, 1024*1024)
+		if truncated {
+			logUpstreamErrorWithheld(rc, statusCode)
+			body = withheldErrorBody
+		}
 		models.WriteError(w, withheldNativeFailure(rc, statusCode, body))
 		return
 	}
@@ -332,9 +335,6 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	// streaming.MaxEventBytes. A run stream that fails ends with an error
 	// event (failAssistantsStream), never silently.
 	events := streaming.NewEventReader(stream)
-	// The request's own provider credentials, removed exactly from every
-	// upstream error text the relay passes on.
-	providerSecrets := rc.ProviderSecrets()
 	for {
 		ev, readErr := events.Next()
 		if readErr != nil && readErr != io.EOF {
@@ -350,19 +350,19 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 			// The upstream's own error event is relayed as it came, its
 			// credentials removed, and recorded so the request is logged as
 			// failed.
-			ev = streaming.RedactErrorEvent(ev, providerSecrets...)
+			ev = streaming.RedactErrorEvent(ev)
 			rc.AddError(assistantsUpstreamStreamError(ev.Data()))
 		} else if assistantsFailureFrame(ev) {
 			// A failed run or step carries the upstream's last_error, and a
 			// data-only frame can be an error: relayed as sent, its
 			// credentials removed.
-			ev = streaming.RedactErrorEvent(ev, providerSecrets...)
+			ev = streaming.RedactErrorEvent(ev)
 		} else {
 			// Any other frame (an expired, cancelled or incomplete run or
 			// step, a data-only frame, bytes that are not SSE framing) can
 			// carry the upstream's failure text too: relayed as sent, the
 			// credentials in it removed, the model's output untouched.
-			ev = redactAssistantsRelayFrame(ev, providerSecrets...)
+			ev = redactAssistantsRelayFrame(ev)
 		}
 		if len(ev.Raw) > 0 {
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
@@ -890,6 +890,10 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, err)
 		return
 	}
+	if fields.AssistantID != "" && !plainAssistantsID(fields.AssistantID) {
+		models.WriteError(w, models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters"))
+		return
+	}
 	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {
 		models.WriteError(w, apiErr)
 		return
@@ -1140,6 +1144,10 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+	if fields.AssistantID != "" && !plainAssistantsID(fields.AssistantID) {
+		models.WriteError(w, models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters"))
 		return
 	}
 	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {

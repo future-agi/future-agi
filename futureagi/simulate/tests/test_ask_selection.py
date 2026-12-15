@@ -886,7 +886,7 @@ def test_the_gate_asks_the_jev_models_rule_for_the_organisation(
     ):
         _gate(organization, workspace)
 
-    check.assert_any_call("jev_models", org_id=str(organization.id), workspace_id=None)
+    check.assert_any_call("jev_models", org_id=str(organization.id))
 
 
 @pytest.mark.django_db

@@ -115,9 +115,6 @@ class MCPConnectorUpdateRequestSerializer(StrictInputSerializer):
         required=False, allow_blank=True, allow_null=True, write_only=True
     )
     is_active = serializers.BooleanField(required=False)
-    # auth_header_name changes are validated in views_connectors.py against the
-    # stored connector so unchanged legacy header names can be preserved when
-    # other fields change, while any newly submitted disallowed name is refused.
 
 
 class MCPConnectorDiscoverResponseSerializer(serializers.Serializer):

@@ -167,8 +167,8 @@ class TestLogoutInvalidatesTokens:
         assert cache.get(f"refresh_token_{refresh_row.id}") is None
 
     def test_logout_without_refresh_keeps_legacy_behaviour(self, api_client, user):
-        """A client that sends no refresh token gets the old logout: only the
-        access token ends, and the refresh token still issues access."""
+        """OME-1716: Logout without a refresh token in the body still retires
+        the paired refresh token so the ended session cannot mint new access."""
         tokens = _login(api_client, user.email).json()
 
         logout_resp = api_client.post(
@@ -177,8 +177,10 @@ class TestLogoutInvalidatesTokens:
         assert logout_resp.status_code == status.HTTP_200_OK
 
         refresh_resp = _refresh(api_client, tokens["refresh"])
-        assert refresh_resp.status_code == status.HTTP_200_OK
-        assert "access" in refresh_resp.json()
+        assert refresh_resp.status_code == status.HTTP_400_BAD_REQUEST
+        refresh_row = AuthToken.objects.get(id=_token_id(tokens["refresh"]))
+        assert refresh_row.is_active is False
+        assert cache.get(f"refresh_token_{refresh_row.id}") is None
 
     def test_logout_ignores_refresh_of_another_user(self, api_client, user):
         """A refresh token of another account in the body is left alone."""
@@ -951,9 +953,9 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=user, workspace=other_ws
     )
-    assert membership.is_active is False
-    assert workspace_membership.is_active is False
-    assert invite.status == InviteStatus.PENDING
+    assert membership.is_active is True
+    assert workspace_membership.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED
     home = OrganizationMembership.no_workspace_objects.get(
         user=user, organization=organization
     )
@@ -987,14 +989,14 @@ def test_login_with_only_a_pending_invite_signs_into_that_org(
 
     resp = _login(api_client, user.email)
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.json().get("requires_org_setup") is True
+    assert resp.json().get("requires_org_setup") is not True
 
     membership.refresh_from_db()
     invite.refresh_from_db()
-    assert membership.is_active is False
-    assert invite.status == InviteStatus.PENDING
+    assert membership.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED
     user.refresh_from_db()
-    assert user.config.get("currentOrganizationId") is None
+    assert user.config.get("currentOrganizationId") == str(other.id)
 
 
 # ---------------------------------------------------------------------------

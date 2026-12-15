@@ -8,27 +8,48 @@ https://docs.djangoproject.com/en/4.2/howto/deployment/asgi/
 """
 
 import asyncio
-import gc
 import json
 import os
 
 # Must set DJANGO_SETTINGS_MODULE before any Django or telemetry imports
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 
+
+def _asgi_telemetry_enabled() -> bool:
+    """Keep ASGI import-time telemetry off under test settings."""
+    if os.environ.get("DJANGO_SETTINGS_MODULE") == "tfc.settings.test":
+        return False
+    from django.conf import settings as django_settings
+
+    if django_settings.configured:
+        if not getattr(django_settings, "ASGI_TELEMETRY_ENABLED", True):
+            return False
+        if getattr(django_settings, "TESTING", False):
+            return False
+    return True
+
+
+def _init_asgi_telemetry() -> None:
+    """Initialize OpenTelemetry instrumentation before Django starts."""
+    if not _asgi_telemetry_enabled():
+        return
+    try:
+        from tfc.telemetry import init_telemetry, instrument_for_django
+
+        provider = init_telemetry(component="django-asgi")
+        if provider:
+            instrument_for_django()
+    except ImportError as e:
+        import logging
+
+        logging.getLogger(__name__).warning(f"Failed to initialize telemetry: {e}")
+
+
 # OpenTelemetry instrumentation - must be initialized before Django
 # This enables distributed tracing including LLM spans
-try:
-    from tfc.telemetry import init_telemetry, instrument_for_django
+_init_asgi_telemetry()
 
-    provider = init_telemetry(component="django-asgi")
-    if provider:
-        instrument_for_django()
-except ImportError as e:
-    import logging
-
-    logging.getLogger(__name__).warning(f"Failed to initialize telemetry: {e}")
-
-import django
+import django  # noqa: E402
 
 django.setup()
 
@@ -58,11 +79,6 @@ _django_app = HubBodyLimit(
 warm_http_urlconf()
 if settings.STARTUP_SCHEMA_GUARD_ENABLED:
     warm_migration_modules()
-if not getattr(settings, "TESTING", False) and hasattr(gc, "freeze"):
-    # Exclude immortalized Django/URLconf startup objects from future cyclic GC
-    # sweeps so generation-2 collections do not stall the GIL under load.
-    gc.collect()
-    gc.freeze()
 
 # MCP Streamable HTTP app - lazy loaded to avoid import errors if mcp not installed
 _mcp_app = None

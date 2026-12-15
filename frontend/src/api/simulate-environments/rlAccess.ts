@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import axiosInstance from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
+import axiosInstance, { endpoints } from "src/utils/axios";
 
 export interface RlAccessLock {
-  label?: string;
+  label?: string | null;
   train_tasks: number;
   test_tasks: number;
   servable_train_tasks: number;
@@ -11,7 +12,7 @@ export interface RlAccessLock {
   env_name: string | null;
   model_env_name: string | null;
   base_url: string;
-  reward_version?: string;
+  reward_version?: string | null;
 }
 
 export interface RlAccessResponse {
@@ -32,7 +33,9 @@ export async function getRlAccess(
   environmentId: string,
 ): Promise<RlAccessResponse> {
   const { data } = await axiosInstance.get<RlAccessResponse>(
-    `/simulate/api/rl-access/${encodeURIComponent(environmentId)}/`,
+    apiPath("/simulate/api/rl-access/{environment_id}/", {
+      environment_id: environmentId,
+    }),
   );
   return data;
 }
@@ -41,14 +44,11 @@ export async function mintRlTrainerKey(params: {
   keyName: string;
   environmentId: string;
 }): Promise<MintedRlTrainerKey> {
-  const { data } = await axiosInstance.post(
-    "/accounts/key/generate_secret_key/",
-    {
-      key_name: params.keyName,
-      type: "rl_trainer",
-      simulation_environment_id: params.environmentId,
-    },
-  );
+  const { data } = await axiosInstance.post(endpoints.keys.generateSecretKey, {
+    key_name: params.keyName,
+    type: "rl_trainer",
+    simulation_environment_id: params.environmentId,
+  });
   const result = (data && (data.result ?? data)) || {};
   return {
     api_key: result.api_key ?? result.apiKey ?? result.key,
@@ -67,5 +67,6 @@ export function useRlAccess(
     queryFn: () => getRlAccess(environmentId),
     enabled: Boolean(environmentId) && (options?.enabled ?? true),
     retry: false,
+    meta: { errorHandled: true },
   });
 }

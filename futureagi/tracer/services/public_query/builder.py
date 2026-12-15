@@ -18,7 +18,8 @@ from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.v2.query_builders.filters import (
-    ClickHouseFilterBuilderV2,
+    ENVIRONMENT_READ_SQL,
+    RELEASE_READ_SQL,
 )
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
@@ -382,6 +383,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         """
 
         filter_sql = self._metrics_scope(page_start, page_end)
+        matching_traces = self._matching_traces_sql(filter_sql)
         body = f"""
         SELECT toString(toDate(start_time, 'UTC')) AS day,
                ifNull(model, '') AS model_name,
@@ -394,14 +396,14 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
           {self._PAGE_BUCKET_SQL}
           AND trace_id IN (
               SELECT trace_id
-              FROM {self._matching_traces_sql(filter_sql)}
+              FROM {matching_traces}
           )
         GROUP BY day, model_name
         ORDER BY day DESC, usage_cost DESC, model_name ASC
         {self._FILTER_READ_SETTINGS}
         """
         query = body.replace(
-            "{source}", self._normal_span_source_sql(consumer_sql=body)
+            "{source}", self._normal_span_source_sql(consumer_sql=matching_traces)
         )
         query = query.replace("{page_source}", self._page_source_sql(body))
         return query, self.params
@@ -414,11 +416,13 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # Each dimension reads the latest-state run and yields a String; an empty
     # string is "no value" and the service turns it into the null group. The
     # expressions mirror the dashboard breakdown columns (``_BREAKDOWN_COL_MAP``)
-    # so the public API groups exactly like the in-app charts.
+    # so the public API groups exactly like the in-app charts. Environment and
+    # release use the filter builder's read expressions (the stored column, or
+    # the OTEL attributes where it still holds the 028 constant).
     _GROUP_SQL = {
         "model": "toString(ifNull(model, ''))",
-        "environment": ClickHouseFilterBuilderV2._environment_expr(),
-        "release": ClickHouseFilterBuilderV2._release_expr(),
+        "environment": ENVIRONMENT_READ_SQL,
+        "release": RELEASE_READ_SQL,
         "end_user": (
             f"if(ifNull(end_user_id, {_ZERO_UUID_SQL}) = {_ZERO_UUID_SQL}, '', "
             "dictGetOrDefault('end_users_dict', 'user_id', "
@@ -462,16 +466,11 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         "p95_latency_ms": "quantileExact(0.95)(latency_ms)",
     }
 
-    # ``environment`` and ``release`` are stored columns of the spans table
-    # (schema 028) that the shared collapse does not know by name. Only the
-    # metrics statement groups by them, so only it carries them in the winner
-    # tuple; every other read of this builder keeps the shared column set.
-    _METRICS_PACKED_COLUMNS = (
-        "environment",
-        "release",
-        "attrs_string",
-        "resource_attrs",
-    )
+    # Stored columns outside the shared collapse that the metrics statement
+    # carries in the winner tuple; every other read keeps the shared column
+    # set. None today: environment and release are in ``_PHYSICAL_SPAN_COLUMNS``
+    # and pack on demand whenever referenced.
+    _METRICS_PACKED_COLUMNS: tuple[str, ...] = ()
     _extra_packed_columns: tuple[str, ...] = ()
 
     def _latest_state_packed_columns(self, consumer_sql):  # type: ignore[override]
@@ -521,6 +520,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             f"{self._METRIC_SQL[name]} AS {name}" for name in metrics
         )
         carried = "".join(f", {name}" for name in metrics)
+        matching_traces = self._matching_traces_sql(filter_sql)
         body = f"""
         WITH public_metric_rows AS (
             SELECT {group_sql} AS grp,
@@ -533,7 +533,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
               {self._PAGE_BUCKET_SQL}
               AND trace_id IN (
                   SELECT trace_id
-                  FROM {self._matching_traces_sql(filter_sql)}
+                  FROM {matching_traces}
               )
         )
         SELECT grp, bucket, rank_cost{carried}
@@ -560,7 +560,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         {self._FILTER_READ_SETTINGS}
         """
         query = body.replace(
-            "{source}", self._normal_span_source_sql(consumer_sql=body)
+            "{source}", self._normal_span_source_sql(consumer_sql=matching_traces)
         )
         query = query.replace("{page_source}", self._page_source_sql(body))
         return query, self.params

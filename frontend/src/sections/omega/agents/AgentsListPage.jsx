@@ -3,6 +3,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { useCanManageDeployments } from "../code/manageRole";
 import DeploymentsFrame from "../deployments/components/DeploymentsFrame";
 import { LoadingRows } from "../deployments/components/SessionGate";
 import StatePanel from "../deployments/components/StatePanel";
@@ -62,11 +63,13 @@ export default function AgentsListPage() {
     return [...byDisplay].map(([value, label]) => ({ value, label }));
   }, [agents]);
 
-  const statuses = [hostedStatus(hosted), localStatus(local)].filter(Boolean);
+  const canManage = useCanManageDeployments();
+  const statuses = [
+    hostedStatus(hosted, { canManage }),
+    localStatus(local),
+  ].filter(Boolean);
   const retry = (source) => (source === "hosted" ? hosted : local).refetch();
-  // The hosted list failing, for any reason, or a local list that can be
-  // retried: either way the page can't say there are no agents yet.
-  const failed = hosted.isError || statuses.some((entry) => entry.retry);
+  const failed = statuses.some((entry) => entry.retry);
   const loading = hosted.isLoading || local.isLoading;
 
   const setFilter = (key, value) => {

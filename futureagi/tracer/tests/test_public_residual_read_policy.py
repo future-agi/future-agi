@@ -93,12 +93,6 @@ def test_public_pg_read_uses_uncapped_scope(monkeypatch, family, outer):
 @pytest.mark.parametrize("failure", ["install", "statement", "restore"])
 def test_public_pg_failure_restores_and_propagates(monkeypatch, family, outer, failure):
     pg = StatementPostgres(outer=outer, failure=failure)
-    if failure == "restore" and not outer and family in ("sessions", "session_picker"):
-        # Per-statement atomic() uses transaction-local set_config(..., true)
-        # which reverts automatically at transaction end with no restore query.
-        assert run_pg_family(monkeypatch, family, pg) == "SELECT owned_metadata"
-        assert pg.timeout == "750ms" and pg.in_atomic_block is False and not pg.wrappers
-        return
     with pytest.raises(DatabaseError):
         run_pg_family(monkeypatch, family, pg)
     assert pg.timeout == "750ms" and pg.in_atomic_block is outer and not pg.wrappers

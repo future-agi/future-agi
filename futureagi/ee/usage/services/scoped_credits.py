@@ -448,6 +448,19 @@ def apply_startup_plan_preset(
     $1,000/mo scoped credits on Observe + Evaluate, self-serve add-ons & plan
     upgrades enabled) and immediately fund Month 1.
     """
+    if not scoped_credit_netting_available():
+        logger.warning(
+            "startup_plan_skipped_cloud_billing_unavailable",
+            organization_id=str(getattr(organization, "id", "")),
+        )
+        return {
+            "contract": None,
+            "grant": None,
+            "refill": None,
+            "applied": False,
+            "skipped_reason": "cloud_billing_unavailable",
+            "stripe_cancel_scheduled": False,
+        }
     now = now or timezone.now()
     credit_amount = _to_decimal(monthly_credit_usd).quantize(Decimal("0.01"))
     categories = validate_eligible_categories(list(eligible_categories))

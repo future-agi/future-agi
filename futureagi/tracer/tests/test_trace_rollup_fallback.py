@@ -71,8 +71,6 @@ def test_empty_root_takes_usage_content_and_model_from_the_trace():
         "provider": "OpenAI",
         "input": '[{"role":"user","content":"Summarise Hamlet."}]',
         "output": '{"role":"assistant","content":"Revenge."}',
-        "cost_status": "known",
-        "price_known": True,
     }
 
 

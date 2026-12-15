@@ -53,18 +53,7 @@ export const deploymentRoutes = {
   playgroundInvoke: (id) => `${ROOT}/${segment(id)}/playground/invoke`,
   scaling: (id) => `${ROOT}/${segment(id)}/scaling`,
   tracing: (id) => `${ROOT}/${segment(id)}/tracing`,
-  observe: (id) => `${ROOT}/${segment(id)}/observe`,
 };
-
-function ensureIdempotencyKey(idempotencyKey) {
-  if (typeof idempotencyKey === "string" && idempotencyKey.trim()) {
-    return idempotencyKey.trim();
-  }
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
 
 /**
  * The workspace vault (EE `omega-workspace-credentials/v1`). Admins write,
@@ -123,9 +112,6 @@ export function createBody({
 }) {
   const mergedEnv = { ...env };
   for (const { key, value } of autoInjectedOtlpVars(tracing)) {
-    // FI_PROJECT_NAME is reserved by EE's Observe relay injector on create;
-    // Observe project binding is applied through the deployment tracing/observe endpoint.
-    if (key === "FI_PROJECT_NAME") continue;
     if (!Object.prototype.hasOwnProperty.call(mergedEnv, key)) {
       mergedEnv[key] = value;
     }
@@ -213,38 +199,20 @@ export function createDeploymentsApi({
         method: "POST",
         json: payload,
       }).then((body) => body?.deployment || body),
-    rollbackLive: (id, revision, reason, { expectedRevision, idempotencyKey } = {}) => {
-      const parsedRev =
-        typeof revision === "number"
-          ? revision
-          : Number.parseInt(String(revision).replace(/^[^0-9]*/, ""), 10);
-      if (Number.isSafeInteger(parsedRev) && parsedRev >= 1) {
-        return omegaJson(deploymentRoutes.rollback(id, parsedRev), {
-          method: "POST",
-          json: {
-            ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-            ...(reason ? { reason } : {}),
-          },
-          headers: keyed(ensureIdempotencyKey(idempotencyKey)),
-        }).then((body) => body?.deployment || body);
-      }
-      return omegaJson(deploymentRoutes.rollbackLive(id), {
+    rollbackLive: (id, revision, reason) =>
+      omegaJson(deploymentRoutes.rollbackLive(id), {
         method: "POST",
         json: { revision, ...(reason ? { reason } : {}) },
-        headers: keyed(ensureIdempotencyKey(idempotencyKey)),
-      }).then((body) => body?.deployment || body);
-    },
-    updateScaling: (id, scaling, { idempotencyKey } = {}) =>
+      }).then((body) => body?.deployment || body),
+    updateScaling: (id, scaling) =>
       omegaJson(deploymentRoutes.scaling(id), {
         method: "PUT",
         json: scaling,
-        headers: keyed(ensureIdempotencyKey(idempotencyKey)),
       }).then((body) => body?.deployment || body),
-    updateTracing: (id, tracing, { idempotencyKey } = {}) =>
-      omegaJson(deploymentRoutes.observe(id), {
-        method: "PUT",
+    updateTracing: (id, tracing) =>
+      omegaJson(deploymentRoutes.tracing(id), {
+        method: "PATCH",
         json: tracing,
-        headers: keyed(ensureIdempotencyKey(idempotencyKey)),
       }).then((body) => body?.deployment || body),
     rollback: (
       id,

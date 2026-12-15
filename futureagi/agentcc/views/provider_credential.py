@@ -3,7 +3,6 @@ from http import HTTPStatus
 import requests as http_requests
 import structlog
 from django.db import DataError, transaction
-from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
@@ -14,7 +13,10 @@ from urllib3.exceptions import ReadTimeoutError
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
@@ -50,6 +52,7 @@ from agentcc.services.url_safety import (
     ensure_public_http_url,
     private_provider_urls_allowed,
 )
+from agentcc.views.gateway import _providers_in_scope
 from integrations.services.credentials import CredentialManager
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -183,21 +186,28 @@ def _resolve_saved_secrets(instance, data, moves):
     return data, {**decrypted, **migrated}
 
 
-class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccProviderCredentialViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccProviderCredentialSerializer
     queryset = AgentccProviderCredential.no_workspace_objects.all()
     _gm = GeneralMethods()
 
+    # Model discovery (fetch_models) stays with the role
+    # GatewaySettingsWritePermissionMixin asks for.
     _ADMIN_WRITE_ACTIONS = frozenset(
         {"create", "update", "partial_update", "destroy", "rotate"}
     )
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first; these
+        # writes also need an organization Owner or Admin.
+        permissions = list(super().get_permissions())
         if self.action in self._ADMIN_WRITE_ACTIONS:
-            permission_classes.append(IsOrgGatewayAdmin)
-        return [permission() for permission in permission_classes]
+            permissions.append(IsOrgGatewayAdmin())
+        return permissions
 
     def get_queryset(self):
         """The organization's provider credentials this request's workspace reads.
@@ -212,20 +222,19 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         Retrieve, update, rotate, destroy and fetch_models look the
         credential up through this queryset, so they reach the same rows.
         """
-        organization = getattr(self.request, "organization", None)
-        queryset = AgentccProviderCredential.no_workspace_objects.filter(deleted=False)
-        if organization is None:
-            return queryset.none()
+        if getattr(self.request, "organization", None) is None:
+            return AgentccProviderCredential.no_workspace_objects.none()
 
-        queryset = queryset.filter(organization=organization)
-        workspace = getattr(self.request, "workspace", None)
-        if workspace is not None:
-            queryset = queryset.filter(
-                Q(workspace__isnull=True) | Q(workspace_id=workspace.id)
-            )
-        elif not self._no_workspace_read_allowed(self.request):
-            return queryset.none()
-
+        # The same scope the Gateway Providers page lists and edits by name
+        # (gateway.py ``_providers_in_scope``): organization-level rows plus
+        # the request workspace's, or every row for an organization Admin or
+        # Owner with no workspace.
+        queryset = _providers_in_scope(
+            self.request,
+            AgentccProviderCredential.no_workspace_objects.filter(
+                organization=self.request.organization, deleted=False
+            ),
+        )
         provider = self.request.query_params.get("provider_name")
         if provider:
             queryset = queryset.filter(provider_name=provider)
@@ -279,8 +288,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                         "Use PATCH to update or rotate."
                     )
                 return self._gm.bad_request(
-                    f"The provider name '{name}' is already in use in this "
-                    "organization."
+                    f"Provider name '{name}' is already in use in this organization."
                 )
             try:
                 ensure_provider_base_url_allowed(data.get("base_url", ""))
@@ -293,6 +301,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 before = measure_org_payload(org.id)
                 credential = AgentccProviderCredential.no_workspace_objects.create(
                     organization=org,
+                    workspace=getattr(request, "workspace", None),
                     provider_name=data["provider_name"],
                     display_name=data.get("display_name", ""),
                     encrypted_credentials=encrypted,
@@ -336,7 +345,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         re-key that landed after the first read is what gets compared.
         """
         try:
-            return self.get_queryset().select_for_update().get(pk=scoped.pk)
+            return self.get_queryset().select_for_update(of=("self",)).get(pk=scoped.pk)
         except AgentccProviderCredential.DoesNotExist:
             raise NotFound() from None
 

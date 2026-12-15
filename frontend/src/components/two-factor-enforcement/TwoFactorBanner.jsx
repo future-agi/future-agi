@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Alert, Box, Button, Typography } from "@mui/material";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { useAuthContext } from "src/auth/hooks";
 import Iconify from "src/components/iconify";
@@ -14,17 +14,11 @@ const ENFORCEMENT_BLOCK_EVENT = "2fa-enforcement-block";
 
 export default function TwoFactorBanner() {
   const navigate = useNavigate();
-  const location = useLocation();
   const { logout, user } = useAuthContext();
 
   const [graceEnds, setGraceEnds] = useState(null);
   const [blocked, setBlocked] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-
-  const has2faEnabled = Boolean(user?.has_2fa_enabled ?? user?.has2faEnabled);
-  const isOn2faSetupRoute = location.pathname.startsWith(
-    paths.dashboard.settings.root,
-  );
 
   // Restore dismissed state from sessionStorage on mount
   useEffect(() => {
@@ -33,43 +27,30 @@ export default function TwoFactorBanner() {
     }
   }, []);
 
-  // Check user-info for org 2FA requirement (grace period or expired block) and
-  // listen for 403 enforcement-block events dispatched by the axios interceptor.
+  // Check user-info for org 2FA requirement (grace period) and listen for
+  // 403 enforcement-block events dispatched by the axios interceptor.
   useEffect(() => {
-    const org2faRequired = Boolean(
-      user?.org_2fa_required ?? user?.org2faRequired,
-    );
+    const org2faRequired = user?.org_2fa_required ?? user?.org2faRequired;
     const org2faGraceEndsAt =
       user?.org_2fa_grace_ends_at ?? user?.org2faGraceEndsAt;
-
-    if (!org2faRequired || has2faEnabled) {
-      setGraceEnds(null);
-      setBlocked(false);
-    } else if (org2faGraceEndsAt) {
+    if (org2faRequired && org2faGraceEndsAt) {
       const graceEnd = new Date(org2faGraceEndsAt);
       if (graceEnd > new Date()) {
         setGraceEnds(graceEnd);
-        setBlocked(false);
       } else {
-        // Grace period has expired — block access immediately.
+        // Grace period has already expired — clear it so the banner
+        // doesn't flash before the blocking overlay appears.
         setGraceEnds(null);
-        setBlocked(true);
       }
-    } else {
-      // Org requires 2FA with no active grace period.
-      setGraceEnds(null);
-      setBlocked(true);
     }
 
     const handler = () => {
-      if (!has2faEnabled) {
-        setBlocked(true);
-      }
+      setBlocked(true);
     };
 
     window.addEventListener(ENFORCEMENT_BLOCK_EVENT, handler);
     return () => window.removeEventListener(ENFORCEMENT_BLOCK_EVENT, handler);
-  }, [user, has2faEnabled]);
+  }, [user]);
 
   // ------------------------------------------------------------------
   // Handlers
@@ -81,6 +62,7 @@ export default function TwoFactorBanner() {
   }, []);
 
   const handleNavigateToSecurity = useCallback(() => {
+    setBlocked(false);
     navigate(paths.dashboard.settings.root);
   }, [navigate]);
 
@@ -97,21 +79,10 @@ export default function TwoFactorBanner() {
     : null;
 
   // ------------------------------------------------------------------
-  // Access restricted — blocking overlay (or inline banner on 2FA setup page)
+  // Access restricted — full-screen blocking overlay
   // ------------------------------------------------------------------
 
-  if (blocked && !has2faEnabled) {
-    if (isOn2faSetupRoute) {
-      return (
-        <Alert severity="error" sx={{ borderRadius: 0 }}>
-          <Typography variant="body2">
-            Your organization requires two-factor authentication. Set up an
-            authenticator app or passkey below to restore full access.
-          </Typography>
-        </Alert>
-      );
-    }
-
+  if (blocked) {
     return (
       <Box
         sx={{
@@ -177,7 +148,11 @@ export default function TwoFactorBanner() {
   // Grace period banner — dismissible warning
   // ------------------------------------------------------------------
 
-  if (graceEnds && !dismissed && !has2faEnabled) {
+  if (
+    graceEnds &&
+    !dismissed &&
+    !(user?.has_2fa_enabled ?? user?.has2faEnabled)
+  ) {
     return (
       <Alert
         severity="warning"

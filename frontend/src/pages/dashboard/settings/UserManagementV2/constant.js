@@ -12,6 +12,46 @@ export const wsRoleOptions = [
   { label: "Workspace Viewer", value: 1 },
 ];
 
+// What each built-in role can do, shown in the invite and edit-role dialogs.
+// Roles are fixed to the built-in set. Owner and Admin act as Workspace Admin
+// in every workspace; for Member and Viewer, agent access is decided by the
+// role in each workspace (backend: User.get_workspace_role /
+// can_write_to_workspace, tfc/constants/roles.py WRITE_ACCESS_ROLES).
+const FULL_AGENT_ACCESS = "Can view, run, create, change and delete agents.";
+const WORKSPACE_DECIDES_AGENT_ACCESS =
+  "Agent access is set by their role in each workspace.";
+
+export const ROLE_DESCRIPTIONS = [
+  {
+    role: "Owner",
+    summary:
+      "Full control. Can manage billing, members, and transfer ownership.",
+    agents: `Acts as Workspace Admin in every workspace. ${FULL_AGENT_ACCESS}`,
+  },
+  {
+    role: "Admin",
+    summary: "Full control on manage settings, members, and permissions.",
+    agents: `Acts as Workspace Admin in every workspace. ${FULL_AGENT_ACCESS}`,
+  },
+  {
+    role: "Member",
+    summary:
+      "Collaborate within the space, accessing tools and tasks shared with them.",
+    agents: WORKSPACE_DECIDES_AGENT_ACCESS,
+  },
+  {
+    role: "Viewer",
+    summary: "Read-only access to shared resources.",
+    agents: WORKSPACE_DECIDES_AGENT_ACCESS,
+  },
+];
+
+export const FIXED_ROLES_NOTICE =
+  "Roles are fixed to the built-in set. There is no run-only role: anyone who can run agents in a workspace can also create, change and delete them there.";
+
+export const WORKSPACE_ROLES_NOTE =
+  "In each workspace, Workspace Admin and Workspace Member can view, run, create, change and delete agents; Workspace Viewer can view agents but cannot run, create, change or delete them. Owner and Admin act as Workspace Admin everywhere; for Member and Viewer, the role in each workspace applies.";
+
 // Level constants (mirror backend tfc/constants/levels.py)
 // Workspace levels are aliased to the same integers (same scale, different scope)
 export const LEVELS = {
@@ -54,7 +94,7 @@ export const cellStyles = {
   },
   Deactivated: {
     backgroundColor: "action.selected",
-    color: "text.secondary",
+    color: "text.disabled",
   },
 };
 
@@ -74,7 +114,7 @@ export const orgRoleCellStyles = {
   },
   Viewer: {
     backgroundColor: "action.selected",
-    color: "text.secondary",
+    color: "text.disabled",
   },
 };
 
@@ -90,7 +130,7 @@ export const wsRoleCellStyles = {
   },
   "Workspace Viewer": {
     backgroundColor: "action.selected",
-    color: "text.secondary",
+    color: "text.disabled",
   },
 };
 

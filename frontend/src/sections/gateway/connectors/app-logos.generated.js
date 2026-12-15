@@ -699,12 +699,4 @@ export const APP_LOGOS = Object.freeze({
   "zotero-mcp": { light: "/assets/icons/apps/zotero-mcp.svg" },
   zulip: { light: "/assets/icons/apps/zulip.svg" },
   zyte: { light: "/assets/icons/apps/zyte.svg" },
-  axiom: { light: "/assets/icons/apps/axiom.svg" },
-  azure: { light: "/assets/icons/apps/azure.svg" },
-  bigquery: { light: "/assets/icons/apps/bigquery.svg" },
-  freshdesk: { light: "/assets/icons/apps/freshdesk.svg" },
-  gcp: { light: "/assets/icons/apps/gcp.svg" },
-  klaviyo: { light: "/assets/icons/apps/klaviyo.svg" },
-  mongodb: { light: "/assets/icons/apps/mongodb.svg" },
-  servicenow: { light: "/assets/icons/apps/servicenow.svg" },
 });

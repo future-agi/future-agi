@@ -110,6 +110,8 @@ config:
   usageEvents: false
   # -- [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data).
   cdcMode: outbox
+  # -- [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap.
+  hostedSandboxMaxConcurrent: 80
   email:
     # -- [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself.
     mailgunSenderDomain: ""
@@ -281,7 +283,7 @@ postgres:
     # -- [PGSSLMODE] disable, allow, prefer, require, verify-ca or verify-full. verify-ca and verify-full need the server's CA: mount it with `backend`, `worker`, `bootstrap` and `fiCollector` `extraVolumes`/`extraVolumeMounts`, and point PGSSLROOTCERT at it in `config.extraEnv` and `fiCollector.extraEnv`.
     sslMode: prefer
   pooler:
-    # -- Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`, `idle_transaction_timeout = 60`.
+    # -- Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`.
     enabled: false
     # -- [PGBOUNCER_HOST] host of the pooler.
     host: ""
@@ -315,7 +317,6 @@ postgres:
     parameters:
       max_connections: "300"
       shared_buffers: 256MB
-      idle_in_transaction_session_timeout: 60s
     persistence:
       # -- Size of the data volume. Install-time only (see "Install-time settings" in README.md).
       size: 20Gi
@@ -418,8 +419,8 @@ redis:
       digest: ""
     # -- Redis `maxmemory`; keep it below the memory limit.
     maxmemory: 384mb
-    # -- Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state.
-    maxmemoryPolicy: volatile-lru
+    # -- Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure.
+    maxmemoryPolicy: noeviction
     persistence:
       # -- Keep an append-only file on a volume. Without it a restart drops cache, locks and in-flight state (the app recovers). Install-time only.
       enabled: true
@@ -624,29 +625,6 @@ backend:
   affinity: {}
   # -- Topology spread constraints. Empty: the top-level `topologySpreadConstraints`.
   topologySpreadConstraints: []
-  logsWebhook:
-    # -- Dedicated Deployment + Service for /agentcc/webhook/logs/ so gateway
-    # request-log ingestion is isolated from user-facing API pods.
-    enabled: true
-    # -- Replicas of the dedicated logs-webhook Deployment.
-    replicas: 2
-    service:
-      # -- Service type of the logs-webhook Service.
-      type: ClusterIP
-      # -- Service port of the logs-webhook Service.
-      port: 8000
-      # -- Service annotations.
-      annotations: {}
-    # -- Resources of each logs-webhook pod.
-    resources:
-      requests: { cpu: 250m, memory: 768Mi }
-      limits: { cpu: "2", memory: 2Gi }
-    # -- Extra pod labels.
-    podLabels: {}
-    # -- Extra pod annotations.
-    podAnnotations: {}
-    # -- Extra environment variables (name: value).
-    extraEnv: {}
 
 worker:
   image:
@@ -913,11 +891,6 @@ fiCollector:
   topologySpreadConstraints: []
 
 agentccGateway:
-  prometheusRule:
-    # -- Create a PrometheusRule alerting on any log-flusher or log-spool drops.
-    enabled: false
-    # -- Extra labels on the PrometheusRule (e.g. release: kube-prometheus-stack).
-    labels: {}
   image:
     # -- Registry. Empty: `image.registry`.
     registry: ""
@@ -968,14 +941,18 @@ agentccGateway:
       shutdown_timeout: 30s
       max_request_body_size: 10485760
       default_request_timeout: 60s
+      max_in_flight: 1024
     providers:
       openai:
         base_url: https://api.openai.com
         api_key: ${OPENAI_API_KEY}
         api_format: openai
         default_timeout: 60s
-        # Leave max_concurrent and conn_pool_size unset: remote entries default
-        # to 1024 (local entries to 10). Explicit operator overrides still win.
+        # Remote entries default to 1024 for max_concurrent and conn_pool_size
+        # (local entries to 10). Keep max_concurrent explicit for Helm chart
+        # hardening checks and leave conn_pool_size unset so remote defaults
+        # apply; explicit operator overrides still win.
+        max_concurrent: 1024
         models:
           - gpt-4o
           - gpt-4o-mini
@@ -1133,8 +1110,8 @@ codeExecutor:
   resources:
     requests: { cpu: 250m, memory: 256Mi }
     limits: { cpu: "2", memory: 1Gi }
-  # -- With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS.
-  allowInternetEgress: true
+  # -- Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress.
+  allowInternetEgress: false
   # -- Extra environment variables, as `NAME: value`.
   extraEnv: {}
   # -- Pod annotations.

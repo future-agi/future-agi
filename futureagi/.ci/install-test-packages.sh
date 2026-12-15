@@ -16,6 +16,7 @@ options=(
   -o Acquire::http::Timeout=20
   -o Acquire::https::Timeout=20
   -o APT::Update::Error-Mode=any
+  -o DPkg::Lock::Timeout=60
 )
 # Every bounded call gets a kill grace: timeout sends TERM at its bound, then
 # KILL this long after if the call still runs, so a call that ignores TERM can
@@ -96,11 +97,33 @@ install_packages 120s || status=$?
 # still fails the job, and no test is ever retried. Exit 137 (still running
 # after the kill grace) is not retried either: a process that ignored TERM may
 # outlive the KILL sent to sudo and still hold the dpkg lock.
+configure_dpkg() {
+  local max_attempts=${DPKG_LOCK_WAIT_MAX_ATTEMPTS:-30} attempt=1 status stderr
+  while true; do
+    stderr=$(mktemp)
+    status=0
+    timeout -k "$grace" 120s sudo dpkg --configure -a 2>"$stderr" || status=$?
+    cat "$stderr" >&2
+    if [[ $status == 0 ]]; then
+      rm -f "$stderr"
+      return 0
+    fi
+    if [[ $status != 124 && $status != 137 ]] && (( attempt < max_attempts )) && \
+      grep -qiE 'dpkg (frontend lock|database lock|status database).*locked|unable to lock' "$stderr"; then
+      rm -f "$stderr"
+      echo "::warning::dpkg lock still held after timeout (attempt $attempt/$max_attempts); waiting 2s before retry"
+      sleep 2
+      attempt=$((attempt + 1))
+      continue
+    fi
+    rm -f "$stderr"
+    return "$status"
+  done
+}
 if [[ $status == 124 && ${GITHUB_EVENT_NAME:-} == merge_group ]]; then
   echo "::warning::the cached package install timed out (exit 124, no network involved); one more bounded try (merge queue only)"
   status=0
-  { timeout -k "$grace" 120s sudo dpkg --configure -a && install_packages 240s; } \
-    || status=$?
+  { configure_dpkg && install_packages 240s; } || status=$?
 fi
 (( status == 0 )) || exit "$status"
 # apt's root-owned partial directories otherwise prevent the cache action from

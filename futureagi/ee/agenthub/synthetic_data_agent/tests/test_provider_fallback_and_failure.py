@@ -219,13 +219,16 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
         == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE
     )
     col_filter.assert_called_once_with(
-        dataset=fake_dataset, status=StatusType.RUNNING.value
+        dataset=fake_dataset, status=StatusType.RUNNING.value, deleted=False
     )
     col_qs.update.assert_called_once_with(status=StatusType.FAILED.value)
     cell_filter.assert_called_once_with(
-        dataset=fake_dataset, status=CellStatus.RUNNING.value
+        dataset=fake_dataset, status=CellStatus.RUNNING.value, deleted=False
     )
-    cell_qs.update.assert_called_once_with(status=CellStatus.ERROR.value)
+    cell_qs.update.assert_called_once_with(
+        status=CellStatus.ERROR.value,
+        value_infos={"reason": MISSING_SYNTHETIC_CREDENTIALS_MESSAGE},
+    )
     info = mgr.get_task_info(ds_id)
     assert info["status"] == "failed"
     assert info["error"] == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE

@@ -15,13 +15,6 @@ export default function TraceSummaryUsage({ summary, coverage }) {
     coverage?.coverage_unknown &&
     coverage.request_count > 0 &&
     moneySign(summary.total_cost) === 0;
-  const partialPrice = summary?.cost_status === "partial";
-  const unknownPrice =
-    !partialPrice &&
-    (summary?.cost_status === "unknown" ||
-      summary?.price_known === false ||
-      summary?.unpriced === true ||
-      summary?.cost_is_unknown === true);
 
   return (
     <>
@@ -40,22 +33,9 @@ export default function TraceSummaryUsage({ summary, coverage }) {
           whiteSpace: "nowrap",
         }}
       >
-        <Typography
-          variant="caption"
-          title={
-            partialPrice
-              ? "Some spans use a model with an unknown price — total spend is partial."
-              : unknownPrice
-                ? "Price unknown for this model — usage is unpriced rather than free."
-                : undefined
-          }
-        >
+        <Typography variant="caption">
           {coverage && "Observed cost: "}
-          {partialPrice
-            ? `${formatCost(summary.total_cost)} (+ unknown)`
-            : unknownPrice
-              ? "Unknown price"
-              : formatCost(summary.total_cost)}
+          {formatCost(summary.total_cost)}
         </Typography>
         {observedZero && (
           <Typography
@@ -76,10 +56,6 @@ TraceSummaryUsage.propTypes = {
   summary: PropTypes.shape({
     total_tokens: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
     total_cost: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
-    cost_status: PropTypes.string,
-    price_known: PropTypes.bool,
-    unpriced: PropTypes.bool,
-    cost_is_explicit: PropTypes.bool,
   }).isRequired,
   coverage: PropTypes.shape({
     coverage_unknown: PropTypes.bool,
