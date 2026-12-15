@@ -1875,21 +1875,21 @@ class ResendInviteAPIView(APIView):
                     user_id=str(target_user.id),
                 )
                 return self._sent_response(target_user_id, current_workspace)
-            has_pending_invite = OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=target_user.email,
-                status=InviteStatus.PENDING,
-            ).exists()
-            if not has_pending_invite:
+            # Refresh the matching OrganizationInvite's expiry too, so this
+            # path behaves the same as InviteResendAPIView (#2437), with the
+            # same resend rule, checked before anything is written.
+            try:
+                pending_invite = refresh_pending_invite_expiration(
+                    organization, target_user.email, actor=user
+                )
+            except InviteGrantRefused as refused:
+                return self._gm.forbidden_response(refused.message)
+            if pending_invite is None:
                 logger.info(
                     "invite_email_skipped_no_pending_invite",
                     user_id=str(target_user.id),
                 )
                 return self._sent_response(target_user_id, current_workspace)
-
-            # Refresh the matching OrganizationInvite's expiry too, so this
-            # path behaves the same as InviteResendAPIView (#2437).
-            refresh_pending_invite_expiration(organization, target_user.email)
 
             # Rotate the password; the new one is mailed in the resend email
             new_password = generate_password()

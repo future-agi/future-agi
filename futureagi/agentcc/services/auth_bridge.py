@@ -72,8 +72,10 @@ BULK_KEY_VALUE_FIELDS = (
     "allowed_models",
     "allowed_providers",
     "metadata",
+    "metadata_enforcement",
     "expires_at",
     "organization_id",
+    "user_id",
 )
 
 

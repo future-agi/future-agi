@@ -410,7 +410,7 @@ class TestAgentccAPIKeyWorkspaceScope:
         assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
         assert mock_bridge.update_key.call_count == 2
         mock_bridge.revoke_key.assert_called_once_with(key)
-        assert AgentccAPIKey._base_manager.get(id=key.id).deleted is True
+        mock_bridge.retire_key.assert_called_once_with(key)
 
 
 class TestAgentccAPIKeyNoWorkspaceRule:
@@ -672,7 +672,7 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         assert revoke_resp.json()["result"]["id"] == str(own_key.id)
         assert mock_bridge.update_key.call_count == 2
         mock_bridge.revoke_key.assert_called_once_with(own_key)
-        assert AgentccAPIKey._base_manager.get(id=own_key.id).deleted is True
+        mock_bridge.retire_key.assert_called_once_with(own_key)
 
     def test_default_workspace_member_and_admin_switch_scoped_through_real_http(
         self, organization, workspace, two_workspaces, scoped_keys

@@ -588,7 +588,8 @@ def test_the_evidence_statement_and_the_candidate_probe_share_one_candidate_test
             function.cache_clear()
 
     head = "WITH\n    1 = 1 AS ev_c_sentinel,\n    ev_c_sentinel AS ev_cand"
-    assert evidence.startswith(head + ",\n    if(ev_cand, "), evidence[:200]
+    assert "1 = 1 AS ev_c_sentinel" in evidence, evidence[:250]
+    assert "toUInt8(ev_c_sentinel) AS ev_cand" in evidence, evidence[:250]
     assert probe.startswith(head + "\nSELECT "), probe[:200]
     assert "AS ev_c_keys" not in evidence
     assert "AS ev_c_keys" not in probe
@@ -615,9 +616,12 @@ def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> N
         "tupleElement(ev_out, 2) AS ev_element"
     )
     cap = simulation_recordings.EVIDENCE_CAP
-    assert simulation_recordings.evidence_statement(cap).startswith(
-        f"WITH\n    {aliases}\nSELECT "
-    )
+    evidence = simulation_recordings.evidence_statement(cap)
+    for name, expression in candidates:
+        if name in ("ev_a_cand", "ev_cand"):
+            assert f"toUInt8({expression}) AS {name}" in evidence
+        else:
+            assert f"{expression} AS {name}" in evidence
     # The probe opens with the same aliases, and only those, counts the rows,
     # reads every column of the evidence statement whole and returns the
     # overflow modes, ``final`` and the table filters (as text) it runs

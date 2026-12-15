@@ -169,6 +169,10 @@ def _run_through_bridge(org, workspace, project, cluster, replies):
             "tracer.utils.feed.post_rca_comment_to_linked_issue",
             lambda cluster_pk: posted.append(cluster_pk) or True,
         ),
+        patch(
+            "ee.falcon_ai.tool_scope.workspace_access_allowed",
+            return_value=True,
+        ),
     ):
         reply = asyncio.run(
             falcon_bridge.run_cluster_rca(

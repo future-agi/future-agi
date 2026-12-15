@@ -92022,31 +92022,55 @@ export const SimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponse =
   });
 
 /**
- * Which Observe source IDs are already added or drafted in this environment.
+ * Which Observe source IDs, or rows of a dataset, are already added or
+drafted in this environment.
  */
 export const SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams =
   zod.object({
     id: zod.string(),
   });
 
-export const simulateApiHarnessEnvironmentsImportedEvidenceSourcesQueryIdsDefault = ``;
-
 export const SimulateApiHarnessEnvironmentsImportedEvidenceSourcesQueryParams =
   zod.object({
-    project_id: zod.string().uuid(),
+    project_id: zod
+      .string()
+      .uuid()
+      .optional()
+      .describe(
+        "Observe sources: the project the ids are of. Not with dataset_id.",
+      ),
     ids: zod
       .string()
-      .default(
-        simulateApiHarnessEnvironmentsImportedEvidenceSourcesQueryIdsDefault,
-      )
+      .optional()
       .describe(
-        "Comma-separated Observe session, call, or trace IDs (max 100).",
+        "Comma-separated Observe session, call, or trace IDs (max 100). Not with dataset_id.",
+      ),
+    dataset_id: zod
+      .string()
+      .uuid()
+      .optional()
+      .describe(
+        "Lists up to 2000 rows from this dataset already added or drafted in this environment. As in the Observe picker, editing a row's cells leaves its badge in place and you can't select it again. A later import may still accept the edited row as new. Not with project_id or ids.",
       ),
   });
 
 export const SimulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse =
   zod.object({
-    statuses: zod.record(zod.string(), zod.enum(["added", "drafted"])),
+    statuses: zod
+      .record(zod.string(), zod.enum(["added", "drafted"]))
+      .describe(
+        "Each Observe source id, or dataset row id, the environment already added or drafted. Ids only.",
+      ),
+    truncated: zod
+      .boolean()
+      .describe(
+        "More ids were asked, or more rows are added or drafted, than limit: the rest are left out.",
+      ),
+    limit: zod
+      .number()
+      .describe(
+        "The most one answer covers: 100 Observe ids asked, or 2000 dataset rows.",
+      ),
   });
 
 /**
@@ -123211,8 +123235,9 @@ export const TelemetryHeartbeatCreateResponse = zod.object({
 export const telemetryRegisterCreateBodySchemaVersionDefault = 1;
 export const telemetryRegisterCreateBodyVersionMax = 100;
 
-export const telemetryRegisterCreateBodyDeploymentTypeMax = 50;
-
+export const telemetryRegisterCreateBodyVersionRegExp = new RegExp(
+  "\\Av?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$",
+);
 export const telemetryRegisterCreateBodyUsersItemEmailMax = 254;
 
 export const telemetryRegisterCreateBodyUsersItemDomainMax = 253;
@@ -123224,11 +123249,12 @@ export const TelemetryRegisterCreateBody = zod.object({
     .number()
     .default(telemetryRegisterCreateBodySchemaVersionDefault),
   instance_id: zod.string().uuid(),
-  version: zod.string().min(1).max(telemetryRegisterCreateBodyVersionMax),
-  deployment_type: zod
+  version: zod
     .string()
     .min(1)
-    .max(telemetryRegisterCreateBodyDeploymentTypeMax),
+    .max(telemetryRegisterCreateBodyVersionMax)
+    .regex(telemetryRegisterCreateBodyVersionRegExp),
+  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal"]),
   timestamp: zod.string().datetime({ offset: true }),
   telemetry_disabled: zod.boolean(),
   users: zod
@@ -123250,7 +123276,7 @@ export const TelemetryRegisterCreateBody = zod.object({
 
 export const TelemetryRegisterCreateResponse = zod.object({
   status: zod.enum(["ok"]),
-  instance_secret: zod.string().min(1),
+  instance_secret: zod.string().min(1).optional(),
 });
 
 export const TracerAlertsListQueryParams = zod.object({
