@@ -250,9 +250,7 @@ def test_bulk_contains_policy_with_two_queries(organization):
         "0123456789abcdef0123456789abcdef",
     ):
         client = APIClient()
-        client.credentials(
-            HTTP_AUTHORIZATION="Bearer 0123456789abcdef0123456789abcdef"
-        )
+        client.credentials(HTTP_AUTHORIZATION="Bearer 0123456789abcdef0123456789abcdef")
         response = client.get("/agentcc/org-configs/bulk/")
     assert response.status_code == 200, response.json()
     assert response.json()["result"][str(organization.id)]["guardrails"][
