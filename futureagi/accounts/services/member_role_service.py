@@ -247,7 +247,7 @@ def update_member_role(
 
 
 def _has_pending_invite(organization: Organization, target_user_id: UUID) -> bool:
-    return _pending_invites(organization, target_user_id).exists()
+    return bool(_pending_invites(organization, target_user_id).exists())
 
 
 def _validate_workspace_access_in_org(
