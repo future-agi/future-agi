@@ -117,12 +117,11 @@ test(
         billing_active: true,
       });
 
-      const policyRows = await probe.pg<{ max_run_credits: string | null }>(
+      const policyRows = await probe.pg<{ max_run_credits: number | null }>(
         `SELECT max_run_credits FROM simulate_run_policy WHERE workspace_id = $1`,
         [actor.workspaceId],
       );
-      // simulate/migrations/0174: credit caps are numeric(12,2); node-postgres reads numeric as a string.
-      expect(policyRows).toEqual([{ max_run_credits: '130.00' }]);
+      expect(policyRows).toEqual([{ max_run_credits: 130 }]);
     });
 
     const dialog = page.getByRole('complementary', { name: DIALOG_TITLE });
@@ -192,12 +191,11 @@ test(
       ]);
       expect(sent[0].body).toMatchObject({ trials: 1, max_credits: 100 });
 
-      const jobs = await probe.pg<{ max_credits: string | null }>(
+      const jobs = await probe.pg<{ max_credits: number | null }>(
         `SELECT max_credits FROM simulate_hosted_harness_job WHERE id = $1 AND organization_id = $2`,
         [body.job_id, actor.organizationId],
       );
-      // numeric(12,2) since simulate/migrations/0174, read as a string.
-      expect(jobs).toEqual([{ max_credits: '100.00' }]);
+      expect(jobs).toEqual([{ max_credits: 100 }]);
       return body;
     });
     await testInfo.attach('created-run', {
