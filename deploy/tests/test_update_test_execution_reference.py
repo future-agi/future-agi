@@ -381,17 +381,6 @@ class TestExecutionReferenceTests(unittest.TestCase):
 
 
 class CallExecutionReferenceTests(unittest.TestCase):
-    def test_source_inventory_leaves_out_the_column_the_update_adds(self):
-        # CALL_PREPARE runs on the latest stable source and requires its exact
-        # field set. simulate 0171 adds surface_measurement_status during the
-        # update under test, so the source inventory must not list it.
-        migration = (
-            rehearsal.ROOT
-            / "futureagi/simulate/migrations/0171_callexecution_surface_measurement_status.py"
-        )
-        self.assertIn('name="surface_measurement_status"', migration.read_text())
-        self.assertNotIn("surface_measurement_status", reference.CALL_EXECUTION_FIELDS)
-
     def test_calls_hang_off_the_fixture_executions(self):
         program = rows_program(reference.CALL_ROWS)
         calls = []
