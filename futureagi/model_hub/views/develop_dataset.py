@@ -18216,4 +18216,4 @@ class KnowledgeBaseRetryIndexingView(APIView):
         )
 
 
-ExistingKnowledgeBaseView.post._read_query_post = True  # type: ignore[attr-defined]
+ExistingKnowledgeBaseView.post._read_query_post = True

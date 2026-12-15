@@ -2113,7 +2113,7 @@ export const AccountsWorkspaceMembersListQueryParams = zod.object({
     .default(accountsWorkspaceMembersListQueryLimitDefault),
   search: zod.string().default(accountsWorkspaceMembersListQuerySearchDefault),
   filter_status: zod
-    .array(zod.enum(["Active", "Pending", "Expired"]))
+    .array(zod.enum(["Active", "Pending", "Expired", "Deactivated"]))
     .default(accountsWorkspaceMembersListQueryFilterStatusDefault),
   filter_role: zod
     .array(zod.string().min(1))

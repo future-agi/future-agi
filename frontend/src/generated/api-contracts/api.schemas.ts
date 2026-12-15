@@ -67227,6 +67227,7 @@ export const AccountsWorkspaceMembersListFilterStatusItem = {
   Active: "Active",
   Pending: "Pending",
   Expired: "Expired",
+  Deactivated: "Deactivated",
 } as const;
 
 export type AccountsWorkspaceMembersListSort =

@@ -1800,6 +1800,6 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.bad_request("Error fetching system metrics")
 
 
-ProjectView.get_user_metrics._read_query_post = True  # type: ignore[attr-defined]
-ProjectView.get_users_aggregate_graph_data._read_query_post = True  # type: ignore[attr-defined]
-ProjectView.get_user_graph_data._read_query_post = True  # type: ignore[attr-defined]
+ProjectView.get_user_metrics._read_query_post = True
+ProjectView.get_users_aggregate_graph_data._read_query_post = True
+ProjectView.get_user_graph_data._read_query_post = True
