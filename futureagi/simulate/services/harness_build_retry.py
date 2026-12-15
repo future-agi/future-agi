@@ -163,6 +163,29 @@ def _checked_agent(job: HostedHarnessJob) -> bool:
     return True
 
 
+def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
+    """Refuse while the stopped build's gateway workflow is still returning. Its job
+    turns terminal before the workflow returns, and starting the same id again then
+    attaches to the exiting run, which launches nothing and leaves the build Queued."""
+    from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+    try:
+        workflow_running = hosted_harness_gateway_workflow_running(str(job.id))
+    except Exception as exc:  # noqa: BLE001 - Temporal client errors vary by transport
+        raise HostedHarnessError(
+            "scheduler_unavailable",
+            "The build could not start again; try again in a moment",
+            status_code=503,
+            retryable=True,
+        ) from exc
+    if workflow_running:
+        raise HostedHarnessError(
+            "build_still_stopping",
+            "This build is still stopping; try again in a moment",
+            status_code=409,
+        )
+
+
 def resume_point(job: HostedHarnessJob) -> ResumePoint:
     """Where a retry or resume starts: the release checks once the world and scenarios were
     frozen; otherwise the verified partial checkpoint stage (world, scenarios, or
@@ -284,36 +307,6 @@ def _require_retryable_job(
         )
 
 
-def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
-    """Refuse to retry/resume while the prior gateway workflow is still exiting.
-
-    Starting the same workflow ID with USE_EXISTING while an earlier stop/park
-    workflow is still returning would attach to the exiting workflow instead of
-    launching the new build attempt.
-    """
-    if _reading_failed(job):
-        return
-    if not job.current_attempt_number and build_checkpoint_of(job) is None:
-        return
-    from simulate.temporal.client import hosted_harness_gateway_workflow_running
-
-    try:
-        workflow_running = hosted_harness_gateway_workflow_running(str(job.id))
-    except Exception as exc:  # noqa: BLE001 - Temporal client errors vary by transport
-        raise HostedHarnessError(
-            "scheduler_unavailable",
-            "The build could not start again; try again in a moment",
-            status_code=503,
-            retryable=True,
-        ) from exc
-    if workflow_running:
-        raise HostedHarnessError(
-            "build_still_stopping",
-            "The previous build attempt is still stopping. Try again in a moment.",
-            status_code=409,
-        )
-
-
 def _read_again(
     job: HostedHarnessJob, previous_failure: dict[str, Any], *, user: User
 ) -> tuple[HostedHarnessJob, ResumePoint]:
@@ -377,6 +370,11 @@ def _queue_and_start(
     applied: AppliedBuildInputs | None = None
     orphan_key: str | None = None
 
+    if job.environment_id is None:
+        from simulate.services.hosted_harness import _refuse_if_saved_telephony_paused
+
+        # Before any write: a re-queued Vapi or phone build would only fail at launch.
+        _refuse_if_saved_telephony_paused(job.payload or {})
     with transaction.atomic():
         locked = (
             HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
@@ -415,6 +413,8 @@ def _queue_and_start(
                 clear_unanswered_build_questions,
             )
 
+            # Asked before the job turns Queued, so a refusal leaves it stopped.
+            _refuse_while_workflow_exits(locked)
             # The stored job is sent again as it is: check its agent the way a
             # new build is checked, completing it only from its pinned version.
             _checked_agent(locked)
@@ -543,12 +543,16 @@ def retry_failed_build(
     from simulate.services.harness_usage import require_harness_authoring
 
     require_harness_authoring(str(job.organization_id))
+    if job.environment_id is None:
+        from simulate.services.hosted_harness import _refuse_if_saved_telephony_paused
+
+        # Before any write: a re-queued Vapi or phone build would only fail at launch.
+        _refuse_if_saved_telephony_paused(job.payload or {})
     # A version read as a browser agent would fail its sandbox the same way again.
     browser_gate(
         version_runtime(job.agent_version_id) if job.agent_version_id else None
     )
     fail_stale_reading(job)
-    _refuse_while_workflow_exits(job)
     from simulate.services.harness_versioning.first_build import rebase_moved_build
 
     rebased = rebase_moved_build(job, request=request, start_over=start_over)

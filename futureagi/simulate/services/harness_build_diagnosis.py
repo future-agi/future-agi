@@ -186,8 +186,17 @@ _CONFIG_OWNER_CODES = frozenset(
         "agent_prompt_too_long",
         "provider_import_public_capability_invalid",
         "provider_import_public_capability_ambiguous",
+        "provider_lifecycle_connector_mismatch",
+        "provider_tool_implementation_missing",
         "build_input_rounds_exceeded",
     }
+)
+# ALK provider configuration errors only reach Django in an authoring failure's text.
+_CONFIG_CODES_IN_MESSAGE = (
+    "provider_import_public_capability_invalid",
+    "provider_import_public_capability_ambiguous",
+    "provider_lifecycle_connector_mismatch",
+    "provider_tool_implementation_missing",
 )
 
 
@@ -343,6 +352,11 @@ def diagnose_build_failure(
             "code": code or "agent_code_error",
         }
 
+    if code == "authoring_runtime_validation_failed":
+        code = next(
+            (name for name in _CONFIG_CODES_IN_MESSAGE if f"{name}:" in raw_message),
+            code,
+        )
     if code in _CONFIG_OWNER_CODES:
         return {
             "owner": "agent_config",

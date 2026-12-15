@@ -25,6 +25,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -70,6 +71,7 @@ from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
 if TYPE_CHECKING:
+    from simulate.services.harness_capacity import WidthLimit
     from simulate.services.harness_designs import DesignLaunch
 
 logger = structlog.get_logger(__name__)
@@ -973,13 +975,15 @@ def _environment_chain(
     return [parent, environment] if parent is not None else [environment]
 
 
-def _admitted_parallelism(payload: dict[str, Any]) -> int:
+def _composition_width(payload: dict[str, Any]) -> tuple[int, WidthLimit | None]:
     """The most worlds this deployment admits for a composition's runs: the parallelism flag,
     certified templates and the sandbox's resources, as admission would clamp a request for 8. A
     release world is a fresh database clone with no fixed ports, so its scenarios can always run
-    side by side; voice runs also stay within the sandbox's CPU units."""
+    side by side; voice runs also stay within the sandbox's CPU units. Returns the width and,
+    when a suite of several scenarios is held to one world, the reason. Runs copy this width
+    and ask for no more, so this is the only place such a hold can be reported."""
     from simulate.services.harness_capacity import configured_capacity
-    from simulate.services.hosted_harness import clamp_parallelism
+    from simulate.services.hosted_harness import guard_admission
     from simulate.services.hosted_sandbox import sandbox_runtime_policy
 
     runtime = payload["runtime"]
@@ -990,13 +994,19 @@ def _admitted_parallelism(payload: dict[str, Any]) -> int:
         capacity = configured_capacity(widest)
     except ValueError as exc:
         raise _error("composition_invalid", str(exc)) from exc
-    admitted, _ = clamp_parallelism(
+    admitted, reason = guard_admission(
         8, capacity.snapshot_digest or sandbox_runtime_policy().digest
     )
-    admitted = min(admitted, capacity.parallelism)
+    if capacity.parallelism < admitted:
+        admitted, reason = capacity.parallelism, capacity.limited_by
+    held = (
+        reason
+        if admitted == 1 and int(payload.get("scenario_count") or 1) > 1
+        else None
+    )
     if MODALITY.get(payload["agent"]["connector"]) == "voice":
         admitted = min(admitted, capacity.cpu_units)
-    return max(1, admitted)
+    return max(1, admitted), held
 
 
 # One transaction: a retried call must never find the idempotent job without its scenarios.
@@ -1067,8 +1077,9 @@ def create_composition(
     if not serializer.is_valid():
         raise _error("composition_invalid", json.dumps(serializer.errors, default=str))
     payload = serializer.validated_data
+    held_by = None
     if not parallelism:
-        payload["runtime"]["parallelism"] = _admitted_parallelism(payload)
+        payload["runtime"]["parallelism"], held_by = _composition_width(payload)
     connector = payload["agent"]["connector"]
     if (connector, payload["agent"].get("mode")) not in COMPOSABLE:
         raise _error(
@@ -1107,7 +1118,7 @@ def create_composition(
             str(entry["key"]) for entry in suite.manifest.get("scenarios") or []
         },
     )
-    HarnessAgentBinding.no_workspace_objects.get_or_create(
+    binding_row, created = HarnessAgentBinding._base_manager.get_or_create(
         organization=organization,
         digest=binding["digest"],
         defaults={
@@ -1117,6 +1128,10 @@ def create_composition(
             "document": binding,
         },
     )
+    if not created and binding_row.deleted:
+        binding_row.deleted = False
+        binding_row.deleted_at = None
+        binding_row.save(update_fields=["deleted", "deleted_at", "updated_at"])
     payload["metadata"]["release_composition"] = {
         "environment": [
             {
@@ -1206,9 +1221,10 @@ def create_composition(
             ]
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
-        index_suite_release_scenarios(job, suite, prune=bool(onto))
+        sealed = release_scenario_documents(suite)
+        index_suite_release_scenarios(job, suite, prune=bool(onto), documents=sealed)
         # Its releases as versions, so it can be locked; never its default pointers.
-        land_release_pair(job)
+        land_release_pair(job, documents=sealed)
         now = timezone.now()
         job.run_test = run_test
         job.state = HostedHarnessJob.State.COMPLETED
@@ -1228,6 +1244,19 @@ def create_composition(
         from simulate.services.harness_release_locks import inherit_release_lock
 
         inherit_release_lock(job)
+    if held_by:
+        # Its runs inherit this width, so a composition held to one world is where the team
+        # is told; logged only once it is committed, never for a refused or replayed request.
+        transaction.on_commit(
+            partial(
+                logger.error,
+                "harness_parallelism_clamped",
+                composition_id=str(job.id),
+                requested=min(8, len(personas)),
+                admitted=1,
+                reason=held_by,
+            )
+        )
     return job
 
 
@@ -2805,19 +2834,27 @@ def _contract_tools(environment: HarnessEnvironmentRelease) -> list[dict[str, st
     ]
 
 
+def release_scenario_documents(suite: HarnessSuiteRelease) -> list[dict[str, Any]]:
+    """A sealed suite release's scenarios as the scenario index reads them, from its
+    stored archive."""
+    files = archive_files(_download(suite.object_key))
+    return scenario_documents(suite.manifest, files.__getitem__)
+
+
 def index_suite_release_scenarios(
     job: HostedHarnessJob,
     suite: HarnessSuiteRelease,
     *,
     prune: bool = False,
+    documents: list[dict[str, Any]] | None = None,
 ) -> int:
-    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them."""
+    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them;
+    `documents` are those scenarios when the caller has read them already."""
     from simulate.services.harness_scenarios import index_scenarios
 
-    files = archive_files(_download(suite.object_key))
     return index_scenarios(
         job,
-        scenario_documents(suite.manifest, files.__getitem__),
+        release_scenario_documents(suite) if documents is None else documents,
         strict_keys=True,
         prune=prune,
     )
@@ -2955,6 +2992,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         fail_unscheduled_run,
         run_idempotency_key,
     )
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     environment = HostedHarnessJob.no_workspace_objects.get(id=composition_id)
@@ -2995,6 +3033,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             benchmark_meta = benchmark_release_metadata(environment)
             trials = int((benchmark_meta or {}).get("repeats") or 1)
             require_harness_call_usage(environment)
+            public_base_url()
             run, _created = create_selected_harness_run(
                 environment,
                 scenario_keys=[
@@ -3007,12 +3046,10 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
                 apply_policy=False,
             )
         if run.state == HostedHarnessJob.State.QUEUED:
-            from simulate.services.hosted_harness_ingress import _public_base_url
-
             retry = run.payload["retry"]
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                _public_base_url(None),
+                public_base_url(),
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],

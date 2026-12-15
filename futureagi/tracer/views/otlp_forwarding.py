@@ -10,7 +10,11 @@ from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from integrations.permissions import can_manage_integrations
 from integrations.services.credentials import CredentialManager
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
+    EmptyRequestSerializer,
+)
+from tfc.utils.general_methods import GeneralMethods
 from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 from tracer.serializers.otlp_forwarding import (
     OtlpForwardingReadSerializer,
@@ -44,7 +48,7 @@ def _admin_project(request, project_id):
     if not can_manage_integrations(
         request.user, project.organization, project.workspace
     ):
-        return project, Response({"detail": OTLP_ADMIN_MESSAGE}, status=403)
+        return project, GeneralMethods().forbidden_response(OTLP_ADMIN_MESSAGE)
     return project, None
 
 
@@ -171,8 +175,10 @@ class ProjectOtlpForwardingView(APIView):
 class ProjectOtlpForwardingTestView(APIView):
     permission_classes = [IsAuthenticated, CanManageOtlpForwarding]
 
+    # The test ping takes no request body.
     @validated_request(
-        responses={200: OtlpForwardingTestResultSerializer, **ERROR_RESPONSES}
+        request_serializer=EmptyRequestSerializer,
+        responses={200: OtlpForwardingTestResultSerializer, **ERROR_RESPONSES},
     )
     def post(self, request, project_id):
         project, denied = _admin_project(request, project_id)
@@ -180,9 +186,7 @@ class ProjectOtlpForwardingTestView(APIView):
             return denied
         config = _config(project)
         if config is None or not config.endpoint_url:
-            return Response(
-                {"ok": False, "error": "No OTLP destination is configured."}, status=400
-            )
+            return GeneralMethods().bad_request("No OTLP destination is configured.")
         # ``cache`` is caches["default"], the shared Redis cache other limits
         # also count in (accounts/omega_rate_window.py), so the window holds
         # across processes; a per-process cache would only apply in local dev.
@@ -194,8 +198,7 @@ class ProjectOtlpForwardingTestView(APIView):
             cache.set(rate_key, 1, TEST_PING_WINDOW_SECONDS)
             count = 1
         if count > TEST_PING_LIMIT:
-            return Response(
-                {"ok": False, "error": "Too many test pings. Try again in a minute."},
-                status=429,
+            return GeneralMethods().too_many_requests(
+                "Too many test pings. Try again in a minute."
             )
         return Response(send_test_span(config))

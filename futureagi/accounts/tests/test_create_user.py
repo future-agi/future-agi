@@ -1,6 +1,7 @@
 """``manage.py create_user``: the first account of an install, which
 ./bin/install runs and the Helm install notes tell the operator to run."""
 
+from contextlib import nullcontext
 from io import StringIO
 from unittest.mock import patch
 
@@ -74,6 +75,10 @@ def test_create_user_defaults_to_non_staff_non_superuser(db):
     user = User(email="regular@example.com", name="Regular Owner")
     out = StringIO()
     with (
+        patch(
+            "accounts.management.commands.create_user.transaction.atomic",
+            return_value=nullcontext(),
+        ),
         patch("accounts.utils.create_owner_account", return_value=user) as create_mock,
         patch.object(user, "save") as save_mock,
     ):
@@ -104,6 +109,10 @@ def test_create_user_defaults_to_non_staff_non_superuser(db):
 def test_create_user_staff_flag_sets_staff_only(db):
     user = User(email="staff@example.com", name="Staff Operator")
     with (
+        patch(
+            "accounts.management.commands.create_user.transaction.atomic",
+            return_value=nullcontext(),
+        ),
         patch("accounts.utils.create_owner_account", return_value=user),
         patch.object(user, "save") as save_mock,
     ):
@@ -129,6 +138,10 @@ def test_create_user_staff_and_superuser_flags(db):
     user = User(email="super@example.com", name="Super Operator")
     out = StringIO()
     with (
+        patch(
+            "accounts.management.commands.create_user.transaction.atomic",
+            return_value=nullcontext(),
+        ),
         patch("accounts.utils.create_owner_account", return_value=user),
         patch.object(user, "save") as save_mock,
     ):
@@ -155,6 +168,10 @@ def test_create_user_staff_and_superuser_flags(db):
 def test_create_user_superuser_flag_implies_staff(db):
     user = User(email="root@example.com", name="Root Operator")
     with (
+        patch(
+            "accounts.management.commands.create_user.transaction.atomic",
+            return_value=nullcontext(),
+        ),
         patch("accounts.utils.create_owner_account", return_value=user),
         patch.object(user, "save") as save_mock,
     ):

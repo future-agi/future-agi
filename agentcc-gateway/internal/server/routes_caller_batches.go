@@ -63,6 +63,9 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 
 	caller := batch.CallerForAPIKey(r, id.KeyID, id.OrgID)
 	b, err := s.batchProcessor.SubmitFor(body.Requests, body.MaxConcurrency, w.Header().Get("x-agentcc-trace-id"), caller)
+	if writeBatchOutcomeUnknown(w, err) {
+		return
+	}
 	if err != nil {
 		writeBatchStateUnavailable(w, "the batch could not be stored, so none of it ran; submit it again shortly")
 		return

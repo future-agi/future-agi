@@ -28,6 +28,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -408,6 +409,21 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 		}
 	}
 
+	// Propagate non-empty SDK tag.tags from any span (including child spans)
+	// onto the batch's curated Trace row so trace-level Tag filters find SDK tags
+	// without unindexed span-table scans.
+	for _, r := range rows {
+		tags, _ := r["tags"].(string)
+		if tags == "" || tags == "[]" {
+			continue
+		}
+		pid, _ := r["project_id"].(string)
+		tid, _ := r["trace_id"].(string)
+		if pid != "" && tid != "" {
+			ids.AddTraceTags(pid, tid, tags)
+		}
+	}
+
 	report.DedupApplied = dedupApplied
 	if len(allTrajItems) > 0 {
 		var newItems []trajectory.Item
@@ -501,6 +517,9 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	if vid, ok := row["project_version_id"].(string); ok {
 		t.ProjectVersionID = vid
 	}
+	if tags, ok := row["tags"].(string); ok && tags != "" && tags != "[]" {
+		t.Tags = tags
+	}
 	ids.AddTrace(t)
 }
 
@@ -546,7 +565,9 @@ func spanToRow(
 	// when that slug has no exact key.
 	cost := hot.Cost
 	nonAdditive := normalization.NonAdditive(span.Attributes())
-	trackCost := nonAdditive || attrsStr["fi.normalization.profile"] != ""
+	qualifiedProfile := attrsStr["fi.normalization.profile"] != ""
+	hasTokenUsage := hot.PromptTokens > 0 || hot.CompletionTokens > 0 || hot.TotalTokens > 0
+	trackCost := nonAdditive || qualifiedProfile || (resolveObservationType(attrsStr) == "llm" && hasTokenUsage)
 	if nonAdditive {
 		cost = 0
 	}
@@ -556,7 +577,7 @@ func spanToRow(
 	// Explicit reported USD (including zero) still takes precedence. Unqualified
 	// legacy producers keep their existing compatibility path.
 	unknownDetailedCost := false
-	if trackCost && !nonAdditive && !hot.CostUserSet {
+	if qualifiedProfile && !nonAdditive && !hot.CostUserSet {
 		for _, key := range []string{
 			"gen_ai.usage.cache_read_tokens", "gen_ai.usage.cache_write_tokens",
 			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
@@ -576,12 +597,22 @@ func spanToRow(
 	// or could not price stays unknown whatever label the sender sent.
 	priced := false
 	if !nonAdditive && !hot.CostUserSet && !unknownDetailedCost && pricer != nil {
+		// A project with PII redaction on had its model and provider values
+		// scrubbed before conversion. Price its spans from the names saved
+		// before the scrub; the model and provider columns keep the scrubbed
+		// values.
+		model := hot.Model
+		viaOpenRouter := fromOpenRouter || adapter.ProviderIs(attrsStr, openRouterName)
+		if saved, ok := pricingname.SavedNamesFrom(ctx).Lookup(projectID, span.TraceID(), span.SpanID()); ok {
+			model = saved.Model()
+			viaOpenRouter = fromOpenRouter || saved.ProviderIs(openRouterName)
+		}
 		var c float64
 		var ok bool
-		if fromOpenRouter || adapter.ProviderIs(attrsStr, openRouterName) {
-			c, ok = pricer.OpenRouterTokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
+		if viaOpenRouter {
+			c, ok = pricer.OpenRouterTokenCost(ctx, orgID, model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		} else {
-			c, ok = pricer.TokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
+			c, ok = pricer.TokenCost(ctx, orgID, model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		}
 		// Only a finite, nonnegative amount is a price: a finite rate times
 		// many tokens can overflow, and such a row could not be encoded.

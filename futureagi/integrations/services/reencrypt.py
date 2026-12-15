@@ -70,6 +70,7 @@ from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.monitor import EncryptedDeliveryField, UserAlertMonitor
+from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
 log = logging.getLogger("integrations.reencrypt")
 
@@ -91,6 +92,7 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (RlSession, ("sandbox_token",)),
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
+    (ProjectOtlpForwarding, ("headers_encrypted",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.

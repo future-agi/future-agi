@@ -79,7 +79,7 @@ describe("workspace invite event fields", () => {
     expect(mocks.post).toHaveBeenCalledWith(endpoints.rbac.inviteCreate, {
       emails: invitees,
       org_level: 1,
-      workspace_access: [{ workspace_id: "ws-synthetic-1", level: 3 }],
+      workspace_access: [{ workspace_id: "ws-synthetic-1", level: 1 }],
     });
     const events = mocks.posthog.capture.mock.calls.filter(
       ([eventName]) => eventName === Events.workspaceSendInviteClicked,

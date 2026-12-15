@@ -45,7 +45,7 @@ providers:
     api_format: openai
     models: [gpt-4o]
 `, port, provider.URL, providerKey)
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(withTestConnectorCatalog(cfg)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

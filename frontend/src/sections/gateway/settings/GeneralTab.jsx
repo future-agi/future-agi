@@ -36,6 +36,9 @@ const BillingCreditsPanel = isGatewayControlHidden("managedCredits")
   ? null
   : lazy(() => import("./BillingCreditsPanel"));
 
+// Email alerts are managed here: the gateway still sends them
+// (agentcc/services/log_ingestion.py), so an existing alert must stay
+// listable, switchable and deletable.
 const EmailAlertsCard = lazy(() => import("./EmailAlertsCard"));
 
 function HealthLine({ health }) {

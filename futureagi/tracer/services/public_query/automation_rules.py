@@ -53,7 +53,7 @@ _FIELDS = (
 def project_rules(project):
     """The project's live rules, one project and organization only."""
     return AutomationRule.no_workspace_objects.filter(
-        project_id=project.id,
+        queue__project_id=project.id,
         organization_id=project.organization_id,
         deleted=False,
     )

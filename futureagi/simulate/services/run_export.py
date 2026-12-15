@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import re
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 from django.db.models import QuerySet
@@ -19,6 +21,7 @@ from simulate.services.hosted_harness_ingestion import (
 from simulate.services.run_results_v3_scoring import HARNESS_FAILED, HARNESS_PASSED
 from simulate.utils.recording_visibility import run_test_recordings_kept, without_urls
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.storage import is_own_storage_url
 from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
 
 logger = structlog.get_logger(__name__)
@@ -39,11 +42,37 @@ _PRIVATE_URL_QUERY_SIGNATURES = (
 _INLINE_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 
 
+def _private_object_path(lowered_url: str) -> bool:
+    """True when the URL addresses an object under a private prefix.
+
+    The object key follows the upload bucket (``/<bucket>/<prefix>...``), or
+    starts the path (``/<prefix>...``) on our own bucket's host. App routes and
+    other sites whose path contains a prefix (``/model-hub/knowledge-base/...``
+    or a help page at ``/knowledge-base/...``) are not storage objects and do
+    not match.
+    """
+    try:
+        path = urlsplit(lowered_url).path
+    except ValueError:
+        # A URL that cannot be parsed is matched on its text, as before.
+        return any(prefix.lower() in lowered_url for prefix in PRIVATE_PREFIXES)
+    bucket_path = f"/{UPLOAD_BUCKET_NAME.lower()}/" if UPLOAD_BUCKET_NAME else None
+    # The key starts the path only on our bucket's own host (S3 virtual-hosted).
+    own_bucket_host = is_own_storage_url(lowered_url, UPLOAD_BUCKET_NAME)
+    for private_prefix in PRIVATE_PREFIXES:
+        lowered_prefix = private_prefix.lower()
+        if own_bucket_host and path.startswith(f"/{lowered_prefix}"):
+            return True
+        if bucket_path and path.startswith(f"{bucket_path}{lowered_prefix}"):
+            return True
+    return False
+
+
 def _is_private_storage_url(value: str) -> bool:
     lowered = value.lower()
     if not lowered.startswith(("http://", "https://")):
         return False
-    if any(prefix.lower() in lowered for prefix in PRIVATE_PREFIXES):
+    if _private_object_path(lowered):
         return True
     return any(sig in lowered for sig in _PRIVATE_URL_QUERY_SIGNATURES)
 
@@ -233,6 +262,56 @@ def _synthesize_steps_from_timeline(visual: dict[str, Any]) -> list[dict[str, An
     return steps
 
 
+_RLDS_STREAM_CHUNK_BYTES = 64 * 1024
+
+
+def _iter_byte_chunks(response: Any, chunk_size: int) -> Iterator[bytes]:
+    stream_fn = getattr(response, "stream", None)
+    if callable(stream_fn):
+        for chunk in stream_fn(chunk_size):
+            if chunk:
+                yield bytes(chunk)
+        return
+    read_fn = getattr(response, "read", None)
+    if callable(read_fn):
+        while True:
+            try:
+                chunk = read_fn(chunk_size)
+            except TypeError:
+                raw = read_fn()
+                if raw:
+                    yield bytes(raw)
+                return
+            if not chunk:
+                return
+            yield bytes(chunk)
+
+
+def _iter_response_lines(
+    response: Any, *, chunk_size: int = _RLDS_STREAM_CHUNK_BYTES
+) -> Iterator[str]:
+    """Yield UTF-8 text lines incrementally from a storage response stream."""
+    iter_lines_fn = getattr(response, "iter_lines", None)
+    if callable(iter_lines_fn):
+        for raw_line in iter_lines_fn():
+            if isinstance(raw_line, bytes):
+                yield raw_line.decode("utf-8")
+            elif isinstance(raw_line, str):
+                yield raw_line
+        return
+
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    pending = ""
+    for chunk in _iter_byte_chunks(response, chunk_size):
+        pending += decoder.decode(chunk, final=False)
+        while "\n" in pending:
+            line, pending = pending.split("\n", 1)
+            yield line.rstrip("\r")
+    pending += decoder.decode(b"", final=True)
+    if pending:
+        yield from pending.splitlines()
+
+
 def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], str]:
     meta = _as_dict(call.call_metadata)
     visual = _as_dict(meta.get("alk_visual_artifacts"))
@@ -247,9 +326,8 @@ def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], st
             response = get_storage_client().get_object(
                 UPLOAD_BUCKET_NAME, object_key.strip()
             )
-            raw = response.read().decode("utf-8")
             parsed_steps: list[dict[str, Any]] = []
-            for line in raw.splitlines():
+            for line in _iter_response_lines(response):
                 line = line.strip()
                 if not line:
                     continue
@@ -468,6 +546,19 @@ def _iter_export_calls(
         ):
             continue
         yield call, measurement_status
+
+
+# The only places a call's steps come from: the stored RLDS object
+# (``_read_call_rlds_steps``) and the browser timeline
+# (``_synthesize_steps_from_timeline``).
+_STEP_TRAJECTORY_KEYS = ["rlds_trajectory", "timeline"]
+
+
+def has_step_trajectories(queryset: QuerySet[CallExecution]) -> bool:
+    """Whether any call carries steps that an RLDS or SFT export can represent."""
+    return queryset.filter(
+        call_metadata__alk_visual_artifacts__has_any_keys=_STEP_TRAJECTORY_KEYS
+    ).exists()
 
 
 def rlds_jsonl_from_queryset(

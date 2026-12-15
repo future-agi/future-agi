@@ -874,3 +874,56 @@ def test_prepare_call_omits_customer_secrets_from_workflow_history():
     src = inspect.getsource(prepare_call)
     assert "strip_customer_secrets(call_metadata)" in src
     assert "client_api_key=None" in src
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_client_call_fetch_ingests_the_customers_logs(vapi_call):
+    from temporalio.testing import ActivityEnvironment
+
+    from ee.voice.temporal.activities import voice_xl
+    from simulate.models import CallLogEntry
+
+    vapi_call.customer_call_id = "made-up-client-call"
+    await vapi_call.asave(update_fields=["customer_call_id"])
+
+    log_url = "https://made-up.example/logs"
+    manager = MagicMock()
+    manager.get_call_async = AsyncMock(
+        return_value=SimpleNamespace(
+            raw_log={},
+            performance_metrics=None,
+            analysis_data=None,
+            summary=None,
+            recording_url=None,
+            ended_reason=None,
+            recording_available=False,
+            transcript_available=False,
+            log_url=log_url,
+        )
+    )
+    manager.get_customer_metrics.return_value = SimpleNamespace(
+        system_metrics={}, cost_breakdown={}, total_cost=0.0
+    )
+    manager.get_recording_urls.return_value = {}
+
+    with (
+        patch("ee.voice.temporal.activities.voice_xl.close_old_connections"),
+        patch(MANAGER, return_value=manager),
+        patch(
+            "ee.voice.tasks.call_log_tasks._ingest_call_logs", autospec=True
+        ) as ingest,
+    ):
+        result = await ActivityEnvironment().run(
+            voice_xl.fetch_client_call_data,
+            FetchClientCallInput(call_id=str(vapi_call.id), client_provider="vapi"),
+        )
+
+    assert result.success is True
+    # autospec holds the call to the real signature, so an argument the callee
+    # does not take leaves no recorded call.
+    ingest.assert_called_once_with(
+        str(vapi_call.id),
+        log_url,
+        source=CallLogEntry.LogSource.CUSTOMER,
+        call_id="made-up-client-call",
+    )

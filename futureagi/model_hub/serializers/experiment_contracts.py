@@ -12,6 +12,32 @@ class ExperimentStringResultResponseSerializer(serializers.Serializer):
     result = serializers.CharField()
 
 
+class ExperimentRunStartResultSerializer(serializers.Serializer):
+    experiment_id = serializers.UUIDField()
+    run_id = serializers.CharField()
+    status = serializers.CharField()
+    message = serializers.CharField()
+
+
+class ExperimentRunStartResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ExperimentRunStartResultSerializer()
+
+
+class ExperimentRerunStartResultSerializer(serializers.Serializer):
+    experiment_id = serializers.UUIDField(required=False, allow_null=True)
+    run_id = serializers.CharField(required=False, allow_null=True)
+    experiment_ids = serializers.ListField(child=serializers.UUIDField())
+    run_ids = serializers.ListField(child=serializers.CharField())
+    status = serializers.CharField()
+    message = serializers.CharField()
+
+
+class ExperimentRerunStartResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ExperimentRerunStartResultSerializer()
+
+
 class ExperimentCreateV2ResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     experiment_id = serializers.UUIDField()

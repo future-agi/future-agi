@@ -6,13 +6,14 @@ import {
 } from "src/api/harness/publicBenchmarks.adapters";
 import { environmentName } from "src/pages/dashboard/harness/harnessShared";
 import {
+  SOURCE_LED_STAGES,
   buildStatusFor,
   envStatusFor,
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import {
-  AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
   BUILD_STATUS,
+  ENV_STATUS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
 
 /**
@@ -189,6 +190,9 @@ export function harnessDetailToEnvironment(detail) {
     derivedWorld.seed = { tables: seedTables || [], services: services || [] };
   }
 
+  const resolvedStatus = overview.status
+    ? envStatusFor(overview.stage, overview.status)
+    : undefined;
   const env = {
     id: detail.id || overview.id,
     name: overview.name || environmentName({ job_id: detail.id }),
@@ -203,16 +207,16 @@ export function harnessDetailToEnvironment(detail) {
     // raw modality uses the authoring vocabulary ("text" for chat), which the
     // UI's channel list doesn't know.
     surface: overview.agent_type || undefined,
-    status: overview.status
-      ? envStatusFor(overview.stage, overview.status)
-      : undefined,
+    status: resolvedStatus,
     buildStatus:
       overview.stage === AWAITING_USER_INPUT_STAGE
         ? BUILD_STATUS.NEEDS_INPUT
-        : overview.status
-          ? buildStatusFor(overview.status)
-          : BUILD_STATUS.BUILDING,
-    awaitingApproval: overview.stage === AWAITING_APPROVAL_STAGE,
+        : SOURCE_LED_STAGES.has(overview.stage)
+          ? BUILD_STATUS.BUILDING
+          : overview.status
+            ? buildStatusFor(overview.status)
+            : BUILD_STATUS.BUILDING,
+    awaitingApproval: resolvedStatus === ENV_STATUS.AWAITING_APPROVAL,
     contractReady: Boolean(contract),
     tools: derivedWorld.tools,
     rules: derivedWorld.rules,

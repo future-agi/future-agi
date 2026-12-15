@@ -28,6 +28,7 @@ import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 import VoiceRightPanel from "./VoiceRightPanel";
 import { shareResourceFor } from "./shareResource";
 import VoiceDrawerSkeleton from "./VoiceDrawerSkeleton";
+import useVoiceAudioStore from "./voiceAudioStore";
 
 const VOICE_IMAGINE_PROMPTS = [
   { label: "Summarize this call", icon: "solar:notes-linear" },
@@ -118,6 +119,9 @@ const VoiceDetailDrawerV2 = ({
     setLeftPanelWidth(size.left);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wide]);
+  const clearPendingSeek = useVoiceAudioStore((s) => s.clearPendingSeek);
+  useEffect(() => () => clearPendingSeek(), [clearPendingSeek]);
+
   const handleClose = useCallback(() => {
     removeEvalFocus();
     onClose();

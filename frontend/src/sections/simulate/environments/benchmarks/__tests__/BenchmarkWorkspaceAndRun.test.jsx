@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "src/utils/test-utils";
 import {
@@ -26,12 +26,17 @@ const useHarnessRunReportMock = vi.fn();
 const useHarnessReleasesMock = vi.fn();
 const useEnvironmentVersionsMock = vi.fn();
 
-vi.mock("src/utils/axios", () => ({
-  default: {
-    get: (...args) => axiosGet(...args),
-    post: vi.fn(),
-  },
-}));
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: (...args) => axiosGet(...args),
+      post: vi.fn(),
+    },
+  };
+});
 
 vi.mock("src/api/harness/releases", async () => {
   const actual = await vi.importActual("src/api/harness/releases");
@@ -39,6 +44,24 @@ vi.mock("src/api/harness/releases", async () => {
     ...actual,
     useHarnessRunReport: (...args) => useHarnessRunReportMock(...args),
     useHarnessReleases: (...args) => useHarnessReleasesMock(...args),
+    useHarnessReleaseFit: () => ({
+      data: null,
+      fit: null,
+      progress: null,
+      progressId: null,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      error: null,
+      errorUpdateCount: 0,
+      retryReading: vi.fn(),
+    }),
+    useHarnessAdaptationDesign: () => ({
+      data: null,
+      isLoading: false,
+      isError: false,
+      error: null,
+    }),
   };
 });
 
@@ -296,16 +319,34 @@ const LOCKED_BENCHMARK_RELEASE = benchmarkReleaseFromApi(
 const TAU2_RELEASE = benchmarkReleaseFromApi(RAW_TAU2_RELEASE);
 const UPSTREAM_UPDATE = upstreamUpdateFromApi(RAW_UPSTREAM_UPDATE);
 
-const wrap = (ui) => {
+const activeClients = [];
+
+const createTestQueryClient = () => {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: {
+      queries: { retry: false, gcTime: 0 },
+      mutations: { gcTime: 0 },
+    },
   });
-  return render(
-    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
-  );
+  activeClients.push(client);
+  return client;
+};
+
+const wrap = (ui) => {
+  const client = createTestQueryClient();
+  return {
+    client,
+    ...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>),
+  };
 };
 
 describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
+  afterEach(() => {
+    while (activeClients.length) {
+      activeClients.pop().clear();
+    }
+  });
+
   beforeEach(() => {
     axiosGet.mockReset();
     useHarnessRunReportMock.mockReset();
@@ -1055,7 +1096,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     expect(first.category).toBe("function_calling");
     expect(first.runnerKind).toBe("function_calling");
 
-    const { rerender } = wrap(<BenchmarkReleaseCard release={first} />);
+    const { client, rerender } = wrap(<BenchmarkReleaseCard release={first} />);
 
     cases.forEach((spec) => {
       const release = benchmarkReleaseFromApi({
@@ -1070,11 +1111,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
         },
       });
       rerender(
-        <QueryClientProvider
-          client={
-            new QueryClient({ defaultOptions: { queries: { retry: false } } })
-          }
-        >
+        <QueryClientProvider client={client}>
           <BenchmarkReleaseCard release={release} />
         </QueryClientProvider>,
       );
@@ -1141,7 +1178,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     const firstScore = makeScore(scoreCases[0].grader_kind);
     expect(firstScore.graderKind).toBe("bfcl_ast");
 
-    const { rerender } = wrap(
+    const { client, rerender } = wrap(
       <OfficialBenchmarkScoreCard
         officialScore={firstScore}
         defaultExpanded
@@ -1150,11 +1187,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
 
     scoreCases.forEach(({ grader_kind: graderKind, expected }) => {
       rerender(
-        <QueryClientProvider
-          client={
-            new QueryClient({ defaultOptions: { queries: { retry: false } } })
-          }
-        >
+        <QueryClientProvider client={client}>
           <OfficialBenchmarkScoreCard
             officialScore={makeScore(graderKind)}
             defaultExpanded
@@ -1169,7 +1202,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     const user = userEvent.setup();
     const onConnect = vi.fn();
 
-    const { rerender } = wrap(
+    const { client, rerender } = wrap(
       <AgentSummarySection
         subject={null}
         source={{ kind: "public_benchmark" }}
@@ -1186,11 +1219,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     expect(onConnect).toHaveBeenCalledTimes(1);
 
     rerender(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
+      <QueryClientProvider client={client}>
         <AgentSummarySection
           subject={null}
           source={{ kind: "public_benchmark" }}
@@ -1284,7 +1313,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       rules: [],
     };
 
-    const { rerender } = wrap(
+    const { client, rerender } = wrap(
       <>
         <WorkspaceHeader
           env={unconnectedEnv}
@@ -1372,11 +1401,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       rules: [],
     };
     rerender(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
+      <QueryClientProvider client={client}>
         <>
           <WorkspaceHeader
             env={connectedEnv}

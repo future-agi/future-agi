@@ -3,6 +3,7 @@ import { Stack, Typography } from "@mui/material";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import { COUNTRY_BY_ISO } from "../../components/countryCodes";
 import usePanelBuild from "../../hooks/usePanelBuild";
+import { SHOW_UI_ONLY_FLOWS } from "../../uiOnlyFeatures";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
 import { T12 } from "../drawerStyles";
 import useDrawerForm from "./useDrawerForm";
@@ -21,7 +22,6 @@ export default function LiveKitForm({ onBusyChange }) {
       apiSecret: "",
       agentName: "",
       systemPrompt: "",
-      repoUrl: "",
       agentSpeaksFirst: false,
       simMode: "web",
       countryIso: "US",
@@ -36,7 +36,6 @@ export default function LiveKitForm({ onBusyChange }) {
     apiSecret,
     agentName,
     systemPrompt,
-    repoUrl,
     agentSpeaksFirst,
     scenarioCount,
     simMode,
@@ -79,7 +78,7 @@ export default function LiveKitForm({ onBusyChange }) {
                 verifyAgentName: agentName.trim(),
                 apiKey: key.trim(),
                 apiSecret: apiSecret.trim(),
-                livekitUrl: livekitUrl.trim(),
+                verifyLivekitUrl: livekitUrl.trim(),
               }
             : {}),
         }
@@ -90,7 +89,6 @@ export default function LiveKitForm({ onBusyChange }) {
           livekitUrl: livekitUrl.trim(),
         }),
     prompt: systemPrompt.trim(),
-    ...(repoUrl.trim() ? { repoUrl: repoUrl.trim() } : {}),
     callDirection: "inbound",
     contact: {
       mode: simMode,
@@ -100,7 +98,7 @@ export default function LiveKitForm({ onBusyChange }) {
         ? {
             countryIso,
             countryCode: COUNTRY_BY_ISO[countryIso]?.dial || "",
-            contactNumber,
+            number: contactNumber.trim(),
           }
         : {}),
     },
@@ -181,16 +179,7 @@ export default function LiveKitForm({ onBusyChange }) {
         helper="LiveKit doesn't expose your agent's prompt, so paste it here. It seeds scenarios and the judge. It never changes the live agent."
       />
       <VoiceContact form={form} set={set} phoneError={phoneError} inboundOnly />
-      {!phone && <LiveKitRoomConfig />}
-      <Field
-        label="GitHub repo (optional)"
-        inputProps={{ id: PREFLIGHT_FIELD.repo }}
-        mono
-        value={repoUrl}
-        onChange={set("repoUrl")}
-        placeholder="https://github.com/your-org/your-agent"
-        helper="Lets us read the agent's tools and prompts to seed matching scenarios."
-      />
+      {SHOW_UI_ONLY_FLOWS && !phone && <LiveKitRoomConfig />}
     </FormCard>
   );
 }

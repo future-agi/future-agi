@@ -141,8 +141,8 @@ afterEach(() => {
 
 describe("Community OSS vs Enterprise CapabilityGate parity", () => {
   it.each([
-    [CAPABILITY.ERROR_FEED, "Upgrade to access Error Feed"],
-    [CAPABILITY.FALCON_AI, "Upgrade to use Chat"],
+    [CAPABILITY.ERROR_FEED, "Error Feed is not available on this deployment"],
+    [CAPABILITY.FALCON_AI, "Chat is not available on this deployment"],
     [CAPABILITY.INSTANT_EVAL, "Upgrade to use Instant eval"],
     [CAPABILITY.INSIGHTS, "Upgrade to use Insights"],
     [CAPABILITY.FIX_MY_AGENT, "Upgrade to use Epoch"],

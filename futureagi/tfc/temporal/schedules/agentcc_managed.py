@@ -45,9 +45,6 @@ def drain_managed_settlements_activity():
     try:
         from ee.usage.services.managed_settlement import drain_managed_settlements
     except ImportError:
-        drain_managed_settlements = None
-
-    if drain_managed_settlements is None:
         # A build without the ledger has no managed spend to settle; say so
         # loudly (PLAN 161.1), since a build that bills must never get here.
         logger.warning(
@@ -119,7 +116,10 @@ def reconcile_managed_reservations_activity():
 @temporal_activity(time_limit=600, queue="default")
 def publish_settled_entries_backlog_activity():
     """FA-8a: publish each settled-entries consumer's backlog, late rows included."""
-    from agentcc.services.settled_entries import LedgerUnavailable, publish_backlogs
+    try:
+        from agentcc.services.settled_entries import LedgerUnavailable, publish_backlogs
+    except ImportError:
+        return _skipped("agentcc.services.settled_entries")
 
     try:
         return publish_backlogs()

@@ -512,11 +512,14 @@ class Command(BaseCommand):
                     )
 
                     await ensure_usage_consumer_started_async(client)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - optional billing consumer startup must not fail worker boot
                     log.warning(
                         "billing_consumer_worker_auto_start_failed",
                         error=str(exc),
                     )
+            from tfc.temporal.common.worker import prewarm_workflow_input_types
+
+            prewarm_workflow_input_types(workflows)
 
             def create_worker_kwargs(queue_name: str) -> dict:
                 """Create worker configuration for a specific queue."""

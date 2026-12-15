@@ -15,6 +15,9 @@ class OmegaHubConfig(AppConfig):
         # the erasure receivers on account and organisation deletion (HUB-09).
         from omega_hub import signals, system_checks  # noqa: F401
         from omega_hub.services import erasure  # noqa: F401
+        from omega_hub.services.schema_transition import (
+            ensure_checker_presence_after_migrate,
+        )
         from omega_hub.services.storage import check_storage_config
         from omega_hub.services.storage_provision import provision_after_migrate
 
@@ -37,4 +40,9 @@ class OmegaHubConfig(AppConfig):
                 provision_after_migrate,
                 sender=self,
                 dispatch_uid="omega_hub_storage_provision",
+            )
+            post_migrate.connect(
+                ensure_checker_presence_after_migrate,
+                sender=self,
+                dispatch_uid="omega_hub_ensure_checker_presence",
             )

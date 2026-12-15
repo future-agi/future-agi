@@ -9,6 +9,11 @@ import {
   MenuItem,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { EnterpriseMark } from "src/components/capability-gate";
+import {
+  CAPABILITY,
+  useOptionalFeatureDenied,
+} from "src/hooks/useCapabilities";
 import InheritedBadge from "../components/InheritedBadge";
 import Chip from "@mui/material/Chip";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -814,14 +819,18 @@ export const MODEL_GUARDRAIL_CHECKS = [
 
 function getProviderSummary(check, meta) {
   if (!check || !meta) return null;
+  const cfg = check.config && typeof check.config === "object" ? check.config : {};
+  const provider = cfg.provider || check.provider || meta.provider;
+  const categories = cfg.categories ?? check.categories;
+  const endpoint = cfg.endpoint ?? check.endpoint;
   const parts = [];
-  if (check.provider) parts.push(check.provider);
-  if (check.categories?.length) parts.push(check.categories.join(", "));
-  if (check.endpoint) {
+  if (provider) parts.push(provider);
+  if (categories?.length) parts.push(categories.join(", "));
+  if (endpoint) {
     try {
-      parts.push(new URL(check.endpoint).hostname);
+      parts.push(new URL(endpoint).hostname);
     } catch {
-      parts.push(check.endpoint);
+      parts.push(endpoint);
     }
   }
   return parts.length > 0 ? parts.join(" \u2022 ") : null;
@@ -928,6 +937,7 @@ const GuardrailConfigTab = ({
   const [editingCheck, setEditingCheck] = useState(null);
   const [editingMeta, setEditingMeta] = useState(null);
   const [pendingOff, setPendingOff] = useState(null);
+  const protectDenied = useOptionalFeatureDenied(CAPABILITY.PROTECT);
 
   const config = normalizeGuardrails(guardrails || {});
   const checks = config.checks || {};
@@ -971,35 +981,34 @@ const GuardrailConfigTab = ({
   // The dialog gives the whole check: a saved check as stored apart from the
   // fields the admin changed, or a new one.
   const handleSaveCheck = (checkName, data) => {
-    onChange({
-      ...config,
-      checks: {
-        ...checks,
-        [checkName]: data,
-      },
-    });
-  };
+    const existing = checks[checkName] || {};
+    const { provider: _legacyProvider, ...cleanExisting } = existing;
 
-  const handleToggleCheck = (checkName, enabled, meta) => {
-    // A check that cannot run without its settings (no topics, no scripts,
-    // no keywords) opens them instead of being turned on as it is.
-    if (enabled && meta?.fields && needsSetup(meta, checks[checkName] || {})) {
-      handleEdit(checkName, meta);
-      return;
-    }
-    const existing = checks[checkName] || {
-      action: "block",
-      confidence_threshold: 0.8,
-    };
-    // For model-based checks, preserve provider field on toggle
-    const providerField = meta?.provider ? { provider: meta.provider } : {};
     onChange({
       ...config,
       checks: {
         ...checks,
         [checkName]: {
-          ...existing,
-          ...providerField,
+          ...cleanExisting,
+          ...data,
+          config: data.config ?? cleanExisting.config,
+        },
+      },
+    });
+  };
+
+  const handleToggleCheck = (checkName, enabled, meta) => {
+    const existing = checks[checkName] || {
+      action: "block",
+      confidence_threshold: 0.8,
+    };
+    const { provider: _legacyProvider, ...cleanExisting } = existing;
+    onChange({
+      ...config,
+      checks: {
+        ...checks,
+        [checkName]: {
+          ...cleanExisting,
           enabled,
         },
       },
@@ -1173,6 +1182,9 @@ const GuardrailConfigTab = ({
     const summary = meta?.provider ? getProviderSummary(check, meta) : null;
     const canEnable =
       !meta?.provider || enabled || partnerConfigured(meta, check);
+    const isProtectLocked =
+      protectDenied &&
+      (name === "futureagi-eval" || meta?.provider === "futureagi");
 
     return (
       <Section
@@ -1206,7 +1218,10 @@ const GuardrailConfigTab = ({
               />
             )}
             <Stack>
-              <Typography variant="subtitle2">{label}</Typography>
+              <Stack direction="row" alignItems="center" spacing={0.75}>
+                <Typography variant="subtitle2">{label}</Typography>
+                {isProtectLocked && <EnterpriseMark />}
+              </Stack>
               {hasMeta && meta.description && (
                 <Typography variant="caption" color="text.secondary">
                   {meta.description}
@@ -1231,13 +1246,14 @@ const GuardrailConfigTab = ({
             <Switch
               size="small"
               checked={enabled}
-              disabled={!canEnable}
+              disabled={!canEnable || (isProtectLocked && !enabled)}
               inputProps={{ "aria-label": `Turn ${label} on or off` }}
               onChange={(e) => handleToggleCheck(name, e.target.checked, meta)}
             />
             <IconButton
               size="small"
               aria-label={`Configure ${label}`}
+              disabled={isProtectLocked}
               onClick={() => handleEdit(name, meta)}
             >
               <Iconify icon="solar:pen-linear" width={20} />

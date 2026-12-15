@@ -18,6 +18,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+import tracer.views.dataset as _dataset_views
 from model_hub.models.develop_dataset import Dataset
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -26,18 +27,22 @@ from tracer.serializers.public_dataset_items import (
     PublicDatasetItemsRequestSerializer,
     PublicDatasetItemsResponseSerializer,
 )
+from tracer.services.dataset_export_scope import (
+    workspace_scope_q as _workspace_scope_q,
+)
 from tracer.services.public_dataset_items import (
     PUBLIC_MESSAGES,
     DatasetUnavailable,
     TooManySpans,
     add_dataset_items,
 )
-from tracer.views.dataset import _BULK_VALIDATION_MESSAGES, _workspace_scope_q
 from tracer.views.public_query import (
     PublicApiWriteScope,
     PublicTraceDeleteThrottle,
     _PublicQueryView,
 )
+
+_BULK_VALIDATION_MESSAGES = getattr(_dataset_views, "_BULK_VALIDATION_MESSAGES", ())
 
 _ERRORS = {
     400: ApiErrorResponseSerializer,
