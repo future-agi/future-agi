@@ -62,9 +62,7 @@ class TestRestrictedAllowedHosts:
         settings.ALLOWED_HOSTS = ["api.example"]
         settings.BASE_URL = ""
 
-    def test_first_page_reports_more_and_the_next_page_arguments(
-        self, user, workspace
-    ):
+    def test_first_page_reports_more_and_the_next_page_arguments(self, user, workspace):
         result = _list(user, workspace, limit=1)
 
         assert [row["id"] for row in result["results"]] == [0]

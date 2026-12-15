@@ -449,9 +449,7 @@ DRAIN_BUDGET_SECONDS = 90
 DRAIN_TIME_LIMIT_SECONDS = 180
 
 
-@temporal_activity(
-    max_retries=0, time_limit=DRAIN_TIME_LIMIT_SECONDS, queue="tasks_s"
-)
+@temporal_activity(max_retries=0, time_limit=DRAIN_TIME_LIMIT_SECONDS, queue="tasks_s")
 def drain_feed_alerts() -> None:
     """Recover missed dispatch and process bounded event/delivery batches."""
     started = monotonic()

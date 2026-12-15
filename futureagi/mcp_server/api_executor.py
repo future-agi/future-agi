@@ -229,9 +229,7 @@ def _mcp_pagination(
         previous_link = target.pop("previous")
         target["has_more"] = next_link is not None
         if next_link is not None:
-            next_arguments = _link_arguments(
-                tool, next_link, arguments, previous=False
-            )
+            next_arguments = _link_arguments(tool, next_link, arguments, previous=False)
             if next_arguments is None:
                 # The tool has no argument that reaches the next page.
                 target["more_results_unreachable"] = True

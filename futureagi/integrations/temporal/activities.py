@@ -217,9 +217,7 @@ ERROR_ALERT_BUDGET_SECONDS = 90
 ERROR_ALERT_TIME_LIMIT_SECONDS = 180
 
 
-@temporal_activity(
-    time_limit=POLL_TIME_LIMIT_SECONDS, queue="tasks_s", max_retries=0
-)
+@temporal_activity(time_limit=POLL_TIME_LIMIT_SECONDS, queue="tasks_s", max_retries=0)
 def poll_active_integrations():
     """Dispatch a sync for every connection that is due: an active one once
     its sync interval has passed, one in Error once its retry delay has passed
