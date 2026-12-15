@@ -30,6 +30,13 @@ from tfc.ee_loader import is_cloud_env
 _DEFAULT_DECRYPT_TOKEN = decrypt_token
 logger = structlog.get_logger(__name__)
 
+TOKEN_REFRESH_TIMEOUT = "The connector's token refresh timed out."
+
+
+class TokenRefreshTimeout(Exception):
+    """Building the auth headers, which may refresh an OAuth token, did not
+    finish within the total deadline."""
+
 
 def _mcp_request_error_message(error: BaseException) -> str:
     """User-facing error message for a failed MCP discovery/test call."""
@@ -178,6 +185,9 @@ class MCPConnectorProxy:
     """
 
     TIMEOUT = 30.0  # seconds per call
+    TOKEN_REFRESH_DEADLINE = (
+        20.0  # seconds; caps OAuth refresh + lock wait off the loop
+    )
     _request_id = 0
     # Cache: (connector_id, connector_url, transport, credential_hash)
     #     -> (session_id, endpoint_url)
@@ -733,7 +743,7 @@ class MCPConnectorProxy:
         and the result is a failure.
         """
         try:
-            headers = self._build_headers(connector)
+            headers = await self._build_headers_async(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -755,6 +765,9 @@ class MCPConnectorProxy:
                 return {"success": False, "error": CONNECTOR_CHANGED}
 
             return {"success": True, "tools": tools, "count": len(tools)}
+        except TokenRefreshTimeout:
+            logger.warning("mcp_token_refresh_timeout", connector=connector.name)
+            return {"success": False, "error": TOKEN_REFRESH_TIMEOUT}
         except ConnectorChanged:
             # A token refresh lost to another change: nothing was sent and
             # nothing is saved, the stored state included.
@@ -838,14 +851,7 @@ class MCPConnectorProxy:
         Tries streamable HTTP first, falls back to SSE endpoint.
         """
         try:
-            if getattr(self, "background_analysis", None) is not None:
-                from channels.db import database_sync_to_async
-
-                # OAuth refresh is synchronous. Keep it off the loop so the
-                # background deadline can cancel the awaiting agent promptly.
-                headers = await database_sync_to_async(self._build_headers)(connector)
-            else:
-                headers = self._build_headers(connector)
+            headers = await self._build_headers_async(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -913,6 +919,21 @@ class MCPConnectorProxy:
                     )
                     await self._check_background_async()
                     await asyncio.sleep(self._background_timeout(1))
+        except TokenRefreshTimeout:
+            # A background job past its own deadline reports that instead.
+            await self._check_background_async()
+            logger.warning(
+                "mcp_token_refresh_timeout",
+                connector=connector.name,
+                tool=tool_name,
+            )
+            return {
+                "content": (
+                    f"Error calling {connector.name}.{tool_name}: "
+                    f"{TOKEN_REFRESH_TIMEOUT}"
+                ),
+                "is_error": True,
+            }
         except ConnectorChanged:
             await self._check_background_async()
             return self._connector_changed_tool_result(connector, tool_name)
@@ -1076,6 +1097,27 @@ class MCPConnectorProxy:
             ),
             "is_error": True,
         }
+
+    async def _build_headers_async(self, connector):
+        """``_build_headers`` off the event loop, under one total deadline.
+
+        The work runs in its own thread, so a hanging token endpoint stalls
+        no other turn. At the deadline the caller stops waiting, but the
+        thread may still finish the refresh later; it writes only through a
+        conditional save, so it never overwrites a newer change.
+        Raises ``TokenRefreshTimeout`` at the deadline.
+        """
+        from channels.db import database_sync_to_async
+
+        try:
+            return await asyncio.wait_for(
+                database_sync_to_async(self._build_headers, thread_sensitive=False)(
+                    connector
+                ),
+                timeout=self._background_timeout(self.TOKEN_REFRESH_DEADLINE),
+            )
+        except TimeoutError as e:
+            raise TokenRefreshTimeout(TOKEN_REFRESH_TIMEOUT) from e
 
     def _build_headers(self, connector):
         """Build auth headers for the MCP server."""
