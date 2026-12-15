@@ -62,6 +62,20 @@ func TestResetSecondsFor(t *testing.T) {
 	}
 }
 
+func TestCounterWindowKeyNoCollisionAtMinuteBoundary(t *testing.T) {
+	// At a minute boundary (t % 60 == 0), 60s RPM and 1s RPS share the same
+	// window start timestamp; distinct window suffixes prevent key collision.
+	const minuteBoundary int64 = 1_700_000_040
+	k60 := counterWindowKey("p:", "{org:o}:k", RPMWindowSeconds, minuteBoundary)
+	k1 := counterWindowKey("p:", "{org:o}:k", RPSWindowSeconds, minuteBoundary)
+	if k60 == k1 {
+		t.Fatalf("60s and 1s keys collided at minute boundary: %q", k60)
+	}
+	if !strings.Contains(k1, ":w1:") {
+		t.Errorf("1s key %q missing :w1: window tag", k1)
+	}
+}
+
 type stubMultiConc struct {
 	mu       sync.Mutex
 	renewed  atomic.Int32
@@ -173,8 +187,15 @@ func TestRedis_ThreeReplicasAggregateStrictTPM(t *testing.T) {
 	tpmKey := OrgScopeKey("org-3rep", "tpm")
 	rpmKey := OrgScopeKey("org-3rep", "rpm")
 
-	// Strict TPM rejects a single request whose estimate alone exceeds the ceiling.
-	oversized := []LimitCheck{{Key: tpmKey, Limit: 1000, Cost: 1001, WindowSeconds: RPMWindowSeconds}}
+	// Legacy default (Strict: false) preserves total >= limit so an empty window
+	// admits a single oversized estimate (PR 1 remains 100% additive/compatible).
+	legacyKey := OrgScopeKey("org-3rep-legacy", "tpm")
+	if d := r1.AllowN([]LimitCheck{{Key: legacyKey, Limit: 1000, Cost: 1001, WindowSeconds: RPMWindowSeconds}}); !d.Allowed {
+		t.Fatalf("legacy non-strict empty window: %+v, want allowed", d)
+	}
+
+	// Strict TPM (Strict: true) rejects a single request whose estimate alone exceeds the ceiling.
+	oversized := []LimitCheck{{Key: tpmKey, Limit: 1000, Cost: 1001, WindowSeconds: RPMWindowSeconds, Strict: true}}
 	if d := r1.AllowN(oversized); d.Allowed || d.Refused != 0 {
 		t.Fatalf("oversized single request: %+v, want refused", d)
 	}
@@ -182,14 +203,14 @@ func TestRedis_ThreeReplicasAggregateStrictTPM(t *testing.T) {
 	// Replica 1 reserves 400 tokens + 1 RPM; Replica 2 reserves 400 tokens + 1 RPM.
 	d1 := r1.AllowN([]LimitCheck{
 		{Key: rpmKey, Limit: 10, Cost: 1, WindowSeconds: RPMWindowSeconds},
-		{Key: tpmKey, Limit: 1000, Cost: 400, WindowSeconds: RPMWindowSeconds},
+		{Key: tpmKey, Limit: 1000, Cost: 400, WindowSeconds: RPMWindowSeconds, Strict: true},
 	})
 	if !d1.Allowed || d1.Local {
 		t.Fatalf("replica 1 reserve 400: %+v", d1)
 	}
 	d2 := r2.AllowN([]LimitCheck{
 		{Key: rpmKey, Limit: 10, Cost: 1, WindowSeconds: RPMWindowSeconds},
-		{Key: tpmKey, Limit: 1000, Cost: 400, WindowSeconds: RPMWindowSeconds},
+		{Key: tpmKey, Limit: 1000, Cost: 400, WindowSeconds: RPMWindowSeconds, Strict: true},
 	})
 	if !d2.Allowed || d2.Local {
 		t.Fatalf("replica 2 reserve 400: %+v", d2)
@@ -198,7 +219,7 @@ func TestRedis_ThreeReplicasAggregateStrictTPM(t *testing.T) {
 	// Replica 3 asks for 300 tokens: 800 + 300 = 1100 > 1000 -> refused without spending RPM.
 	d3Refused := r3.AllowN([]LimitCheck{
 		{Key: rpmKey, Limit: 10, Cost: 1, WindowSeconds: RPMWindowSeconds},
-		{Key: tpmKey, Limit: 1000, Cost: 300, WindowSeconds: RPMWindowSeconds},
+		{Key: tpmKey, Limit: 1000, Cost: 300, WindowSeconds: RPMWindowSeconds, Strict: true},
 	})
 	if d3Refused.Allowed || d3Refused.Refused != 1 {
 		t.Fatalf("replica 3 reserve 300: %+v, want refused at TPM check", d3Refused)
@@ -207,7 +228,7 @@ func TestRedis_ThreeReplicasAggregateStrictTPM(t *testing.T) {
 	// Replica 3 asks for 200 tokens: 800 + 200 = 1000 <= 1000 -> admitted.
 	d3OK := r3.AllowN([]LimitCheck{
 		{Key: rpmKey, Limit: 10, Cost: 1, WindowSeconds: RPMWindowSeconds},
-		{Key: tpmKey, Limit: 1000, Cost: 200, WindowSeconds: RPMWindowSeconds},
+		{Key: tpmKey, Limit: 1000, Cost: 200, WindowSeconds: RPMWindowSeconds, Strict: true},
 	})
 	if !d3OK.Allowed || d3OK.Local {
 		t.Fatalf("replica 3 reserve 200: %+v", d3OK)
@@ -228,10 +249,10 @@ func TestRedis_ThreeReplicasAggregateStrictTPM(t *testing.T) {
 	}
 
 	// Replica 2 can now admit 250 tokens (750 + 250 = 1000), but not 251.
-	if d := r2.AllowN([]LimitCheck{{Key: tpmKey, Limit: 1000, Cost: 251}}); d.Allowed {
+	if d := r2.AllowN([]LimitCheck{{Key: tpmKey, Limit: 1000, Cost: 251, Strict: true}}); d.Allowed {
 		t.Fatalf("251 over 750/1000 should be refused: %+v", d)
 	}
-	if d := r2.AllowN([]LimitCheck{{Key: tpmKey, Limit: 1000, Cost: 250}}); !d.Allowed {
+	if d := r2.AllowN([]LimitCheck{{Key: tpmKey, Limit: 1000, Cost: 250, Strict: true}}); !d.Allowed {
 		t.Fatalf("250 over 750/1000 should be admitted: %+v", d)
 	}
 }
@@ -248,6 +269,12 @@ func TestRedis_RPSWindowMixedWithRPM(t *testing.T) {
 			{Key: rpmKey, Limit: 100, Cost: 1, WindowSeconds: RPMWindowSeconds},
 			{Key: rpsKey, Limit: 2, Cost: 1, WindowSeconds: RPSWindowSeconds},
 		}
+	}
+
+	// Wait until early in a 1-second window so all 3 burst calls land in the
+	// same 1s bucket instead of straddling a second boundary.
+	for time.Now().UnixMilli()%1000 >= 100 {
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	for i := 0; i < 2; i++ {

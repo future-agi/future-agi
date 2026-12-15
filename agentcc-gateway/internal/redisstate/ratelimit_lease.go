@@ -2,6 +2,7 @@ package redisstate
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -56,20 +57,23 @@ type MultiConcurrencyLimiter interface {
 	ReleaseN(keys []string, id string, local bool)
 }
 
-// leaseAcquireScript keeps a key's leases in a ZSET of id -> expiry (unix ms).
+// leaseAcquireScript keeps a key's leases in a ZSET of id -> expiry (unix ms)
+// using Redis's own TIME clock so pod wall-clock skew cannot prematurely expire
+// or retain leases across replicas.
 //
 // KEYS[1] = the lease set
-// ARGV[1] = now (unix ms), ARGV[2] = limit, ARGV[3] = lease id, ARGV[4] = ttl (ms)
+// ARGV[1] = limit, ARGV[2] = lease id, ARGV[3] = ttl (ms)
 //
 // Returns 1 when the lease was taken, 0 when the key holds limit leases.
 var leaseAcquireScript = redis.NewScript(`
-local now = tonumber(ARGV[1])
-local ttl = tonumber(ARGV[4])
+local t   = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local ttl = tonumber(ARGV[3])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then
     return 0
 end
-redis.call('ZADD', KEYS[1], now + ttl, ARGV[3])
+redis.call('ZADD', KEYS[1], now + ttl, ARGV[2])
 local cur_pttl = redis.call('PTTL', KEYS[1])
 if cur_pttl < ttl then
     redis.call('PEXPIRE', KEYS[1], ttl)
@@ -78,24 +82,25 @@ return 1
 `)
 
 // leaseAcquireMultiScript atomically acquires a lease across every ZSET key in
-// KEYS only when all keys are under their respective limits.
+// KEYS only when all keys are under their respective limits, using Redis TIME.
 //
 // KEYS[1..n] = lease ZSET keys
-// ARGV[1] = now (unix ms), ARGV[2] = lease id, ARGV[3] = ttl (ms)
-// ARGV[3+i] = limit for KEYS[i]
+// ARGV[1] = lease id, ARGV[2] = ttl (ms)
+// ARGV[2+i] = limit for KEYS[i]
 //
 // Returns {0, i, active_i} on refusal, else {1, 0, active_1, ..., active_n}.
 var leaseAcquireMultiScript = redis.NewScript(`
-local now = tonumber(ARGV[1])
-local id  = ARGV[2]
-local ttl = tonumber(ARGV[3])
+local t   = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local id  = ARGV[1]
+local ttl = tonumber(ARGV[2])
 local n   = #KEYS
 
 local counts = {}
 for i = 1, n do
     redis.call('ZREMRANGEBYSCORE', KEYS[i], '-inf', now)
     local active = redis.call('ZCARD', KEYS[i])
-    local limit  = tonumber(ARGV[3 + i])
+    local limit  = tonumber(ARGV[2 + i])
     if active >= limit then
         return {0, i, active}
     end
@@ -114,15 +119,16 @@ end
 return out
 `)
 
-// leaseRenewMultiScript extends an existing lease's expiry without resurrecting
-// a lease that has already been released or expired.
+// leaseRenewMultiScript extends an existing lease's expiry using Redis TIME
+// without resurrecting a lease that has already been released or expired.
 //
 // KEYS[1..n] = lease ZSET keys
-// ARGV[1] = now (unix ms), ARGV[2] = lease id, ARGV[3] = ttl (ms)
+// ARGV[1] = lease id, ARGV[2] = ttl (ms)
 var leaseRenewMultiScript = redis.NewScript(`
-local now = tonumber(ARGV[1])
-local id  = ARGV[2]
-local ttl = tonumber(ARGV[3])
+local t   = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local id  = ARGV[1]
+local ttl = tonumber(ARGV[2])
 for i = 1, #KEYS do
     local score = tonumber(redis.call('ZSCORE', KEYS[i], id))
     if score ~= nil and score > now then
@@ -147,12 +153,15 @@ func (r *RateLimiter) Acquire(key, id string, limit int64, ttl time.Duration) (b
 	defer cancel()
 	err := r.client.Do(func(rdb redis.UniversalClient) error {
 		n, err := leaseAcquireScript.Run(ctx, rdb, []string{r.prefix + key},
-			time.Now().UnixMilli(), limit, id, ttl.Milliseconds()).Int64()
+			limit, id, ttl.Milliseconds()).Int64()
 		granted = n
 		return err
 	})
 	if err != nil {
 		slog.Debug("redis lease fallback to local", "key", key, "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			r.Release(key, id, false)
+		}
 		return r.localAcquire(key, id, limit, ttl)
 	}
 	return granted == 1, false
@@ -171,10 +180,12 @@ func (r *RateLimiter) AcquireN(checks []LeaseCheck, id string, ttl time.Duration
 		return r.localAcquireN(checks, id, ttl)
 	}
 
+	rawKeys := make([]string, len(checks))
 	keys := make([]string, len(checks))
-	args := make([]interface{}, 0, 3+len(checks))
-	args = append(args, time.Now().UnixMilli(), id, ttl.Milliseconds())
+	args := make([]interface{}, 0, 2+len(checks))
+	args = append(args, id, ttl.Milliseconds())
 	for i, c := range checks {
+		rawKeys[i] = c.Key
 		keys[i] = r.prefix + c.Key
 		args = append(args, c.Limit)
 	}
@@ -192,6 +203,11 @@ func (r *RateLimiter) AcquireN(checks []LeaseCheck, id string, ttl time.Duration
 	})
 	if err != nil {
 		slog.Debug("redis multi-lease fallback to local", "checks", len(checks), "error", err)
+		// Best-effort cleanup so a timed-out AcquireN that committed on Redis
+		// does not hold leases for the full TTL before local fallback runs.
+		if errors.Is(err, context.DeadlineExceeded) {
+			r.ReleaseN(rawKeys, id, false)
+		}
 		return r.localAcquireN(checks, id, ttl)
 	}
 
@@ -236,7 +252,7 @@ func (r *RateLimiter) RenewN(keys []string, id string, ttl time.Duration, local 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	err := r.client.Do(func(rdb redis.UniversalClient) error {
-		return leaseRenewMultiScript.Run(ctx, rdb, full, time.Now().UnixMilli(), id, ttl.Milliseconds()).Err()
+		return leaseRenewMultiScript.Run(ctx, rdb, full, id, ttl.Milliseconds()).Err()
 	})
 	if err != nil {
 		slog.Debug("redis lease renew failed", "keys", len(keys), "error", err)
