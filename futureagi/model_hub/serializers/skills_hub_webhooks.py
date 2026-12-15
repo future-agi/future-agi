@@ -88,7 +88,8 @@ class WebhookDeliveryOut(WebhookSerializer):
     event_id = s.UUIDField()
     event_type = s.CharField()
     skill_id = s.UUIDField(allow_null=True)
-    label = s.CharField(allow_null=True)
+    # The API field shadows Field.label on purpose; the wire name stays "label".
+    label = s.CharField(allow_null=True)  # type: ignore[assignment]
     status = s.ChoiceField(choices=DELIVERY_STATUSES)
     attempts = Integer(min_value=0)
     last_status_code = Integer(allow_null=True)

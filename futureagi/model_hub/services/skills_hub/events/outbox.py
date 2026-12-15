@@ -146,9 +146,7 @@ def _file_index(version: HubSkillVersion | None) -> dict[str, str]:
     if version is None:
         return {}
     return dict(
-        HubSkillFile.objects.filter(version_id=version.pk).values_list(
-            "path", "sha256"
-        )
+        HubSkillFile.objects.filter(version_id=version.pk).values_list("path", "sha256")
     )
 
 

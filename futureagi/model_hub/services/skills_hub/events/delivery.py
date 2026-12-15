@@ -96,7 +96,7 @@ def classify_error(exc: BaseException) -> tuple[str, int | None]:
     if isinstance(exc, SsrfBlocked):
         return ERROR_DESTINATION_BLOCKED, None
     if isinstance(exc, WebhookRejected):
-        status = exc.status
+        status: int | None = exc.status
         if not isinstance(status, int) or not 0 <= status < 1000:
             status = None
         return ERROR_HTTP, status
@@ -297,10 +297,10 @@ def _locked_dispatch_scope(delivery, event):
     return endpoint
 
 
-def _start_send(delivery, event, token):
+def _start_send(delivery, event, token) -> tuple[HubSkillWebhookEndpoint | None, str]:
     """Serialize with disable and workspace deletion, then mark the send started.
 
-    Returns (endpoint, None) when the send may go ahead, else (None, outcome).
+    Returns (endpoint, "") when the send may go ahead, else (None, outcome).
     No DNS or HTTP runs here; the send itself happens after this commits.
     """
     with transaction.atomic():
@@ -314,10 +314,10 @@ def _start_send(delivery, event, token):
         )
         if not started:
             return None, LOST_CLAIM
-    return endpoint, None
+    return endpoint, ""
 
 
-def _finish_failure(delivery, event, token, code: str, status_code) -> str:
+def _finish_failure(delivery, event, token, code: str, status_code: int | None) -> str:
     """Record a failed attempt under the same locks as the dispatch check.
 
     A disable (or workspace deletion) that committed first is seen here and the
@@ -378,10 +378,10 @@ def deliver_one(delivery_id, token) -> str:
             deadline=time.monotonic() + SEND_TIMEOUT_SECONDS,
         )
     except Exception as exc:  # noqa: BLE001 - classified; text may contain the URL
-        code, status_code = classify_error(exc)
+        code, failed_status = classify_error(exc)
         # A send that started before a disable records its attempt but is not
         # retried; the subscription is checked under the endpoint lock.
-        return _finish_failure(delivery, event, token, code, status_code)
+        return _finish_failure(delivery, event, token, code, failed_status)
     return _record_success(delivery, token, status_code)
 
 

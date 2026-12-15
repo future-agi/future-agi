@@ -282,9 +282,7 @@ class WebhookDestinationTests(unittest.TestCase):
             patch("tfc.utils.webhook_delivery._open_pinned_pool") as pool,
         ):
             with self.assertRaises(SsrfBlocked):
-                validate_webhook_url(
-                    "http://receiver.invalid/hook", require_https=True
-                )
+                validate_webhook_url("http://receiver.invalid/hook", require_https=True)
             with self.assertRaises(SsrfBlocked):
                 post_webhook(
                     "http://receiver.invalid/hook",
@@ -306,7 +304,9 @@ class WebhookDestinationTests(unittest.TestCase):
         ):
             open_pool.return_value.request.return_value.status = 200
             validate_webhook_url("http://receiver.invalid/hook")
-            post_webhook("http://receiver.invalid/hook", json={}, headers={}, timeout=10)
+            post_webhook(
+                "http://receiver.invalid/hook", json={}, headers={}, timeout=10
+            )
         # Without a deadline the pool keeps urllib3's own connection class.
         open_pool.return_value.conn_kw.__setitem__.assert_not_called()
 

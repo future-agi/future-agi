@@ -3,8 +3,11 @@
 import hashlib
 import hmac
 import json
+import socket
+import sys
 import threading
 import time
+import traceback
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -49,9 +52,20 @@ def encryption_key(settings):
 
 @pytest.fixture
 def dns():
+    # The patch replaces socket.getaddrinfo for the whole process, and psycopg
+    # resolves the database host through it when a thread opens its own
+    # connection. Only the synthetic receivers (.invalid) get the public test
+    # address; any other name, such as the database host, resolves for real.
+    real_getaddrinfo = socket.getaddrinfo
+
+    def resolve(host, *args, **kwargs):
+        if isinstance(host, str) and host.endswith(".invalid"):
+            return address_info(PUBLIC_ADDRESS)
+        return real_getaddrinfo(host, *args, **kwargs)
+
     with patch(
         "tfc.utils.ssrf_guard.socket.getaddrinfo",
-        return_value=address_info(PUBLIC_ADDRESS),
+        side_effect=resolve,
     ) as resolver:
         yield resolver
 
@@ -346,9 +360,7 @@ def test_endpoint_outside_the_event_scope_is_never_sent(
 ):
     enqueue(hub_skill)
     # Even if a row pointed at another workspace's endpoint, it is not sent.
-    type(endpoint).objects.filter(pk=endpoint.pk).update(
-        workspace=hub_other_workspace
-    )
+    type(endpoint).objects.filter(pk=endpoint.pk).update(workspace=hub_other_workspace)
     assert worker.deliver_due_webhooks()["cancelled"] == 1
     pool.request.assert_not_called()
 
@@ -376,9 +388,7 @@ def test_undecryptable_secret_is_recorded_without_sending(
     assert row.status == "pending"
 
 
-def test_claims_past_the_batch_budget_are_released_unsent(
-    hub_skill, endpoint, pool
-):
+def test_claims_past_the_batch_budget_are_released_unsent(hub_skill, endpoint, pool):
     enqueue(hub_skill)
     with patch.object(worker, "BATCH_BUDGET_SECONDS", -1):
         result = worker.deliver_due_webhooks()
@@ -720,6 +730,18 @@ def run_in_thread(function, outcome, key):
     return thread
 
 
+def stuck(message, thread, outcome):
+    """For a missed signal: whether the thread still runs and what it recorded.
+
+    Alive with nothing recorded means it is blocked, and its stack shows where;
+    otherwise ``outcome`` holds its early return or its ``*_error``.
+    """
+    frame = sys._current_frames().get(thread.ident)
+    where = "".join(traceback.format_stack(frame)) if frame is not None else ""
+    state = f"thread alive: {thread.is_alive()}; outcome: {outcome!r}"
+    return f"{message}; {state}\n{where}"
+
+
 @pytest.mark.django_db(transaction=True)
 def test_a_workspace_deletion_that_wins_the_race_cancels_the_send(
     hub_skill, endpoint, pool, workspace
@@ -744,7 +766,7 @@ def test_a_workspace_deletion_that_wins_the_race_cancels_the_send(
 
     deleter = run_in_thread(delete_workspace, outcome, "deleter")
     try:
-        assert deactivated.wait(10), "The deletion never ran"
+        assert deactivated.wait(10), stuck("The deletion never ran", deleter, outcome)
         sender = run_in_thread(
             lambda: worker.deliver_one(delivery_id, token), outcome, "sender"
         )
@@ -754,7 +776,8 @@ def test_a_workspace_deletion_that_wins_the_race_cancels_the_send(
         commit.set()
     deleter.join(timeout=10)
     sender.join(timeout=10)
-    assert not deleter.is_alive() and not sender.is_alive()
+    assert not deleter.is_alive(), stuck("The deletion never ended", deleter, outcome)
+    assert not sender.is_alive(), stuck("The send never ended", sender, outcome)
     assert "deleter_error" not in outcome and "sender_error" not in outcome, outcome
     assert blocked, "The start check must wait for the uncommitted deletion"
     assert outcome == {"deleter": "committed", "sender": "cancelled"}
@@ -788,7 +811,7 @@ def test_a_disable_between_a_failed_send_and_its_outcome_leaves_the_row_terminal
             lambda: worker.deliver_one(delivery_id, token), outcome, "sender"
         )
         try:
-            assert decided.wait(10), "The send never failed"
+            assert decided.wait(10), stuck("The send never failed", sender, outcome)
             disabler = run_in_thread(
                 lambda: set_enabled(user, workspace, endpoint, False),
                 outcome,
@@ -800,7 +823,8 @@ def test_a_disable_between_a_failed_send_and_its_outcome_leaves_the_row_terminal
             release.set()
         sender.join(timeout=10)
         disabler.join(timeout=10)
-    assert not sender.is_alive() and not disabler.is_alive()
+    assert not sender.is_alive(), stuck("The send never ended", sender, outcome)
+    assert not disabler.is_alive(), stuck("The disable never ended", disabler, outcome)
     assert "sender_error" not in outcome and "disabler_error" not in outcome, outcome
     assert blocked, "A disable must wait while the failed attempt is recorded"
     assert outcome["disabler"]["enabled"] is False
