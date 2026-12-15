@@ -2,6 +2,7 @@ package cache
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -55,9 +56,9 @@ func (e *EdgeCacheHandler) IsEligible(rc *models.RequestContext) bool {
 		return false
 	}
 
-	// Check opt-in requirement.
+	// Check opt-in requirement. Caller-supplied metadata must not satisfy opt-in.
 	if e.requireOptIn {
-		if rc.Metadata["edge_cache_opt_in"] != "true" {
+		if rc.Metadata["edge_cache_opt_in"] != "true" || isCallerMetadataKey(rc, "edge_cache_opt_in") {
 			return false
 		}
 	}
@@ -98,7 +99,7 @@ func (e *EdgeCacheHandler) SetHeaders(rc *models.RequestContext, cacheStatus str
 // CheckConditional checks If-None-Match against cache key for 304 responses.
 // Returns true if the conditional matches (caller should return 304).
 func (e *EdgeCacheHandler) CheckConditional(rc *models.RequestContext, ifNoneMatch string) bool {
-	if !e.enabled || ifNoneMatch == "" {
+	if !e.enabled || ifNoneMatch == "" || !e.IsEligible(rc) {
 		return false
 	}
 	cacheKey, ok := rc.Metadata["cache_key"]
@@ -106,4 +107,13 @@ func (e *EdgeCacheHandler) CheckConditional(rc *models.RequestContext, ifNoneMat
 		return false
 	}
 	return ifNoneMatch == `"`+cacheKey+`"` || ifNoneMatch == cacheKey
+}
+
+func isCallerMetadataKey(rc *models.RequestContext, key string) bool {
+	for _, k := range rc.CustomMetadataKeys {
+		if strings.EqualFold(k, key) {
+			return true
+		}
+	}
+	return false
 }

@@ -21,6 +21,7 @@ import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
 import FormProvider from "src/components/hook-form";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
+import { GOOGLE_SITE_KEY } from "src/config-global";
 import PasswordSentView from "./password-sent-view";
 import logger from "src/utils/logger";
 import RegionSelect from "src/components/RegionSelect";
@@ -28,6 +29,7 @@ import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
   Alert,
   Button,
+  Head,
   Ic,
   LinkBtn,
   Or,
@@ -57,9 +59,7 @@ import {
   rememberSocialProvider,
   signInSearch,
 } from "./social-signup";
-import RecaptchaAlert, {
-  RECAPTCHA_UNAVAILABLE_MESSAGE,
-} from "./recaptcha-alert";
+import RecaptchaAlert from "./recaptcha-alert";
 
 // Why a sign-up submit did not go through. Sent with no email, name or
 // server text.
@@ -93,6 +93,7 @@ const isRecaptchaRejection = (error) =>
 const OTHER_ACCOUNT_DENIALS = new Set([
   OAUTH_DENIAL.accountExists,
   OAUTH_DENIAL.accountInactive,
+  OAUTH_DENIAL.accountAmbiguous,
 ]);
 
 // The next step for a refused Marketplace sign-up. An unverified address must
@@ -126,6 +127,8 @@ export default function JwtRegisterView() {
   const {
     isOSS: ossMode,
     isCloud: cloudMode,
+    accountExists,
+    publicSignupOpen,
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
@@ -150,6 +153,12 @@ export default function JwtRegisterView() {
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  const selfHostedSignupClosed =
+    isOSS &&
+    accountExists &&
+    !publicSignupOpen &&
+    !onboarding_token &&
+    !onboarding_gcp_token;
   // The banner offers the Marketplace next step only while it shows the
   // refusal itself.
   const shownMarketplaceDenial =
@@ -174,11 +183,7 @@ export default function JwtRegisterView() {
       ? Yup.string()
           .required("Password is required")
           .min(8, "Password must be at least 8 characters")
-      : Yup.string().when("$registerSuccess", {
-          is: true,
-          then: (schema) => schema.required("Password is required"),
-          otherwise: (schema) => schema.notRequired(),
-        }),
+      : Yup.string().notRequired(),
     confirmPassword: isOSS
       ? Yup.string()
           .required("Please confirm your password")
@@ -244,7 +249,6 @@ export default function JwtRegisterView() {
   const methods = useForm({
     resolver: yupResolver(RegisterSchema),
     defaultValues,
-    context: { registerSuccess },
   });
 
   const {
@@ -265,9 +269,10 @@ export default function JwtRegisterView() {
     setRecaptchaFailed(false);
     // Progress shows at once: reCAPTCHA can take seconds to load.
     setLoading(true);
-    // No site key on self-hosted, and the backend skips verification there.
+    // Cloud sign-up always sends a proof. A self-hosted install sends one when
+    // it has a site key configured, and signs up without one otherwise.
     let token = "";
-    if (!isOSS) {
+    if (!isOSS || GOOGLE_SITE_KEY) {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {
@@ -427,77 +432,11 @@ export default function JwtRegisterView() {
     }
   };
 
-  const handleLogin = async (data) => {
-    persistReturnTo();
-    // Progress shows at once: reCAPTCHA can take seconds to load.
-    setLoading(true);
-    let token;
-    try {
-      token = await getRecaptchaToken("login");
-    } catch (err) {
-      setLoading(false);
-      // This step's form has no place for an inline message.
-      enqueueSnackbar({
-        message: RECAPTCHA_UNAVAILABLE_MESSAGE,
-        variant: "error",
-      });
-      return;
-    }
-
-    trackEvent(Events.loginClicked, {
-      [PropertyName.status]: true,
-    });
-    try {
-      setLoading(true);
-      const response = await axios.post(endpoints.auth.login, {
-        email: data.email,
-        password: data.password,
-        recaptcha_response: token,
-      });
-      if (response.status === 200) {
-        await login(response);
-        localStorage.setItem("signupProvider", "email");
-        navigate(paths.auth.jwt.setup_org + search);
-        trackEvent(Events.loginClicked, {
-          [PropertyName.status]: true,
-        });
-      }
-      setLoading(false);
-    } catch (error) {
-      clearPendingAuthMethod();
-      setLoading(false);
-      if (error?.detail === "User not found") {
-        // setError("email", {message: "No account found with this email. Please sign up to create one.", type: "focus"}, { shouldFocus: true })
-        setErrorMsg(
-          "No account found with this email. Please sign up to create one",
-        );
-      } else if (error?.result?.error === "Invalid credentials") {
-        // setError("password", {message: "Check your password and try again", type: "focus"}, { shouldFocus: true })
-        setErrorMsg("Enter a valid Email and password combination");
-      } else {
-        setErrorMsg(
-          typeof error === "string"
-            ? error
-            : error?.detail || error?.result?.error,
-        );
-      }
-      if (
-        (error?.statusCode >= 400 && error?.statusCode < 500) ||
-        error?.name === "NotAllowedError"
-      ) {
-        logger.info("Login failed (expected)", error);
-      } else {
-        logger.error("Login failed", error);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const onSubmit = handleSubmit(
     async (data) => {
+      if (registerSuccess) return;
       markAuthMethodPending("email");
-      (await registerSuccess) ? handleLogin(data) : handleSignup(data);
+      await handleSignup(data);
     },
     (formErrors) => {
       // The work-email rule runs in the browser, before handleSignup.
@@ -512,6 +451,9 @@ export default function JwtRegisterView() {
     setSocialLoading(provider);
     persistReturnTo();
     markAuthMethodPending(provider);
+    trackEvent(Events.ssoSignupClicked, {
+      [PropertyName.mode]: provider,
+    });
     try {
       // withCredentials keeps the cookie that ties the provider's callback to
       // this browser.
@@ -733,6 +675,19 @@ export default function JwtRegisterView() {
                 errorMsg={errorMsg}
                 setRegisterSuccess={setRegisterSuccess}
               />
+            ) : selfHostedSignupClosed ? (
+              <>
+                <Head
+                  title="Sign-up is closed"
+                  sub="This self-hosted workspace already has an administrator. Ask your workspace admin for an invite or sign in with an existing account."
+                />
+                <p className="sg-foot">
+                  Already have an account?{" "}
+                  <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
+                    Log in
+                  </LinkBtn>
+                </p>
+              </>
             ) : (
               renderForm
             )}

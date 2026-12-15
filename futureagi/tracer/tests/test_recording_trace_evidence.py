@@ -204,6 +204,56 @@ def _reader_evidence(row):
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            {"fi.simulation.origin": "simulation", "service.name": "worker"},
+            {"fi.simulation.origin": "simulation"},
+        ),
+        (
+            {"fi.simulation.run_id": 1, "fi.simulation.run_test_id": "test"},
+            {"fi.simulation.run_id": 1, "fi.simulation.run_test_id": "test"},
+        ),
+        (
+            {
+                "fi.simulation.run_id": "flat",
+                "fi": {
+                    "simulation": {
+                        "origin": True,
+                        "run_id": "nested",
+                        "run_test_id": 2,
+                        "label": "trial",
+                    },
+                    "region": "local",
+                },
+            },
+            {
+                "fi.simulation.run_id": "flat",
+                "fi": {
+                    "simulation": {"origin": True, "run_id": "nested", "run_test_id": 2}
+                },
+            },
+        ),
+        (
+            '{"fi":{"simulation":{"origin":true}}}',
+            {"fi": {"simulation": {"origin": True}}},
+        ),
+        (json.dumps('{"fi.simulation.run_id":"run"}'), {"fi.simulation.run_id": "run"}),
+        ({"fi.simulation.origin": False, "fi": {"simulation": {"run_id": ""}}}, None),
+        ({"fi": {"simulation": "run"}}, None),
+        ("not JSON", None),
+        ("[]", None),
+        (None, None),
+    ],
+)
+def test_recording_resource_marks_preserve_the_gate_fields(source, expected):
+    marks = simulation_recordings.recording_resource_marks(source)
+
+    assert marks == expected
+    assert _mark_and_runs(marks) == _mark_and_runs(source)
+
+
 # --- Which errors are a statement's own cap ------------------------------------
 
 _QUERY_MEMORY = (

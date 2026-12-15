@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "getyourguide-mcp"
+version: "1.0.0"
+name: "GetYourGuide MCP"
+description: "Check live attraction slot availability and confirm travel experience tickets via GetYourGuide MCP."
+vendor:
+  name: "GetYourGuide"
+  domains:
+    - "getyourguide.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "travel"
+  - "tours"
+  - "experiences"
+tags:
+  - "getyourguide"
+  - "attractions"
+  - "availability"
+  - "mcp"
+docsUrl: "https://integrator.getyourguide.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://integrator.getyourguide.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,7 +1,22 @@
 from rest_framework import serializers
 
+from model_hub.constants import (
+    DEFAULT_DATASET_COLUMN_CONCURRENCY,
+    MAX_DATASET_COLUMN_CONCURRENCY,
+)
 from model_hub.models.api_key import ApiKey
 from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
+
+# The run prompt renderer's formats; "jinja" is the frontend's name for jinja2.
+TEMPLATE_FORMATS = ("f-string", "mustache", "jinja2", "jinja")
+
+
+def validate_template_format(value):
+    if value not in (None, "", *TEMPLATE_FORMATS):
+        raise serializers.ValidationError(
+            "template_format must be one of: " + ", ".join(TEMPLATE_FORMATS) + "."
+        )
+    return value
 
 
 class ApiKeyCreateSerializer(serializers.Serializer):
@@ -38,6 +53,12 @@ class ApiKeyResponseSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The provider's error class for that rejection.",
     )
+    source = serializers.ChoiceField(  # type: ignore[assignment]
+        choices=("model_hub", "gateway"),
+        required=False,
+        default="model_hub",
+        help_text="Origin of the provider key entry ('model_hub' or 'gateway').",
+    )
 
 
 class ApiKeyListResponseSerializer(serializers.Serializer):
@@ -61,6 +82,7 @@ class ApiKeySerializer(serializers.ModelSerializer):
         write_only=True,
     )
     masked_actual_key = serializers.SerializerMethodField()
+    source = serializers.SerializerMethodField()  # type: ignore[assignment]
     config_json = serializers.JSONField(
         required=False,
         allow_null=True,
@@ -69,6 +91,9 @@ class ApiKeySerializer(serializers.ModelSerializer):
 
     def get_masked_actual_key(self, obj):
         return obj.masked_actual_key
+
+    def get_source(self, obj):
+        return "model_hub"
 
     class Meta:
         model = ApiKey
@@ -81,8 +106,14 @@ class ApiKeySerializer(serializers.ModelSerializer):
             "config_json",
             "auth_failed_at",
             "auth_error_class",
+            "source",
         ]
-        read_only_fields = ["organization", "auth_failed_at", "auth_error_class"]
+        read_only_fields = [
+            "organization",
+            "auth_failed_at",
+            "auth_error_class",
+            "source",
+        ]
 
 
 class LitellmSerializer(serializers.Serializer):
@@ -90,7 +121,11 @@ class LitellmSerializer(serializers.Serializer):
     dataset_id = serializers.CharField(max_length=255)
     model = serializers.CharField(max_length=255)
     name = serializers.CharField(max_length=255)
-    concurrency = serializers.IntegerField(default=5)
+    concurrency = serializers.IntegerField(
+        default=DEFAULT_DATASET_COLUMN_CONCURRENCY,
+        min_value=1,
+        max_value=MAX_DATASET_COLUMN_CONCURRENCY,
+    )
     messages = serializers.ListField(
         child=serializers.DictField(child=serializers.CharField()),
         help_text="List of messages with format [{'role': 'user/assistant', 'content': 'text'}]",
@@ -293,6 +328,10 @@ class PromptConfigSerializer(serializers.Serializer):
     #             raise serializers.ValidationError(f"Property '{prop_name}' must specify a 'type'")
 
     #     return value
+
+    def validate_run_prompt_config(self, value):
+        validate_template_format((value or {}).get("template_format"))
+        return value
 
     def validate_messages(self, value):
         if not value:

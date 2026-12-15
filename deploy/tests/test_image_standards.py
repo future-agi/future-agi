@@ -306,6 +306,16 @@ class DockerfileConventions(unittest.TestCase):
             set(re.findall(r"^\s*-\s*(\S+)", text, re.M)), {"DL3008", "DL3018"}
         )
 
+    def test_frontend_yarn_install_cleans_cache_in_the_same_layer(self):
+        runs = [
+            rest
+            for keyword, rest in instructions(ROOT / "frontend/Dockerfile")
+            if keyword == "RUN" and "yarn install" in rest
+        ]
+        self.assertGreaterEqual(len(runs), 1)
+        for command in runs:
+            self.assertIn("yarn cache clean", command)
+
 
 def yaml_jobs(workflow: Path) -> dict:
     import yaml
@@ -2277,6 +2287,72 @@ class FrontendEntrypoint(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(listen, "listen 80;\nlisten [::]:80;\n")
 
+    def test_config_js_writes_and_escapes_ui_feature_flags(self):
+        def generate(**settings):
+            with tempfile.TemporaryDirectory() as directory:
+                config_path = Path(directory) / "config.js"
+                env = {
+                    key: value
+                    for key, value in os.environ.items()
+                    if not key.startswith(("FRONTEND_", "VITE_"))
+                }
+                env["CONFIG_PATH"] = str(config_path)
+                env["FRONTEND_CONFIG_ONLY"] = "true"
+                env.update(settings)
+                result = subprocess.run(
+                    ["sh", str(ROOT / "frontend/docker-entrypoint.sh"), "true"],
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return config_path.read_text(encoding="utf-8")
+
+        default_config = generate()
+        self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
+        self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
+
+        enabled_config = generate(
+            VITE_INSIGHTS_HUB="on",
+            VITE_SKILL_TRACES="true",
+        )
+        self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
+        self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
+
+        tricky_hub = 'on";window.__pwned=1;//\\tail'
+        tricky_skills = 'true\\"\\\\end'
+        escaped_config = generate(
+            VITE_INSIGHTS_HUB=tricky_hub,
+            VITE_SKILL_TRACES=tricky_skills,
+        )
+        self.assertIn(
+            '  VITE_INSIGHTS_HUB: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_SKILL_TRACES: "true\\\\\\"\\\\\\\\end",\n',
+            escaped_config,
+        )
+        if shutil.which("node"):
+            node_script = (
+                "const vm = require('node:vm'); "
+                "const fs = require('node:fs'); "
+                "const sandbox = { window: {} }; "
+                "vm.runInNewContext(fs.readFileSync(0, 'utf8'), sandbox); "
+                "process.stdout.write(JSON.stringify(sandbox.window.__FUTURE_AGI_CONFIG__));"
+            )
+            parsed = subprocess.run(
+                ["node", "-e", node_script],
+                input=escaped_config,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            values = json.loads(parsed.stdout)
+            self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
+            self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
+
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(
             FRONTEND_HTTP_ENABLED="false", FRONTEND_TLS_ENABLED="false"
@@ -2558,8 +2634,31 @@ class NginxSecurityHeaders(unittest.TestCase):
                 "X-Frame-Options",
                 "Referrer-Policy",
                 "Permissions-Policy",
+                "Content-Security-Policy",
             ],
         )
+
+    def test_content_security_policy_directives(self):
+        text = SECURITY_HEADERS.read_text(encoding="utf-8")
+        helm_text = (
+            ROOT / "deploy/helm/futureagi/files/frontend/security-headers.conf"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(text, helm_text)
+        match = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', text)
+        self.assertIsNotNone(match, "Content-Security-Policy header must be present")
+        csp = match.group(1)
+        for directive in (
+            "default-src 'self'",
+            "base-uri 'self'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+        ):
+            self.assertIn(directive, csp)
+        # Never permit arbitrary third-party script origins.
+        script_src = re.search(r"script-src ([^;]+)", csp)
+        self.assertIsNotNone(script_src)
+        self.assertNotIn("https:", script_src.group(1).split())
+        self.assertNotIn("*", script_src.group(1).split())
 
 
 class NginxAccessLog(unittest.TestCase):
@@ -2567,9 +2666,7 @@ class NginxAccessLog(unittest.TestCase):
 
     def test_the_frontend_image_logs_paths_without_query_or_referrer(self):
         text = nginx_config("frontend/nginx.conf")
-        formats = dict(
-            re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text)
-        )
+        formats = dict(re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text))
         servers = nginx_blocks(text, "server")
         self.assertEqual(len(servers), 1)
         used = re.findall(r"access_log\s+\S+\s+(\S+);", servers[0])
@@ -3070,6 +3167,7 @@ class Workflows(unittest.TestCase):
             "simulation-runner": "simulation-runner",
             "dispatch-ee": "ee",
             "release-worker": "bump",
+            "release-insights-agent": "bump",
             "dispatch-docs": "docs",
             "helm-chart": "helm-chart",
             "build-digests": "update-manifest",
@@ -3104,6 +3202,69 @@ class Workflows(unittest.TestCase):
         for built in ("release-worker", "dispatch-ee", "simulation-runner"):
             with self.subTest(job="bump-deployment", built=built):
                 self.assertIn(f"needs.{built}.result == 'success'", bump)
+        # The Insights agent is optional until vars.INSIGHTS_AGENT_RELEASE_REF
+        # is set: the bump takes its outputs but never its result, the job
+        # never fails the run by itself, and its outputs come only from the
+        # registry-verified step. The per-region pin step decides the rest.
+        agent = jobs["release-insights-agent"]
+        agent_if = " ".join(agent["if"].split())
+        self.assertIn("release-insights-agent", jobs["bump-deployment"]["needs"])
+        self.assertNotIn("needs.release-insights-agent.result", bump)
+        self.assertIs(agent["continue-on-error"], True)
+        self.assertIn("vars.INSIGHTS_AGENT_RELEASE_REF != ''", agent_if)
+        for built in ("build", "backend", "code-executor"):
+            with self.subTest(job="release-insights-agent", built=built):
+                self.assertIn(f"needs.{built}.result == 'success'", agent_if)
+        for output in ("digest", "source_sha"):
+            with self.subTest(output=output):
+                self.assertEqual(
+                    agent["outputs"][output],
+                    "${{ steps.verified.outputs." + output + " }}",
+                )
+        self.assertEqual(agent["steps"][-1]["id"], "verified")
+        steps = jobs["bump-deployment"]["steps"]
+        (pin,) = [s for s in steps if s.get("name") == "Pin the Insights agent per region"]
+        (opened,) = [s for s in steps if s.get("name") == "Open bump PR"]
+        (verify,) = [
+            s
+            for s in steps
+            if s.get("name") == "Verify no platform image was left behind"
+        ]
+        # Gate off: the pin step does not run at all, so no values file is
+        # touched by Insights logic and every region gets the plain bump.
+        self.assertEqual(pin["if"], "vars.INSIGHTS_AGENT_RELEASE_REF != ''")
+        self.assertIn("release-insights-agent.py region", pin["run"])
+        # Gate on: an enabled region with no verified agent image fails the
+        # step (region_action exits 1); nothing holds a region back, and the
+        # verify and PR steps cover both regions' values files.
+        for step in (pin, verify, opened):
+            for held in (
+                "hold)",
+                "git checkout --",
+                "INSIGHTS_HELD",
+                "BUMPED_VALUES_FILES",
+                "INSIGHTS_DRAIN",
+                "gh pr comment",
+            ):
+                with self.subTest(step=step["name"], held=held):
+                    self.assertNotIn(held, step["run"])
+        self.assertIn("exit 1", pin["run"])
+        for values in (
+            "eu/gcp/deployment/values.yaml",
+            "us/gcp/deployment/values.yaml",
+        ):
+            with self.subTest(values=values):
+                self.assertIn(values, verify["run"])
+        self.assertIn(
+            "git add eu/gcp/deployment/values.yaml us/gcp/deployment/values.yaml",
+            opened["run"],
+        )
+        self.assertIn("${INSIGHTS_PINNED_REGIONS:+", opened["run"])
+        # Malformed input still stops the job before the PR.
+        self.assertNotIn("continue-on-error", pin)
+        self.assertNotIn("continue-on-error", jobs["bump-deployment"])
+        self.assertLess(steps.index(pin), steps.index(verify))
+        self.assertLess(steps.index(verify), steps.index(opened))
         # The runner's base: the backend this run built, else the registry's.
         (digest,) = [
             s for s in jobs["resolve-sdk"]["steps"] if s.get("id") == "backend"

@@ -1,0 +1,712 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.totango.com/hc/en-us/sections/200315235-API-Documentation",
+    "sha256": "99675a0fbb9cbdf43c3fc3c04d962afd789653c254cbe1574d08108eeeddfce1"
+  },
+  "tools": [
+    {
+      "name": "list_customer_touchpoints",
+      "title": "List Totango customer touchpoints",
+      "description": "Retrieve a paginated list of customer touchpoints from Totango.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/touchpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum customer touchpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_customer_touchpoint",
+      "title": "Get Totango customer touchpoint",
+      "description": "Fetch full details for one Totango customer touchpoint by touchpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/touchpoints/{touchpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "touchpoint_id": {
+            "type": "string",
+            "description": "Totango customer touchpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "touchpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_customer_touchpoint",
+      "title": "Create Totango customer touchpoint",
+      "description": "Create a new customer touchpoint record in Totango.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/touchpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Customer account ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Touchpoint notes"
+          },
+          "touchpoint_type": {
+            "type": "string",
+            "description": "QBR, call, or email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "account_id",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_customer_touchpoint",
+      "title": "Update Totango customer touchpoint",
+      "description": "Update fields on an existing Totango customer touchpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/touchpoints/{touchpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "touchpoint_id": {
+            "type": "string",
+            "description": "Totango customer touchpoint identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Customer account ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Touchpoint notes"
+          },
+          "touchpoint_type": {
+            "type": "string",
+            "description": "QBR, call, or email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "touchpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_customer_touchpoint",
+      "title": "Delete Totango customer touchpoint",
+      "description": "Permanently delete a customer touchpoint from Totango.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/touchpoints/{touchpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "touchpoint_id": {
+            "type": "string",
+            "description": "Totango customer touchpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "touchpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_success_tasks",
+      "title": "List Totango success tasks",
+      "description": "Retrieve a paginated list of success tasks from Totango.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum success tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_success_task",
+      "title": "Get Totango success task",
+      "description": "Fetch full details for one Totango success task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Totango success task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_success_task",
+      "title": "Create Totango success task",
+      "description": "Create a new success task record in Totango.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "CSM task title"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "account_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_success_task",
+      "title": "Update Totango success task",
+      "description": "Update fields on an existing Totango success task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Totango success task identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "CSM task title"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_success_segments",
+      "title": "List Totango success segments",
+      "description": "Retrieve a paginated list of success segments from Totango.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum success segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_success_segment",
+      "title": "Get Totango success segment",
+      "description": "Fetch full details for one Totango success segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Totango success segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_success_segment",
+      "title": "Create Totango success segment",
+      "description": "Create a new success segment record in Totango.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer health segment"
+          },
+          "terms": {
+            "type": "array",
+            "description": "Segment filter terms",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "name",
+          "terms"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_success_segment",
+      "title": "Update Totango success segment",
+      "description": "Update fields on an existing Totango success segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Totango success segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer health segment"
+          },
+          "terms": {
+            "type": "array",
+            "description": "Segment filter terms",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_renewal_objectives",
+      "title": "List Totango renewal objectives",
+      "description": "Retrieve a paginated list of renewal objectives from Totango.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/objectives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum renewal objectives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_renewal_objective",
+      "title": "Get Totango renewal objective",
+      "description": "Fetch full details for one Totango renewal objective by objective_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/objectives/{objective_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objective_id": {
+            "type": "string",
+            "description": "Totango renewal objective identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "objective_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_renewal_objective",
+      "title": "Create Totango renewal objective",
+      "description": "Create a new renewal objective record in Totango.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/objectives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Objective title"
+          },
+          "target_date": {
+            "type": "string",
+            "description": "Completion date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_renewal_objective",
+      "title": "Delete Totango renewal objective",
+      "description": "Permanently delete a renewal objective from Totango.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/objectives/{objective_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objective_id": {
+            "type": "string",
+            "description": "Totango renewal objective identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "objective_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_totango_accounts",
+      "title": "Search Totango accounts",
+      "description": "Query customer accounts by health rank, contract value, and lifecycle stage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/search/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object",
+            "description": "Totango search query JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_totango_usage_event",
+      "title": "Track Totango product usage",
+      "description": "Stream a customer usage event into Totango to update account health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "End user ID"
+          },
+          "activity": {
+            "type": "string",
+            "description": "Feature action name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.totango.com",
+        "required": [
+          "account_id",
+          "user_id",
+          "activity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

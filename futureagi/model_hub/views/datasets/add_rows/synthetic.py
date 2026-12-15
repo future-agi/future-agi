@@ -21,6 +21,7 @@ from model_hub.services.knowledge_base_scope import (
 )
 from model_hub.tasks.develop_dataset import generate_new_columns, generate_new_rows
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -34,7 +35,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -57,6 +59,45 @@ def _request_dataset_queryset(request):
         organization=_request_organization(request),
         deleted=False,
     )
+
+
+def _synthetic_credentials_refusal(gm, request, organization):
+    """Return a structured 400 response when no synthetic LLM provider is configured.
+
+    Runs before column/row mutation or task enqueue so callers receive an
+    immediate actionable 4xx instead of failing asynchronously with
+    SyntheticDataCredentialsError.
+    """
+    try:
+        from ee.agenthub.synthetic_data_agent.provider_resolver import (
+            SyntheticDataCredentialsError,
+            resolve_synthetic_llm_config,
+        )
+        from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
+            DEFAULT_SDA_MODEL_CONFIG,
+        )
+    except ImportError:
+        return None
+
+    workspace = getattr(request, "workspace", None)
+    try:
+        resolve_synthetic_llm_config(
+            model_name=DEFAULT_SDA_MODEL_CONFIG.model_name,
+            provider=DEFAULT_SDA_MODEL_CONFIG.provider,
+            temperature=DEFAULT_SDA_MODEL_CONFIG.temperature,
+            max_tokens=DEFAULT_SDA_MODEL_CONFIG.max_tokens,
+            organization_id=str(organization.id) if organization else None,
+            workspace_id=str(workspace.id) if workspace else None,
+        )
+    except SyntheticDataCredentialsError as exc:
+        from rest_framework import status as drf_status
+
+        return gm.custom_error_response(
+            drf_status.HTTP_400_BAD_REQUEST,
+            str(exc),
+            code="SYNTHETIC_DATA_CREDENTIALS_REQUIRED",
+        )
+    return None
 
 
 class AddSyntheticData(APIView):
@@ -90,6 +131,12 @@ class AddSyntheticData(APIView):
                     return self._gm.bad_request(
                         get_error_message("KNOWLEDGE_BASE_NOT_FOUND")
                     )
+
+            cred_refusal = _synthetic_credentials_refusal(
+                self._gm, request, _request_organization(request)
+            )
+            if cred_refusal is not None:
+                return cred_refusal
 
             columns = validated_data["columns"]
             gen_columns = [col for col in columns if not col.get("skip", False)]

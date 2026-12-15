@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "walmart-marketplace"
+version: "1.0.0"
+name: "Walmart Marketplace"
+description: "Walmart Marketplace Seller API managing catalog items, pricing, WFS inventory, and orders."
+vendor:
+  name: "Walmart"
+  domains:
+    - "marketplace.walmart.com"
+    - "walmartapis.com"
+    - "walmart.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketplace"
+  - "enterprise-retail"
+  - "ecommerce"
+tags:
+  - "walmart"
+  - "wfs"
+  - "items"
+  - "orders"
+docsUrl: "https://developer.walmart.com/doc/us/mp/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.walmart.com/doc/us/mp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

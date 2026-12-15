@@ -362,8 +362,13 @@ export default function AgentConstraintsTab() {
   const [customModel, setCustomModel] = useState("");
 
   const isCodeAgent = isCodeAgentForConstraints(agent);
-  const readOnlyReason = constraintsReadOnlyReason(agent);
-  const controlsDisabled = !canEdit || !isCodeAgent;
+  // The edit route refuses an agent an environment manages (409
+  // managed_by_environment), so its constraints change from there.
+  const managed = Boolean(agent?.managedByEnvironment);
+  const readOnlyReason = managed
+    ? "An environment manages this agent; change it from there."
+    : constraintsReadOnlyReason(agent);
+  const controlsDisabled = !canEdit || !isCodeAgent || managed;
 
   const codeTreeQuery = useCodeTree(agentId, versionId, {
     enabled: !!agent && isCodeAgent && !!versionId,

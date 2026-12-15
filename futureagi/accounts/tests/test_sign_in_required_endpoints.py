@@ -12,6 +12,10 @@ status each case names.
 
 The two-factor status, the count of unused recovery codes and the passkey
 list are read-only metadata and stay outside the sign-in check on purpose.
+
+A session support started for the user signs in as the user but is not the
+user's own sign-in: the routes that add a sign-in factor, mint a key or
+approve a connected app turn it away with ``support_session``.
 """
 
 from collections.abc import Callable
@@ -89,6 +93,9 @@ class Case:
     # A passkey or authenticator app route, where an API key is turned away
     # first with ``api_key_session``.
     factor: bool = False
+    # The one code an API key must get, when the route answers it with a
+    # single known check; otherwise the codes above apply.
+    key_code: str | None = None
 
 
 def _key_client(user, workspace):
@@ -161,6 +168,10 @@ def _policy(account):
         account.organization.require_2fa_grace_period_days,
         account.organization.require_2fa_enforced_at,
     )
+
+
+def _allow_saml_sso(monkeypatch):
+    monkeypatch.setattr("saml2_auth.views._saml_sso_entitled", lambda: True)
 
 
 def _idps(account):
@@ -278,11 +289,14 @@ CASES = {
         allowed=status.HTTP_204_NO_CONTENT,
         factor=True,
     ),
+    # Changing the policy checks the admin's personal sign-in before the
+    # user sign-in check, so an API key is refused with ``api_key_session``.
     "two-factor-policy-update": Case(
         "put",
         POLICY_URL,
         {"require_2fa": True, "require_2fa_grace_period_days": 10},
         _policy,
+        key_code="api_key_session",
     ),
     # The organization already has its one identity provider.
     "idp-upload": Case(
@@ -393,16 +407,207 @@ def account(signed_in_client, user, organization, workspace):
         )
 
 
-@pytest.mark.parametrize("case", list(CASES.values()), ids=list(CASES))
-def test_only_the_users_own_sign_in_gets_past_the_check(
-    case, account, signed_in_client, auth_client, user, workspace
-):
+SUPPORT_REFUSED_CODE = "support_session"
+# The routes that also turn away a session support started for the user: it
+# signs in as the user, but it is not the user's own sign-in.
+OWN_SIGN_IN_ONLY = (
+    "totp-setup",
+    "totp-confirm",
+    "totp-disable",
+    "recovery-codes-regenerate",
+    "passkey-register-options",
+    "passkey-register-verify",
+    "passkey-rename",
+    "passkey-delete",
+    "connected-app-consent",
+    "connected-app-approve",
+    "two-factor-policy-update",
+    "idp-upload",
+    "idp-update",
+    "idp-delete",
+    "slack-install",
+)
+
+
+def _support_client(account):
+    """A client carrying a session support started for the account's user, as
+    the support handoff page hands it to the web app."""
+    from accounts.services.sos_service import start_sos_session
+    from tfc.tests.sign_in import SignedInClient
+
+    access = start_sos_session(account.user, source="test")["access"]
+    client = SignedInClient()
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {access}",
+        HTTP_X_ORGANIZATION_ID=str(account.workspace.organization_id),
+        HTTP_X_WORKSPACE_ID=str(account.workspace.id),
+    )
+    return client
+
+
+@pytest.mark.parametrize("name", OWN_SIGN_IN_ONLY)
+def test_a_support_session_is_turned_away(name, account):
+    """A support session cannot change the user's sign-in factors or approve a
+    connected app, and changes nothing. The user's own sign-in gets through
+    on each of these routes in the parametrized test below."""
+    case = CASES[name]
     if case.needs:
         pytest.importorskip(case.needs)
     if case.setup:
         case.setup(account)
     before = case.snapshot(account)
-    key_codes = KEY_REFUSED_CODES if case.factor else (REFUSED_CODE,)
+
+    response = _send(_support_client(account), case, account)
+
+    _assert_refused(response, (SUPPORT_REFUSED_CODE,))
+    assert case.snapshot(account) == before
+
+
+def test_a_support_session_cannot_mint_a_key(account, signed_in_client):
+    """Minting a key for the user answers only the user's own sign-in."""
+    path = "/accounts/key/generate_secret_key/"
+
+    refused = _support_client(account).post(
+        path, {"key_name": "support-must-not-mint"}, format="json"
+    )
+
+    keys = OrgApiKey.no_workspace_objects
+    _assert_refused(refused, (SUPPORT_REFUSED_CODE,))
+    assert not keys.filter(name="support-must-not-mint").exists()
+
+    allowed = signed_in_client.post(
+        path, {"key_name": "own-sign-in-mints"}, format="json"
+    )
+
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+    assert keys.filter(name="own-sign-in-mints").exists()
+
+
+@pytest.mark.parametrize(
+    ("action", "method", "start_enabled", "after"),
+    [
+        ("enable_key", "post", False, {"enabled": True, "deleted": False}),
+        ("disable_key", "post", True, {"enabled": False, "deleted": False}),
+        ("delete_secret_key", "delete", True, {"enabled": True, "deleted": True}),
+    ],
+)
+def test_a_support_session_cannot_switch_or_delete_a_key(
+    account, signed_in_client, action, method, start_enabled, after
+):
+    """Turning a key on or off, or deleting it, answers only the user's own
+    sign-in, as minting one does."""
+    path = f"/accounts/key/{action}/"
+    key = OrgApiKey.no_workspace_objects.create(
+        name=f"synthetic-{action}",
+        organization=account.organization,
+        workspace=account.workspace,
+        type="user",
+        user=account.user,
+        enabled=start_enabled,
+    )
+    body = {"key_id": str(key.id)}
+    before = {"enabled": start_enabled, "deleted": False}
+
+    refused = getattr(_support_client(account), method)(path, body, format="json")
+
+    _assert_refused(refused, (SUPPORT_REFUSED_CODE,))
+    key.refresh_from_db()
+    assert {"enabled": key.enabled, "deleted": key.deleted} == before
+
+    allowed = getattr(signed_in_client, method)(path, body, format="json")
+
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+    key.refresh_from_db()
+    assert {"enabled": key.enabled, "deleted": key.deleted} == after
+
+
+def test_a_support_session_cannot_read_the_organization_key_pair(
+    account, signed_in_client
+):
+    """The organization's system key pair is shown only to the user's own
+    sign-in."""
+    path = "/accounts/keys/"
+
+    refused = _support_client(account).get(path)
+
+    _assert_refused(refused, (SUPPORT_REFUSED_CODE,))
+    assert "secret_key" not in refused.content.decode()
+
+    allowed = signed_in_client.get(path)
+
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/accounts/organization/invite/",
+            {
+                "emails": ["invited-by-support@futureagi.com"],
+                "org_level": Level.MEMBER,
+            },
+        ),
+        (
+            "/accounts/organization/members/role/",
+            {"user_id": "00000000-0000-0000-0000-000000000000"},
+        ),
+    ],
+    ids=["invite", "role-change"],
+)
+def test_a_support_session_cannot_invite_or_change_a_role(
+    account, signed_in_client, path, body
+):
+    """Inviting someone and changing a role answer only the user's own sign-in."""
+    from accounts.models.organization_invite import OrganizationInvite
+
+    refused = _support_client(account).post(path, body, format="json")
+
+    _assert_refused(refused, (SUPPORT_REFUSED_CODE,))
+    assert not OrganizationInvite.objects.filter(
+        target_email="invited-by-support@futureagi.com"
+    ).exists()
+
+    # The user's own sign-in is not turned away: the view answers it.
+    allowed = signed_in_client.post(path, body, format="json")
+
+    if path.endswith("/invite/"):
+        assert allowed.status_code == status.HTTP_200_OK, allowed.content
+        assert OrganizationInvite.objects.filter(
+            target_email="invited-by-support@futureagi.com"
+        ).exists()
+    else:
+        assert allowed.json().get("code") != SUPPORT_REFUSED_CODE, allowed.content
+        assert allowed.json().get("code") != REFUSED_CODE, allowed.content
+
+
+def test_a_support_session_still_reads_the_users_account(account):
+    """Only the routes above turn it away: it still signs in as the user."""
+    client = _support_client(account)
+
+    status_response = client.get("/accounts/2fa/status/")
+    list_response = client.get("/accounts/passkeys/")
+
+    assert status_response.status_code == status.HTTP_200_OK, status_response.content
+    assert list_response.status_code == status.HTTP_200_OK, list_response.content
+    assert [row["id"] for row in list_response.json()] == [str(account.passkey.id)]
+
+
+@pytest.mark.parametrize("case", list(CASES.values()), ids=list(CASES))
+def test_only_the_users_own_sign_in_gets_past_the_check(
+    case, account, signed_in_client, auth_client, user, workspace, monkeypatch
+):
+    if case.path.startswith(IDP_URL):
+        _allow_saml_sso(monkeypatch)
+    if case.needs:
+        pytest.importorskip(case.needs)
+    if case.setup:
+        case.setup(account)
+    before = case.snapshot(account)
+    if case.key_code:
+        key_codes = (case.key_code,)
+    else:
+        key_codes = KEY_REFUSED_CODES if case.factor else (REFUSED_CODE,)
 
     _assert_refused(_send(_key_client(user, workspace), case, account), key_codes)
     assert case.snapshot(account) == before
@@ -452,9 +657,12 @@ def test_the_read_routes_answer_a_request_with_no_sign_in(account, auth_client):
         assert case.snapshot(account) == before
 
 
-def test_a_member_reads_identity_providers_with_an_api_key(account, user, workspace):
+def test_a_member_reads_identity_providers_with_an_api_key(
+    account, user, workspace, monkeypatch
+):
     """Reading the identity providers stays outside the sign-in check, unlike
     the upload, update and delete above."""
+    _allow_saml_sso(monkeypatch)
     response = _key_client(user, workspace).get(IDP_URL)
 
     assert response.status_code == status.HTTP_200_OK, response.content

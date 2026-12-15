@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lseg-refinitiv"
+version: "1.0.0"
+name: "LSEG Data & Analytics"
+description: "London Stock Exchange Group financial data, Lipper funds, World-Check, and real-time market feeds."
+vendor:
+  name: "LSEG"
+  domains:
+    - "lseg.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "market-data"
+  - "capital-markets"
+  - "institutional-data"
+tags:
+  - "lseg"
+  - "refinitiv"
+  - "eikon"
+  - "esg"
+docsUrl: "https://developers.lseg.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.lseg.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
