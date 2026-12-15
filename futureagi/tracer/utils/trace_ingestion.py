@@ -965,6 +965,51 @@ def _link_prompt_version(
                 )
 
 
+def _normalize_trace_tags(raw_tags: Any) -> list[str]:
+    """Normalize SDK ``tag.tags`` values into an ordered, deduplicated string list."""
+    if raw_tags is None:
+        return []
+    if isinstance(raw_tags, str):
+        stripped = raw_tags.strip()
+        if not stripped:
+            return []
+        try:
+            decoded = json.loads(stripped)
+        except (TypeError, ValueError):
+            if stripped.startswith(("{", "[")) or stripped == "null":
+                return []
+            return [stripped]
+        if isinstance(decoded, list):
+            raw_tags = decoded
+        elif isinstance(decoded, str) and decoded:
+            return [decoded]
+        else:
+            return []
+    if not isinstance(raw_tags, (list, tuple)):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_tags:
+        if item is None:
+            continue
+        text = item if isinstance(item, str) else json.dumps(item)
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
+
+
+def _merge_trace_tags(existing: Any, incoming: Any) -> list[str]:
+    """Merge existing and incoming trace tags preserving order without duplicates."""
+    merged = _normalize_trace_tags(existing)
+    seen = set(merged)
+    for tag in _normalize_trace_tags(incoming):
+        if tag not in seen:
+            seen.add(tag)
+            merged.append(tag)
+    return merged
+
+
 def _prepare_trace_update_data(
     traces_to_update, parsed_data, observation_span_data, all_session_ids
 ):
@@ -995,6 +1040,12 @@ def _prepare_trace_update_data(
         session_key = (session_name, project_id)
         if session_key in all_session_ids:
             traces_to_update[trace_id_str]["session_id"] = all_session_ids[session_key]
+
+    span_tags = _normalize_trace_tags(observation_span_data.get("tags"))
+    if span_tags:
+        traces_to_update[trace_id_str]["tags"] = _merge_trace_tags(
+            traces_to_update[trace_id_str].get("tags"), span_tags
+        )
 
 
 def _eligible_trace_spans(parsed_data_list, all_traces):
@@ -1354,6 +1405,8 @@ def _bulk_update_traces(
                     models.JSONField,
                 ):
                     json_null_ids[field].append(trace_id)
+                if field == "tags":
+                    value = _merge_trace_tags(getattr(trace, "tags", None), value)
                 setattr(trace, field, _sanitize_nonfinite_floats(value))
                 update_fields.add(_UPDATE_FIELD_NAMES.get(field, field))
             traces_to_bulk_update.append(trace)

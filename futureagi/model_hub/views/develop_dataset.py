@@ -9644,26 +9644,42 @@ class EditAndRunUserEvalView(APIView):
                     else:
                         # Per-EDT experiment eval columns are named
                         # "{metric}-{output column}", and every reason column
-                        # starts with "{metric}-". The runners look
-                        # them up with get_or_create(name=...), so leaving the
-                        # old prefix would spawn duplicate columns on re-run.
+                        # starts with "{metric}-". The runners and this view
+                        # look them up with get_or_create(name=...), so leaving
+                        # the old prefix would spawn duplicate columns on
+                        # re-run. The reason columns this view creates above
+                        # are "{metric}-{eval column}-reason", which carry the
+                        # metric prefix twice, so both copies are renamed.
                         old_prefix = f"{old_name}-"
+                        exp_cols = list(
+                            Column.objects.filter(
+                                source__in=[
+                                    SourceChoices.EXPERIMENT_EVALUATION.value,
+                                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+                                    SourceChoices.EVALUATION_REASON.value,
+                                ],
+                                source_id__endswith=f"-sourceid-{eval_metric.id}",
+                                dataset=eval_metric.dataset,
+                                deleted=False,
+                            )
+                        )
+                        old_eval_col_names = {
+                            col.name
+                            for col in exp_cols
+                            if col.source != SourceChoices.EVALUATION_REASON.value
+                        }
                         renamed = []
-                        for col in Column.objects.filter(
-                            source__in=[
-                                SourceChoices.EXPERIMENT_EVALUATION.value,
-                                SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-                                SourceChoices.EVALUATION_REASON.value,
-                            ],
-                            source_id__endswith=f"-sourceid-{eval_metric.id}",
-                            dataset=eval_metric.dataset,
-                            deleted=False,
-                        ):
-                            if col.name.startswith(old_prefix):
-                                col.name = (
-                                    f"{new_name}-{col.name.removeprefix(old_prefix)}"
-                                )
-                                renamed.append(col)
+                        for col in exp_cols:
+                            if not col.name.startswith(old_prefix):
+                                continue
+                            rest = col.name.removeprefix(old_prefix)
+                            if (
+                                col.source == SourceChoices.EVALUATION_REASON.value
+                                and rest.removesuffix("-reason") in old_eval_col_names
+                            ):
+                                rest = f"{new_name}-{rest.removeprefix(old_prefix)}"
+                            col.name = f"{new_name}-{rest}"
+                            renamed.append(col)
                         if renamed:
                             Column.objects.bulk_update(renamed, ["name"])
 

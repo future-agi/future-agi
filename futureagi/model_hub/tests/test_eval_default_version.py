@@ -135,8 +135,7 @@ def test_the_same_through_the_edit_and_run_view(
     uem.dataset.save()
 
     payload = {
-        # A rename is checked like a new eval's name (#10446).
-        "name": "updated_eval",
+        "name": "updated-eval",
         "output_column_id": str(output_column.id),
         "config": {
             "config": {"system_prompt": "edited through view"},

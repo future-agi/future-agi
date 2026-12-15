@@ -430,7 +430,8 @@ def test_the_generated_frontend_files_name_the_run_parameters(path, zod_name):
 
     for key in RUN_PARAMETERS:
         assert re.search(
-            rf"\b{key}: zod\s*\.string\(\)\s*\.uuid\(\)\s*\.optional\(\)", zod_block
+            rf"\b{key}: zod\s*\.(?:string\(\)\s*\.)?(?:uuid|guid)\(\)\s*\.optional\(\)",
+            zod_block,
         ), f"{zod_name} does not declare {key} as an optional uuid"
         parameter = query_parameters.get(key)
         assert parameter is not None, (

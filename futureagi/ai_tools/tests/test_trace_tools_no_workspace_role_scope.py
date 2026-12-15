@@ -166,18 +166,11 @@ def _install_explorer_reader(monkeypatch, spans_by_id: dict[str, CHSpan]):
     cm = MagicMock()
     cm.__enter__.return_value = reader
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: cm)
-    monkeypatch.setattr(
-        "tracer.services.simulation_recordings.read_resource_marked_traces",
-        lambda *_args, **_kwargs: set(),
-    )
-    # The explorer checks each served trace's recording evidence (#10158):
-    # answer it with one clean span per trace, none a simulation recording.
-    spans_by_trace: dict[str, list] = {}
-    for span in spans_by_id.values():
-        spans_by_trace.setdefault(str(span.trace_id), []).append(({}, {}))
+    # The explorer reads the recording evidence of every served trace; these
+    # traces hold no recording marks, so the evidence read finds no rows.
     monkeypatch.setattr(
         "tracer.services.simulation_recordings.evidence_execute",
-        evidence_execute_for(spans_by_trace),
+        evidence_execute_for({}),
     )
     return reader
 

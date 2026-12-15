@@ -117,6 +117,9 @@ const SOURCE_LABELS = {
   composite: "Composite",
 };
 
+// Hosts whose edit of a saved eval goes through edit_and_run_user_eval.
+const RENAMEABLE_EDIT_SOURCES = new Set(["dataset"]);
+
 const SOURCE_NAME_SLUGS = {
   dataset: "dataset",
   experiment: "experiment",
@@ -223,6 +226,11 @@ const EvalPickerConfigFull = ({
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
   const [evalName, setEvalName] = useState("");
+  // A saved eval can be renamed only where its edit saves through
+  // edit_and_run_user_eval, which validates the name and renames the eval's
+  // columns with it. Other hosts drop the name on edit or rename the eval
+  // without its columns, so the name stays locked there.
+  const nameLocked = isEditMode && !RENAMEABLE_EDIT_SOURCES.has(source);
   const [dataReady, setDataReady] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   useEffect(() => {
@@ -1631,6 +1639,7 @@ const EvalPickerConfigFull = ({
           size="small"
           placeholder="e.g. toxicity-check, my-custom-eval"
           value={evalName}
+          disabled={nameLocked}
           onChange={(e) => {
             // Sanitise: lowercase, replace spaces with hyphens, only allow a-z 0-9 _ -
             const raw = e.target.value
@@ -1640,11 +1649,13 @@ const EvalPickerConfigFull = ({
             setEvalName(raw);
             setIsDirty(true);
           }}
-          error={evalName.length >= 51}
+          error={!nameLocked && evalName.length >= 51}
           helperText={
-            evalName.length >= 51
-              ? "Name can't be longer than 50 characters"
-              : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
+            nameLocked
+              ? undefined
+              : evalName.length >= 51
+                ? "Name can't be longer than 50 characters"
+                : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
           }
           FormHelperTextProps={{ sx: { fontSize: "12px", mt: 0.25, mx: 0 } }}
           sx={{ "& .MuiInputBase-root": { fontSize: "12px", height: 32 } }}

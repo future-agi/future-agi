@@ -2081,6 +2081,37 @@ class TestEditAndRunUserEvalView:
         assert reason_column.name == "renamed-exp-eval-output-reason"
         assert other_column.name == "exp-eval-two-output"
 
+        def reason_names():
+            return sorted(
+                Column.objects.filter(
+                    source=SourceChoices.EVALUATION_REASON.value,
+                    source_id=f"{eval_column.id}-sourceid-{metric.id}",
+                    deleted=False,
+                ).values_list("name", flat=True)
+            )
+
+        # No reason column keeps a copy of the old name anywhere, including
+        # the "{metric}-{eval column}-reason" one this view creates.
+        after_rename = reason_names()
+        assert all(
+            name.count("exp-eval") == name.count("renamed-exp-eval")
+            for name in after_rename
+        ), after_rename
+
+        # A later edit that keeps the name finds the renamed reason columns
+        # instead of creating new ones next to them.
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {
+                "name": "renamed-exp-eval",
+                "experiment_id": str(experiment.id),
+                "config": {"model": "gpt-4"},
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert reason_names() == after_rename
+
     def test_edit_and_run_user_eval_nonexistent(
         self, auth_client, dataset, output_column
     ):

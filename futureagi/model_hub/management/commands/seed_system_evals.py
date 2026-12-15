@@ -53,6 +53,8 @@ logger = structlog.get_logger(__name__)
 # 44: add secret_key_detection and prompt_injection_detection to the catalogue.
 # 45: regex_pii_detection no longer accepts "|" in an email TLD and skips SSNs
 #     with an all-zero group (000, 00, 0000) or the never-issued 666 area.
+#     (dev also shipped a 45 for its own system eval YAML updates, #10483; 48
+#     is above it, so installs seeded at either 45 re-seed.)
 # 46: refresh the stored numeric_similarity number parser.
 # 47: payment_agent_policy / payment_policy_adherence (233, 234).
 # 48: secret_key_detection catches PGP, ENCRYPTED and BLOCK private key headers,
@@ -269,6 +271,9 @@ def _yaml_to_template_fields(eval_def):
             config["eval_type_id"] = "CustomPromptEvaluator"
         else:
             config.setdefault("eval_type_id", "AgentEvaluator")
+
+    if eval_def.get("display_name"):
+        config["display_name"] = eval_def["display_name"]
 
     # Permissions
     permissions = eval_def.get("permissions", {})
