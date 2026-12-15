@@ -81,7 +81,7 @@ spec:
               let payload = raw;
               if (!raw.startsWith("{")) {
                 const keyId = process.env.OMEGA_GATEWAY_HOST_EVENTS_KEY_ID || "default";
-                payload = JSON.stringify({ schemaVersion: 1, keys: [{ keyId, secret: raw }] });
+                payload = JSON.stringify({ schemaVersion: "omega-host-events-secrets/v1", keys: [{ keyId, secret: raw }] });
               }
               fs.writeFileSync(outPath, payload, { mode: 0o600 });
               fs.chmodSync(outPath, 0o600);

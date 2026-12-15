@@ -41,6 +41,10 @@ from simulate.services.canonical_json import canonical_digest
 from simulate.services.harness_versioning import archives, hashing
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox.base import SandboxCommandStep
+from simulate.services.hosted_sandbox.guest_files import (
+    read_archive_bytes,
+    read_file_head,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -640,6 +644,25 @@ def seed_ready_bundle(
         stale = stale.exclude(state=HarnessAssembledBundle.State.READY)
     if stale.update(**values, updated_at=timezone.now()):
         bundle.refresh_from_db()
+    elif values["rl_certify_data"] is not None:
+        # A build writes rl-serve.json after its certificate, so the first snapshot of this
+        # same bundle can lack it: the kept row takes it once a later snapshot holds it.
+        without = model._base_manager.filter(
+            id=bundle.id,
+            state=HarnessAssembledBundle.State.READY,
+            bundle_digest=digest,
+            rl_certify_data__isnull=True,
+        )
+        if without.update(
+            rl_certify_data=values["rl_certify_data"], updated_at=timezone.now()
+        ):
+            logger.info(
+                "harness_bundle_cache",
+                outcome="rl_serve_data_added",
+                environment_id=str(job.id),
+                assembly_key=key,
+            )
+            bundle.refresh_from_db()
     return bundle
 
 
@@ -1733,6 +1756,8 @@ def source_check_command(source_digest: str | None) -> str:
 
 
 FAILURE_RECORD_PATH = "/work/failure.json"
+# The tested agent can write this file too, so a larger one is read as unreadable.
+_FAILURE_RECORD_MAX_BYTES = 1024 * 1024
 _FAILURE_DOMAINS = frozenset({"harness", "world", "agent"})
 _FAILURE_FIELDS = ("phase", "stage", "code", "process", "message")
 
@@ -1743,8 +1768,11 @@ def failure_record(sandbox: Any) -> dict[str, Any] | None:
     writes none or it cannot be read."""
     try:
         document = _json_object(
-            sandbox.fs.download_file(
-                FAILURE_RECORD_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
+            read_file_head(
+                sandbox,
+                FAILURE_RECORD_PATH,
+                _FAILURE_RECORD_MAX_BYTES,
+                timeout=_CERTIFY_REPORT_TIMEOUT_SECONDS,
             )
         )
     except Exception as exc:  # noqa: BLE001 - older templates write no record
@@ -1789,13 +1817,21 @@ def reported_excerpt(failure: dict[str, Any], *, audience: str = "staff") -> str
 TOOL_ROUTING_PATH = "/work/authoring/generic-harness/tool-routing-observations.json"
 
 
+def _read_report(
+    sandbox: Any, path: str, max_bytes: int = 8 * 1024 * 1024
+) -> dict[str, Any] | None:
+    return _json_object(
+        read_file_head(
+            sandbox, path, max_bytes, timeout=_CERTIFY_REPORT_TIMEOUT_SECONDS
+        )
+    )
+
+
 def tool_routing_observations(sandbox: Any) -> dict[str, Any] | None:
     """The tools a check's qualification saw reaching the test world, as ALK wrote
     them; ``None`` when absent or unreadable."""
     try:
-        document = _json_object(
-            sandbox.fs.download_file(TOOL_ROUTING_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS)
-        )
+        document = _read_report(sandbox, TOOL_ROUTING_PATH)
     except Exception as exc:  # noqa: BLE001 - older templates write none
         logger.info("harness_tool_routing_unread", error=type(exc).__name__)
         return None
@@ -1821,11 +1857,7 @@ def scenario_proofs(sandbox: Any) -> dict[str, Any] | None:
     """The proofs a validation made of every scenario, ``{key: entry}``; ``None`` when the
     file is absent or unreadable, which reads as "no new proofs"."""
     try:
-        document = _json_object(
-            sandbox.fs.download_file(
-                SCENARIO_PROOFS_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
-            )
-        )
+        document = _read_report(sandbox, SCENARIO_PROOFS_PATH, 64 * 1024 * 1024)
     except Exception as exc:  # noqa: BLE001 - a job that proved nothing writes none
         logger.info("harness_scenario_proofs_unread", error=type(exc).__name__)
         return None
@@ -1919,11 +1951,7 @@ def agent_reading(sandbox: Any) -> dict[str, Any] | None:
     """The agent document a reading wrote, ``{sdk_version, agent}``; ``None`` when it
     is absent or unreadable."""
     try:
-        document = _json_object(
-            sandbox.fs.download_file(
-                AGENT_READING_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
-            )
-        )
+        document = _read_report(sandbox, AGENT_READING_PATH)
     except Exception as exc:  # noqa: BLE001 - a reading that failed writes nothing
         logger.info("harness_agent_reading_unread", error=type(exc).__name__)
         return None
@@ -2089,14 +2117,7 @@ def _filled_files(files: Mapping[str, bytes], paths: list[str]) -> dict[str, byt
 def certify_warnings(sandbox: Any) -> list[dict[str, Any]]:
     """What certifying dropped from or narrowed in the suite; best-effort."""
     try:
-        report = (
-            _json_object(
-                sandbox.fs.download_file(
-                    CERTIFY_REPORT_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
-                )
-            )
-            or {}
-        )
+        report = _read_report(sandbox, CERTIFY_REPORT_PATH) or {}
     except Exception:  # noqa: BLE001 - an older image writes no report
         return []
     warnings: list[dict[str, Any]] = []
@@ -2115,11 +2136,7 @@ def certify_failed_actions(sandbox: Any) -> list[dict[str, str]] | None:
     """The action probes a rejected certify failed, each ``{action, reason}``; ``None``
     when the report is absent or unreadable."""
     try:
-        report = _json_object(
-            sandbox.fs.download_file(
-                ACTION_CERTIFICATION_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
-            )
-        )
+        report = _read_report(sandbox, ACTION_CERTIFICATION_PATH)
     except Exception as exc:  # noqa: BLE001 - a certify can stop before it probes actions
         logger.info("harness_certify_action_report_unread", error=type(exc).__name__)
         return None
@@ -2192,7 +2209,9 @@ def fill_bundle(
             return
         sealed = _filled_files(
             archives.read_archive(
-                sandbox.fs.download_file(_FILL_ARCHIVE, _FILL_DOWNLOAD_TIMEOUT_SECONDS)
+                read_archive_bytes(
+                    sandbox, _FILL_ARCHIVE, timeout=_FILL_DOWNLOAD_TIMEOUT_SECONDS
+                )
             ),
             paths,
         )

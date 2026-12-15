@@ -46,10 +46,10 @@ const (
 type AccountStatus string
 
 const (
-	StatusActive         AccountStatus = "active"
-	StatusPaused         AccountStatus = "paused"
-	StatusCooling        AccountStatus = "cooling"
-	StatusCapped         AccountStatus = "capped"
+	StatusActive  AccountStatus = "active"
+	StatusPaused  AccountStatus = "paused"
+	StatusCooling AccountStatus = "cooling"
+	StatusCapped  AccountStatus = "capped"
 	StatusExpired        AccountStatus = "expired"
 	StatusReauthRequired AccountStatus = "reauth_required"
 )
@@ -394,7 +394,7 @@ type UpdateAccountRequest struct {
 // NormalizeScope validates and defaults scope.
 func NormalizeScope(s Scope) (Scope, error) {
 	switch Scope(strings.TrimSpace(string(s))) {
-	case "", ScopeWorkspacePool, Scope("workspace"):
+	case "", ScopeWorkspacePool:
 		return ScopeWorkspacePool, nil
 	case ScopePersonal:
 		return ScopePersonal, nil

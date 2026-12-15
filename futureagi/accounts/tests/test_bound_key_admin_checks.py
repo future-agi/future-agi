@@ -12,7 +12,7 @@ from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.permissions import RefuseOrgApiKeyChanges, RefusesWorkspaceBoundKey
 from accounts.services.token_service import issue_tokens
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import add_user, make_key, make_organization
@@ -795,9 +795,20 @@ def test_role_change_reads_the_target_after_locking_it():
             level=Level.WORKSPACE_ADMIN, role=Level.to_ws_role(Level.WORKSPACE_ADMIN)
         )
 
-    with patch(
-        "accounts.views.rbac_views.lock_account_and_membership",
-        side_effect=_after(promote),
+    # The role route takes every row it decides on through the shared member
+    # lock; the promotion lands while this request waits for it.
+    from accounts.services import member_role_service
+
+    real_lock = member_role_service.lock_member_role_rows
+
+    def promoted_then_locked(*args, **kwargs):
+        promote()
+        return real_lock(*args, **kwargs)
+
+    with patch.object(
+        member_role_service,
+        "lock_member_role_rows",
+        side_effect=promoted_then_locked,
     ):
         response = _session_client(actor).post(
             f"/accounts/workspace/{workspace.id}/members/role/",
@@ -822,9 +833,15 @@ def test_removal_counts_the_targets_workspaces_after_locking_it():
             user=member, workspace=other
         ).update(is_active=False)
 
+    from accounts.services.member_role_service import lock_member_role_rows
+
+    def _after_role_lock(*args, **kwargs):
+        removed_elsewhere()
+        return lock_member_role_rows(*args, **kwargs)
+
     with patch(
-        "accounts.views.rbac_views.lock_account_and_membership",
-        side_effect=_after(removed_elsewhere),
+        "accounts.views.rbac_views.lock_member_role_rows",
+        side_effect=_after_role_lock,
     ):
         response = _session_client(key.user).delete(
             f"/accounts/workspace/{key.workspace_id}/members/remove/",
@@ -872,11 +889,19 @@ def _level_setup(level):
 
 
 @ADMIN_AND_OWNER
-def test_organization_member_list_stays_in_the_keys_workspace(level):
+def test_organization_member_list_stays_in_the_keys_workspace(level, monkeypatch):
     organization, key, only_other, other = _level_setup(level)
     shared = _in_both_workspaces(organization, key, other)
     url = "/accounts/organization/members/"
 
+    refused = _key_client(key).get(url)
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.data
+    assert only_other.email not in str(refused.data)
+
+    # Exercise the view's own workspace filter independently of the permission gate.
+    monkeypatch.setattr(
+        RefusesWorkspaceBoundKey, "has_permission", lambda self, request, view: True
+    )
     bound = _key_client(key).get(url)
     session = _session_client(key.user).get(url)
 
@@ -956,7 +981,7 @@ def test_workspace_members_view_follows_the_session_callers_level(
     assert response.status_code == expected, response.data
 
 
-def test_organization_member_list_filters_invites_for_a_bound_key():
+def test_organization_member_list_filters_invites_for_a_bound_key(monkeypatch):
     organization, key, _, other = _level_setup(Level.ADMIN)
 
     def invite(email: str, level: int, workspace: Workspace) -> OrganizationInvite:
@@ -972,6 +997,13 @@ def test_organization_member_list_filters_invites_for_a_bound_key():
     invite("own-workspace@example.invalid", Level.MEMBER, key.workspace)
     invite("admin-level@example.invalid", Level.ADMIN, other)
 
+    refused = _key_client(key).get("/accounts/organization/members/")
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.data
+    assert "other-only@example.invalid" not in str(refused.data)
+
+    monkeypatch.setattr(
+        RefusesWorkspaceBoundKey, "has_permission", lambda self, request, view: True
+    )
     response = _key_client(key).get("/accounts/organization/members/")
 
     assert response.status_code == status.HTTP_200_OK, response.data

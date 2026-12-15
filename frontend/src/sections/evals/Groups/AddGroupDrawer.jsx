@@ -7,6 +7,7 @@ import {
   Checkbox,
   Chip,
   CircularProgress,
+  Drawer,
   IconButton,
   List,
   ListItemButton,
@@ -19,7 +20,6 @@ import {
 import { QueryClientContext } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
-import SideDrawer from "src/components/side-drawer";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
 
@@ -143,12 +143,13 @@ const AddGroupDrawer = ({
   const canSave = name.trim().length > 0 && picked.length > 0;
 
   return (
-    <SideDrawer
+    <Drawer
+      anchor="right"
       open={open}
       onClose={handleClose}
-      size="sm"
       PaperProps={{
         sx: {
+          width: { xs: "100%", sm: 460 },
           p: 2.5,
           display: "flex",
           flexDirection: "column",
@@ -294,7 +295,7 @@ const AddGroupDrawer = ({
           {isSubmitting ? "Creating..." : "Create group"}
         </Button>
       </Stack>
-    </SideDrawer>
+    </Drawer>
   );
 };
 

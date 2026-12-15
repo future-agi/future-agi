@@ -72,9 +72,6 @@ channel names it, and futureagi.omega.errors refuses an override). */}}
 {{- $_ := set $out "OMEGA_SQUAD_DELEGATION_ISSUER" $i.url -}}
 {{- $_ := set $out "OMEGA_SQUAD_DELEGATION_KEY_ID" $i.keyId -}}
 {{- $_ := set $out "OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE" (printf "%s/private.pem" (include "futureagi.omega.issuer.keyDir" .)) -}}
-{{- with .Values.omega.gateway.ee.url -}}
-{{- $_ := set $out "OMEGA_EE_INTERNAL_URL" . -}}
-{{- end -}}
 {{- end -}}
 {{- toYaml $out -}}
 {{- end -}}

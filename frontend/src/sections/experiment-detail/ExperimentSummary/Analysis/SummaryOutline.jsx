@@ -119,7 +119,7 @@ export default function SummaryOutline({
       group: "Go to",
       label: `Jump to ${item.label}`,
       keywords: ["jump", "go", "section", "scroll", item.label.toLowerCase()],
-      icon: "solar:list-linear",
+      icon: "mdi:format-list-bulleted",
       run: () => go(item),
     })),
     [shown.map((i) => `${i.id}:${i.label}`).join("|")],

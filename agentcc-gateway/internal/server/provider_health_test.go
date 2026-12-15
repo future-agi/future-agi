@@ -112,6 +112,8 @@ func TestAdaptiveHealthExcludesPipelineOutcomes(t *testing.T) {
 				want := http.StatusOK
 				if scenario == "local-rate-limit" && i == 1 {
 					want = http.StatusTooManyRequests
+				} else if scenario == "output-policy" {
+					want = http.StatusForbidden
 				}
 				// On the line a post-plugin's error does not refuse the answer
 				// (only an output check withholds one): the answer is served,

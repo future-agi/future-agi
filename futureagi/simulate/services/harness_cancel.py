@@ -437,6 +437,7 @@ def _livekit_rooms(job: HostedHarnessJob, config: Mapping[str, Any]) -> Provider
             url=url,
             api_key=api_key,
             api_secret=api_secret,
+            customer_url=True,
         )
     except requests.HTTPError as error:
         if _key_rejected(error):

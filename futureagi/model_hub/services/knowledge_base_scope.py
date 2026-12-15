@@ -57,30 +57,9 @@ def scope_workspace(organization_id, workspace_id):
         return None
 
 
-def knowledge_base_files_for_scope(
-    organization_id, workspace_id, *, organization_wide: bool = False
-):
-    """Return the live knowledge bases usable from a stored scope.
-
-    When ``workspace_id`` is absent and ``organization_wide`` is true (for an
-    explicit organization-wide caller such as Falcon with no workspace), every
-    live knowledge base of the organization is included. Otherwise a missing
-    workspace resolves through the organization's active default workspace.
-    """
-    org_id = getattr(organization_id, "pk", organization_id)
-    ws_id = getattr(workspace_id, "pk", workspace_id)
-    if organization_wide and not ws_id:
-        if not org_id:
-            return KnowledgeBaseFile.no_workspace_objects.none()
-        try:
-            org_uuid = org_id if isinstance(org_id, UUID) else UUID(str(org_id))
-        except (TypeError, ValueError):
-            return KnowledgeBaseFile.no_workspace_objects.none()
-        return KnowledgeBaseFile.no_workspace_objects.filter(
-            organization_id=org_uuid,
-            deleted=False,
-        )
-    workspace = scope_workspace(org_id, ws_id)
+def knowledge_base_files_for_scope(organization_id, workspace_id):
+    """Return the live knowledge bases usable from a stored scope."""
+    workspace = scope_workspace(organization_id, workspace_id)
     if workspace is None:
         return KnowledgeBaseFile.no_workspace_objects.none()
     return KnowledgeBaseFile.no_workspace_objects.filter(
@@ -90,52 +69,34 @@ def knowledge_base_files_for_scope(
     )
 
 
-def resolve_scoped_knowledge_base(
-    kb_id, *, organization_id, workspace_id, organization_wide: bool = False
-):
+def resolve_scoped_knowledge_base(kb_id, *, organization_id, workspace_id):
     """Return knowledge base ``kb_id`` if the stored scope can use it.
 
     Raises ``KnowledgeBaseUnavailable`` otherwise.
     """
-    queryset = knowledge_base_files_for_scope(
-        organization_id,
-        workspace_id,
-        organization_wide=organization_wide,
-    )
+    queryset = knowledge_base_files_for_scope(organization_id, workspace_id)
     kb = queryset.filter(pk=_reference_id(kb_id)).first()
     if kb is None:
         raise KnowledgeBaseUnavailable()
     return kb
 
 
-def knowledge_base_has_indexed_content(kb: KnowledgeBaseFile) -> bool:
-    """Return True when a knowledge base has at least one indexed file ready for use."""
-    from model_hub.models.choices import StatusType
-
-    active_files = kb.files.filter(deleted=False)
-    if active_files.exists():
-        return active_files.filter(status=StatusType.COMPLETED.value).exists()
-    return kb.status in (
-        StatusType.COMPLETED.value,
-        StatusType.PARTIAL_COMPLETED.value,
-    )
-
-
 def resolve_request_knowledge_base(kb_id, request):
     """Return knowledge base ``kb_id`` if the request's workspace can use it.
 
     The workspace must be an active workspace of the request's organization.
-    A request without a workspace can use no knowledge base. Raises
+    A request without a workspace falls back to the organization's default
+    workspace, matching ``scope_workspace`` for stored records. Raises
     ``KnowledgeBaseUnavailable`` otherwise.
     """
     organization = getattr(request, "organization", None) or getattr(
         getattr(request, "user", None), "organization", None
     )
-    workspace = getattr(request, "workspace", None)
-    if organization is None or workspace is None:
+    if organization is None:
         raise KnowledgeBaseUnavailable()
+    workspace = getattr(request, "workspace", None)
     return resolve_scoped_knowledge_base(
         kb_id,
         organization_id=organization.pk,
-        workspace_id=workspace.pk,
+        workspace_id=workspace.pk if workspace is not None else None,
     )

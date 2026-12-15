@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import re
 from collections.abc import Iterator
@@ -261,6 +262,56 @@ def _synthesize_steps_from_timeline(visual: dict[str, Any]) -> list[dict[str, An
     return steps
 
 
+_RLDS_STREAM_CHUNK_BYTES = 64 * 1024
+
+
+def _iter_byte_chunks(response: Any, chunk_size: int) -> Iterator[bytes]:
+    stream_fn = getattr(response, "stream", None)
+    if callable(stream_fn):
+        for chunk in stream_fn(chunk_size):
+            if chunk:
+                yield bytes(chunk)
+        return
+    read_fn = getattr(response, "read", None)
+    if callable(read_fn):
+        while True:
+            try:
+                chunk = read_fn(chunk_size)
+            except TypeError:
+                raw = read_fn()
+                if raw:
+                    yield bytes(raw)
+                return
+            if not chunk:
+                return
+            yield bytes(chunk)
+
+
+def _iter_response_lines(
+    response: Any, *, chunk_size: int = _RLDS_STREAM_CHUNK_BYTES
+) -> Iterator[str]:
+    """Yield UTF-8 text lines incrementally from a storage response stream."""
+    iter_lines_fn = getattr(response, "iter_lines", None)
+    if callable(iter_lines_fn):
+        for raw_line in iter_lines_fn():
+            if isinstance(raw_line, bytes):
+                yield raw_line.decode("utf-8")
+            elif isinstance(raw_line, str):
+                yield raw_line
+        return
+
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    pending = ""
+    for chunk in _iter_byte_chunks(response, chunk_size):
+        pending += decoder.decode(chunk, final=False)
+        while "\n" in pending:
+            line, pending = pending.split("\n", 1)
+            yield line.rstrip("\r")
+    pending += decoder.decode(b"", final=True)
+    if pending:
+        yield from pending.splitlines()
+
+
 def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], str]:
     meta = _as_dict(call.call_metadata)
     visual = _as_dict(meta.get("alk_visual_artifacts"))
@@ -275,9 +326,8 @@ def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], st
             response = get_storage_client().get_object(
                 UPLOAD_BUCKET_NAME, object_key.strip()
             )
-            raw = response.read().decode("utf-8")
             parsed_steps: list[dict[str, Any]] = []
-            for line in raw.splitlines():
+            for line in _iter_response_lines(response):
                 line = line.strip()
                 if not line:
                     continue
@@ -496,6 +546,19 @@ def _iter_export_calls(
         ):
             continue
         yield call, measurement_status
+
+
+# The only places a call's steps come from: the stored RLDS object
+# (``_read_call_rlds_steps``) and the browser timeline
+# (``_synthesize_steps_from_timeline``).
+_STEP_TRAJECTORY_KEYS = ["rlds_trajectory", "timeline"]
+
+
+def has_step_trajectories(queryset: QuerySet[CallExecution]) -> bool:
+    """Whether any call carries steps that an RLDS or SFT export can represent."""
+    return queryset.filter(
+        call_metadata__alk_visual_artifacts__has_any_keys=_STEP_TRAJECTORY_KEYS
+    ).exists()
 
 
 def rlds_jsonl_from_queryset(

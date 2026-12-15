@@ -1483,6 +1483,13 @@ def record_authoring(
         locked.suite_version = suite_version
         locked.content_updated_at = timezone.now()
         locked.save(update_fields=update_fields)
+        from simulate.services.harness_readiness.release import (
+            record_proof_release_checks,
+        )
+
+        record_proof_release_checks(
+            environment_version, default_suite_id=locked.suite_version_id
+        )
         if (
             base_environment is not None
             and environment_version.id != base_environment.id
@@ -1631,6 +1638,25 @@ def _remember_pair(
     pairs[name] = entry
     newest = sorted(pairs.items(), key=lambda item: str(item[1].get("at") or ""))
     metadata["default_pairs"] = dict(newest[-DEFAULT_PAIRS_KEPT:])
+
+
+def pair_default_since(job: HostedHarnessJob, pair: DefaultPair) -> datetime | None:
+    """When the job's pair log (``_remember_pair``) last stamped ``pair``; None when the log
+    has no entry for it or its time is unreadable."""
+    metadata = (job.payload or {}).get("metadata") or {}
+    pairs = metadata.get("default_pairs") if isinstance(metadata, dict) else None
+    entry = (
+        pairs.get(_pair_name(pair.environment, pair.suite))
+        if isinstance(pairs, dict)
+        else None
+    )
+    if not isinstance(entry, dict) or not entry.get("at"):
+        return None
+    try:
+        at = datetime.fromisoformat(str(entry["at"]))
+    except ValueError:
+        return None
+    return at if at.tzinfo is not None else None
 
 
 def _rollback_unavailable(piece: str) -> HostedHarnessError:
@@ -2125,6 +2151,14 @@ def set_defaults(
     locked.payload = payload
     locked.content_updated_at = timezone.now()
     locked.save(update_fields=update_fields)
+    if "environment" in pieces or "suite" in pieces:
+        from simulate.services.harness_readiness.release import (
+            record_proof_release_checks,
+        )
+
+        record_proof_release_checks(
+            environment_version, default_suite_id=locked.suite_version_id
+        )
     if agent_moved and locked.agent_version is not None:
         from simulate.services.harness_agent_versions import mirror_default_status
 

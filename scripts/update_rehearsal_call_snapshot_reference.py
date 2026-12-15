@@ -15,9 +15,11 @@ CHUNK_ROWS = 2500
 TRIALS = 100
 # Reviewed snapshot inventory on the latest-stable source, including BaseModel
 # fields and deprecated fields still mapped by Django. No target-only fields.
+# The customer cost fields (simulate 0129) ship in every release since v1.61.0;
+# the fixture leaves them empty, as released rerun snapshots do.
 SNAPSHOT_FIELDS = '''id created_at updated_at deleted deleted_at call_execution snapshot_timestamp rerun_type
     service_provider_call_id status started_at completed_at ended_at duration_seconds recording_url stereo_recording_url
-    cost_cents stt_cost_cents llm_cost_cents tts_cost_cents vapi_cost_cents call_summary ended_reason overall_score
+    cost_cents customer_cost_cents customer_cost_breakdown stt_cost_cents llm_cost_cents tts_cost_cents vapi_cost_cents call_summary ended_reason overall_score
     response_time_ms assistant_id customer_number call_type message_count transcript_available recording_available
     analysis_data evaluation_data eval_outputs tool_outputs provider_call_data monitor_call_data avg_agent_latency_ms
     user_interruption_count user_interruption_rate user_wpm bot_wpm talk_ratio ai_interruption_count ai_interruption_rate

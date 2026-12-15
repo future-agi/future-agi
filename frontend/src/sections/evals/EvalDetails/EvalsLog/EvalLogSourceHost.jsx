@@ -170,8 +170,9 @@ function TraceBody({ pinned, onClose, revalidate, onViewerReady, onState }) {
         ({ observation_span: span }) =>
           span?.observation_type === "conversation" && !span.parent_span_id,
       ));
-  const changed =
-    (query.isError && (status === 400 || status === 404)) || mismatched;
+  // A missing or out-of-scope trace answers 404; older servers answered 400.
+  const gone = query.isError && (status === 404 || status === 400);
+  const changed = gone || mismatched;
   const validation = useSourceRevalidation(
     query,
     changed,

@@ -27,6 +27,7 @@ from agentcc.services.gateway_client import (
     GatewayClientError,
     _note_missing_admin_token,
     get_gateway_client,
+    resolve_gateway_admin_url,
     resolve_gateway_internal_url,
 )
 from agentcc.services.log_ingestion import ingest_request_logs
@@ -102,6 +103,63 @@ class TestGatewayClient:
         monkeypatch.setenv("AGENTCC_GATEWAY_URL", "http://localhost:8090")
 
         assert resolve_gateway_internal_url() == "http://localhost:8090"
+
+    def test_admin_url_prefers_dedicated_env_and_falls_back(self, monkeypatch):
+        monkeypatch.setenv(
+            "AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway:8080"
+        )
+        monkeypatch.setenv("AGENTCC_ADMIN_URL", "http://agentcc-gateway:8081")
+        assert resolve_gateway_admin_url() == "http://agentcc-gateway:8081"
+
+        monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+        assert resolve_gateway_admin_url() == "http://agentcc-gateway:8080"
+
+    @patch("agentcc.services.gateway_client.httpx.Client")
+    def test_admin_paths_route_to_admin_base_url(self, mock_client_cls):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b'{"status":"ok"}'
+        mock_resp.json.return_value = {"status": "ok"}
+        mock_client_instance = MagicMock()
+        mock_client_instance.__enter__ = MagicMock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = MagicMock(return_value=False)
+        mock_client_instance.request.return_value = mock_resp
+        mock_client_cls.return_value = mock_client_instance
+
+        client = GatewayClient(
+            "http://agentcc-gateway:8080",
+            "token",
+            admin_base_url="http://agentcc-gateway:8081/",
+        )
+        client.get_config()
+        assert mock_client_instance.request.call_args[0] == (
+            "GET",
+            "http://agentcc-gateway:8081/-/config",
+        )
+
+        client.health_check()
+        assert mock_client_instance.request.call_args[0] == (
+            "GET",
+            "http://agentcc-gateway:8080/healthz",
+        )
+
+    def test_get_gateway_client_respects_patched_internal_url_when_admin_url_unset(
+        self, monkeypatch
+    ):
+        monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+        with (
+            patch(
+                "agentcc.services.gateway_client.AGENTCC_ADMIN_URL",
+                "",
+            ),
+            patch(
+                "agentcc.services.gateway_client.AGENTCC_GATEWAY_INTERNAL_URL",
+                "http://patched-gateway:8080",
+            ),
+        ):
+            client = get_gateway_client()
+            assert client.base_url == "http://patched-gateway:8080"
+            assert client.admin_base_url == "http://patched-gateway:8080"
 
     @patch("agentcc.services.gateway_client.httpx.Client")
     def test_health_check(self, mock_client_cls):
@@ -725,345 +783,6 @@ class TestAuthBridgeKeyIdsAndSync:
         )
         assert plain.expires_at is None
 
-    @patch("agentcc.services.auth_bridge.get_gateway_client")
-    def test_sync_does_not_restore_a_key_deleted_while_the_push_is_built(
-        self, mock_get_client, organization, workspace
-    ):
-        kept = AgentccAPIKey.objects.create(
-            gateway_key_id="key_kept",
-            name="kept",
-            organization=organization,
-            workspace=workspace,
-            key_hash="4" * 64,
-        )
-        gone = AgentccAPIKey.objects.create(
-            gateway_key_id="key_gone",
-            name="deleted-mid-sync",
-            organization=organization,
-            workspace=workspace,
-            key_hash="5" * 64,
-        )
-        build_payload = auth_bridge.gateway_key_payload
-
-        def payload_while_a_delete_lands(key):
-            # The key is deleted after the push's keys were read, before it is sent.
-            if key.gateway_key_id == "key_gone":
-                gone.delete()
-            return build_payload(key)
-
-        mock_client = MagicMock()
-        mock_client.list_keys.return_value = {"data": []}
-        mock_client.import_keys.return_value = {"received": 1, "loaded": 1}
-        mock_get_client.return_value = mock_client
-
-        with patch.object(
-            auth_bridge, "gateway_key_payload", payload_while_a_delete_lands
-        ):
-            auth_bridge.sync_keys(org=organization)
-
-        (pushed,), _ = mock_client.import_keys.call_args
-        assert [entry["id"] for entry in pushed] == [kept.gateway_key_id]
-
-    @patch("agentcc.services.auth_bridge.get_gateway_client")
-    def test_sync_goes_on_past_a_revoke_the_gateway_does_not_confirm(
-        self, mock_get_client, organization, workspace
-    ):
-        for key_id, prefix in (("key_refused", "sk-r..."), ("key_revoked", "sk-v...")):
-            AgentccAPIKey.objects.create(
-                gateway_key_id=key_id,
-                name=key_id,
-                organization=organization,
-                workspace=workspace,
-                key_hash=hashlib.sha256(key_id.encode()).hexdigest(),
-                key_prefix=prefix,
-                status=AgentccAPIKey.REVOKED,
-            )
-        mock_client = MagicMock()
-        mock_client.list_keys.return_value = {
-            "data": [
-                {
-                    "id": key_id,
-                    "key_prefix": prefix,
-                    "status": "active",
-                    "metadata": {"org_id": str(organization.id)},
-                }
-                for key_id, prefix in (
-                    ("key_refused", "sk-r..."),
-                    ("key_revoked", "sk-v..."),
-                )
-            ]
-        }
-
-        def revoke(key_id):
-            if key_id == "key_refused":
-                raise GatewayClientError("Gateway returned 502", status_code=502)
-
-        mock_client.revoke_key.side_effect = revoke
-        mock_get_client.return_value = mock_client
-
-        with structlog.testing.capture_logs() as logs:
-            auth_bridge.sync_keys(org=organization)
-
-        assert sorted(c.args[0] for c in mock_client.revoke_key.call_args_list) == [
-            "key_refused",
-            "key_revoked",
-        ]
-        (unconfirmed,) = [
-            log for log in logs if log["event"] == "sync_keys_revokes_unconfirmed"
-        ]
-        assert unconfirmed["gateway_key_ids"] == ["key_refused"]
-
-    @patch("agentcc.services.auth_bridge.get_gateway_client")
-    def test_retire_key_counts_a_key_the_gateway_lacks_as_revoked(
-        self, mock_get_client, organization, workspace
-    ):
-        key = AgentccAPIKey.objects.create(
-            gateway_key_id="key_not_on_gateway",
-            name="not-on-gateway",
-            organization=organization,
-            workspace=workspace,
-        )
-        mock_client = MagicMock()
-        mock_client.revoke_key.side_effect = GatewayClientError(
-            "Gateway returned 404: not found", status_code=404
-        )
-        mock_get_client.return_value = mock_client
-
-        auth_bridge.retire_key(key)
-
-        stored = AgentccAPIKey._base_manager.get(id=key.id)
-        assert stored.status == AgentccAPIKey.REVOKED
-        assert stored.deleted is True
-
-    @patch("agentcc.services.auth_bridge.get_gateway_client")
-    def test_sync_revokes_and_never_loads_a_deleted_workspace_s_keys(
-        self, mock_get_client, organization, workspace, user
-    ):
-        closed = Workspace.no_workspace_objects.create(
-            name="Deleted workspace",
-            organization=organization,
-            is_default=False,
-            is_active=False,
-            created_by=user,
-        )
-        held = AgentccAPIKey.objects.create(
-            gateway_key_id="key_held_by_gateway",
-            name="held",
-            organization=organization,
-            workspace=closed,
-            key_hash="6" * 64,
-            key_prefix="sk-h...",
-        )
-        AgentccAPIKey.objects.create(
-            gateway_key_id="key_lost_by_gateway",
-            name="lost",
-            organization=organization,
-            workspace=closed,
-            key_hash="7" * 64,
-        )
-        mock_client = MagicMock()
-        mock_client.list_keys.return_value = {
-            "data": [
-                {
-                    "id": "key_held_by_gateway",
-                    "key_prefix": "sk-h...",
-                    "status": "active",
-                    "metadata": {"org_id": str(organization.id)},
-                }
-            ]
-        }
-        mock_get_client.return_value = mock_client
-
-        auth_bridge.sync_keys(org=organization)
-
-        mock_client.revoke_key.assert_called_once_with("key_held_by_gateway")
-        held.refresh_from_db()
-        assert held.status == AgentccAPIKey.REVOKED
-        # Neither key is pushed back to the gateway or offered to its startup pull.
-        mock_client.import_keys.assert_not_called()
-        assert (
-            not auth_bridge.gateway_loadable_keys(organization)
-            .filter(workspace=closed)
-            .exists()
-        )
-
-    def test_an_organization_key_with_no_workspace_stays_loadable(
-        self, organization, workspace, user
-    ):
-        Workspace.no_workspace_objects.create(
-            name="Another deleted workspace",
-            organization=organization,
-            is_default=False,
-            is_active=False,
-            created_by=user,
-        )
-        org_key = AgentccAPIKey.objects.create(
-            gateway_key_id="key_org_wide",
-            name="org-wide",
-            organization=organization,
-            workspace=None,
-            key_hash="8" * 64,
-        )
-        # A new row takes the active workspace when saved; this key has none.
-        AgentccAPIKey.no_workspace_objects.filter(pk=org_key.pk).update(workspace=None)
-        org_key.refresh_from_db()
-        assert org_key.workspace_id is None
-        live_workspace_key = AgentccAPIKey.objects.create(
-            gateway_key_id="key_live_workspace",
-            name="live-workspace",
-            organization=organization,
-            workspace=workspace,
-            key_hash="9" * 64,
-        )
-
-        loadable = set(
-            auth_bridge.gateway_loadable_keys(organization).values_list("id", flat=True)
-        )
-
-        assert {org_key.id, live_workspace_key.id} <= loadable
-
-
-def _gateway_answer(status_code, body):
-    """An httpx client whose request returns ``status_code`` with ``body``."""
-    instance = MagicMock()
-    instance.__enter__ = MagicMock(return_value=instance)
-    instance.__exit__ = MagicMock(return_value=False)
-    instance.request.return_value = httpx.Response(
-        status_code, content=body, request=httpx.Request("DELETE", "http://gw/")
-    )
-    return instance
-
-
-class TestGatewayErrorCode:
-    """The client keeps the gateway's structured error code, and nothing else."""
-
-    @pytest.mark.parametrize(
-        "body, code",
-        [
-            (
-                b'{"error":{"type":"server_error","code":"key_not_held_tombstoned",'
-                b'"message":"key not held here"}}',
-                "key_not_held_tombstoned",
-            ),
-            (b'{"error":{"code":"Not A Code!"}}', "gateway_error"),
-            (b"upstream unavailable", "gateway_error"),
-            (b'{"error":"flat"}', "gateway_error"),
-        ],
-    )
-    @patch("agentcc.services.gateway_client.httpx.Client")
-    def test_the_error_code_is_read_from_the_gateway_body(
-        self, mock_client_cls, body, code
-    ):
-        mock_client_cls.return_value = _gateway_answer(503, body)
-
-        with pytest.raises(GatewayClientError) as raised:
-            GatewayClient("http://gw", "token").revoke_key("key_1")
-
-        assert raised.value.status_code == 503
-        assert raised.value.error_code == code
-
-
-@pytest.mark.integration
-class TestRetireKeyNotHeldByTheReplica:
-    """A delete completes when the receiving gateway replica did not hold the key
-    and recorded its revocation for every replica; every other refusal keeps the
-    key."""
-
-    @staticmethod
-    def _key(organization, workspace, key_id):
-        return AgentccAPIKey.objects.create(
-            gateway_key_id=key_id,
-            name=key_id,
-            organization=organization,
-            workspace=workspace,
-        )
-
-    @patch("agentcc.services.auth_bridge.get_gateway_client")
-    def test_retire_key_completes_and_is_audited_as_unconfirmed(
-        self, mock_get_client, organization, workspace
-    ):
-        from accounts.models.audit_log import AuditAction, AuditLog
-
-        key = self._key(organization, workspace, "key_not_held")
-        mock_client = MagicMock()
-        mock_client.revoke_key.side_effect = GatewayClientError(
-            "Gateway returned 503: key not held here",
-            status_code=503,
-            error_code=auth_bridge.KEY_NOT_HELD_TOMBSTONED,
-        )
-        mock_get_client.return_value = mock_client
-
-        auth_bridge.retire_key(key)
-
-        stored = AgentccAPIKey._base_manager.get(id=key.id)
-        assert stored.status == AgentccAPIKey.REVOKED
-        assert stored.deleted is True
-        (entry,) = AuditLog.no_workspace_objects.filter(
-            target_id=key.id, action=AuditAction.GATEWAY_KEY_REVOKED
-        )
-        assert entry.metadata == {
-            "gateway_key_id": "key_not_held",
-            "gateway_unconfirmed": True,
-            "gateway_error_class": "GatewayClientError",
-            "gateway_error_code": auth_bridge.KEY_NOT_HELD_TOMBSTONED,
-        }
-
-    @pytest.mark.parametrize(
-        "status_code, error_code",
-        [
-            (503, "revocation_not_broadcast"),
-            (503, "key_not_held_id_broadcast"),
-            (503, None),
-            (502, "key_not_held_tombstoned"),
-            (None, None),
-        ],
-        ids=[
-            "not-broadcast",
-            "unknown-code",
-            "no-code",
-            "other-status",
-            "transport",
-        ],
-    )
-    @patch("agentcc.services.auth_bridge.get_gateway_client")
-    def test_retire_key_keeps_the_key_on_any_other_refusal(
-        self, mock_get_client, organization, workspace, status_code, error_code
-    ):
-        from accounts.models.audit_log import AuditLog
-
-        key = self._key(organization, workspace, "key_refused")
-        mock_client = MagicMock()
-        mock_client.revoke_key.side_effect = GatewayClientError(
-            "refused", status_code=status_code, error_code=error_code
-        )
-        mock_get_client.return_value = mock_client
-
-        with pytest.raises(GatewayClientError):
-            auth_bridge.retire_key(key)
-
-        key.refresh_from_db()
-        assert key.status == AgentccAPIKey.ACTIVE
-        assert key.deleted is False
-        assert not AuditLog.no_workspace_objects.filter(target_id=key.id).exists()
-
-    @patch("agentcc.services.auth_bridge.get_gateway_client")
-    def test_a_404_still_completes_without_an_unconfirmed_mark(
-        self, mock_get_client, organization, workspace
-    ):
-        from accounts.models.audit_log import AuditLog
-
-        key = self._key(organization, workspace, "key_absent")
-        mock_client = MagicMock()
-        mock_client.revoke_key.side_effect = GatewayClientError(
-            "Gateway returned 404", status_code=404, error_code="key_not_found"
-        )
-        mock_get_client.return_value = mock_client
-
-        auth_bridge.retire_key(key)
-
-        assert AgentccAPIKey._base_manager.get(id=key.id).deleted is True
-        assert not AuditLog.no_workspace_objects.filter(target_id=key.id).exists()
-
 
 @pytest.mark.integration
 class TestLogIngestion:
@@ -1088,6 +807,7 @@ class TestLogIngestion:
                 "cost": 0.001,
                 "status_code": 200,
                 "auth_key_id": "test-key-for-ingest",
+                "metadata": {"org_id": str(organization.id)},
             },
             {
                 "request_id": "ingest-2",
@@ -1097,6 +817,7 @@ class TestLogIngestion:
                 "status_code": 200,
                 "is_stream": True,
                 "auth_key_id": "test-key-for-ingest",
+                "metadata": {"org_id": str(organization.id)},
             },
         ]
         count = ingest_request_logs(logs)
@@ -1129,6 +850,7 @@ class TestLogIngestion:
                     "status_code": 200,
                     "auth_key_id": "test-key-tiny-cost",
                     "metadata": {
+                        "org_id": str(organization.id),
                         "cost": "0.0000004",
                         "cost_source": "provider_reported",
                     },
@@ -1166,6 +888,7 @@ class TestLogIngestion:
                 "provider": "openai",
                 "status_code": 200,
                 "auth_key_id": "test-key-for-webhooks",
+                "metadata": {"org_id": str(organization.id)},
             }
         ]
 
@@ -1211,6 +934,7 @@ class TestLogIngestion:
                 "is_error": True,
                 "guardrail_triggered": True,
                 "auth_key_id": "test-key-for-event-map",
+                "metadata": {"org_id": str(organization.id)},
             }
         ]
 
@@ -1255,6 +979,7 @@ class TestLogIngestion:
                 "status_code": 200,
                 "cost": 0.01,
                 "auth_key_id": "test-key-for-resend",
+                "metadata": {"org_id": str(organization.id)},
             }
             for i in range(2)
         ]
@@ -1287,6 +1012,7 @@ class TestLogIngestion:
             "model": "gpt-4",
             "status_code": 200,
             "auth_key_id": "test-key-for-blank-id",
+            "metadata": {"org_id": str(organization.id)},
         }
 
         assert ingest_request_logs([entry, entry]) == 2
@@ -1317,6 +1043,7 @@ class TestLogIngestion:
             "model": "gpt-5.5",
             "status_code": 429,
             "auth_key_id": "test-key-for-budget-event",
+            "metadata": {"org_id": str(organization.id)},
         }
 
         ingest_request_logs(
@@ -1357,7 +1084,11 @@ class TestLogIngestion:
             provider="sendgrid",
             cooldown_minutes=5,
         )
-        entry = {"model": "gpt-5.5", "auth_key_id": "test-key-for-email-alert"}
+        entry = {
+            "model": "gpt-5.5",
+            "auth_key_id": "test-key-for-email-alert",
+            "metadata": {"org_id": str(organization.id)},
+        }
         failed = {**entry, "status_code": 500, "error_message": "upstream failed"}
 
         ingest_request_logs([{**entry, "request_id": "email-ok", "status_code": 200}])

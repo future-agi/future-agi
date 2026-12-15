@@ -7,6 +7,7 @@ is replaced, by a task that waits until it is stopped.
 
 import asyncio
 from unittest.mock import patch
+from urllib.parse import quote
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -57,7 +58,9 @@ def falcon_environment(settings):
 async def open_falcon_socket(user, workspace):
     token = await sync_to_async(lambda: issue_tokens(user)["access"])()
     socket = WebsocketCommunicator(
-        APPLICATION, f"/ws/falcon-ai/?token={token}&workspace_id={workspace.pk}"
+        APPLICATION,
+        f"/ws/falcon-ai/?workspace_id={workspace.pk}",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
     )
     connected, code = await socket.connect(timeout=10)
     assert connected, code
@@ -160,9 +163,14 @@ def test_falcon_socket_rechecks_membership_after_the_default_interval(
     asyncio.run(run())
 
 
-def test_falcon_socket_for_a_remaining_membership_stays_open(falcon_environment):
+def test_removal_closes_the_falcon_socket_in_another_organization_at_once(
+    falcon_environment, settings
+):
     from sockets.tests.test_membership_revalidation import add_membership
 
+    # No client frame is sent after the removal and pushes reuse the last
+    # check for the whole test, so only the removal's notice can close it.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
     org, owner, workspace, _ = create_organization()
     elsewhere, _, elsewhere_workspace, _ = create_organization()
     member = create_member(org, workspace)
@@ -173,14 +181,147 @@ def test_falcon_socket_for_a_remaining_membership_stays_open(falcon_environment)
         try:
             agent_run = await start_agent_run(remaining, falcon_environment)
             await sync_to_async(remove_member)(owner, member)
-            assert await remaining.receive_nothing(timeout=0.5)
-            assert not agent_run.done()
-            await remaining.send_json_to({"type": "ping"})
-            assert await remaining.receive_json_from(timeout=10) == {"type": "pong"}
+            # Removal retires every access token of the user, as for HTTP
+            # requests. The socket bound to the organization the user stays
+            # in closes as signed out, not for membership, and its run stops.
+            events = await outputs(remaining)
+            assert (frames(events), closed(events)) == ([], [4003])
+            await wait_until_done(agent_run)
+            assert agent_run.cancelled()
         finally:
             for task in falcon_environment:
                 task.cancel()
             await remaining.disconnect()
+
+    asyncio.run(run())
+
+
+def test_falcon_notice_naming_another_organization_closes_on_a_retired_token(
+    falcon_environment, settings
+):
+    from accounts.models.auth_token import AuthToken
+    from sockets.tests.test_membership_revalidation import (
+        add_membership,
+        notify_membership_changed,
+    )
+
+    # No client frame is sent after the tokens are retired and pushes reuse
+    # the last check for the whole test, so only the notice can close it.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
+    left, _, left_workspace, _ = create_organization()
+    stays, _, stays_workspace, _ = create_organization()
+    member = create_member(left, left_workspace)
+    add_membership(member, stays, stays_workspace)
+
+    def retire_tokens():
+        AuthToken.objects.filter(user=member, is_active=True).update(is_active=False)
+
+    async def run():
+        socket = await open_falcon_socket(member, stays_workspace)
+        try:
+            agent_run = await start_agent_run(socket, falcon_environment)
+            await sync_to_async(retire_tokens)()
+            # The notice names the organization the user left, not this
+            # socket's; leaving it retired the user's tokens.
+            await notify_membership_changed(member, left)
+            events = await outputs(socket)
+            assert (frames(events), closed(events)) == ([], [4003])
+            await wait_until_done(agent_run)
+            assert agent_run.cancelled()
+        finally:
+            for task in falcon_environment:
+                task.cancel()
+            await socket.disconnect()
+
+    asyncio.run(run())
+
+
+def test_falcon_socket_closes_and_stops_its_run_when_the_session_ends(
+    falcon_environment,
+):
+    from accounts.models.auth_token import AuthToken
+    from sockets.membership import revalidate_user_sockets
+
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+
+    def end_sessions():
+        # As a password reset does: retire every token, then notify.
+        AuthToken.objects.filter(user=member, is_active=True).update(is_active=False)
+        revalidate_user_sockets(member.pk)
+
+    async def run():
+        socket = await open_falcon_socket(member, workspace)
+        try:
+            agent_run = await start_agent_run(socket, falcon_environment)
+            await sync_to_async(end_sessions)()
+            events = await outputs(socket)
+            assert (frames(events), closed(events)) == ([], [4003])
+            await wait_until_done(agent_run)
+            assert agent_run.cancelled()
+        finally:
+            for task in falcon_environment:
+                task.cancel()
+            await socket.disconnect()
+
+    asyncio.run(run())
+
+
+def test_logout_closes_the_falcon_socket_and_stops_its_run(falcon_environment):
+    from rest_framework.test import APIClient
+
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+
+    def sign_in():
+        return issue_tokens(member)["access"]
+
+    def log_out(token):
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + token)
+        response = client.post("/accounts/logout/", {}, format="json")
+        assert response.status_code == 200, response.content
+
+    async def open_with(token):
+        socket = WebsocketCommunicator(
+            APPLICATION,
+            f"/ws/falcon-ai/?workspace_id={workspace.pk}",
+            subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
+        )
+        connected, code = await socket.connect(timeout=10)
+        assert connected, code
+        await socket.send_json_to({"type": "ping"})
+        assert await socket.receive_json_from(timeout=10) == {"type": "pong"}
+        return socket
+
+    async def run():
+        logged_out_token = await sync_to_async(sign_in)()
+        other_token = await sync_to_async(sign_in)()
+        logged_out = await open_with(logged_out_token)
+        other = await open_with(other_token)
+        try:
+            agent_run = await start_agent_run(logged_out, falcon_environment)
+            other_run = await start_agent_run(other, falcon_environment)
+
+            await sync_to_async(log_out)(logged_out_token)
+            events = await outputs(logged_out)
+            assert (frames(events), closed(events)) == ([], [4003])
+            await wait_until_done(agent_run)
+            # Stopped because access ended, so the run saves no answer, and
+            # the socket's later checks refuse too.
+            assert agent_run.cancelled()
+            assert agent_run._run_access_ended is True
+            assert agent_run._run_access_refused.__self__._access_refused()
+
+            # The user's other sign-in keeps its socket and run.
+            assert not other_run.done()
+            await other.send_json_to({"type": "ping"})
+            assert await other.receive_json_from(timeout=10) == {"type": "pong"}
+        finally:
+            for task in falcon_environment:
+                task.cancel()
+            await logged_out.disconnect()
+            await other.disconnect()
 
     asyncio.run(run())
 

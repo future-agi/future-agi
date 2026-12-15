@@ -1,156 +1,100 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
-const mockPost = vi.fn();
-const mockEnqueueSnackbar = vi.fn();
-const mockSetSession = vi.fn();
-const mockSetRefreshToken = vi.fn();
-const mockLoggerError = vi.fn();
-const mockLoggerDebug = vi.fn();
+const mocks = vi.hoisted(() => ({
+  post: vi.fn(),
+  enqueueSnackbar: vi.fn(),
+  user: { email: "alice@example.com", signs_in_with_sso: false },
+}));
 
 vi.mock("src/utils/axios", () => ({
-  default: {
-    post: (...args) => mockPost(...args),
-  },
+  default: { post: mocks.post },
   endpoints: {
     auth: {
-      changePassword: "/accounts/change-password/",
+      passwordResetInitiate: "/accounts/password-reset-initiate/",
     },
   },
 }));
 
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ user: mocks.user }),
+}));
+
 vi.mock("src/components/snackbar", () => ({
-  useSnackbar: () => ({
-    enqueueSnackbar: mockEnqueueSnackbar,
-  }),
-}));
-
-vi.mock("src/auth/context/jwt/utils", () => ({
-  setSession: (...args) => mockSetSession(...args),
-  setRefreshToken: (...args) => mockSetRefreshToken(...args),
-}));
-
-vi.mock("src/utils/logger", () => ({
-  default: {
-    error: (...args) => mockLoggerError(...args),
-    debug: (...args) => mockLoggerDebug(...args),
-  },
+  useSnackbar: () => ({ enqueueSnackbar: mocks.enqueueSnackbar }),
 }));
 
 import AccountChangePassword from "../account-change-password";
 
+const renderWithQuery = () => {
+  const client = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <AccountChangePassword />
+    </QueryClientProvider>,
+  );
+};
+
 describe("AccountChangePassword", () => {
   beforeEach(() => {
-    mockPost.mockReset();
-    mockEnqueueSnackbar.mockReset();
-    mockSetSession.mockReset();
-    mockSetRefreshToken.mockReset();
-    mockLoggerError.mockReset();
-    mockLoggerDebug.mockReset();
+    mocks.post.mockReset();
+    mocks.enqueueSnackbar.mockReset();
+    mocks.user = { email: "alice@example.com", signs_in_with_sso: false };
   });
 
-  it("calls the change-password API, rotates tokens, and never logs passwords", async () => {
-    const onSuccess = vi.fn();
-    mockPost.mockResolvedValue({
-      status: 200,
-      data: {
-        status: true,
-        result: {
-          message: "Password changed successfully.",
-          access: "fresh-access-token",
-          refresh: "fresh-refresh-token",
-        },
-      },
-    });
+  it("sends a real password reset request for the signed-in user email", async () => {
+    mocks.post.mockResolvedValueOnce({ status: 200, data: { status: true } });
+    renderWithQuery();
 
-    render(<AccountChangePassword onSuccess={onSuccess} />);
-
-    fireEvent.change(screen.getByPlaceholderText("Enter current password"), {
-      target: { value: "CurrentPass1!" },
+    const button = screen.getByRole("button", {
+      name: /send password reset link/i,
     });
-    fireEvent.change(screen.getByPlaceholderText("New password"), {
-      target: { value: "UpdatedPass9!" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Confirm new password"), {
-      target: { value: "UpdatedPass9!" },
-    });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
 
-    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
-
-    await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledWith("/accounts/change-password/", {
-        current_password: "CurrentPass1!",
-        new_password: "UpdatedPass9!",
-        repeat_password: "UpdatedPass9!",
-      });
-    });
-
-    expect(mockSetSession).toHaveBeenCalledWith("fresh-access-token");
-    expect(mockSetRefreshToken).toHaveBeenCalledWith("fresh-refresh-token");
-    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
-      "Password changed successfully.",
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        "/accounts/password-reset-initiate/",
+        { email: "alice@example.com" },
+      ),
+    );
+    expect(
+      await screen.findByText(
+        /a link to change your password has been sent to alice@example\.com/i,
+      ),
+    ).toBeInTheDocument();
+    expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
+      "A link to change your password has been sent to your email",
       { variant: "success" },
     );
-    expect(onSuccess).toHaveBeenCalledTimes(1);
-    expect(mockLoggerDebug).not.toHaveBeenCalled();
   });
 
-  it("surfaces real API errors instead of faking success", async () => {
-    const onSuccess = vi.fn();
-    mockPost.mockRejectedValue({
-      response: {
-        status: 400,
-        data: { message: "Current password is incorrect." },
-      },
-    });
+  it("shows an error alert when the reset request fails", async () => {
+    mocks.post.mockRejectedValueOnce(new Error("network error"));
+    renderWithQuery();
 
-    render(<AccountChangePassword onSuccess={onSuccess} />);
-
-    fireEvent.change(screen.getByPlaceholderText("Enter current password"), {
-      target: { value: "WrongPass1!" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("New password"), {
-      target: { value: "UpdatedPass9!" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Confirm new password"), {
-      target: { value: "UpdatedPass9!" },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
-
-    await waitFor(() => {
-      expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
-        "Current password is incorrect.",
-        { variant: "error" },
-      );
-    });
-
-    expect(mockSetSession).not.toHaveBeenCalled();
-    expect(mockSetRefreshToken).not.toHaveBeenCalled();
-    expect(onSuccess).not.toHaveBeenCalled();
-  });
-
-  it("blocks submission when new password matches current password", async () => {
-    render(<AccountChangePassword />);
-
-    fireEvent.change(screen.getByPlaceholderText("Enter current password"), {
-      target: { value: "SamePass1!" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("New password"), {
-      target: { value: "SamePass1!" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Confirm new password"), {
-      target: { value: "SamePass1!" },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /send password reset link/i }),
+    );
 
     expect(
       await screen.findByText(
-        "New password must be different than current password",
+        /failed to send password reset link\. please try again\./i,
       ),
     ).toBeInTheDocument();
-    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("disables reset link button for SSO users", () => {
+    mocks.user = { email: "sso@example.com", signs_in_with_sso: true };
+    renderWithQuery();
+
+    expect(
+      screen.getByRole("button", { name: /send password reset link/i }),
+    ).toBeDisabled();
+    expect(screen.getByText(/single sign-on/i)).toBeInTheDocument();
   });
 });

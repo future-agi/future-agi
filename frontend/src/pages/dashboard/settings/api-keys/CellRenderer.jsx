@@ -31,8 +31,8 @@ const allMenuItems = [
   {
     title: "Disable Key",
     icon: "solar:forbidden-circle-linear",
-    iconColor: "status.danger.fg",
-    titleColor: "status.danger.fg",
+    iconColor: "action.active",
+    titleColor: "text.primary",
     iconType: "iconify",
     actionType: "disable",
     effect:
@@ -52,8 +52,8 @@ const allMenuItems = [
   {
     title: "Delete Key",
     icon: "/assets/icons/ic_delete.svg",
-    iconColor: "status.danger.fg",
-    titleColor: "status.danger.fg",
+    iconColor: "action.active",
+    titleColor: "text.primary",
     iconType: "svg",
     actionType: "delete",
     effect:

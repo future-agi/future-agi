@@ -414,6 +414,8 @@ def retrieve_trace_detail_ch(
     read may search (a shared link's projects); it replaces the request's
     workspace scope, and ``project_id`` still pins the read within it.
     """
+    from uuid import UUID as _UUID
+
     from django.db.utils import ProgrammingError
 
     from tracer.constants.provider_logos import PROVIDER_LOGOS
@@ -422,6 +424,7 @@ def retrieve_trace_detail_ch(
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.clickhouse.v2.trace_detail_reads import (
+        MAX_TRACE_DETAIL_ANNOTATION_LABELS,
         MAX_TRACE_DETAIL_EVAL_CONFIGS,
         TRACE_DETAIL_DEADLINE_MS,
         TraceDetailNotFound,
@@ -430,8 +433,10 @@ def retrieve_trace_detail_ch(
     from tracer.views.trace import _project_workspace_scope_q
 
     run_scope = None
+    run_denied = False
     if test_execution_id is not None or call_execution_id is not None:
         from tracer.services.simulation_project import (
+            run_read_denied,
             run_scope_project_ids,
             simulation_scope_for_run,
         )
@@ -441,8 +446,17 @@ def retrieve_trace_detail_ch(
             test_execution_id=test_execution_id,
             call_execution_id=call_execution_id,
         )
+        run_denied = run_scope is None and run_read_denied(
+            request,
+            test_execution_id=test_execution_id,
+            call_execution_id=call_execution_id,
+        )
 
-    if run_scope is not None:
+    if run_denied:
+        # A run the caller may not read reads like a missing trace; it never
+        # falls back to the caller's own projects.
+        authorized_project_ids = []
+    elif run_scope is not None:
         authorized_project_ids = run_scope_project_ids(run_scope, project_id)
     elif scope_project_ids is not None:
         authorized_project_ids = [
@@ -481,14 +495,53 @@ def retrieve_trace_detail_ch(
         authorized_eval_configs.update({str(config.id): config for config in configs})
         return tuple(authorized_eval_configs)
 
+    raw_request_org_id = (
+        getattr(getattr(request, "organization", None), "id", None)
+        if run_scope is None and scope_project_ids is None
+        else None
+    )
+    request_org_id: str | _UUID | None = (
+        raw_request_org_id
+        if isinstance(raw_request_org_id, (str, _UUID)) and str(raw_request_org_id)
+        else None
+    )
+
+    def _resolve_annotation_label_ids(
+        _selected_project_id: str,
+    ) -> tuple[str, ...] | None:
+        if request_org_id is None:
+            return None
+        from model_hub.models.develop_annotations import AnnotationsLabels
+
+        # Resolve by organization only. _base_manager skips the request
+        # workspace filter and the soft-delete filter, so scores on labels
+        # with workspace NULL, in another workspace of the org, or soft
+        # deleted keep reaching the response as before (label_name None).
+        raw_label_ids = list(
+            AnnotationsLabels._base_manager.filter(
+                organization_id=request_org_id
+            ).values_list("id", flat=True)[: MAX_TRACE_DETAIL_ANNOTATION_LABELS + 1]
+        )
+        if len(raw_label_ids) > MAX_TRACE_DETAIL_ANNOTATION_LABELS:
+            return None
+        return tuple(str(value) for value in raw_label_ids if value)
+
+    annotation_label_ids_resolver = (
+        _resolve_annotation_label_ids if request_org_id is not None else None
+    )
+    project_pinned = bool(project_id)
+
     read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
     try:
-        detail_read = read_trace_detail(
-            analytics=analytics,
-            project_ids=authorized_project_ids,
-            trace_id=str(trace_id),
-            eval_config_ids_resolver=_resolve_eval_config_ids,
-        )
+        read_kwargs: dict[str, Any] = {
+            "analytics": analytics,
+            "project_ids": authorized_project_ids,
+            "trace_id": str(trace_id),
+            "eval_config_ids_resolver": _resolve_eval_config_ids,
+        }
+        if annotation_label_ids_resolver is not None:
+            read_kwargs["annotation_label_ids_resolver"] = annotation_label_ids_resolver
+        detail_read = read_trace_detail(**read_kwargs)
     except TraceDetailNotFound:
         # A fixed hint for the caller's outcome log: no readable project, or
         # readable projects without this trace. A missing trace and one in an
@@ -496,6 +549,15 @@ def retrieve_trace_detail_ch(
         raise Trace.DoesNotExist(
             "scope_searched" if any(authorized_project_ids) else "scope_empty"
         ) from None
+    logger.info(
+        "trace_detail_read_completed",
+        query_count=detail_read.query_count,
+        elapsed_ms=round(detail_read.elapsed_ms, 2),
+        span_count=len(detail_read.spans),
+        authorized_project_count=len(authorized_project_ids),
+        project_pinned=project_pinned,
+        has_unserved_span_rows=getattr(detail_read, "has_unserved_span_rows", False),
+    )
     project_id = detail_read.project_id
     span_rows = list(detail_read.spans)
     authorized_eval_config_ids = set(detail_read.eval_config_ids)

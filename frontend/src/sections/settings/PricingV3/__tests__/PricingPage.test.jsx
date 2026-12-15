@@ -467,7 +467,7 @@ describe("PricingPage", () => {
     renderWithQuery(<PricingPage />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: /Switch to Developer/i }),
+      await screen.findByRole("button", { name: /Switch to Free/i }),
     );
     const details = await screen.findByTestId("downgrade-preview-details");
     expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
@@ -823,117 +823,126 @@ describe("PricingPage", () => {
     expect(screen.queryByText(/Current: Enterprise/i)).not.toBeInTheDocument();
   });
 
-  it("disables Confirm upgrade when proration preview fails", async () => {
-    mockGet.mockResolvedValue({
-      data: {
-        result: {
-          ...MOCK_PLANS_RESPONSE.data.result,
-          current_plan: "free",
-        },
-      },
-    });
-    mockPost.mockImplementation((url) => {
-      if (url === "/usage/v2/plan/preview/") {
-        return Promise.reject(new Error("Stripe preview unavailable"));
-      }
-      return Promise.resolve({ data: { result: {} } });
-    });
+  describe("Dedicated Warm Pool purchase gate (OME-1592)", () => {
+    const UNAVAILABLE =
+      "Dedicated Warm Pool reservations are temporarily unavailable. Elastic burst concurrency is included on your plan ($0 slot fee).";
 
-    const { default: PricingPage } = await import("../PricingPage");
-    renderWithQuery(<PricingPage />);
-
-    const upgradeBtn = await screen.findByRole("button", {
-      name: /Upgrade to PAYG/i,
-    });
-    fireEvent.click(upgradeBtn);
-
-    const errAlert = await screen.findByTestId("upgrade-preview-error");
-    expect(errAlert).toHaveTextContent("Stripe preview unavailable");
-    expect(
-      screen.getByRole("button", { name: /Confirm upgrade/i }),
-    ).toBeDisabled();
-  });
-
-  it("uses Switch to Developer label and disables Downgrade Plan when preview fails", async () => {
-    mockGet.mockResolvedValue({
+    const warmPoolReply = (warmPool, extraAddons = []) => ({
       data: {
         result: {
           ...MOCK_PLANS_RESPONSE.data.result,
           current_plan: "payg",
-        },
-      },
-    });
-    mockPost.mockImplementation((url) => {
-      if (url === "/usage/v2/plan/preview/") {
-        return Promise.reject(new Error("Preview service unavailable"));
-      }
-      return Promise.resolve({ data: { result: {} } });
-    });
-
-    const { default: PricingPage } = await import("../PricingPage");
-    renderWithQuery(<PricingPage />);
-
-    expect(
-      screen.queryByRole("button", { name: /Switch to Free/i }),
-    ).not.toBeInTheDocument();
-    const switchBtn = await screen.findByRole("button", {
-      name: /Switch to Developer/i,
-    });
-    fireEvent.click(switchBtn);
-
-    const errAlert = await screen.findByTestId("downgrade-preview-error");
-    expect(errAlert).toHaveTextContent("Preview service unavailable");
-    expect(
-      screen.getByRole("button", { name: /Downgrade Plan/i }),
-    ).toBeDisabled();
-  });
-
-  it("displays remove-addon preview dates and disables Remove when preview fails", async () => {
-    mockGet.mockResolvedValue({
-      data: {
-        result: {
-          ...MOCK_PLANS_RESPONSE.data.result,
-          current_plan: "boost",
-        },
-      },
-    });
-    mockPost.mockImplementation((url) => {
-      if (url === "/usage/v2/plan/preview/") {
-        return Promise.resolve({
-          data: {
-            result: {
-              current_plan: "boost",
-              target_plan: "payg",
-              estimated_charge_today_usd: 0.0,
-              effective_date: "2027-01-01",
-              next_renewal_date: "2027-01-01",
-              proration_note: "No charge today ($0.00).",
-              removed_addons: [
-                {
-                  addon: "boost",
-                  display_name: "Boost",
-                  effective_date: "2027-01-01",
-                  reason: "Scheduled for removal at period end",
-                },
-              ],
+          plan_v2: "team",
+          addons: [
+            {
+              key: "sandbox_burst",
+              display_name: "Dedicated Warm Pool",
+              platform_fee_monthly: 200,
+              ...warmPool,
             },
-          },
-        });
-      }
-      return Promise.resolve({ data: { result: {} } });
+            ...extraAddons,
+          ],
+        },
+      },
     });
 
-    const { default: PricingPage } = await import("../PricingPage");
-    renderWithQuery(<PricingPage />);
+    it("disables the Add button with honest copy when the API turns purchase off", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({
+          features: {
+            eligible_plans: ["team", "business"],
+            purchase_enabled: false,
+          },
+        }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
 
-    await waitFor(() => screen.getByText("Remove add-on"));
-    fireEvent.click(screen.getByText("Remove add-on"));
+      const note = await screen.findByTestId("addon-unavailable-sandbox_burst");
+      expect(note).toHaveTextContent(UNAVAILABLE);
+      expect(
+        screen.getByRole("button", { name: "Temporarily unavailable" }),
+      ).toBeDisabled();
+      expect(
+        screen.queryByText("Add Dedicated Warm Pool"),
+      ).not.toBeInTheDocument();
+      expect(mockPost).not.toHaveBeenCalled();
+    });
 
-    const removePreview = await screen.findByTestId("addon-remove-preview");
-    expect(removePreview).toHaveTextContent("2027-01-01");
-    expect(screen.getByTestId("addon-remove-preview-items")).toHaveTextContent(
-      "Boost — ends 2027-01-01",
-    );
-    expect(screen.getByRole("button", { name: /^Remove$/i })).not.toBeDisabled();
+    it("fails closed when the API sends no purchase flag for the warm pool", async () => {
+      mockGet.mockResolvedValue(warmPoolReply({ features: {} }));
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      expect(
+        await screen.findByTestId("addon-unavailable-sandbox_burst"),
+      ).toHaveTextContent(UNAVAILABLE);
+      expect(
+        screen.queryByText("Add Dedicated Warm Pool"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("sells the warm pool only when the API says purchase is enabled", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({ features: { purchase_enabled: true } }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      fireEvent.click(await screen.findByText("Add Dedicated Warm Pool"));
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Add Dedicated Warm Pool Add-on/i),
+        ).toBeInTheDocument();
+      });
+      expect(
+        screen.queryByTestId("addon-unavailable-sandbox_burst"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps Remove working for an active warm pool while purchase is off", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({
+          is_current: true,
+          features: { purchase_enabled: false },
+        }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      fireEvent.click(await screen.findByText("Remove add-on"));
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Remove Dedicated Warm Pool/i),
+        ).toBeInTheDocument();
+      });
+    });
+
+    it("leaves other add-ons purchasable unless the API sends purchase_enabled: false", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({ features: { purchase_enabled: false } }, [
+          {
+            key: "security_pack",
+            display_name: "Security Pack",
+            platform_fee_monthly: 250,
+            features: { has_audit_logs: true },
+          },
+          {
+            key: "boost",
+            display_name: "Boost",
+            platform_fee_monthly: 250,
+            features: { purchase_enabled: false },
+          },
+        ]),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      expect(await screen.findByText("Add Security Pack")).toBeEnabled();
+      expect(screen.getByTestId("addon-unavailable-boost")).toHaveTextContent(
+        "This add-on is temporarily unavailable.",
+      );
+      expect(screen.queryByText("Add Boost")).not.toBeInTheDocument();
+    });
   });
 });

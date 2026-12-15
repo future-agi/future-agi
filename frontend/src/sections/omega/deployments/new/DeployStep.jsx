@@ -6,6 +6,7 @@ import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
+import { useCanManageDeployments } from "../../code/manageRole";
 import { useDeployment } from "../api/queries";
 import AccessTokenNotice from "../components/AccessTokenNotice";
 import CopyField from "../components/CopyField";
@@ -18,7 +19,9 @@ import { formatBytes, PROJECT_MANIFEST } from "../lib/bundle";
 import { isBusy, shortDigest } from "../lib/format";
 import { deploymentPath } from "../lib/links";
 import {
+  DEFAULT_SCALING,
   formatSampleRate,
+  maxConcurrentCalls,
   normalizeScaling,
   normalizeTracing,
 } from "../lib/scalingTracing";
@@ -100,8 +103,14 @@ export function DeployReview({ bundle, settings, env }) {
       <Row label="Scaling">
         <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
           {scaling.minReplicas}–{scaling.maxReplicas} replicas ·{" "}
+          {DEFAULT_SCALING.concurrencyPerReplica}/replica server default (up to{" "}
+          {maxConcurrentCalls({
+            ...scaling,
+            concurrencyPerReplica: DEFAULT_SCALING.concurrencyPerReplica,
+          }).toLocaleString("en-US")}{" "}
+          concurrent) ·{" "}
           {scaling.minReplicas === 0
-            ? "scale-to-zero ($0 idle)"
+            ? `scale-to-zero after ${DEFAULT_SCALING.idleScaleToZeroSeconds}s server default ($0 idle)`
             : `always warm (~$${scaling.minReplicas * 28}/mo)`}
         </Box>
       </Row>
@@ -269,8 +278,9 @@ DeployTracker.propTypes = {
 };
 
 export function CreateError({ error }) {
+  const canManage = useCanManageDeployments();
   if (!error) return null;
-  const copy = errorCopy(error);
+  const copy = errorCopy(error, { canManage });
   // EE's own words already say what failed; the general heading is only for
   // a failure that came without them.
   const heading = !copy.fallback || !ownWords(error);
@@ -278,6 +288,11 @@ export function CreateError({ error }) {
     <Alert severity="error" variant="outlined" data-testid="deploy-error">
       {heading && <strong>{copy.title}. </strong>}
       {copy.description || error.message}
+      {copy.hint && (
+        <Box component="span" sx={{ display: "block", mt: 0.5 }}>
+          {copy.hint}
+        </Box>
+      )}
     </Alert>
   );
 }

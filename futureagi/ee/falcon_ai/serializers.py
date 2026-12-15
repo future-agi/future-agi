@@ -32,41 +32,23 @@ class MessageSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["tool_calls"] = scrub_message_tool_calls(data.get("tool_calls"))
-        raw_files = data.get("files")
-        if isinstance(raw_files, list) and raw_files:
-            from ee.falcon_ai.models import FalconFile
-            from ee.falcon_ai.views import build_falcon_file_download_url
-
-            file_ids = [
-                str(item["id"])
-                for item in raw_files
-                if isinstance(item, dict) and item.get("id")
-            ]
-            by_id = (
-                {
-                    str(ff.id): ff
-                    for ff in FalconFile.objects.filter(id__in=file_ids)
-                }
-                if file_ids
-                else {}
-            )
-            request = self.context.get("request")
-            rewritten = []
-            for item in raw_files:
-                if not isinstance(item, dict):
-                    rewritten.append(item)
-                    continue
-                entry = dict(item)
-                ff = by_id.get(str(entry.get("id") or ""))
-                if ff is not None:
-                    entry["url"] = build_falcon_file_download_url(request, ff)
+        # Older rows can hold a full API key pair from create_api_key or raw storage URLs.
+        data = mask_message(data)
+        files = data.get("files")
+        if isinstance(files, list):
+            sanitized_files = []
+            for entry in files:
+                if isinstance(entry, dict) and entry.get("id"):
+                    sanitized_files.append(
+                        {
+                            **entry,
+                            "url": f"/falcon-ai/files/{entry['id']}/",
+                        }
+                    )
                 else:
-                    # Never leak legacy raw presigned or public storage URLs.
-                    entry["url"] = None
-                rewritten.append(entry)
-            data["files"] = rewritten
-        # Older rows can hold a full API key pair from create_api_key.
-        return mask_message(data)
+                    sanitized_files.append(entry)
+            data["files"] = sanitized_files
+        return data
 
 
 class ConversationListSerializer(serializers.ModelSerializer):

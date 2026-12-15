@@ -37,22 +37,46 @@ ARG BACKEND_IMAGE=futureagi/future-agi:latest
 ARG FRONTEND_IMAGE=futureagi/frontend:latest
 ARG FI_COLLECTOR_IMAGE=futureagi/fi-collector:latest
 ARG AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:latest
-# Temporal CLI; `temporal server start-dev` is a single-binary server. Pinned
-# by digest (multi-arch index), like MinIO: this binary runs as root.
-ARG TEMPORAL_IMAGE=temporalio/temporal:1.10.2@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
-# Maintained Apache-2.0 S3-compatible object-storage binary (VersityGW, pinned
-# by multi-arch digest; build-arg name MINIO_IMAGE kept for CLI/CI compatibility).
-# Runs strictly confined to an unprivileged `objects` uid (18061, HOME=/nonexistent)
-# listening on loopback 127.0.0.1:9007 behind nginx on loopback 127.0.0.1:9005.
-# Production deployments should use external managed S3/GCS/Azure object storage
-# via STORAGE_BACKEND=s3 (or override MINIO_IMAGE).
-ARG MINIO_IMAGE=versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+# Temporal CLI; `temporal server start-dev` is a single-binary server. It runs
+# as root, so it is built here from a pinned source archive with a patched Go
+# toolchain: the upstream temporalio/temporal:1.10.2 binary is built with
+# go1.26.11 and x/net 0.62.0, which govulncheck -mode=binary reports as 5
+# fixable findings. The Go image is pinned by digest (multi-arch index), like
+# MinIO; the source archive by sha256.
+ARG TEMPORAL_GO_IMAGE=golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
+ARG TEMPORAL_CLI_VERSION=1.10.2
+ARG TEMPORAL_CLI_COMMIT=1740694e64d7c667e880a0c48c78178c3acce386
+ARG TEMPORAL_CLI_SHA256=faf13c8ca4a158a3f25915d4959ee750f4d912e02ba7b6c67b4582d4aaa14be4
+ARG TEMPORAL_XNET_VERSION=v0.64.0
+# Frozen S3-compatible object-storage binary (pinned by digest, matching
+# docker-compose.distributed.yml). Upstream MinIO archived community releases;
+# in standalone this binary is strictly confined to an unprivileged `objects`
+# uid (18061, HOME=/nonexistent, MINIO_BROWSER=off) listening on loopback
+# 127.0.0.1:9007 behind nginx on loopback 127.0.0.1:9005 with advisory header
+# mitigations. Production deployments should use external managed S3/GCS/Azure
+# object storage via STORAGE_BACKEND=s3 (or override MINIO_IMAGE).
+ARG MINIO_IMAGE=ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
 
 FROM ${FRONTEND_IMAGE} AS frontend
 FROM ${FI_COLLECTOR_IMAGE} AS collector
 FROM ${AGENTCC_GATEWAY_IMAGE} AS gateway
-FROM ${TEMPORAL_IMAGE} AS temporal
-FROM ${MINIO_IMAGE} AS object_storage
+FROM ${TEMPORAL_GO_IMAGE} AS temporal
+ARG TEMPORAL_CLI_VERSION
+ARG TEMPORAL_CLI_COMMIT
+ARG TEMPORAL_CLI_SHA256
+ARG TEMPORAL_XNET_VERSION
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /src
+RUN wget -qO /tmp/cli.tgz "https://github.com/temporalio/cli/archive/${TEMPORAL_CLI_COMMIT}.tar.gz" \
+    && echo "${TEMPORAL_CLI_SHA256}  /tmp/cli.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/cli.tgz --strip-components=1 \
+    && go get "golang.org/x/net@${TEMPORAL_XNET_VERSION}" \
+    && go build -trimpath \
+        -ldflags "-s -w -X github.com/temporalio/cli/internal/temporalcli.Version=${TEMPORAL_CLI_VERSION}" \
+        -o /usr/local/bin/temporal ./cmd/temporal \
+    && /usr/local/bin/temporal --version | grep -F "temporal version ${TEMPORAL_CLI_VERSION} " \
+    && rm -rf /tmp/cli.tgz /src /root/.cache /go/pkg
+FROM ${MINIO_IMAGE} AS minio
 
 FROM ${BACKEND_IMAGE}
 ARG BACKEND_IMAGE
@@ -97,8 +121,8 @@ COPY --from=collector /etc/fi-collector/config.yaml /etc/fi-collector/config.yam
 COPY --from=gateway /app/agentcc-gateway /usr/local/bin/agentcc-gateway
 COPY --from=gateway /app/catalog.json.gz /app/backend/agentcc/connector_catalog/catalog.json.gz
 COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal
-COPY --from=object_storage /usr/local/bin/versitygw /usr/local/bin/versitygw
-RUN chmod 0755 /usr/local/bin/versitygw && chmod u-s,g-s /usr/local/bin/versitygw
+COPY --from=minio /usr/bin/minio /usr/local/bin/minio
+RUN chmod 0755 /usr/local/bin/minio && chmod u-s,g-s /usr/local/bin/minio
 COPY --from=frontend /usr/share/nginx/html /srv/frontend
 COPY --from=frontend /docker-entrypoint.sh /opt/futureagi/bin/frontend-config
 COPY --from=frontend /etc/nginx/security-headers.conf /etc/nginx/security-headers.conf
@@ -161,7 +185,9 @@ ARG CREATED=""
 ARG FRONTEND_IMAGE
 ARG FI_COLLECTOR_IMAGE
 ARG AGENTCC_GATEWAY_IMAGE
-ARG TEMPORAL_IMAGE
+ARG TEMPORAL_GO_IMAGE
+ARG TEMPORAL_CLI_VERSION
+ARG TEMPORAL_CLI_COMMIT
 ARG MINIO_IMAGE
 # Deployment telemetry reports it when FUTURE_AGI_VERSION names no release
 # (tfc/deployment_telemetry/config.py).
@@ -180,5 +206,7 @@ LABEL org.opencontainers.image.title="Future AGI standalone" \
       ai.futureagi.frontend.image="${FRONTEND_IMAGE}" \
       ai.futureagi.fi-collector.image="${FI_COLLECTOR_IMAGE}" \
       ai.futureagi.agentcc-gateway.image="${AGENTCC_GATEWAY_IMAGE}" \
-      ai.futureagi.temporal.image="${TEMPORAL_IMAGE}" \
+      ai.futureagi.temporal.version="${TEMPORAL_CLI_VERSION}" \
+      ai.futureagi.temporal.source="https://github.com/temporalio/cli/archive/${TEMPORAL_CLI_COMMIT}.tar.gz" \
+      ai.futureagi.temporal.builder="${TEMPORAL_GO_IMAGE}" \
       ai.futureagi.minio.image="${MINIO_IMAGE}"

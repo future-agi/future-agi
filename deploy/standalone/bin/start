@@ -110,6 +110,133 @@ EOF
   chmod 0644 "$dst"
 }
 
+validate_omega_upstream() {
+  local name="$1"
+  local value="$2"
+  if ! printf '%s' "$value" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$'; then
+    fail "${name} must be http(s)://host[:port], with no path"
+  fi
+}
+
+# Prints the proxy_pass lines of one Omega upstream (http(s)://host[:port]).
+# An IP literal or a name in /etc/hosts is proxied as is. Any other host name
+# goes through a variable, so nginx resolves it per request with the
+# container's DNS server: when it does not resolve (the gateway is not
+# running, or COMPOSE_PROFILES=omega without the overlay) /omega/* answers
+# 502 and the rest of the UI keeps working, instead of nginx refusing to
+# start with "host not found in upstream".
+omega_proxy_pass() {
+  local omega_host omega_resolvers
+  omega_host=${2#*://}
+  omega_host=${omega_host%%:*}
+  if printf '%s' "$omega_host" | grep -Eq '^[0-9.]+$' \
+    || awk -v h="$omega_host" '$1 !~ /^#/ { for (i = 2; i <= NF; i++) if ($i == h) found = 1 } END { exit !found }' /etc/hosts 2>/dev/null; then
+    printf '    proxy_pass %s;\n' "$2"
+    return 0
+  fi
+  omega_resolvers=$(awk '$1 == "nameserver" && !seen[$2]++ { ns = $2; if (ns ~ /:/) ns = "[" ns "]"; out = out (out == "" ? "" : " ") ns } END { print out }' /etc/resolv.conf 2>/dev/null || true)
+  if [ -n "$omega_resolvers" ]; then
+    printf '    resolver %s valid=10s;\n' "$omega_resolvers"
+  fi
+  printf '    set $%s %s;\n' "$1" "$2"
+  printf '    proxy_pass $%s;\n' "$1"
+}
+
+write_omega_nginx_conf() {
+  local dst="$1"
+  local api_upstream="${OMEGA_GATEWAY_UPSTREAM:-}"
+  local console_upstream="${OMEGA_CONSOLE_UPSTREAM:-}"
+  if [ -n "$api_upstream" ]; then
+    validate_omega_upstream OMEGA_GATEWAY_UPSTREAM "$api_upstream"
+    api_upstream=${api_upstream%/}
+  fi
+  if [ -n "$console_upstream" ]; then
+    validate_omega_upstream OMEGA_CONSOLE_UPSTREAM "$console_upstream"
+    console_upstream=${console_upstream%/}
+  fi
+  {
+    if [ -n "$api_upstream" ]; then
+      cat <<EOF
+location ^~ /omega/api/ {
+$(omega_proxy_pass omega_api_upstream "$api_upstream")
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_set_header Host \$http_host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection \$http_connection;
+}
+EOF
+    else
+      cat <<'EOF'
+location = /omega/api/healthz {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 200 '{"live":false}';
+}
+location ^~ /omega/api/ {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 404 '{"error":"omega_gateway_not_configured"}';
+}
+EOF
+    fi
+    if [ -n "$console_upstream" ]; then
+      cat <<EOF
+location ^~ /omega/console/ {
+$(omega_proxy_pass omega_console_upstream "$console_upstream")
+    # Comes after any set: break also stops set directives below it.
+    rewrite ^/omega/console/(.*)\$ /\$1 break;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_set_header Host \$http_host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+}
+EOF
+    fi
+  } > "$dst"
+  chmod 0644 "$dst"
+}
+
+# Persist a generated Fernet key on /data when INTEGRATION_ENCRYPTION_KEY is
+# unset, so saved provider credentials stay decryptable across container
+# restarts. Explicit INTEGRATION_ENCRYPTION_KEY in .env always wins.
+resolve_standalone_integration_encryption_key() {
+  local key_file="${1:-/data/.integration-encryption-key}"
+  if [ -n "${INTEGRATION_ENCRYPTION_KEY:-}" ]; then
+    export INTEGRATION_ENCRYPTION_KEY
+    return 0
+  fi
+  INTEGRATION_ENCRYPTION_KEY=$(python3 - "$key_file" <<'EOF'
+import base64
+import os
+import sys
+
+path = sys.argv[1]
+try:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+except FileExistsError:
+    pass
+else:
+    key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+    try:
+        os.write(fd, (key + "\n").encode("ascii"))
+    finally:
+        os.close(fd)
+with open(path, "r", encoding="ascii") as fh:
+    print(fh.read().strip(), end="")
+EOF
+  )
+  chmod 0600 "$key_file" 2>/dev/null || true
+  export INTEGRATION_ENCRYPTION_KEY
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -128,7 +255,7 @@ fi
 # object storage runs as its own unprivileged `objects` user: /data is 0710
 # root:objects (objects can traverse into /data/objects without listing /data,
 # and sandbox has no access at all).
-mkdir -p /data/temporal /data/objects /data/objects-meta /data/collector /data/telemetry /app/backend/tfc/logs
+mkdir -p /data/temporal /data/objects /data/collector /data/telemetry /app/backend/tfc/logs
 touch /app/backend/tfc/logs/wsgi.log
 chown -R appuser:appuser /data/temporal /data/collector /data/telemetry /app/backend/tfc/logs 2>/dev/null || true
 chmod 700 /data/temporal /data/collector /data/telemetry
@@ -145,18 +272,11 @@ if id -u objects >/dev/null 2>&1; then
   if ! find /data/objects \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
     fail "cannot set ownership of /data/objects to objects:objects; check /data volume mount permissions"
   fi
-  if ! find /data/objects-meta \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
-    fail "cannot set ownership of /data/objects-meta to objects:objects; check /data volume mount permissions"
-  fi
-  chmod 700 /data/objects /data/objects-meta || fail "cannot set permissions 0700 on /data/objects"
+  chmod 700 /data/objects || fail "cannot set permissions 0700 on /data/objects"
 else
-  chown appuser:appuser /data /data/objects /data/objects-meta 2>/dev/null || true
-  chmod 700 /data /data/objects /data/objects-meta
+  chown appuser:appuser /data /data/objects 2>/dev/null || true
+  chmod 700 /data /data/objects
 fi
-# Bridge Standalone S3 credentials for the bundled VersityGW process.
-export ROOT_ACCESS_KEY_ID="${ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-futureagi}}}"
-export ROOT_SECRET_ACCESS_KEY="${ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-futureagi}}}"
-
 # Ensure API/worker log directory and wsgi.log belong to appuser before bootstrap writes logs as root.
 if [ -d /app/backend/tfc ]; then
   install -d -m 0755 /app/backend/tfc/logs
@@ -188,6 +308,7 @@ install -d -m 0755 /var/lib/nginx
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
 resolve_standalone_memory_limits
+resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Empty: code-executor/server.py's default, 80,443.
 export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"
@@ -306,6 +427,22 @@ case ",${COMPOSE_PROFILES:-}," in
     ;;
 esac
 
+# Omega gateway routes: when the omega profile is enabled in .env
+# (COMPOSE_PROFILES=omega), point /omega/api/ and /omega/console/ at the
+# bundled omega-gateway container unless overridden.
+case ",${COMPOSE_PROFILES:-}," in
+  *,omega,*)
+    if [ -z "${OMEGA_GATEWAY_UPSTREAM:-}" ]; then
+      export OMEGA_GATEWAY_UPSTREAM=http://omega-gateway:8088
+    fi
+    if [ -z "${OMEGA_CONSOLE_UPSTREAM:-}" ]; then
+      export OMEGA_CONSOLE_UPSTREAM=http://omega-gateway:8089
+    fi
+    echo "[start] omega gateway routing enabled (${OMEGA_GATEWAY_UPSTREAM})"
+    ;;
+esac
+write_omega_nginx_conf /run/futureagi/omega-routes.conf
+
 # Vertex AI: docker-compose.yml mounts the key file here, while
 # GOOGLE_APPLICATION_CREDENTIALS from .env is its path on the host. Without a
 # key (the /dev/null mount) the variable is dropped, so Google's other
@@ -340,6 +477,43 @@ if [ -z "${AGENTCC_WEBHOOK_SECRET:-}" ]; then
   AGENTCC_WEBHOOK_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   export AGENTCC_WEBHOOK_SECRET
 fi
+# The gateway and API share these control-plane credentials inside the
+# standalone container. Without explicit values in .env, generate fresh random
+# per-start tokens rather than falling back to a published literal.
+if [ -z "${AGENTCC_ADMIN_TOKEN:-}" ]; then
+  AGENTCC_ADMIN_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export AGENTCC_ADMIN_TOKEN
+fi
+if [ -z "${AGENTCC_CONTROL_PLANE_TOKEN:-}" ]; then
+  AGENTCC_CONTROL_PLANE_TOKEN="$AGENTCC_ADMIN_TOKEN"
+  export AGENTCC_CONTROL_PLANE_TOKEN
+fi
+if [ -z "${AGENTCC_INTERNAL_API_KEY:-}" ]; then
+  AGENTCC_INTERNAL_API_KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export AGENTCC_INTERNAL_API_KEY
+fi
+
+# Code evals: the executor runs nothing without this bearer token, and the
+# API sends it. The built-in sandbox runs in this container, so without one in
+# .env, a random one for this start does. The nsjail sandbox
+# (COMPOSE_PROFILES=sandbox) is a container of its own and reads only .env.
+if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then
+  CODE_EXECUTOR_API_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export CODE_EXECUTOR_API_TOKEN
+  case ",${COMPOSE_PROFILES:-}," in
+    *,sandbox,*)
+      echo "[start] WARNING: the nsjail sandbox needs CODE_EXECUTOR_API_TOKEN in .env (./bin/install writes one); until it has one it refuses every code eval" >&2
+      ;;
+  esac
+fi
+# The built-in sandbox starts with a scrubbed environment
+# (supervisord.conf), so it reads the token from a file only its user and
+# root can read. printf is a builtin: the value is on no command line.
+(
+  umask 077
+  printf '%s' "$CODE_EXECUTOR_API_TOKEN" > /run/futureagi/code-executor-token
+)
+chown sandbox:sandbox /run/futureagi/code-executor-token
 
 # Every probe in this container (the bootstrap's wait for the API and the
 # healthcheck) asks for 127.0.0.1:8000. An ALLOWED_HOSTS that names only the
