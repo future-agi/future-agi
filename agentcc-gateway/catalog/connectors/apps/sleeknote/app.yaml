@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sleeknote"
+version: "1.0.0"
+name: "Sleeknote"
+description: "Non-intrusive onsite lead capture and shopping guide popup platform for European ecommerce brands."
+vendor:
+  name: "Drip"
+  domains:
+    - "sleeknote.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "onsite-marketing"
+  - "lead-capture"
+  - "ecommerce-marketing"
+tags:
+  - "popups"
+  - "product-guides"
+  - "email-capture"
+  - "cro"
+docsUrl: "https://docs.sleeknote.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sleeknote.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

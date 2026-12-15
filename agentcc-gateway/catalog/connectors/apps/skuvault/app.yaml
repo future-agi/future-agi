@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "skuvault"
+version: "1.0.0"
+name: "SkuVault"
+description: "Synchronize barcode-verified warehouse stock, cycle counts, pick lists, and POs via SkuVault."
+vendor:
+  name: "Linnworks SkuVault"
+  domains:
+    - "skuvault.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wms"
+  - "inventory"
+  - "warehousing"
+tags:
+  - "skuvault"
+  - "barcodes"
+  - "cycle-counts"
+  - "kitting"
+docsUrl: "https://dev.skuvault.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.skuvault.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

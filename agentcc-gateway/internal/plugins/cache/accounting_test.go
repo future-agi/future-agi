@@ -75,10 +75,10 @@ func TestCachedProviderWorkIsChargedOnce(t *testing.T) {
 		if got := rc.Metadata["cache_status"]; !rc.Flags.CacheHit || got != tc.status {
 			t.Fatalf("repeat request: hit = %t, status = %q, want %s", rc.Flags.CacheHit, got, tc.status)
 		}
-		for _, stage := range []string{"post_cost", "post_credits"} {
-			if _, ran := rc.Timings[stage]; ran {
-				t.Errorf("%s: %s ran on cached work", tc.status, stage)
-			}
+		// post_cost is skipped on cache hits; post_credits runs to settle any
+		// pre-cache reservation to zero without charging (verified by balance below).
+		if _, ran := rc.Timings["post_cost"]; ran {
+			t.Errorf("%s: post_cost ran on cached work", tc.status)
 		}
 		if got := key.BalanceMicros(); got != wantBalance {
 			t.Errorf("%s: balance = %d micros, want %d", tc.status, got, wantBalance)

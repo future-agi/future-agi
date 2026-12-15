@@ -60,6 +60,7 @@ def _seed_code(
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         workspace_id=str(workspace.id),
+        session_hash=user.get_session_auth_hash(),
     )
     cache.set(f"{CODE_PREFIX}{code_value}", code.model_dump(mode="json"), CODE_TTL)
     return code
