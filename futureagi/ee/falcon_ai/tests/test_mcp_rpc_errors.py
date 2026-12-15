@@ -24,7 +24,8 @@ LIST_URL = "/falcon-ai/mcp-connectors/"
 SERVER_URL = "https://mcp.example.com/mcp"
 SAVED_TOOL = {"name": "lookup", "description": "Synthetic lookup tool"}
 SERVER_TEXT = "synthetic-server-internal-detail"
-RPC_ERROR_MESSAGE = "The MCP server answered with error -32603."
+RPC_REQUEST_ERROR = "MCP request failed"
+RPC_TOOL_ERROR = "MCP tool call failed"
 
 
 @pytest.fixture
@@ -120,7 +121,7 @@ class TestRediscovery:
         assert row.discovered_tools == [SAVED_TOOL]
         assert row.enabled_tool_names == ["lookup"]
         assert row.last_discovery_at == before
-        assert row.last_error == RPC_ERROR_MESSAGE
+        assert row.last_error == RPC_REQUEST_ERROR
 
     def test_a_genuine_empty_catalog_is_still_saved(
         self, auth_client, user, workspace, rpc_server
@@ -153,7 +154,7 @@ class TestAsyncRediscovery:
 
         result = async_to_sync(proxy.discover_tools)(_unsaved_connector())
 
-        assert result == {"success": False, "error": RPC_ERROR_MESSAGE}
+        assert result == {"success": False, "error": RPC_REQUEST_ERROR}
         assert saved == []
 
 
@@ -162,7 +163,7 @@ class TestToolCalls:
         result = _call_lookup()
 
         assert result["is_error"] is True
-        assert RPC_ERROR_MESSAGE in result["content"]
+        assert RPC_TOOL_ERROR in result["content"]
         assert SERVER_TEXT not in result["content"]
 
     def test_an_async_call_answered_with_an_rpc_error_is_an_error(self, rpc_server):
@@ -171,7 +172,7 @@ class TestToolCalls:
         result = async_to_sync(proxy.execute_tool)(_unsaved_connector(), "lookup", {})
 
         assert result["is_error"] is True
-        assert RPC_ERROR_MESSAGE in result["content"]
+        assert RPC_TOOL_ERROR in result["content"]
         assert SERVER_TEXT not in result["content"]
 
     def test_an_rpc_error_in_an_event_stream_is_an_error(self, rpc_server):
@@ -180,7 +181,7 @@ class TestToolCalls:
         result = _call_lookup()
 
         assert result["is_error"] is True
-        assert RPC_ERROR_MESSAGE in result["content"]
+        assert RPC_TOOL_ERROR in result["content"]
 
     def test_an_error_without_a_numeric_code_is_an_error(self, rpc_server):
         rpc_server.error = {"code": SERVER_TEXT, "message": SERVER_TEXT}
@@ -188,7 +189,7 @@ class TestToolCalls:
         result = _call_lookup()
 
         assert result["is_error"] is True
-        assert "The MCP server answered with an error." in result["content"]
+        assert RPC_TOOL_ERROR in result["content"]
         assert SERVER_TEXT not in result["content"]
 
     def test_a_tool_error_result_is_still_an_error(self, rpc_server):
@@ -211,4 +212,4 @@ class TestConnectionCheck:
     def test_an_rpc_error_fails_the_check(self, rpc_server):
         result = MCPConnectorProxy().test_connection_sync(_unsaved_connector())
 
-        assert result == {"success": False, "error": RPC_ERROR_MESSAGE}
+        assert result == {"success": False, "error": RPC_REQUEST_ERROR}

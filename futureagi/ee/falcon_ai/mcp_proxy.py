@@ -35,9 +35,7 @@ def _mcp_request_error_message(error: BaseException) -> str:
     """User-facing error message for a failed MCP discovery/test call."""
     if isinstance(error, (SsrfBlocked, ConnectorAddressRefused)):
         return outbound.URL_NOT_ALLOWED
-    if isinstance(
-        error, (outbound.ResponseTooLarge, outbound.ResponseEncoded, outbound.RPCError)
-    ):
+    if isinstance(error, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
         return outbound.failure_message(error)
     return "MCP request failed"
 
@@ -82,9 +80,7 @@ def _is_safe_to_retry_tool(connector, tool_name: str) -> bool:
 
 def _tool_call_error_content(error: BaseException) -> str:
     """Model-facing error content for a failed MCP tool call."""
-    if isinstance(
-        error, (outbound.ResponseTooLarge, outbound.ResponseEncoded, outbound.RPCError)
-    ):
+    if isinstance(error, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
         return outbound.failure_message(error)
     if _is_ambiguous_tool_error(error):
         return AMBIGUOUS_OUTCOME_ERROR
