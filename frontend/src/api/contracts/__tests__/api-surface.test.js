@@ -115,6 +115,7 @@ describe("api surface contract", () => {
       .sort();
     expect(nonAgentcc).toEqual([
       "/accounts/omega/session-exchange/",
+      "/accounts/organization/audit-logs/",
       "/model-hub/dataset-folders/",
       "/model-hub/dataset-folders/move-datasets/",
       "/model-hub/datasets/{dataset_id}/classification/",

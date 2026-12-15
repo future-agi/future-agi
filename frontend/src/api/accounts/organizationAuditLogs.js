@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import axiosInstance from "src/utils/axios";
 
-// Intentionally not passed through apiPath() because the backend view opts out
-// of Swagger generation (swagger_schema = None) while staying strictly routed
-// at GET /accounts/organization/audit-logs/.
-export const ORGANIZATION_AUDIT_LOGS_URL = "/accounts/organization/audit-logs/";
+// The backend view opts out of Swagger generation (swagger_schema = None), so
+// GET /accounts/organization/audit-logs/ is registered in
+// api-contract-exceptions.js and built with uncontractedApiPath().
+export const ORGANIZATION_AUDIT_LOGS_URL = uncontractedApiPath(
+  "/accounts/organization/audit-logs/",
+);
 
 export const GATEWAY_KEYS_AUDIT_HISTORY_PATH =
   "/dashboard/settings/audit-log?tab=organization&category=gateway_keys";
