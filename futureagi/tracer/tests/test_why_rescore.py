@@ -465,7 +465,8 @@ def test_the_quote_matches_the_worker_events_for_both_pins(
         eval_task_id=None,
         run_params={"input": "Hello"},
     )
-    event = emitted[-1]
+    # The charge, not the result-size report the emitter also sends.
+    event = [e for e in emitted if e.event_type != "eval_result_bytes"][-1]
     assert event.event_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
     cost = 0.1 + billing.get_eval_per_run_fee()
     assert event.amount == billing.calculate_ai_credits(cost)
