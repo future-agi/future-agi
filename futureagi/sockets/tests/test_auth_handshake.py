@@ -145,6 +145,8 @@ async def connect_with_offer(protocols, user):
     middleware = JWTAuthMiddleware(consumer)
     validate = AsyncMock(return_value=(user, None, "token"))
     middleware.get_user_from_token = validate
+    # The user's own sign-in; the support-session lookup reads the database.
+    middleware.is_support_bearer = AsyncMock(return_value=False)
     socket = WebsocketCommunicator(middleware, "/ws/connect/", subprotocols=protocols)
     connected = await socket.connect()
     return socket, connected, scopes, validate

@@ -15,14 +15,14 @@ from rest_framework import status
 from accounts.admin import OrganizationMembershipAdmin
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.serializers.email_alert import (
-    AgentccEmailAlertSerializer,
+    AgentccEmailAlertWriteSerializer,
     _merge_smtp_provider_config,
 )
 from model_hub.views.prompt_template import PromptTemplateViewSet
-from tracer.views.observation_span import ObservationSpanViewSet
+from tfc.constants.api_calls import APICallStatusChoices
+from tracer.views.observation_span import ObservationSpanView
 
 
 class TestSmtpRelayTlsReset:
@@ -62,15 +62,11 @@ class TestSmtpRelayTlsReset:
 
     @pytest.mark.django_db
     def test_serializer_update_resets_tls_on_relay_host_change(self):
-        from tfc.utils.credential_manager import CredentialManager
+        from integrations.services.credentials import CredentialManager
 
         org = Organization.objects.create(name=f"SmtpOrg-{uuid4().hex[:8]}")
-        ws = Workspace.objects.create(
-            name=f"SmtpWS-{uuid4().hex[:8]}", organization=org
-        )
         alert = AgentccEmailAlert.no_workspace_objects.create(
             organization=org,
-            workspace=ws,
             name="relay-alert",
             provider="smtp",
             recipients=["ops@example.com"],
@@ -82,7 +78,7 @@ class TestSmtpRelayTlsReset:
             "agentcc.serializers.email_alert.ensure_public_smtp_host_port",
             return_value=None,
         ):
-            serializer = AgentccEmailAlertSerializer(
+            serializer = AgentccEmailAlertWriteSerializer(
                 alert,
                 data={
                     "provider_config": {
@@ -170,7 +166,7 @@ class TestGenerateVariablesCapAndUsage:
         fake_df.__getitem__.return_value.tolist.return_value = ["a", "b"]
         fake_agent = MagicMock()
         fake_agent.generate_and_validate.return_value = fake_df
-        processing_row = SimpleNamespace(status="PROCESSING")
+        processing_row = SimpleNamespace(status=APICallStatusChoices.PROCESSING.value)
 
         with (
             patch("ee.usage.services.metering.check_usage", return_value=allowed),
@@ -204,7 +200,7 @@ class TestCreateOtelSpanUsageGateAndEmit:
             headers={},
             body=b'[{"name":"span-1"}]',
         )
-        view = ObservationSpanViewSet()
+        view = ObservationSpanView()
         view.request = req
         denied = SimpleNamespace(allowed=False, reason="Free tier span limit reached")
 
@@ -234,7 +230,7 @@ class TestCreateOtelSpanUsageGateAndEmit:
             headers={},
             body=b'[{"name":"span-1"}]',
         )
-        view = ObservationSpanViewSet()
+        view = ObservationSpanView()
         view.request = req
         allowed = SimpleNamespace(allowed=True, reason=None)
         parsed = {"trace": trace_id, "project": SimpleNamespace(pk=uuid4())}

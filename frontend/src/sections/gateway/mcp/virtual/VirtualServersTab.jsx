@@ -28,6 +28,7 @@ import {
   connectorServerIds,
   mcpEndpoint,
   ruleDeniedNote,
+  trustedServerIds,
   virtualServerRows,
   virtualServerStatus,
 } from "./virtualServers";
@@ -148,6 +149,7 @@ export default function VirtualServersTab({ gatewayId }) {
     [mcp],
   );
   const connectorIds = useMemo(() => connectorServerIds(mcp), [mcp]);
+  const trustedServers = useMemo(() => trustedServerIds(mcp), [mcp]);
 
   const columnDefs = useMemo(
     () => [
@@ -358,6 +360,7 @@ export default function VirtualServersTab({ gatewayId }) {
         baseUrl={baseUrl}
         serverIds={serverIds}
         connectorIds={connectorIds}
+        trustedServers={trustedServers}
         tools={tools || []}
         inventory={inventory}
         keys={keys || []}
