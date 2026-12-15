@@ -42,6 +42,8 @@ def check_org_api_rate_limit(request, organization):
     try:
         from ee.usage.services.rate_limiter import RateLimiter
 
+        if RateLimiter is None:
+            return None
         result = RateLimiter.check(str(organization.id), "api")
         if not result.allowed:
             return result
