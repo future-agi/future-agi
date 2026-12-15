@@ -392,7 +392,7 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
 
   // The regen job runs only then, after the backend job, and never decides the verdict.
   assert.deepEqual(regen.needs, ['changes', 'backend-contracts']);
-  assert.equal(regen.if, "always() && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository");
+  assert.equal(regen.if, "always() && needs.backend-contracts.result == 'failure' && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository");
   assert.ok(!jobs['contracts-pass'].needs.includes('frontend-contracts-regen'));
   const download = regen.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
   assert.match(download.uses, /@[a-f0-9]{40} *$/);
