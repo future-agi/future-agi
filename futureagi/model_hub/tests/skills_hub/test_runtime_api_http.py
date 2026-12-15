@@ -2007,9 +2007,7 @@ def test_attribution_fails_soft_on_deadline_or_sentinel(
     assert soft.status_code == 200, soft.data
     result = soft.data["result"]
     assert result["attribution"] == {"available": False, "reason": failure}
-    assert without_attribution(result) == without_attribution(
-        healthy.data["result"]
-    )
+    assert without_attribution(result) == without_attribution(healthy.data["result"])
     assert "internal diagnostic" not in str(soft.data)
 
 
