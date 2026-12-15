@@ -3,6 +3,7 @@ import pytest
 from ee.falcon_ai.builtin_skills_loader import sync_builtin_skills
 from ee.falcon_ai.models import Skill
 from ee.falcon_ai.prompt_builder import PromptBuilder
+from tfc.middleware.workspace_context import restored_workspace_context
 
 SKILLS_URL = "/falcon-ai/skills/"
 
@@ -12,7 +13,8 @@ class TestDuplicateBuiltinSkillPreservesWorkflow:
     def test_duplicate_builtin_skill_retains_tools_and_example_workflow(
         self, auth_client
     ):
-        sync_builtin_skills()
+        with restored_workspace_context(workspace=None, organization=None, user=None):
+            sync_builtin_skills()
         builtin = Skill.no_workspace_objects.get(
             organization__isnull=True, is_builtin=True, slug="build-dataset"
         )
