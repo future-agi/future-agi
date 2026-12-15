@@ -32,13 +32,20 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-def _get_experiment_or_error(experiment_id, organization, gm):
-    """Validate experiment exists, belongs to org, and has a snapshot dataset."""
-    experiment = ExperimentsTable.objects.filter(
+def _get_experiment_or_error(experiment_id, organization, gm, request=None):
+    """Validate experiment exists, belongs to org/workspace, and has a snapshot dataset."""
+    from model_hub.utils.workspace_scope import request_workspace_filter
+
+    qs = ExperimentsTable.objects.filter(
         id=experiment_id,
         dataset__organization=organization,
         deleted=False,
-    ).first()
+    )
+    if request is not None:
+        qs = qs.filter(
+            request_workspace_filter(request, field_name="dataset__workspace")
+        )
+    experiment = qs.first()
     if not experiment:
         return None, gm.bad_request("Experiment not found.")
     if not experiment.snapshot_dataset_id:
@@ -105,7 +112,7 @@ class ExperimentFeedbackGetTemplateV2View(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             experiment, err = _get_experiment_or_error(
-                experiment_id, organization, self._gm
+                experiment_id, organization, self._gm, request=request
             )
             if err:
                 return err
@@ -158,7 +165,7 @@ class ExperimentFeedbackCreateV2View(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             experiment, err = _get_experiment_or_error(
-                experiment_id, organization, self._gm
+                experiment_id, organization, self._gm, request=request
             )
             if err:
                 return err
@@ -237,7 +244,7 @@ class ExperimentFeedbackDetailsV2View(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             experiment, err = _get_experiment_or_error(
-                experiment_id, organization, self._gm
+                experiment_id, organization, self._gm, request=request
             )
             if err:
                 return err
@@ -324,7 +331,7 @@ class ExperimentFeedbackSubmitV2View(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             experiment, err = _get_experiment_or_error(
-                experiment_id, organization, self._gm
+                experiment_id, organization, self._gm, request=request
             )
             if err:
                 return err

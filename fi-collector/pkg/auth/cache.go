@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,8 +32,9 @@ func KeyFingerprint(apiKey string) string {
 }
 
 type cacheEntry struct {
-	result    *ResolveResult
-	fetchedAt time.Time
+	result            *ResolveResult
+	fetchedAt         time.Time
+	lastRevokeCheckMs atomic.Int64
 }
 
 func (e *cacheEntry) isFresh(ttl time.Duration) bool {
@@ -105,10 +107,13 @@ func (c *cache) peek(key string) (*cacheEntry, string) {
 }
 
 func (c *cache) putPositive(key string, result *ResolveResult) {
-	c.m.Store(key, &cacheEntry{
+	now := time.Now()
+	e := &cacheEntry{
 		result:    result,
-		fetchedAt: time.Now(),
-	})
+		fetchedAt: now,
+	}
+	e.lastRevokeCheckMs.Store(now.UnixMilli())
+	c.m.Store(key, e)
 }
 
 func (c *cache) addProjects(key string, projects map[string]string) {

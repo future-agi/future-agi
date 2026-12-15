@@ -30,7 +30,14 @@ def test_self_hosted_usage_urls_do_not_offer_retention_controls() -> None:
         soft_delete_expired_data=None,
         hard_delete_expired_data=None,
     )
-    with patch.dict("sys.modules", {"ee.usage.tasks.retention": fake_sentinel}):
+    # ``from ee.usage.tasks import retention`` reads the package attribute
+    # first, so a worker module another test imported must be hidden there too.
+    import ee.usage.tasks as usage_tasks
+
+    with (
+        patch.dict("sys.modules", {"ee.usage.tasks.retention": fake_sentinel}),
+        patch.object(usage_tasks, "retention", fake_sentinel, create=True),
+    ):
         assert retention_svc._retention_deletion_worker_available() is False
 
     fake_org = SimpleNamespace(id="org-self-hosted", name="Self Hosted Org")

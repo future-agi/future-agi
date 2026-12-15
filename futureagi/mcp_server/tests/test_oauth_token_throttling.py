@@ -1133,8 +1133,11 @@ def test_forwarded_for_cannot_override_remote_address(api_client, oauth_client_a
     assert different_client.status_code == 400
 
 
-@override_settings(REST_FRAMEWORK={**settings.REST_FRAMEWORK, "NUM_PROXIES": 1})
-def test_configured_proxy_count_uses_forwarded_address():
+@override_settings(
+    AUTH_TRUSTED_PROXY_CIDRS=[],
+    REST_FRAMEWORK={**settings.REST_FRAMEWORK, "NUM_PROXIES": 1},
+)
+def test_configured_proxy_count_without_trusted_cidrs_uses_peer_address():
     raw_request = APIRequestFactory().post(
         TOKEN_URL,
         {"grant_type": "refresh_token", "client_id": "same-client"},
@@ -1144,7 +1147,7 @@ def test_configured_proxy_count_uses_forwarded_address():
     )
     request = MCPOAuthTokenView().initialize_request(raw_request)
 
-    assert throttles.client_ident(request) == "198.51.100.10"
+    assert throttles.client_ident(request) == "10.0.0.1"
 
 
 def test_redis_script_failure_falls_back_to_locked_window(monkeypatch):

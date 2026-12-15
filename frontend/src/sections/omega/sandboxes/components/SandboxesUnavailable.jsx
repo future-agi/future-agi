@@ -14,7 +14,7 @@ import {
   useMayEditSandboxSettings,
 } from "../lib/settingsRole";
 import { recoveryBundleType } from "./OffActions";
-import { unavailableCopy } from "./SandboxErrorState";
+import { offCause, unavailableCopy } from "./SandboxErrorState";
 import SandboxesOffState from "./SandboxesOffState";
 
 /**
@@ -27,7 +27,9 @@ import SandboxesOffState from "./SandboxesOffState";
  * (`caps.settings.canEdit`; Settings also sends it at the top level), or null
  * when an error came back with no data to say, for the reader's role to decide.
  * `fromError` carries structured diagnostic facts when the answer was a 503
- * (the same rule `errorCopy` uses on a sandbox's page).
+ * (the same rule `errorCopy` uses on a sandbox's page). `cause` is the cause
+ * EE named (an error's classified family, or `createRefusal.cause`), so the
+ * page and the copied text keep it even when the message names none.
  */
 export function sandboxesUnavailable({ data, error, errorUpdatedAt } = {}) {
   // A failed refetch can still carry data from a previous successful read.
@@ -36,6 +38,7 @@ export function sandboxesUnavailable({ data, error, errorUpdatedAt } = {}) {
   if (isSandboxesOff(error))
     return {
       reason: error.message ?? null,
+      cause: offCause(error),
       canEdit: null,
       // A 503 can report only that the service did not give a cause.
       fromError: sandboxServiceFacts(error, errorUpdatedAt),
@@ -50,6 +53,10 @@ export function sandboxesUnavailable({ data, error, errorUpdatedAt } = {}) {
   )
     return {
       reason: refusal.reason ?? null,
+      cause:
+        [refusal.cause, data.facts?.reasonFamily].find(
+          (value) => typeof value === "string" && value.trim(),
+        ) ?? null,
       canEdit: Boolean(data.caps.settings?.canEdit ?? data.canEdit),
     };
   return null;
@@ -82,9 +89,10 @@ export function useSandboxesUnavailable(query) {
 
 // A poll with the same answer need not retire a check. The time on the
 // result describes the manual read, not the most recent poll.
-function offAnswerKey(reason, fromError) {
+function offAnswerKey(reason, fromError, cause) {
   return JSON.stringify([
     reason ?? null,
+    cause ?? null,
     fromError?.status,
     fromError?.code,
     fromError?.message,
@@ -155,6 +163,7 @@ export default function SandboxesUnavailable({
 
 function LegacyUnavailable({
   reason,
+  cause = null,
   canEdit,
   fromError = null,
   onCheckAgain,
@@ -163,6 +172,7 @@ function LegacyUnavailable({
   const copy = unavailableCopy(reason, {
     canEdit: mayEdit,
     fromError: Boolean(fromError),
+    cause,
   });
   const getCheckOutcome = (response) => {
     const error = response?.error;
@@ -176,9 +186,10 @@ function LegacyUnavailable({
     if (!answer) return null;
     const { off } = unavailableCopy(answer.reason, {
       fromError: Boolean(answer.fromError),
+      cause: answer.cause,
     });
     return {
-      answerKey: offAnswerKey(answer.reason, answer.fromError),
+      answerKey: offAnswerKey(answer.reason, answer.fromError, answer.cause),
       cause: !off.reason ? "noHost" : off.details ? "reason" : "olderServer",
       reason: off.details,
       status: answer.fromError?.status,
@@ -196,7 +207,7 @@ function LegacyUnavailable({
       olderServer={!copy.off.details ? fromError : null}
       onCheckAgain={onCheckAgain}
       getCheckOutcome={getCheckOutcome}
-      answerKey={offAnswerKey(reason, fromError)}
+      answerKey={offAnswerKey(reason, fromError, cause)}
     />
   );
 }
@@ -210,6 +221,8 @@ SandboxesUnavailable.propTypes = {
 LegacyUnavailable.propTypes = {
   /** The deployment's reason; shown only when a customer may read it. */
   reason: PropTypes.string,
+  /** The cause EE named (product_withheld, remote_only, ...), when it named one. */
+  cause: PropTypes.string,
   /** The reader can edit sandbox settings; unset, the reader's role decides. */
   canEdit: PropTypes.bool,
   /** Structured facts from a 503; never the raw error object. */
