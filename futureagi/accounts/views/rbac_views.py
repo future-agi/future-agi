@@ -1244,7 +1244,11 @@ class MemberListAPIView(APIView):
             )
 
         if exclude_emails:
-            memberships = memberships.exclude(user__email__in=exclude_emails)
+            exclude_lower = {email.strip().lower() for email in exclude_emails if email}
+            if exclude_lower:
+                memberships = memberships.alias(
+                    _user_email_lower=Lower("user__email")
+                ).exclude(_user_email_lower__in=exclude_lower)
 
         # Prefetch workspace memberships to avoid N+1 queries
         user_ids = [m.user_id for m in memberships]

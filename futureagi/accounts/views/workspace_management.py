@@ -2382,7 +2382,9 @@ class ManageTeamView(APIView):
             if user_obj:
                 # Determine user status
 
-                if user_obj.invited_by and not user_obj.is_active:
+                if (
+                    user_obj.invited_by and not user_obj.is_active
+                ) or _has_pending_invite(organization, user_obj.id):
                     user["status"] = "Request Pending"
                 elif not user_obj.is_active:
                     user["status"] = "Inactive"
@@ -2431,6 +2433,10 @@ class ManageTeamView(APIView):
                         user["role"] = membership.role
                     except OrganizationMembership.DoesNotExist:
                         user["role"] = "Unknown"
+
+                # Keep organization_role scoped to this organization rather than
+                # leaking the member's legacy home-organization role text.
+                user["organization_role"] = user.get("role")
 
                 # Add workspace membership information
                 if workspace:
