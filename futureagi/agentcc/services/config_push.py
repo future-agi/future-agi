@@ -345,6 +345,43 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
                     policy_id=str(policy.id),
                 )
 
+    def _strip_sentinels(mapping):
+        for key, value in list(mapping.items()):
+            if isinstance(value, dict):
+                _strip_sentinels(value)
+            elif value == ENCRYPTED_SENTINEL:
+                del mapping[key]
+
+    def _lookup_secret(secret_bucket, path):
+        if not isinstance(secret_bucket, dict):
+            return False, None
+        if path in secret_bucket:
+            return True, secret_bucket[path]
+        current = secret_bucket
+        for part in path.split("."):
+            if not isinstance(current, dict) or part not in current:
+                return False, None
+            current = current[part]
+        return True, current
+
+    def _restore_mapping(mapping, secret_bucket, destination_matches, prefix=""):
+        dropped_any = False
+        for key, value in list(mapping.items()):
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                if _restore_mapping(
+                    value, secret_bucket, destination_matches, prefix=path
+                ):
+                    dropped_any = True
+            elif value == ENCRYPTED_SENTINEL:
+                found, secret_val = _lookup_secret(secret_bucket, path)
+                if destination_matches and found:
+                    mapping[key] = secret_val
+                else:
+                    del mapping[key]
+                    dropped_any = dropped_any or bool(secret_bucket)
+        return dropped_any
+
     # Inject real credentials into each check's config
     if isinstance(checks, list):
         items = [(check.get("name"), check) for check in checks]
@@ -358,9 +395,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         if not isinstance(cfg, dict):
             continue
         if not pid or not check_name:
-            for key, value in list(cfg.items()):
-                if value == ENCRYPTED_SENTINEL:
-                    del cfg[key]
+            _strip_sentinels(cfg)
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
@@ -369,15 +404,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # config for this check, or the sentinel is dropped unfilled.
         stored = stored_map.get(pid, {}).get(check_name)
         destination_matches = same_destination(cfg, stored)
-        dropped = False
-        for key, value in list(cfg.items()):
-            if value == ENCRYPTED_SENTINEL:
-                if destination_matches and key in check_secrets:
-                    cfg[key] = check_secrets[key]
-                else:
-                    # No usable stored value: remove the sentinel.
-                    del cfg[key]
-                    dropped = dropped or bool(check_secrets)
+        dropped = _restore_mapping(cfg, check_secrets, destination_matches)
         if dropped and not destination_matches:
             logger.warning(
                 "guardrail_credential_destination_mismatch",
