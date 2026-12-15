@@ -1446,3 +1446,106 @@ def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch
     sandbox.fs.download_file.assert_called_once_with(
         writer.WRITER_SPEND_PATH, writer._WRITER_SPEND_TIMEOUT_SECONDS
     )
+
+
+def _native_run(organization, workspace, agent_type):
+    from simulate.models import AgentDefinition, RunTest
+
+    agent = None
+    if agent_type is not None:
+        agent = AgentDefinition.objects.create(
+            agent_name="Synthetic native agent",
+            agent_type=agent_type,
+            contact_number="",
+            inbound=True,
+            description="Synthetic native agent",
+            organization=organization,
+            workspace=workspace,
+            languages=["en"],
+        )
+    return RunTest.objects.create(
+        name="Synthetic native run",
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("agent_type", "expected"),
+    [("voice", "voice_call"), ("text", "text_call"), (None, "text_call")],
+)
+def test_native_call_usage_checks_the_agent_s_rail(
+    organization, workspace, required_actions, agent_type, expected
+):
+    run_test = _native_run(organization, workspace, agent_type)
+
+    harness_usage.require_native_call_usage(run_test)
+
+    assert required_actions == [expected]
+
+
+@pytest.mark.django_db
+def test_native_call_usage_takes_the_rail_from_a_repository_job(
+    organization, workspace, required_actions, monkeypatch
+):
+    run_test = _native_run(organization, workspace, "text")
+    job = SimpleNamespace(organization_id=organization.id)
+    delegated = []
+    monkeypatch.setattr(harness_usage, "require_harness_call_usage", delegated.append)
+
+    harness_usage.require_native_call_usage(run_test, job=job)
+
+    assert delegated == [job]
+    assert required_actions == []
+
+
+@pytest.mark.django_db
+def test_native_call_usage_honours_an_explicit_rail(
+    organization, workspace, required_actions
+):
+    run_test = _native_run(organization, workspace, "voice")
+
+    harness_usage.require_native_call_usage(run_test, action="text_call")
+
+    assert required_actions == ["text_call"]
+
+
+@pytest.mark.django_db
+def test_native_call_usage_allows_on_oss(organization, workspace, monkeypatch):
+    run_test = _native_run(organization, workspace, "voice")
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: True)
+
+    harness_usage.require_native_call_usage(run_test)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_native_call_usage_refuses_a_paused_paid_org(
+    organization, workspace, monkeypatch
+):
+    from ee.usage.exceptions import UsageLimitExceeded
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services import metering
+
+    run_test = _native_run(organization, workspace, "voice")
+    checked = []
+
+    def paused(org_id, event_type, *args, **kwargs):
+        checked.append((org_id, event_type))
+        return CheckResult(
+            allowed=False,
+            error_code="BUDGET_PAUSED",
+            dimension="voice_sim_minutes",
+            reason="Paused",
+        )
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(metering, "check_usage", paused)
+
+    with pytest.raises(UsageLimitExceeded) as raised:
+        harness_usage.require_native_call_usage(run_test)
+
+    assert raised.value.check_result.error_code == "BUDGET_PAUSED"
+    assert checked == [(str(organization.id), "voice_call")]

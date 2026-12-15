@@ -63,6 +63,7 @@ from simulate.services.alk_simulate_ingestion import (
     store_alk_recording,
 )
 from simulate.views.alk_recording_upload_asgi import recording_upload_limit_bytes
+from simulate.views.run_test import _call_usage_response
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
@@ -297,6 +298,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
         responses={
             200: ALKSimulateStartTestExecutionResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            402: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
@@ -307,6 +309,12 @@ class ALKSimulateIngestionViewSet(ViewSet):
             run_test, _ = self._run_test_or_404(run_test_id, request)
         except Http404:
             return self.gm.not_found("Run test not found")
+
+        # Calls started here are metered at ingest, so refuse up front once the
+        # org's allowance is used up.
+        refusal = _call_usage_response(run_test)
+        if refusal is not None:
+            return refusal
 
         payload = request.validated_data
         simulator_agent = None

@@ -51,6 +51,7 @@ from simulate.services.regrade_snapshot import (
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
+from simulate.views.run_test import _call_usage_response
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
@@ -259,6 +260,7 @@ class RunTestChatExecutionView(APIView):
         responses={
             200: RunTestChatExecutionResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            402: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
@@ -279,6 +281,10 @@ class RunTestChatExecutionView(APIView):
             run_test = get_object_or_404(
                 RunTest, id=run_test_id, organization=user_organization, deleted=False
             )
+            # Each chat here is metered as text, whatever the agent.
+            refusal = _call_usage_response(run_test, action="text_call")
+            if refusal is not None:
+                return refusal
 
             scenarios = list(
                 run_test.scenarios.filter(deleted=False).values_list("id", flat=True)

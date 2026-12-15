@@ -5501,3 +5501,137 @@ def test_rerun_call_executions_refuses_cross_mode_merge(
     client.start_workflow.assert_awaited_once()
     assert result["merged"] is False
     assert result["workflow_id"].startswith(expected_prefix)
+
+
+@pytest.fixture
+def plan_limit(monkeypatch):
+    """The organization's free allowance is used up; records each rail checked."""
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services import metering
+
+    checked = []
+
+    def refuse(org_id, event_type, *args, **kwargs):
+        checked.append(event_type)
+        return CheckResult(
+            allowed=False,
+            error_code="FREE_TIER_LIMIT",
+            dimension="voice_sim_minutes",
+            reason="Free plan limit reached",
+            current_usage=60,
+            limit=60,
+        )
+
+    monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
+    monkeypatch.setattr(metering, "check_usage", refuse)
+    return checked
+
+
+def _assert_plan_limit(response):
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.json()
+    body = response.json()
+    assert body["error_code"] == "FREE_TIER_LIMIT"
+    assert body["dimension"] == "voice_sim_minutes"
+
+
+@pytest.mark.requires_ee
+class TestRerunAtThePlanLimit:
+    CALLS_URL = "/simulate/test-executions/{}/rerun-calls/"
+    EXECUTIONS_URL = "/simulate/run-tests/{}/rerun-test-executions/"
+
+    @pytest.mark.parametrize("hosted", [False, True])
+    @patch("simulate.temporal.client.start_simulation_runner_workflow")
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_call_rerun_is_refused_before_any_call_is_reset(
+        self,
+        mock_rerun,
+        mock_runner,
+        hosted,
+        auth_client,
+        test_execution,
+        call_execution,
+        plan_limit,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(
+            "simulate.views.run_test._hosted_execution_eligible",
+            lambda *args, **kwargs: hosted,
+        )
+        original_metadata = dict(call_execution.call_metadata)
+
+        response = auth_client.post(
+            self.CALLS_URL.format(test_execution.id),
+            {"rerun_type": "call_and_eval", "select_all": True},
+            format="json",
+        )
+
+        _assert_plan_limit(response)
+        assert plan_limit == ["voice_call"]
+        mock_rerun.assert_not_called()
+        mock_runner.assert_not_called()
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED
+        assert call_execution.call_metadata == original_metadata
+
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_an_evals_only_rerun_still_runs(
+        self, mock_rerun, auth_client, test_execution, call_execution, plan_limit
+    ):
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+
+        response = auth_client.post(
+            self.CALLS_URL.format(test_execution.id),
+            {"rerun_type": "eval_only", "select_all": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert plan_limit == []
+
+    @patch("simulate.services.native_run_budget.resume_native_voice_run")
+    @patch("simulate.services.hosted_harness.resume_run")
+    def test_resume_is_refused_while_the_org_is_at_its_cap(
+        self,
+        resume_run,
+        resume_native,
+        auth_client,
+        test_execution,
+        call_execution,
+        plan_limit,
+    ):
+        response = auth_client.post(
+            self.CALLS_URL.format(test_execution.id),
+            {"rerun_type": "call_and_eval", "unfinished_only": True},
+            format="json",
+        )
+
+        _assert_plan_limit(response)
+        resume_run.assert_not_called()
+        resume_native.assert_not_called()
+
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_execution_rerun_is_refused_before_any_call_is_reset(
+        self,
+        mock_rerun,
+        _voice_gate,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+        plan_limit,
+    ):
+        response = auth_client.post(
+            self.EXECUTIONS_URL.format(run_test.id),
+            {
+                "rerun_type": "call_and_eval",
+                "test_execution_ids": [str(test_execution.id)],
+            },
+            format="json",
+        )
+
+        _assert_plan_limit(response)
+        assert plan_limit == ["voice_call"]
+        mock_rerun.assert_not_called()
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED

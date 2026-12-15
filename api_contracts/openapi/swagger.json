@@ -80108,6 +80108,12 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
@@ -90506,6 +90512,12 @@
                             "$ref": "#/definitions/HarnessConversationRunStatus"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -95060,6 +95072,12 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
@@ -95589,6 +95607,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "402": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
@@ -96201,6 +96225,12 @@
                             "$ref": "#/definitions/RunTestErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunTestErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
@@ -96386,6 +96416,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
                         }
                     },
                     "404": {
@@ -98289,6 +98325,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "402": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"

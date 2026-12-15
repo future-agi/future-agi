@@ -22,6 +22,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.models import (
+    AgentDefinition,
     CallExecution,
     HarnessSourceScenarioGeneration,
     HostedHarnessAttempt,
@@ -30,6 +31,7 @@ from simulate.models import (
     HostedHarnessConversationMessage,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    RunTest,
     SimulationRunPolicy,
     TestExecution,
 )
@@ -885,6 +887,36 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
         "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
     )
     _require_harness_action(str(job.organization_id), action)
+
+
+def require_native_call_usage(
+    run_test: RunTest,
+    test_execution: TestExecution | None = None,
+    *,
+    job: HostedHarnessJob | None = None,
+    action: str | None = None,
+) -> None:
+    """Refuse a native run or rerun up front when the org's call allowance is used up."""
+    if action is None and job is not None:
+        # A repository-backed run: its saved contract owns the modality.
+        return require_harness_call_usage(job)
+    if action is None:
+        agent_type = None
+        if run_test.agent_definition is not None:
+            from simulate.services.hosted_runner import agent_field_for_run
+
+            agent_type = agent_field_for_run(
+                run_test,
+                "agent_type",
+                run_test.agent_definition.agent_type,
+                test_execution=test_execution,
+            )
+        action = (
+            "voice_call"
+            if agent_type == AgentDefinition.AgentTypeChoices.VOICE
+            else "text_call"
+        )
+    _require_harness_action(str(run_test.organization_id), action)
 
 
 def require_harness_run_usage(organization_id: str, payload: dict) -> None:

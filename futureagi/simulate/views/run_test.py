@@ -650,6 +650,33 @@ def _voice_sim_gate_response(user_organization, _gm):
     return voice_sim_gate_response(user_organization)
 
 
+def _call_usage_response(
+    run_test: RunTest,
+    test_execution: TestExecution | None = None,
+    *,
+    action: str | None = None,
+) -> Response | None:
+    """The standard 402 when the org's call allowance is used up, else None."""
+    from simulate.models import HostedHarnessJob
+    from simulate.services.harness_provider import _usage_limit_response
+    from simulate.services.harness_usage import require_native_call_usage
+
+    job = None
+    job_id = _repository_harness_job_id(test_execution) if test_execution else None
+    if job_id:
+        job = HostedHarnessJob.no_workspace_objects.filter(
+            id=job_id, organization_id=run_test.organization_id
+        ).first()
+    try:
+        require_native_call_usage(run_test, test_execution, job=job, action=action)
+    except Exception as exc:
+        response = _usage_limit_response(exc)
+        if response is None:
+            raise
+        return response
+    return None
+
+
 def _soft_delete_run_test_eval_configs(run_test):
     SimulateEvalConfig.objects.filter(run_test=run_test, deleted=False).update(
         deleted=True,
@@ -1217,6 +1244,7 @@ class RunTestExecutionView(APIView):
         responses={
             200: RunTestExecutionResponseSerializer,
             400: RunTestErrorResponseSerializer,
+            402: RunTestErrorResponseSerializer,
             404: RunTestErrorResponseSerializer,
             422: RunLimitRefusalSerializer,
             500: RunTestErrorResponseSerializer,
@@ -1304,6 +1332,9 @@ class RunTestExecutionView(APIView):
             # the generic hosted runner can execute calls, but cannot recreate/reset that job's
             # Compose/process environment or seeded world.
             repository_execution = _latest_repository_harness_execution(run_test)
+            refusal = _call_usage_response(run_test, repository_execution)
+            if refusal is not None:
+                return refusal
             if repository_execution is not None:
                 if requested_max_credits is not None:
                     from simulate.services.hosted_harness import HostedHarnessError
@@ -8282,6 +8313,7 @@ class CallExecutionRerunView(APIView):
             200: RerunCallsResponseSerializer,
             202: RerunCallsResponseSerializer,
             400: ErrorResponseSerializer,
+            402: ErrorResponseSerializer,
             404: ErrorResponseSerializer,
             409: RunLimitRefusalSerializer,
             422: RunLimitRefusalSerializer,
@@ -8328,6 +8360,11 @@ class CallExecutionRerunView(APIView):
 
             rerun_type = request.validated_data["rerun_type"]
             requested_max_credits = request.validated_data.get("max_credits")
+            if rerun_type != "eval_only":
+                # Resume and call reruns place calls; refuse before any is queued.
+                refusal = _call_usage_response(test_execution.run_test, test_execution)
+                if refusal is not None:
+                    return refusal
             if request.validated_data.get("unfinished_only"):
                 # Resume: the calls an interrupted run did not finish, in that same run.
                 from simulate.selectors.run_resume import (
@@ -8925,6 +8962,7 @@ class TestExecutionRerunView(APIView):
         responses={
             200: TestExecutionRerunResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            402: ErrorResponseSerializer,
             404: ErrorResponseSerializer,
             500: ErrorResponseSerializer,
         },
@@ -8984,6 +9022,10 @@ class TestExecutionRerunView(APIView):
                     forbidden = _voice_sim_gate_response(user_organization, self._gm)
                     if forbidden is not None:
                         return forbidden
+            if rerun_type != "eval_only":
+                refusal = _call_usage_response(run_test, repository_execution)
+                if refusal is not None:
+                    return refusal
 
             # Get test executions to rerun, excluding those in non-terminal statuses
             non_rerunnable_statuses = [

@@ -42873,6 +42873,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          402: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
@@ -48379,6 +48382,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           202: {
             $ref: "#/definitions/HarnessConversationRunStatus",
           },
+          402: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -51005,6 +51011,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             400: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
+            402: {
+              $ref: "#/definitions/ApiTextErrorResponse",
+            },
             404: {
               $ref: "#/definitions/ApiTextErrorResponse",
             },
@@ -51306,6 +51315,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          402: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
@@ -51584,6 +51596,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/RunTestErrorResponse",
           },
+          402: {
+            $ref: "#/definitions/RunTestErrorResponse",
+          },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
           },
@@ -51687,6 +51702,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           400: {
             $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ErrorResponse",
           },
           404: {
             $ref: "#/definitions/ErrorResponse",
@@ -52703,6 +52721,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/RerunCallsResponse",
           },
           400: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          402: {
             $ref: "#/definitions/ErrorResponse",
           },
           403: {
