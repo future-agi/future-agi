@@ -626,9 +626,14 @@ def unapplied_migrations(migrations: list[str]) -> set[str]:
     return set(migrations) - applied
 
 
-def migrate_and_seed() -> str:
+def migrate_and_seed() -> str | None:
     """bootstrap_install's migrate and seeds, skipped while the image and the
-    applied migrations are unchanged since the last successful boot."""
+    applied migrations are unchanged since the last successful boot.
+
+    Returns the fingerprint to record once the boot succeeds, or None when an
+    advisory step failed: the boot still goes on, but without a fingerprint
+    the next boot runs migrate and the seeds again, so the failed step is
+    retried instead of being skipped for as long as the image is unchanged."""
     import tfc.management.commands.bootstrap_install as steps
 
     fingerprint, migrations = schema_fingerprint()
@@ -639,7 +644,13 @@ def migrate_and_seed() -> str:
         )
         return fingerprint
     set_phase("migrating")
-    steps.migrate_and_seed(log)
+    # Clear any prior fingerprint before mutating so a failed migrate/reconcile
+    # never leaves a stale fingerprint behind even if django_migrations advanced.
+    FINGERPRINT.unlink(missing_ok=True)
+    failed = steps.migrate_and_seed(log)
+    if failed:
+        log(f"{', '.join(failed)} failed; migrate and seeds run again on the next boot")
+        return None
     return fingerprint
 
 
@@ -730,7 +741,10 @@ def main() -> None:
     )
     collect_static()
 
-    FINGERPRINT.write_text(fingerprint + "\n")
+    if fingerprint is None:
+        FINGERPRINT.unlink(missing_ok=True)
+    else:
+        FINGERPRINT.write_text(fingerprint + "\n")
     if adopting:
         ADOPTED.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
     # Bootstrap runs as root and may create tfc/logs/wsgi.log owned by root:

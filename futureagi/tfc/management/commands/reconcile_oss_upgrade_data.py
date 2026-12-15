@@ -29,7 +29,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.db import DEFAULT_DB_ALIAS, DatabaseError, transaction
+from django.db import DEFAULT_DB_ALIAS, transaction
 
 HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 BATCH_SIZE = 500
@@ -261,7 +261,7 @@ def reconcile_prompts(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
         if hasattr(PromptBaseTemplate, "create_default_sample_templates"):
             created_tpls = PromptBaseTemplate.create_default_sample_templates()
             templates_created = len(created_tpls) if created_tpls else 0
-    except (ImportError, DatabaseError):
+    except ImportError:
         templates_created = 0
 
     return {
