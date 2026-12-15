@@ -29,8 +29,6 @@ from model_hub.serializers.scores import (
     UpdateScoreSerializer,
 )
 from model_hub.utils.annotation_queue_helpers import (
-    DEFAULT_QUEUE_ARCHIVED_MESSAGE,
-    DefaultQueueArchived,
     pinned_source_project_ids,
     resolve_default_queue_item_for_source,
     resolve_source_object,
@@ -443,16 +441,13 @@ class ScoreViewSet(viewsets.ModelViewSet):
         # (queue-flow annotation), otherwise we attribute it to the source's
         # default queue (auto-created if missing). Per product decision:
         # there is no truly "inline" score; everything lives in a queue.
-        try:
-            queue_item = _resolve_queue_item(
-                data.get("queue_item_id"),
-                source_type,
-                source_obj,
-                request.organization,
-                request.user,
-            )
-        except DefaultQueueArchived:
-            return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
+        queue_item = _resolve_queue_item(
+            data.get("queue_item_id"),
+            source_type,
+            source_obj,
+            request.organization,
+            request.user,
+        )
         if queue_item is None:
             return self._gm.bad_request(
                 "Cannot resolve a default annotation queue for this source. "
@@ -621,16 +616,13 @@ class ScoreViewSet(viewsets.ModelViewSet):
             ):
                 return self._gm.success_response({"scores": [], "errors": []})
 
-            try:
-                queue_item = _resolve_queue_item(
-                    data.get("queue_item_id"),
-                    source_type,
-                    source_obj,
-                    request.organization,
-                    request.user,
-                )
-            except DefaultQueueArchived:
-                return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
+            queue_item = _resolve_queue_item(
+                data.get("queue_item_id"),
+                source_type,
+                source_obj,
+                request.organization,
+                request.user,
+            )
             if queue_item is None:
                 return self._gm.bad_request(
                     "Cannot resolve a default annotation queue for this source. "

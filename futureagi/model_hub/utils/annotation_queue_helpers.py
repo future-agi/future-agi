@@ -432,20 +432,6 @@ def _resolve_default_queue_scope(source_type, source_obj, organization=None):
     return None, None
 
 
-DEFAULT_QUEUE_ARCHIVED_MESSAGE = (
-    "This source's default annotation queue is archived. "
-    "A queue manager can restore it."
-)
-
-
-class DefaultQueueArchived(Exception):
-    """The source's default queue is archived; only a queue manager restores it."""
-
-    def __init__(self, queue=None):
-        super().__init__(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
-        self.queue = queue
-
-
 def resolve_default_queue_for_source(source_type, source_obj, organization, user):
     """Return the active default ``AnnotationQueue`` for *source_obj*, creating
     one if neither an active nor an archived default exists for the scope.
@@ -453,12 +439,6 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     Returns ``None`` when the source has no resolvable scope (e.g. an
     orphaned ``prototype_run`` not linked to a project) so callers can
     decide whether to attribute the score elsewhere or skip queue scoping.
-
-    Raises :class:`DefaultQueueArchived` when the scope's default queue is
-    archived: it is neither restored nor replaced here, because restoring
-    needs the queue configure check. Reusing an active default queue adds the
-    user as an annotator only; the creator of a new default queue is its
-    manager.
 
     NOTE: this is the single source of truth for "what queue does an
     inline/auto-created score belong to". Score writes from
@@ -483,7 +463,7 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         organization=organization,
     ).first()
     if queue:
-        _ensure_default_queue_annotator(queue, user)
+        _ensure_default_queue_member_can_manage(queue, user)
         return queue
 
     archived = (
@@ -497,7 +477,11 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         .first()
     )
     if archived:
-        raise DefaultQueueArchived(archived)
+        from model_hub.views.annotation_queues import _restore_archived_default_queue
+
+        _restore_archived_default_queue(archived)
+        _ensure_default_queue_member_can_manage(archived, user)
+        return archived
 
     workspace = None
     scope_obj = next(iter(lookup.values()))
@@ -517,51 +501,8 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     return queue
 
 
-def _ensure_default_queue_annotator(queue, user):
-    """Add *user* to an existing default queue as an annotator.
-
-    An existing active membership is left unchanged, so a manager is never
-    downgraded and a plain member is never promoted.
-    """
-    if not queue or not user or not getattr(queue, "is_default", False):
-        return None
-
-    from model_hub.models.annotation_queues import AnnotationQueueAnnotator
-    from model_hub.models.choices import AnnotatorRole
-
-    active = AnnotationQueueAnnotator.objects.filter(
-        queue=queue,
-        user=user,
-        deleted=False,
-    ).first()
-    if active:
-        return active
-
-    soft_deleted = (
-        AnnotationQueueAnnotator.all_objects.filter(queue=queue, user=user)
-        .order_by("-updated_at")
-        .first()
-    )
-    if soft_deleted:
-        soft_deleted.deleted = False
-        soft_deleted.deleted_at = None
-        soft_deleted.role = AnnotatorRole.ANNOTATOR.value
-        soft_deleted.roles = [AnnotatorRole.ANNOTATOR.value]
-        soft_deleted.save(
-            update_fields=["deleted", "deleted_at", "role", "roles", "updated_at"]
-        )
-        return soft_deleted
-
-    return AnnotationQueueAnnotator.objects.create(
-        queue=queue,
-        user=user,
-        role=AnnotatorRole.ANNOTATOR.value,
-        roles=[AnnotatorRole.ANNOTATOR.value],
-    )
-
-
 def _ensure_default_queue_member_can_manage(queue, user):
-    """Give the creator of a new default queue full queue roles.
+    """Give active default-queue users full queue roles.
 
     Default queues are created/reused from inline annotation surfaces, not
     only from the queue settings page. Without this membership, a user can
