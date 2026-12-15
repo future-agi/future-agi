@@ -6630,7 +6630,9 @@ def fetch_children(root_span: ObservationSpan):
         total_span_ids = [span["id"] for span in updated_rows]
 
         eval_counts = fetch_evals_count(total_span_ids)
-        annotation_counts = fetch_annotation_count(total_span_ids)
+        annotation_counts = fetch_annotation_count(
+            total_span_ids, project_id=root_span.project_id
+        )
 
         # Build span objects
         for span in updated_rows:
@@ -6678,23 +6680,26 @@ def fetch_children(root_span: ObservationSpan):
         close_old_connections()
 
 
-def fetch_annotation_count(span_ids: list[str]):
+def fetch_annotation_count(span_ids: list[str], *, project_id=None):
     """
-    Fetch annotation count for a list of span ids.
+    Fetch annotation count for a list of span ids scoped to project_id when provided.
 
     Args:
         span_ids (list[str]): List of span ids
+        project_id: Optional tracer project id to isolate collector-span scores
     Returns:
         dict: Dictionary mapping span id to annotation count
     """
-    annotation_results = (
-        Score.objects.filter(
-            observation_span_id__in=span_ids,
-            deleted=False,
-        )
-        .values("observation_span_id")
-        .annotate(count=Count("id"))
+    qs = Score.objects.filter(
+        observation_span_id__in=span_ids,
+        deleted=False,
     )
+    if project_id is not None:
+        qs = qs.filter(
+            Q(tracer_project_id=project_id)
+            | Q(tracer_project_id__isnull=True, observation_span__project_id=project_id)
+        )
+    annotation_results = qs.values("observation_span_id").annotate(count=Count("id"))
 
     return {row["observation_span_id"]: row["count"] for row in annotation_results}
 
@@ -6897,7 +6902,7 @@ def _get_evals_count(span_id):
 
 def _get_annotations_count(span):
     """
-    Get annotation count for a span.
+    Get annotation count for a span, keyed on both span id and tracer project id.
 
     Args:
         span (ObservationSpan): The observation span object
@@ -6905,5 +6910,11 @@ def _get_annotations_count(span):
     Returns:
         int: Number of annotations
     """
-    count = Score.objects.filter(observation_span=span, deleted=False).count()
+    qs = Score.objects.filter(observation_span=span, deleted=False)
+    project_id = getattr(span, "project_id", None)
+    if project_id is not None:
+        qs = qs.filter(
+            Q(tracer_project_id=project_id) | Q(tracer_project_id__isnull=True)
+        )
+    count = qs.count()
     return count if count is not None else 0
