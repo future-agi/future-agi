@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -620,9 +621,11 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 // getModels issues a GET against a provider's models endpoint, sending the
 // configured API key as a bearer token so servers that require auth (for
 // example vLLM started with --api-key) can be discovered and health-checked.
-// An empty key sends no Authorization header.
+// An empty key sends no Authorization header. It is a startup probe, not a
+// request's provider call, so it runs under a background context bounded by
+// the client's timeout.
 func getModels(client *http.Client, modelsURL, apiKey string) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, modelsURL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, modelsURL, nil)
 	if err != nil {
 		return nil, err
 	}
