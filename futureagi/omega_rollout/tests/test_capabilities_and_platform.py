@@ -1,6 +1,6 @@
-"""The capability answer the UI reads (`GET /api/capabilities/`) and the platform route
-(`/accounts/omega/observe-target/`) for A, A2 and B; fail closed (RC-07); no PostHog dependency
-(RC-09); and plan inclusion combined by AND on cloud."""
+"""The capability answer the UI reads (`GET /api/capabilities/`) for A, A2 and B; fail closed
+(RC-07); no PostHog dependency (RC-09); and plan inclusion combined by AND on cloud. The platform
+route (`/accounts/omega/observe-target/`) is tested with the session-exchange routes that serve it."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from unittest.mock import patch
 import pytest
 from django.db import DatabaseError
 
-from accounts.models import OrgApiKey
 from omega_rollout import ops
 from omega_rollout import products as p
 from omega_rollout.tests.conftest import admit, client_for
@@ -128,39 +127,6 @@ def test_cloud_plan_row_can_only_take_a_product_away(tenants):
     finally:
         capability_service.configure(
             flavor=DeploymentFlavor.OSS, location=DeploymentLocation.SELF_HOSTED
-        )
-
-
-def _key_client(person, workspace):
-    from rest_framework.test import APIClient
-
-    key = OrgApiKey.no_workspace_objects.create(
-        organization=person.organization,
-        workspace=workspace,
-        user=person.user,
-        type="user",
-        name="observe",
-        enabled=True,
-    )
-    client = APIClient()
-    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
-    return client
-
-
-def test_observe_target_is_a_platform_route(tenants):
-    admit(tenants, p.CONSOLE)
-    url = "/accounts/omega/observe-target/?project_id=00000000-0000-4000-8000-000000000001"
-    # A: the rollout lets it through to the view's own answer (no such project: 404 not_found).
-    a = _key_client(tenants.a, tenants.a.workspace).get(url)
-    assert a.status_code == 404 and a.json()["code"] != p.REASON_NOT_ADMITTED
-    for client in (
-        _key_client(tenants.a, tenants.a2),
-        _key_client(tenants.b, tenants.b.workspace),
-    ):
-        response = client.get(url)
-        assert (
-            response.status_code == 404
-            and response.json()["code"] == p.REASON_NOT_ADMITTED
         )
 
 

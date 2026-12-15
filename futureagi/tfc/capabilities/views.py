@@ -36,6 +36,11 @@ class CapabilitiesView(APIView):
         display_mode = derive_display_mode(flavor, location, license_state)
 
         workspace_id = getattr(request, "workspace_id", None)
+        # The authenticated request carries the workspace object; read its id so a
+        # workspace-level deny (rollout) applies to the capability answer too.
+        workspace = getattr(request, "workspace", None)
+        if workspace_id is None and workspace is not None:
+            workspace_id = str(workspace.id)
         rollout_admissions = self._rollout_admissions(org_id, workspace_id)
         features = {}
         for feature_id, feature_def in FEATURE_REGISTRY.items():
@@ -97,7 +102,8 @@ class CapabilitiesView(APIView):
             # optional.
             data.pop("license", None)
             data.pop("instance_id", None)
-        return Response(data)
+        # Per-user, per-workspace answer: never stored by a shared cache.
+        return Response(data, headers={"Cache-Control": "private, no-store"})
 
     def _rollout_admissions(self, org_id, workspace_id):
         from omega_rollout import service as rollout

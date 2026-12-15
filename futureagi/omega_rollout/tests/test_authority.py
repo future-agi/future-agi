@@ -7,9 +7,8 @@ Regressions for the A2 verifier's findings:
   first user, a plain member could kill a product with the key while the audit named the operator.
 - A6: a staff operator with no organization could change the rollout and leave no
   `accounts_audit_log` row, because the audit skipped an actor without a home org. `ops` and the
-  CLI refuse such an operator with `operator_without_organization`. Over HTTP the membership gate
-  in `accounts.authentication` refuses the request first, with 403 `no_active_organization`,
-  before any rollout view runs.
+  CLI refuse such an operator with `operator_without_organization`. Over HTTP `accounts.authentication`
+  refuses the request first, with 403, before any rollout view runs (`refused_without_organization`).
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ from django.core.management import CommandError, call_command
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from accounts.authentication import NO_ACTIVE_ORGANIZATION
+from accounts.authentication import NO_ORGANIZATION_WRITE_DENIED
 from accounts.models import OrgApiKey, User
 from accounts.models.audit_log import AuditLog
 from accounts.models.organization_membership import OrganizationMembership
@@ -70,6 +69,17 @@ def orgless_operator():
         )
     )
     return User.objects.get(pk=user.pk)  # a fresh instance: no cached permissions
+
+
+def refused_without_organization(response):
+    """`accounts.authentication` refuses an account in no organization on a non-account route before
+    any view runs: 403 with NO_ORGANIZATION_WRITE_DENIED, or code `no_active_organization` where the
+    membership gate answers it."""
+    assert response.status_code == 403, response.content
+    body = response.json()
+    assert body.get("code") == "no_active_organization" or (
+        NO_ORGANIZATION_WRITE_DENIED in str(body)
+    ), body
 
 
 def nothing_changed():
@@ -200,10 +210,9 @@ class TestEveryChangeHasAnAuditableOperator:
             {"reason": "x"},
             format="json",
         )
-        # The membership gate refuses an account with no active organization
+        # Authentication refuses an account with no active organization
         # before the view (and so before `require_operator`) runs.
-        assert response.status_code == 403, response.content
-        assert response.json()["code"] == NO_ACTIVE_ORGANIZATION
+        refused_without_organization(response)
         # The CLI does not authenticate a request, so `require_operator` refuses.
         with pytest.raises(CommandError, match="operator_without_organization"):
             call_command(
@@ -233,8 +242,7 @@ class TestEveryChangeHasAnAuditableOperator:
             payload if body is not None else None,
             format="json",
         )
-        assert response.status_code == 403, (name, response.content)
-        assert response.json()["code"] == NO_ACTIVE_ORGANIZATION
+        refused_without_organization(response)
         nothing_changed()
         assert not ProductAccess.objects.exists()
 

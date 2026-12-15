@@ -252,8 +252,11 @@ class TestWaitlist:
             if r["product"] == p.HUB
         )
         assert row["admitted"] is True and row["request_status"] == "invited"
+        # Only the rollout's own rows: the org's other audit rows (workspace.created, ...) are not its.
         actions = list(
-            AuditLog.objects.filter(organization=org_b)
+            AuditLog.objects.filter(
+                organization=org_b, action__startswith="omega_rollout."
+            )
             .order_by("created_at")
             .values_list("action", flat=True)
         )
