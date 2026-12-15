@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pipefy"
+version: "1.0.0"
+name: "Pipefy"
+description: "No-code business process management organizing pipes, phases, cards, and SLAs."
+vendor:
+  name: "Pipefy"
+  domains:
+    - "pipefy.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bpm"
+  - "no-code-workflows"
+  - "operations"
+tags:
+  - "pipefy"
+  - "pipes"
+  - "phases"
+  - "cards"
+docsUrl: "https://developers.pipefy.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.pipefy.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

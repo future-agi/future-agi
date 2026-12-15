@@ -7,6 +7,7 @@ the row via PeerDB CDC after the PG transaction commits. There is no
 CH-write path by design; CHSpanReader cannot be applied here.
 """
 
+import json
 import re
 from collections.abc import Iterable, Sequence
 from typing import Any, cast
@@ -451,10 +452,11 @@ def scrub_pii_in_otel_spans(
 #                                  | conversion reads model, provider,
 #                                  | operation_name, model_parameters and tags
 #                                  | from, whole (batch rule), of
-#                                  | adapter keys, and the end user's ids and the
-#                                  | span id of each link (``fi.otel.links``, by
-#                                  | the rule for ``id``; its trace id is kept)
-#                                  | with id tokens (as on the OTLP paths)
+#                                  | adapter keys, and the end user's ids, the
+#                                  | session's ids and the span id of each link
+#                                  | (``fi.otel.links``, by the rule for ``id``;
+#                                  | its trace id is kept) with id tokens (as on
+#                                  | the OTLP paths)
 #   resource_attributes            | scrubbed: values of content keys (batch rule)
 #   eval_attributes                | scrubbed: as span_attributes (reads fall back
 #                                  | to it when span_attributes is empty)
@@ -709,6 +711,31 @@ def log_end_user_dropped(project_pk: object) -> None:
     )
 
 
+def drops_session(pairs: Iterable[tuple[object, object]]) -> bool:
+    """Whether a span keeps no session, given each of its session's ids as a
+    pair of the value sent and the value stored.
+
+    Without a key, an id redaction changed holds plain entity tokens that
+    distinct sessions share, so such a span keeps no session; an id redaction
+    did not change keeps its session. With a key, per-value digests keep
+    distinct sessions distinct, and every span keeps its session. Decided from
+    the request alone, as span ids are (``rejected_id_groups``).
+    """
+    if settings.ID_TOKEN_SECRET:
+        return False
+    return any(sent != stored for sent, stored in pairs)
+
+
+def log_session_dropped(project_pk: object) -> None:
+    """Count a span stored without its session (``drops_session``), without
+    any span or session values."""
+    logger.warning(
+        "span_session_dropped",
+        project_id=str(project_pk),
+        reason="session_id_redacted",
+    )
+
+
 def admitted_otel_spans(parsed: list) -> list:
     """Check only eligible spans together. Keep identity snapshots request-local."""
     rejected = rejected_id_groups([result.pop("id_pairs") for result in parsed])
@@ -880,6 +907,32 @@ def _end_user_id_pairs(sent: dict, stored: dict) -> list[tuple[object, object]]:
     ]
 
 
+# Attributes conversion reads a session's id from. Use the span id token rule.
+_SESSION_ID_ATTRIBUTES = (
+    SpanAttributes.SESSION_ID,
+    SpanAttributes.CONVERSATION_ID,
+    "langfuse.session.id",
+)
+
+
+def _scrub_session_id(key: str, value: object, sign: IdSigner | None) -> object:
+    """*value*, a session id sent under *key*, with each detected value swapped
+    for an id token (``_scrub_id``). A value nothing was found in is kept as
+    it is, with its type."""
+    scrubbed = _scrub_id(key, value, sign)
+    return value if scrubbed == str(value) else scrubbed
+
+
+def _scrub_session_ids(attributes: dict, sign: IdSigner | None) -> dict:
+    """*attributes* with the session's id attributes scrubbed
+    (``_scrub_session_id``); the dict is not edited."""
+    scrubbed = dict(attributes)
+    for key in _SESSION_ID_ATTRIBUTES:
+        if scrubbed.get(key) is not None:
+            scrubbed[key] = _scrub_session_id(key, scrubbed[key], sign)
+    return scrubbed
+
+
 # The attribute dicts of a span row that hold the end user's id attributes.
 _END_USER_ID_ROW_FIELDS = ("span_attributes", "eval_attributes")
 # The fields of a span row that link it to an end user.
@@ -944,35 +997,62 @@ def _scrub_link_id(value: object, sign: IdSigner | None) -> object:
     return value if scrubbed == str(value) else scrubbed
 
 
+def _try_parse_json_link_container(value: str) -> list | dict | None:
+    """Decode JSON text carrying a link list or object; return None otherwise."""
+    stripped = value.strip()
+    if not stripped or stripped[0] not in "[{":
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except (ValueError, TypeError):
+        return None
+    return parsed if isinstance(parsed, (list, dict)) else None
+
+
 def _scrub_link_ids(link: object, sign: IdSigner | None) -> object:
     """*link*, one stored link, with each id of ``_LINK_ID_KEYS`` scrubbed
-    (``_scrub_link_id``); the dict is not edited. An entry that is not a dict
-    is left as it is."""
-    if not isinstance(link, dict):
-        return link
-    scrubbed = dict(link)
-    for key in _LINK_ID_KEYS:
-        if scrubbed.get(key) is not None:
-            scrubbed[key] = _scrub_link_id(scrubbed[key], sign)
-    return scrubbed
+    (``_scrub_link_id``); the dict is not edited. Non-dict entries (JSON
+    strings, nested lists, or opaque values) are parsed when JSON-structured
+    or scrubbed directly with ``_scrub_link_id``."""
+    if isinstance(link, dict):
+        scrubbed = dict(link)
+        for key in _LINK_ID_KEYS:
+            if scrubbed.get(key) is not None:
+                scrubbed[key] = _scrub_link_id(scrubbed[key], sign)
+        return scrubbed
+    if isinstance(link, list):
+        return [_scrub_link_ids(item, sign) for item in link]
+    if isinstance(link, str):
+        parsed = _try_parse_json_link_container(link)
+        if parsed is not None:
+            return json.dumps(_scrub_link_ids(parsed, sign))
+        return _scrub_link_id(link, sign)
+    return _scrub_link_id(link, sign) if link is not None else link
 
 
 def _scrub_stored_links(attributes: dict, sign: IdSigner | None) -> dict:
     """*attributes* with each link stored under ``_LINKS_ATTRIBUTE`` scrubbed
-    (``_scrub_link_ids``); neither the dict nor the list is edited. A value
-    there that is not a list is left as it is."""
-    links: object = attributes.get(_LINKS_ATTRIBUTE)
-    if not isinstance(links, list):
+    (``_scrub_link_ids``); neither the dict nor the list is edited. Non-list
+    values (such as JSON-encoded link arrays, single dicts, or opaque strings)
+    are parsed when JSON-structured or scrubbed directly so the same span-id
+    redaction rule applies on every path."""
+    if _LINKS_ATTRIBUTE not in attributes:
         return attributes
-    scrubbed: list = [_scrub_link_ids(link, sign) for link in links]
+    links: object = attributes.get(_LINKS_ATTRIBUTE)
+    if links is None:
+        return attributes
+    scrubbed = _scrub_link_ids(links, sign)
     return {**attributes, _LINKS_ATTRIBUTE: scrubbed}
 
 
 def _scrub_keyed_ids(attributes: dict, sign: IdSigner | None) -> dict:
-    """*attributes* with the end user's ids (``_scrub_end_user_ids``) and the
-    span ids of the stored links (``_scrub_stored_links``) redacted using the
-    same signer, if configured; the dict is not edited."""
-    return _scrub_stored_links(_scrub_end_user_ids(attributes, sign), sign)
+    """*attributes* with the end user's ids (``_scrub_end_user_ids``), the
+    session's ids (``_scrub_session_ids``) and the span ids of the stored links
+    (``_scrub_stored_links``) redacted using the same signer, if configured;
+    the dict is not edited."""
+    with_users = _scrub_end_user_ids(attributes, sign)
+    with_sessions = _scrub_session_ids(with_users, sign)
+    return _scrub_stored_links(with_sessions, sign)
 
 
 def redact_span_id(value: object, project_pk: object) -> object:
@@ -985,6 +1065,13 @@ def redact_end_user_id(value: object, project_pk: object) -> object:
     bulk create store it (``_scrub_end_user_id``), for a path that derives the
     end user from it. Raises ``PIIScrubError`` as ``scrub_pii_in_id`` does."""
     return _scrub_end_user_id(SpanAttributes.USER_ID, value, _id_signer(project_pk))
+
+
+def redact_session_id(value: object, project_pk: object) -> object:
+    """*value*, a session id of a span of *project_pk*, as the OTLP paths and
+    bulk create store it (``_scrub_session_id``), for a path that derives the
+    session from it. Raises ``PIIScrubError`` as ``scrub_pii_in_id`` does."""
+    return _scrub_session_id(SpanAttributes.SESSION_ID, value, _id_signer(project_pk))
 
 
 def project_pii_redaction_enabled(project) -> bool:
@@ -1059,10 +1146,10 @@ def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[st
     * the adapter keys of ``span_attributes`` (``_ADAPTER_CONTENT_KEY_PREFIXES``),
       as the OTLP path scrubs them;
     * ``eval_attributes``, the legacy copy reads fall back to, by both rules;
-    * the end user's ids and each ``fi.otel.links`` span id by the same token
-      rules as the OTLP paths. A link's trace id is kept, as a span's trace id is.
-      A row that keeps no end user (``drops_end_user``) is unlinked from the one
-      it names, and the drop is counted;
+    * the end user's ids, the session's ids and each ``fi.otel.links`` span id
+      by the same token rules as the OTLP paths. A link's trace id is kept, as
+      a span's trace id is. A row that keeps no end user (``drops_end_user``)
+      is unlinked from the one it names, and the drop is counted;
     * the ids (``_SPAN_ROW_ID_FIELDS``) with ``<ENTITY:digest>`` tokens when
       signing is configured or ``<ENTITY>`` otherwise. A redacted id longer than
       its column becomes a LONG_ID token instead of being cut. An id or parent
@@ -1157,18 +1244,21 @@ _END_USER_ID_FIELDS = (
 
 
 def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
-    """Apply the project's id-token rule to the end user's ids where
-    conversion stored them, in the span's attributes (and their legacy copy) and
-    in the end user it built, whose id is derived from its ``user_id``, and to
-    the span id of each link conversion stored in those attributes
-    (``_scrub_keyed_ids``), so a link names a span whose own id holds a token by
-    that token. The end user's metadata was scrubbed before conversion
-    (``user.metadata``).
+    """Apply the project's id-token rule to the end user's ids and session's
+    ids where conversion stored them, in the span's attributes (and their
+    legacy copy), in the end user it built and in ``session_name``, whose
+    derived ids come from them, and to the span id of each link conversion
+    stored in those attributes (``_scrub_keyed_ids``), so a link names a span
+    whose own id holds a token by that token. The end user's metadata was
+    scrubbed before conversion (``user.metadata``).
 
     A span that keeps no end user (``drops_end_user``: without a key, one of
     its end user's ids changed) gets no end user built (``parsed["end_user"]``
     becomes None), so none is derived, stored or linked for it; the drop is
-    counted (``log_end_user_dropped``). Its attributes keep their tokens."""
+    counted (``log_end_user_dropped``). The same rule applies to its session
+    (``drops_session`` / ``log_session_dropped``): ``parsed["session_name"]``
+    becomes None so no session id or curated session row is derived. Its
+    attributes keep their tokens."""
     row = parsed["observation_span"]
     pairs: list[tuple[object, object]] = []
     attributes = row.get("span_attributes")
@@ -1186,16 +1276,27 @@ def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
     if isinstance(resource_attributes, dict):
         row["resource_attributes"] = _scrub_end_user_ids(resource_attributes, sign)
     end_user = parsed.get("end_user")
-    if not isinstance(end_user, dict):
-        return
-    for field, key in _END_USER_ID_FIELDS:
-        if end_user.get(field) is not None:
-            sent = end_user[field]
-            end_user[field] = _scrub_end_user_id(key, sent, sign)
-            pairs.append((sent, end_user[field]))
-    if drops_end_user(pairs):
-        parsed["end_user"] = None
-        log_end_user_dropped(row["project"].pk)
+    if isinstance(end_user, dict):
+        for field, key in _END_USER_ID_FIELDS:
+            if end_user.get(field) is not None:
+                sent = end_user[field]
+                end_user[field] = _scrub_end_user_id(key, sent, sign)
+                pairs.append((sent, end_user[field]))
+        if drops_end_user(pairs):
+            parsed["end_user"] = None
+            log_end_user_dropped(row["project"].pk)
+    session_name = parsed.get("session_name")
+    if session_name is not None:
+        scrubbed_session = _scrub_session_id(
+            SpanAttributes.SESSION_ID, session_name, sign
+        )
+        parsed["session_name"] = scrubbed_session
+        # Only ``session.id`` names the session (``session_name_from_attributes``);
+        # a redacted alias such as ``gen_ai.conversation.id`` keeps its token in
+        # the attributes but does not drop a session it does not name.
+        if drops_session([(session_name, scrubbed_session)]):
+            parsed["session_name"] = None
+            log_session_dropped(row["project"].pk)
 
 
 # A span or trace id as OTel writes it: 16 or 32 hex digits and nothing else.
@@ -1257,8 +1358,8 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
     ``_CONVERTED_TEXT_FIELDS`` is then cut to its column's length
     (``_cut_converted_text``), and the attributes those fields are read from are
     scrubbed whole again (``_scrub_converted_attributes``). The end user's ids,
-    and the span id of each link stored under ``fi.otel.links`` by the rule for
-    ``id``, get tokens by the same rule
+    the session's ids and the span id of each link stored under
+    ``fi.otel.links`` by the rule for ``id`` get tokens by the same rule
     (``_scrub_converted_keyed_ids``), so a link to a span whose id holds a token
     names it by that token. *parsed* is the converter's result; the single-span
     and batch paths both call this, so the same span is stored the same way by
@@ -1539,6 +1640,13 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
             trace.input = input_val
         if output_val:
             trace.output = output_val
+    span_tags = getattr(observation_span, "tags", None)
+    if span_tags:
+        from tracer.utils.trace_ingestion import _merge_trace_tags
+
+        merged_tags = _merge_trace_tags(getattr(trace, "tags", None), span_tags)
+        if merged_tags:
+            trace.tags = merged_tags
     trace.save()
 
     # CH-derived-dimensions P3b flip: NO PG ``TraceSession.get/create``. STAMP the

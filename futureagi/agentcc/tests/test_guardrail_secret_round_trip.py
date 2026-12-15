@@ -14,6 +14,7 @@ import pytest
 from django.db import connection
 from django.db.migrations.loader import MigrationLoader
 
+from agentcc.guardrail_settings import DESTINATION_FINGERPRINT_KEY
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.guardrail_policy import (
@@ -53,6 +54,14 @@ def _save_guardrails(client, guardrails):
 def _pushed_check(org, name):
     payload = _build_payload(str(org.id), _active_config(org))
     return payload["guardrails"]["checks"][_registry_name(name)]
+
+
+def _without_fingerprint(secrets):
+    """A decrypted blob without the destination fingerprint a save records."""
+    return {
+        name: {k: v for k, v in bucket.items() if k != DESTINATION_FINGERPRINT_KEY}
+        for name, bucket in secrets.items()
+    }
 
 
 def test_mask_leaves_check_names_and_non_credential_fields_alone():
@@ -165,7 +174,7 @@ def test_legacy_plain_text_token_survives_a_read_and_save_without_migration(
     policy = AgentccGuardrailPolicy.no_workspace_objects.get(
         organization=org, name="__ui_guardrails__", deleted=False
     )
-    assert _decrypt_secrets(policy.encrypted_check_configs) == {
+    assert _without_fingerprint(_decrypt_secrets(policy.encrypted_check_configs)) == {
         "pangea-guard": {"token": PANGEA_TOKEN}
     }
     assert PANGEA_TOKEN not in str(policy.checks)
@@ -273,7 +282,7 @@ def test_top_level_secret_is_kept_on_a_second_save(user):
     shown: Any = mask_guardrail_secrets({"rules": policy.checks})
     serializer.update(policy, {"checks": shown["rules"]})
     policy.refresh_from_db()
-    assert _decrypt_secrets(policy.encrypted_check_configs) == {
+    assert _without_fingerprint(_decrypt_secrets(policy.encrypted_check_configs)) == {
         "crowdstrike-aidr": {"client_id": "cid-1", "client_secret": "cs-1"}
     }
 

@@ -739,12 +739,12 @@ class TestMemberReactivation:
             },
         )
 
-        # Deactivate org + all workspace memberships directly
-        org_mem.is_active = False
-        org_mem.save(update_fields=["is_active"])
-        WorkspaceMembership.all_objects.filter(
-            user=member, workspace__organization=org
-        ).update(is_active=False)
+        # Deactivate org + all workspace memberships via the real remove endpoint
+        # so removal timestamps match for removal-scoped reactivation.
+        resp = owner_client.delete(
+            MEMBER_REMOVE_URL, {"user_id": str(member.id)}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
 
         # Verify all workspace memberships deactivated
         ws_mems = WorkspaceMembership.all_objects.filter(
@@ -2323,8 +2323,29 @@ class TestResendAccountIdentity:
                 },
                 format="json",
             )
-        assert signup.status_code == status.HTTP_400_BAD_REQUEST, signup.content
-        assert signup.json()["message"] == "User with this email already exists."
+        assert signup.status_code == status.HTTP_403_FORBIDDEN, signup.content
+        assert signup.json()["result"]["error_code"] == "SIGNUP_CLOSED"
+        with (
+            patch("accounts.views.signup.is_oss", return_value=True),
+            patch.dict("os.environ", {"OSS_ALLOW_PUBLIC_SIGNUP": "true"}),
+        ):
+            open_signup = _anonymous().post(
+                "/accounts/signup/",
+                {
+                    "email": address.lower(),
+                    "full_name": "Reader",
+                    "company_name": "",
+                    "password": NEW_PASSWORD,
+                    "allow_email": True,
+                    "recaptcha_response": "",
+                },
+                format="json",
+            )
+        assert open_signup.status_code == status.HTTP_200_OK, open_signup.content
+        assert (
+            open_signup.json()["result"]["message"]
+            == "User Created Successfully, Please Check your email to proceed"
+        )
         account = User.objects.get(email__iexact=address)
         assert not account.is_active
         assert not _has_active_membership(account, org)

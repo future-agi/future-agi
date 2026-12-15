@@ -13,6 +13,31 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# What an Edit may change. Which request and which check an answer is about
+# stay as written: moving an answer would skip create's org check.
+_EDITABLE_FIELDS = ("feedback", "comment")
+_FIXED_FIELDS = ("request_log", "check_name")
+
+_TRUE = ("1", "true", "yes")
+
+
+def _latest_answers(queryset):
+    """Each reviewer's latest answer per (request log, check), as
+    (check_name, feedback) rows.
+
+    An Edit used to add a row, so one reviewer's answer could be stored
+    more than once; only the latest counts. Answers whose reviewer was
+    deleted (created_by is SET_NULL) cannot be told apart, so each counts.
+    """
+    reviewed = (
+        queryset.filter(created_by__isnull=False)
+        .order_by("request_log_id", "check_name", "created_by_id", "-updated_at")
+        .distinct("request_log_id", "check_name", "created_by_id")
+        .values("check_name", "feedback")
+    )
+    orphaned = queryset.filter(created_by__isnull=True).values("check_name", "feedback")
+    return list(reviewed) + list(orphaned)
+
 
 class AgentccGuardrailFeedbackViewSet(
     GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
@@ -36,6 +61,10 @@ class AgentccGuardrailFeedbackViewSet(
         request_log_id = self.request.query_params.get("request_log_id")
         if request_log_id:
             qs = qs.filter(request_log_id=request_log_id)
+        # The request drawer loads the signed-in reviewer's own answer.
+        mine = (self.request.query_params.get("mine") or "").strip().lower()
+        if mine in _TRUE:
+            qs = qs.filter(created_by=self.request.user)
         return qs
 
     def list(self, request, *args, **kwargs):
@@ -74,10 +103,26 @@ class AgentccGuardrailFeedbackViewSet(
                     "Request log does not belong to your organization"
                 )
 
-            feedback = serializer.save(
-                organization=org,
-                created_by=request.user,
+            # One answer per (request log, check, reviewer): a second answer
+            # from the same reviewer replaces the first.
+            existing = (
+                super()
+                .get_queryset()
+                .filter(
+                    request_log=request_log,
+                    check_name=serializer.validated_data.get("check_name"),
+                    created_by=request.user,
+                )
+                .order_by("-updated_at")
+                .first()
             )
+            if existing is not None:
+                feedback = self._save_answer(existing, serializer.validated_data)
+            else:
+                feedback = serializer.save(
+                    organization=org,
+                    created_by=request.user,
+                )
             return self._gm.success_response(
                 AgentccGuardrailFeedbackSerializer(feedback).data
             )
@@ -85,7 +130,13 @@ class AgentccGuardrailFeedbackViewSet(
             logger.exception("guardrail_feedback_create_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    _EDITABLE_FIELDS = ("feedback", "comment")
+    @staticmethod
+    def _save_answer(instance, data):
+        for field in _EDITABLE_FIELDS:
+            if field in data:
+                setattr(instance, field, data[field])
+        instance.save(update_fields=[*_EDITABLE_FIELDS, "updated_at"])
+        return instance
 
     def _check_reviewer_owner(self, instance, user, action_verb="change"):
         if instance.created_by_id is None or instance.created_by_id != user.id:
@@ -97,35 +148,46 @@ class AgentccGuardrailFeedbackViewSet(
         return None
 
     def update(self, request, *args, **kwargs):
-        partial = kwargs.pop("partial", False)
+        # Change a saved answer: its feedback and comment only, and only by
+        # the reviewer who gave it.
+        instance = self.get_object()
         try:
-            instance = self.get_object()
             denied = self._check_reviewer_owner(instance, request.user, "change")
             if denied is not None:
                 return denied
-
             data = request.data if isinstance(request.data, dict) else {}
-            payload = {
-                field: data[field] for field in self._EDITABLE_FIELDS if field in data
+            current = {
+                "request_log": str(instance.request_log_id),
+                "check_name": instance.check_name,
             }
+            moved = [
+                field
+                for field in _FIXED_FIELDS
+                if field in data and str(data[field]) != current[field]
+            ]
+            if moved:
+                return self._gm.custom_error_response(
+                    400,
+                    "An answer stays on its request and check; only feedback "
+                    f"and comment can change (sent: {', '.join(moved)}).",
+                    code="feedback_target_fixed",
+                )
             serializer = AgentccGuardrailFeedbackSerializer(
-                instance, data=payload, partial=partial or True
+                instance,
+                data={f: data[f] for f in _EDITABLE_FIELDS if f in data},
+                partial=True,
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
-            for field in self._EDITABLE_FIELDS:
-                if field in serializer.validated_data:
-                    setattr(instance, field, serializer.validated_data[field])
-            instance.save(update_fields=[*self._EDITABLE_FIELDS, "updated_at"])
+            feedback = self._save_answer(instance, serializer.validated_data)
             return self._gm.success_response(
-                AgentccGuardrailFeedbackSerializer(instance).data
+                AgentccGuardrailFeedbackSerializer(feedback).data
             )
         except Exception as e:
             logger.exception("guardrail_feedback_update_error", error=str(e))
             return self._gm.bad_request(str(e))
 
     def partial_update(self, request, *args, **kwargs):
-        kwargs["partial"] = True
         return self.update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
@@ -144,9 +206,10 @@ class AgentccGuardrailFeedbackViewSet(
     @action(detail=False, methods=["get"])
     def summary(self, request):
         """Aggregate feedback stats per check_name."""
+        # One answer per (request log, check, reviewer), the reviewer's latest.
         try:
             qs = self.get_queryset()
-            feedback_data = qs.values("check_name", "feedback")
+            feedback_data = _latest_answers(qs)
 
             stats = defaultdict(
                 lambda: {

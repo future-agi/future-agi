@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 from structlog.testing import capture_logs
 
 from accounts.models.organization_membership import OrganizationMembership
+from agentcc.guardrail_settings import DESTINATION_FINGERPRINT_KEY
 from agentcc.models import AgentccOrgConfig, AgentccRequestLog
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
@@ -54,6 +55,9 @@ def test_extract_and_mask_partner_guardrail_secrets_nested_and_top_level():
     ]
 
     sanitized, secrets = _extract_secrets(checks)
+    # A save also records each check's destination fingerprint.
+    for bucket in secrets.values():
+        assert bucket.pop(DESTINATION_FINGERPRINT_KEY)
     assert secrets["pangea-prompt-guard"] == {"token": pangea_tok}
     assert secrets["crowdstrike-aidr"] == {
         "client_secret": cs_secret,

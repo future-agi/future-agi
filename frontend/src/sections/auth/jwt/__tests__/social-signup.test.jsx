@@ -64,7 +64,7 @@ vi.mock("src/auth/hooks", () => ({
 }));
 vi.mock("src/auth/context/jwt/utils", () => ({
   setSession: vi.fn(),
-  setRefreshToken: vi.fn(),
+  adoptRefreshCookie: vi.fn(),
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => mocks.mode,

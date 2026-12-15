@@ -1090,11 +1090,14 @@ class TestAddItemsEnumeratedErrors:
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
         assert resp.data.get("status") is False
+        assert resp.data.get("code") == "not_found"
+        assert "Not found: dataset_row=" in resp.data.get("detail", "")
+        assert "attr" not in resp.data
         result = resp.data.get("result") or {}
         assert result["added"] == 0
         assert result["duplicates"] == 0
         assert result["errors"]
-        assert "Not found: dataset_row=" in result["errors"][0]
+        assert "Not found: dataset_row=" in result["errors"][0]["error"]
 
     def test_partial_add_and_duplicate_only_still_return_200(
         self, auth_client, organization, workspace

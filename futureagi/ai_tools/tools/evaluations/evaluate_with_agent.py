@@ -63,9 +63,10 @@ def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool
     from django.core.exceptions import ValidationError
 
     from model_hub.utils.workspace_scope import (
+        request_workspace_filter,
         scoped_dataset_queryset,
-        workspace_filter,
     )
+    from tfc.utils.base_viewset import workspace_read_allowed
 
     organization = context.organization
     if organization is None:
@@ -101,9 +102,12 @@ def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool
         else:
             return False
 
+        if not workspace_read_allowed(context, organization):
+            return False
+
         try:
             if queryset.filter(
-                workspace_filter(context.workspace, field_name="project__workspace"),
+                request_workspace_filter(context, field_name="project__workspace"),
                 id=source_id,
                 project__organization=organization,
                 project__deleted=False,

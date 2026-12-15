@@ -33,6 +33,7 @@ from agentcc.mcp_settings import MCP_CREDENTIAL_CHANGED, MCPTextRefused
 from agentcc.services.credential_manager import is_secret_name
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
+    SENSITIVE_KEYS,
     is_plaintext_guardrail_secret,
 )
 
@@ -959,8 +960,8 @@ def _guardrail_check_entries(guardrails: object) -> list[tuple[object, dict]]:
     """(name, check) for each entry of a guardrails section's checks and rules.
 
     A checks map gives each check its key as the name; a list gives the
-    check's own ``name``. Only these entries hold credentials: the section's
-    other fields, and the names of its checks, are never masked.
+    check's own ``name``. These are the entries the upgrade moves plain-text
+    credentials out of (``encrypt_stored_guardrail_secrets``).
     """
     if not isinstance(guardrails, dict):
         return []
@@ -988,34 +989,6 @@ def _check_secret_places(check: dict) -> list[dict]:
     if isinstance(check.get("config"), dict):
         places.append(check["config"])
     return places
-
-
-def contains_plaintext_guardrail_secret(guardrails: object) -> bool:
-    """Whether a guardrails section holds a credential in plain text."""
-    return any(
-        is_plaintext_guardrail_secret(key, value)
-        for _, check in _guardrail_check_entries(guardrails)
-        for place in _check_secret_places(check)
-        for key, value in place.items()
-    )
-
-
-def mask_guardrail_secrets(guardrails: object) -> object:
-    """A copy of a guardrails section with each stored credential masked.
-
-    Masks exactly what a save encrypts (``is_plaintext_guardrail_secret``):
-    a credential field at a check's top level or in its config. A save that
-    sends the placeholder back keeps the encrypted value.
-    """
-    if not isinstance(guardrails, dict):
-        return guardrails
-    masked = copy.deepcopy(guardrails)
-    for _, check in _guardrail_check_entries(masked):
-        for place in _check_secret_places(check):
-            for key, value in list(place.items()):
-                if is_plaintext_guardrail_secret(key, value):
-                    place[key] = ENCRYPTED_SENTINEL
-    return masked
 
 
 def _decrypted_blob(blob: bytes | memoryview | None) -> dict | None:
@@ -1218,3 +1191,145 @@ def encrypt_stored_guardrail_secrets(
         # Policies are looked up per org config row, so the cache stays small.
         stats["config_values"] += _encrypt_config_plaintext(config, policy_model, {})
     return stats
+
+
+def _is_guardrail_secret_key(key: object) -> bool:
+    if not isinstance(key, str):
+        return False
+    if key in SENSITIVE_KEYS or is_secret_name(key):
+        return True
+    normalized = re.sub(r"[^a-z0-9]", "", key.lower())
+    return normalized in _EXTRA_SECRET_NAMES
+
+
+def contains_plaintext_guardrail_secret(node: object) -> bool:
+    """Whether ``node`` holds a guardrail credential in plain text, at any depth.
+
+    Uses the one rule a save encrypts by (``is_plaintext_guardrail_secret``),
+    so anything this finds a read masks and a save can restore.
+    """
+    if isinstance(node, dict):
+        return any(
+            is_plaintext_guardrail_secret(key, item)
+            or contains_plaintext_guardrail_secret(item)
+            for key, item in node.items()
+        )
+    if isinstance(node, list):
+        return any(contains_plaintext_guardrail_secret(item) for item in node)
+    return False
+
+
+def _mask_guardrail_node(node: object) -> object:
+    if isinstance(node, dict):
+        return {
+            key: (
+                ENCRYPTED_SENTINEL
+                if is_plaintext_guardrail_secret(key, item)
+                else _mask_guardrail_node(item)
+            )
+            for key, item in node.items()
+        }
+    if isinstance(node, list):
+        return [_mask_guardrail_node(item) for item in node]
+    return node
+
+
+def mask_guardrail_secrets(guardrails: object) -> object:
+    """A copy of a guardrails section with each stored credential masked.
+
+    Masks exactly what a save encrypts (``is_plaintext_guardrail_secret``), at
+    every depth: nested check and rule configs (``checks.<name>.config.auth.
+    api_key``, ``config.headers.Authorization``), credentials one level up
+    (``checks.<name>.api_key``) and on the section itself. A mapping is walked,
+    never masked whole, so check names and settings such as ``max_secrets``
+    stay as they are. A save that sends the placeholder back keeps the
+    encrypted value.
+    """
+    if not isinstance(guardrails, dict):
+        return guardrails
+    return _mask_guardrail_node(copy.deepcopy(guardrails))
+
+
+def scrub_existing_guardrail_secrets(organization=None) -> dict[str, int]:
+    """Scrub plaintext guardrail credentials from existing AgentccOrgConfig rows.
+
+    Encrypts any extracted secrets into the organization's ``__ui_guardrails__``
+    ``AgentccGuardrailPolicy`` and replaces plaintext values in
+    ``AgentccOrgConfig.guardrails`` with ``ENCRYPTED_SENTINEL``.
+    """
+    from django.db import transaction
+
+    from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+    from agentcc.models.org_config import AgentccOrgConfig
+    from agentcc.serializers.guardrail_policy import (
+        _decrypt_secrets,
+        _encrypt_secrets,
+        _extract_secrets,
+    )
+
+    qs = AgentccOrgConfig.no_workspace_objects.filter(deleted=False)
+    if organization is not None:
+        qs = qs.filter(organization=organization)
+
+    rows_scanned = 0
+    rows_scrubbed = 0
+    secrets_migrated = 0
+
+    for cfg in qs.select_related("organization"):
+        rows_scanned += 1
+        guardrails = cfg.guardrails
+        if not isinstance(guardrails, dict) or not contains_plaintext_guardrail_secret(
+            guardrails
+        ):
+            continue
+
+        extracted: dict[str, dict[str, object]] = {}
+        raw_checks = guardrails.get("checks")
+        raw_rules = guardrails.get("rules")
+        if isinstance(raw_checks, dict):
+            as_list = [
+                {**copy.deepcopy(cd), "name": name}
+                for name, cd in raw_checks.items()
+                if isinstance(cd, dict)
+            ]
+            _, s_map = _extract_secrets(as_list)
+            extracted.update(s_map)
+        elif isinstance(raw_checks, list):
+            _, s_map = _extract_secrets(raw_checks)
+            extracted.update(s_map)
+        if isinstance(raw_rules, list):
+            _, s_map = _extract_secrets(raw_rules)
+            for k, v in s_map.items():
+                extracted.setdefault(k, {}).update(v)
+
+        scrubbed_guardrails = mask_guardrail_secrets(guardrails)
+        with transaction.atomic():
+            if extracted:
+                policy, _ = (
+                    AgentccGuardrailPolicy.no_workspace_objects.select_for_update().get_or_create(
+                        organization=cfg.organization,
+                        name="__ui_guardrails__",
+                        deleted=False,
+                        defaults={
+                            "checks": [],
+                            "scope": AgentccGuardrailPolicy.SCOPE_GLOBAL,
+                            "is_active": True,
+                        },
+                    )
+                )
+                merged = _decrypt_secrets(policy.encrypted_check_configs)
+                for check_name, check_secrets in extracted.items():
+                    merged.setdefault(check_name, {}).update(check_secrets)
+                    secrets_migrated += len(check_secrets)
+                policy.encrypted_check_configs = _encrypt_secrets(merged)
+                policy.save(update_fields=["encrypted_check_configs", "updated_at"])
+
+            cfg.guardrails = scrubbed_guardrails
+            cfg.save(update_fields=["guardrails", "updated_at"])
+            rows_scrubbed += 1
+
+    return {
+        "rows_scanned": rows_scanned,
+        "rows_scrubbed": rows_scrubbed,
+        "secrets_migrated": secrets_migrated,
+    }

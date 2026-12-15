@@ -67,6 +67,9 @@ class SkillCreateSerializer(StrictInputSerializer):
     icon = serializers.CharField(max_length=50, default="mdi:star")
     instructions = serializers.CharField()
     tool_names = serializers.ListField(child=serializers.CharField(), default=list)
+    example_trajectories = serializers.ListField(
+        child=serializers.DictField(), default=list, required=False
+    )
     trigger_phrases = serializers.ListField(child=serializers.CharField(), min_length=1)
 
     def validate_trigger_phrases(self, value):

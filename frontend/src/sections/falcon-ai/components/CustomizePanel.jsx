@@ -24,6 +24,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { safeOAuthAuthorizationUrl } from "src/utils/oauth-redirect";
+import { HOST_API } from "src/config-global";
 import {
   listSkills,
   fetchConnectors,
@@ -697,6 +698,8 @@ function SkillDetailPanel({
     icon: "solar:star-linear",
     instructions: "",
     trigger_phrases: [],
+    tool_names: [],
+    example_trajectories: [],
   });
   const [phraseInput, setPhraseInput] = useState("");
   const [saving, setSaving] = useState(false);
@@ -710,6 +713,10 @@ function SkillDetailPanel({
         icon: skill.icon || "solar:star-linear",
         instructions: skill.instructions || "",
         trigger_phrases: skill.trigger_phrases || [],
+        tool_names: Array.isArray(skill.tool_names) ? skill.tool_names : [],
+        example_trajectories: Array.isArray(skill.example_trajectories)
+          ? skill.example_trajectories
+          : [],
       });
     } else if (isEditing && !skill) {
       setForm({
@@ -718,6 +725,8 @@ function SkillDetailPanel({
         icon: "solar:star-linear",
         instructions: "",
         trigger_phrases: [],
+        tool_names: [],
+        example_trajectories: [],
       });
     }
     setError(null);
@@ -761,7 +770,9 @@ function SkillDetailPanel({
         "../hooks/useFalconAPI"
       );
       if (skill?.id && !skill.is_builtin && !skill.is_system) {
-        await updateSkill(skill.id, form);
+        const { example_trajectories: _omitTrajectories, ...updatePayload } =
+          form;
+        await updateSkill(skill.id, updatePayload);
       } else {
         await createSkill(form);
       }
@@ -1242,6 +1253,8 @@ SkillDetailPanel.propTypes = {
     icon: PropTypes.string,
     instructions: PropTypes.string,
     trigger_phrases: PropTypes.arrayOf(PropTypes.string),
+    tool_names: PropTypes.arrayOf(PropTypes.string),
+    example_trajectories: PropTypes.arrayOf(PropTypes.object),
     is_builtin: PropTypes.bool,
     is_system: PropTypes.bool,
     created_by_display: PropTypes.string,
@@ -2372,6 +2385,7 @@ export default function CustomizePanel() {
     notice: signInNotice,
     startSignIn,
     continueSignIn,
+    cancelPendingSignIn,
   } = useOAuthPopup({
     onCallback: handleOAuthCallback,
     isSignedIn: isConnectorSignedIn,
@@ -2473,7 +2487,14 @@ export default function CustomizePanel() {
 
   const handleReauth = useCallback(
     async (connectorId) => {
+      cancelPendingSignIn();
       setSignInError(connectorId, null);
+      const existingConnector =
+        connectors.find((c) => c.id === connectorId) ||
+        (selectedItem?.id === connectorId ? selectedItem : null);
+      const alreadyConnected = Boolean(
+        existingConnector?.is_verified && !existingConnector?.last_error,
+      );
       try {
         const { authenticateConnector } = await import("../hooks/useFalconAPI");
         const result = await authenticateConnector(connectorId);
@@ -2501,7 +2522,7 @@ export default function CustomizePanel() {
           // A blocked popup becomes a notice whose Continue button reuses
           // this url; one that closes without reporting back offers a new
           // sign-in.
-          startSignIn(connectorId, safeAuthUrl.href);
+          startSignIn(connectorId, safeAuthUrl.href, { alreadyConnected });
           return; // postMessage handler will refresh when popup completes
         }
         // Non-OAuth: result contains updated connector
@@ -2520,7 +2541,14 @@ export default function CustomizePanel() {
         }
       }
     },
-    [loadConnectors, connectors, startSignIn, setSignInError],
+    [
+      loadConnectors,
+      connectors,
+      selectedItem,
+      startSignIn,
+      cancelPendingSignIn,
+      setSignInError,
+    ],
   );
 
   const handleDisconnect = useCallback(

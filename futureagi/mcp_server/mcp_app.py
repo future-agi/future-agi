@@ -484,6 +484,23 @@ async def call_generated_tool(name: str, arguments: dict):
         tier = await sync_to_async(get_rate_limit_tier)(context.organization)
         await sync_to_async(check_rate_limit)(str(context.organization.id), tier)
     except RateLimitExceededError as exc:
+        try:
+            throttled_session = await sync_to_async(get_or_create_session)(
+                connection, transport="streamable_http"
+            )
+            await sync_to_async(record_usage)(
+                session=throttled_session,
+                tool_name=name,
+                tool_group=tool.group,
+                params=arguments,
+                status="rate_limited",
+                error_msg=str(exc),
+                latency_ms=0,
+            )
+        except Exception:
+            logger.warning(
+                "mcp_rate_limit_usage_record_failed", tool=name, exc_info=True
+            )
         return _error_result(str(exc), code="RATE_LIMITED")
 
     session = await sync_to_async(get_or_create_session)(
@@ -625,18 +642,35 @@ def get_mcp_oauth_app():
             )
             return _oauth_app
 
+        from mcp_server.oauth_routes import (
+            authorization_server_metadata_route,
+            registration_route,
+            revocation_route,
+        )
+
         provider = FutureAGIOAuthProvider()
+        client_registration_options = ClientRegistrationOptions(
+            enabled=True,
+            valid_scopes=list(TOOL_GROUPS.keys()),
+            default_scopes=list(TOOL_GROUPS.keys()),
+        )
 
         auth_routes = create_auth_routes(
             provider=provider,
             issuer_url=issuer_url,
-            client_registration_options=ClientRegistrationOptions(
-                enabled=True,
-                valid_scopes=list(TOOL_GROUPS.keys()),
-                default_scopes=list(TOOL_GROUPS.keys()),
-            ),
+            client_registration_options=client_registration_options,
             revocation_options=RevocationOptions(enabled=True),
         )
+        auth_routes = [
+            registration_route(provider, client_registration_options)
+            if route.path == "/register"
+            else revocation_route(provider)
+            if route.path == "/revoke"
+            else authorization_server_metadata_route(route)
+            if route.path == "/.well-known/oauth-authorization-server"
+            else route
+            for route in auth_routes
+        ]
 
         resource_routes = create_protected_resource_routes(
             resource_url=AnyHttpUrl(f"{base_url}/mcp"),

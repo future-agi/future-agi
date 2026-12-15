@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "campfire-erp"
+version: "1.0.0"
+name: "Campfire ERP"
+description: "Modern AI-native ERP for tech startups featuring multi-entity consolidation, revrec, and GL."
+vendor:
+  name: "Campfire"
+  domains:
+    - "meetcampfire.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "saas"
+tags:
+  - "campfire"
+  - "modern-erp"
+  - "revrec"
+  - "multi-entity"
+docsUrl: "https://docs.meetcampfire.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.meetcampfire.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

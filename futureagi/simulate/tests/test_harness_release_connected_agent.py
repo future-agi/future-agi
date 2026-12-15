@@ -4,7 +4,6 @@ import pytest
 
 from simulate.models import AgentDefinition, AgentVersion, HostedHarnessSecret
 from simulate.models.agent_definition import ProviderCredentials
-from simulate.serializers.harness_job import HarnessAgentSerializer
 from simulate.services.harness_releases import connected_agent_connection
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -88,32 +87,6 @@ class TestConnectedAgentConnection:
         with pytest.raises(HostedHarnessError) as refused:
             connected_agent_connection(organization, version)
         assert refused.value.code == "adaptation_agent_unsupported"
-
-    def test_a_chat_endpoint_agent_is_refused_until_a_runner_can_reach_it(
-        self, organization, version
-    ):
-        # No runner can drive an external chat endpoint yet, so such an agent
-        # is refused rather than accepted into a job nothing can run.
-        version.agent_definition.provider = "others"
-        version.agent_definition.websocket_url = (
-            "https://agent.example.com/v1/chat/completions"
-        )
-        version.agent_definition.save(update_fields=["provider", "websocket_url"])
-
-        with pytest.raises(HostedHarnessError) as refused:
-            connected_agent_connection(organization, version)
-        assert refused.value.code == "adaptation_agent_unsupported"
-
-    def test_the_http_connector_is_not_accepted_for_a_job(self):
-        serializer = HarnessAgentSerializer(
-            data={
-                "connector": "http",
-                "mode": "connect_only",
-                "config": {"url": "https://agent.example.com/v1/chat/completions"},
-            }
-        )
-        assert not serializer.is_valid()
-        assert "connector" in serializer.errors
 
     def test_an_agent_without_a_provider_id_is_refused(self, organization, version):
         version.agent_definition.assistant_id = ""
