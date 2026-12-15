@@ -23,6 +23,7 @@ import (
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/catalog/sources"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
@@ -485,6 +486,8 @@ func main() {
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
+		// Days until each loaded price card goes stale, set on every card load.
+		metricsRegistry.SetCollector("price_card_expiry", sources.PriceCardExpiryFamilies)
 		if spoolingFlusher != nil {
 			metricsRegistry.SetCollector("logflusher", spoolingFlusher.FlusherMetrics)
 			if spoolingFlusher.Spool() != nil {
