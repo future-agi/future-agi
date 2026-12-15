@@ -14,11 +14,7 @@ from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
-from tfc.tests.no_workspace_layout import (
-    dispatch_get,
-    no_workspace_layout,  # noqa: F401
-    request_for,
-)
+from tfc.tests.no_workspace_layout import dispatch_get, request_for
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.insights import InsightConfig, InsightRun
@@ -38,6 +34,8 @@ from tracer.views.feed._permissions import (
 )
 from tracer.views.monitor import UserAlertMonitorLogView, UserAlertMonitorView
 from tracer.views.project_version import ProjectVersionViewSet
+
+pytest_plugins = ["tfc.tests.no_workspace_layout"]
 
 
 def _make_eval_task(project, name: str) -> EvalTask:
