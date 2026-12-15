@@ -13,21 +13,24 @@ from simulate.services.hosted_sandbox.e2b import E2BSandboxRuntimeProvider
 
 
 @pytest.mark.parametrize(
-    ("configured_cap", "expected"),
+    ("provider_name", "configured_cap", "expected"),
     [
-        (0, rl_sessions.MAX_SESSION_SECONDS),
-        (12000, 12000),
-        (86400, rl_sessions.MAX_SESSION_SECONDS),
+        ("e2b", 0, rl_sessions.MAX_SESSION_SECONDS),
+        ("e2b", 12000, 12000),
+        ("e2b", 86400, rl_sessions.MAX_SESSION_SECONDS),
+        ("daytona", 12000, rl_sessions.MAX_SESSION_SECONDS),
     ],
 )
 def test_session_ttl_seconds_clamps_to_configured_cap(
-    settings, configured_cap: int, expected: int
+    settings, provider_name: str, configured_cap: int, expected: int
 ):
+    settings.HOSTED_SANDBOX_PROVIDER = provider_name
     settings.ALK_E2B_MAX_TTL_SECONDS = configured_cap
     assert rl_sessions._session_ttl_seconds() == expected
 
 
 def test_clamped_ttl_passes_e2b_resource_validation(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "e2b"
     settings.ALK_E2B_MAX_TTL_SECONDS = 12000
     settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
     settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
@@ -48,6 +51,7 @@ def test_clamped_ttl_passes_e2b_resource_validation(settings):
 
 
 def test_boot_uses_clamped_ttl_for_sandbox_spec_slot_and_preview(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "e2b"
     settings.ALK_E2B_MAX_TTL_SECONDS = 12000
     captured: dict[str, int] = {}
 

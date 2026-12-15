@@ -66,3 +66,37 @@ def test_chunks_does_not_emit_keepalive_for_non_event_stream():
     assert upstream.closed is True
     assert chunks == [b'{"ok": true}']
     assert recorded == [b'{"ok": true}']
+
+
+def test_chunks_does_not_emit_keepalive_mid_sse_event():
+    class _SplitUpstream:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def iter_content(self, chunk_size=None):
+            yield b"event: chunk\nda"
+            time.sleep(0.14)
+            yield b'ta: {"x":1}\n\n'
+
+        def close(self) -> None:
+            self.closed = True
+
+    upstream = _SplitUpstream()
+    recorded: list[bytes] = []
+
+    async def _collect():
+        return [
+            chunk
+            async for chunk in rl_sessions._chunks(
+                upstream,
+                event_stream=True,
+                on_done=recorded.append,
+                keepalive_seconds=0.05,
+            )
+        ]
+
+    chunks = asyncio.run(_collect())
+    assert upstream.closed is True
+    assert b": keepalive\n\n" not in chunks
+    assert b"".join(chunks) == b'event: chunk\ndata: {"x":1}\n\n'
+    assert recorded == [b'event: chunk\ndata: {"x":1}\n\n']

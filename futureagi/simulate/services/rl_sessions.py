@@ -109,14 +109,6 @@ logger = structlog.get_logger(__name__)
 IDLE_SECONDS = 15 * 60
 # The sandbox is created with this lifetime and never renewed, so no session outlives it.
 MAX_SESSION_SECONDS = 4 * 60 * 60
-
-
-def _session_ttl_seconds() -> int:
-    """Sandbox lifetime for an RL session, clamped to ``ALK_E2B_MAX_TTL_SECONDS`` when set."""
-    max_ttl = int(getattr(settings, "ALK_E2B_MAX_TTL_SECONDS", 0) or 0)
-    if max_ttl > 0:
-        return min(MAX_SESSION_SECONDS, max_ttl)
-    return MAX_SESSION_SECONDS
 SANDBOX_PORT = 8788
 SANDBOX_ROOT = "/work/rl-sandbox"
 # The sandbox loads only from inside its root: the environment release and suite release.
@@ -166,6 +158,14 @@ _BOOT_TIMED_OUT = {
     "code": "sandbox_start_timed_out",
     "message": "the session's sandbox did not start in time",
 }
+
+
+def _session_ttl_seconds() -> int:
+    """Sandbox lifetime for an RL session, clamped to the active provider's max TTL."""
+    max_ttl = hosted_sandbox.sandbox_runtime_policy().max_ttl_seconds
+    if max_ttl is not None and max_ttl > 0:
+        return min(MAX_SESSION_SECONDS, max_ttl)
+    return MAX_SESSION_SECONDS
 
 
 def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
@@ -3065,6 +3065,8 @@ async def _chunks(
         _SSE_KEEPALIVE_SECONDS if keepalive_seconds is None else keepalive_seconds
     )
     pending: asyncio.Task[bytes | None] | None = None
+    at_boundary = True
+    tail = b""
     try:
         if prefix:
             sent += len(prefix)
@@ -3078,6 +3080,8 @@ async def _chunks(
                 raise _too_large()
             if on_done is not None:
                 seen.append(prefix)
+            tail = (tail + prefix)[-4:]
+            at_boundary = tail.endswith((b"\n\n", b"\r\n\r\n"))
             yield prefix
         while chunks is not None:
             if event_stream and heartbeat > 0:
@@ -3088,7 +3092,8 @@ async def _chunks(
                         chunk = pending.result()
                         pending = None
                         break
-                    yield _SSE_KEEPALIVE_BYTES
+                    if at_boundary:
+                        yield _SSE_KEEPALIVE_BYTES
             else:
                 chunk = await read(chunks)
             if chunk is None:
@@ -3105,6 +3110,8 @@ async def _chunks(
                 raise _too_large()
             if on_done is not None:
                 seen.append(chunk)
+            tail = (tail + chunk)[-4:]
+            at_boundary = tail.endswith((b"\n\n", b"\r\n\r\n"))
             yield chunk
         if on_done is not None:
             try:
@@ -3115,10 +3122,7 @@ async def _chunks(
     finally:
         if pending is not None and not pending.done():
             pending.cancel()
-            try:
-                await pending
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                pass
+            await asyncio.gather(pending, return_exceptions=True)
         upstream.close()
 
 
