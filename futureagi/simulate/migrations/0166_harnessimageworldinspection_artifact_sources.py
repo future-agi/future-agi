@@ -14,8 +14,8 @@ UPDATE_SAFETY = {
         "sets a permanent database default. After 0174, older code can insert "
         "again, including after a rollback."
     ),
-    "reviewer": "PENDING",
-    "review": "PENDING",
+    "reviewer": "KarthikAvinashFI",
+    "review": "https://github.com/future-agi/future-agi/pull/11451#discussion_r4937500768",
     "large_volume_rehearsal": True,
 }
 

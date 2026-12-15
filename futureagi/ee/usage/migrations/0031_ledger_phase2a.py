@@ -23,8 +23,8 @@ UPDATE_SAFETY = {
         "during a rollout or after a rollback. An install already on an unreleased "
         "build with 0030 gets constant defaults for existing rows."
     ),
-    "reviewer": "PENDING",
-    "review": "PENDING",
+    "reviewer": "KarthikAvinashFI",
+    "review": "https://github.com/future-agi/future-agi/pull/11451#discussion_r4937500768",
     "large_volume_rehearsal": True,
 }
 
