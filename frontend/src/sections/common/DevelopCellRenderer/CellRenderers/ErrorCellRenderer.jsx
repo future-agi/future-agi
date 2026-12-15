@@ -48,10 +48,10 @@ const ErrorCellRenderer = ({
   const navigate = useNavigate();
   const canRerunAtCell = props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT;
   const showRerun = ["experiment", "evaluation"].includes(
-    props?.colDef?.col?.originType,
+    (props?.colDef?.context?.col ?? props?.colDef?.col)?.originType,
   );
 
-  const columnId = props?.colDef?.col?.id;
+  const columnId = (props?.colDef?.context?.col ?? props?.colDef?.col)?.id;
 
   const rowId = props?.data?.rowId;
 

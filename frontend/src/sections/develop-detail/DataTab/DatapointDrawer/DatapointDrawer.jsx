@@ -14,7 +14,7 @@ import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
 import DatapointCard from "../../../common/DatapointCard";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import ErrorLocalizeCard from "src/sections/common/ErrorLocalizeCard";

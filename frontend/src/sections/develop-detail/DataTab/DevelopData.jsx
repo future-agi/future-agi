@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, {
   useCallback,
@@ -391,7 +391,8 @@ const DevelopData = React.forwardRef(
       const allMenuItems = setMenuIcons(params, currentDataset?.name); // Pass dataset name
       const menuItems = allMenuItems.slice(0);
       // const menuItems = params.defaultItems.slice(0);
-      const column = params.column.colDef.col;
+      const column =
+        params.column.colDef?.context?.col ?? params.column.colDef.col;
       const extraMenuItems = [];
       if (column.originType === "evaluation") {
         extraMenuItems.push({
@@ -840,7 +841,9 @@ const DevelopData = React.forwardRef(
       const columnId = params?.column?.colId;
       const rowId = params?.data?.row_id ?? params?.data?.rowId;
       const newValue = params?.newValue;
-      const dataType = params?.column?.colDef?.dataType;
+      const dataType =
+        params?.column?.colDef?.context?.dataType ??
+        params?.column?.colDef?.dataType;
 
       const gridApi = params.api;
       const rowNode = gridApi.getRowNode(rowId);
@@ -1031,8 +1034,10 @@ const DevelopData = React.forwardRef(
 
     const doubleClickCellEdit = (event) => {
       if (isViewerRole) return;
-      const dataType = event?.colDef?.dataType;
-      const originType = event?.colDef?.originType;
+      const dataType =
+        event?.colDef?.context?.dataType ?? event?.colDef?.dataType;
+      const originType =
+        event?.colDef?.context?.originType ?? event?.colDef?.originType;
       const colId = event?.column?.colId;
 
       if (
@@ -1256,10 +1261,16 @@ const DevelopData = React.forwardRef(
                       setCurrentColumn(params?.colDef);
                       if (params.node.rowPinned !== "bottom") {
                         setDatapointDrawerData({
-                          ...params?.colDef?.col,
+                          ...(params?.colDef?.context?.col ??
+                            params?.colDef?.col),
                           rowData: params.data,
                           valueInfos:
-                            params?.data[params?.colDef?.col?.id]?.valueInfos,
+                            params?.data[
+                              (
+                                params?.colDef?.context?.col ??
+                                params?.colDef?.col
+                              )?.id
+                            ]?.valueInfos,
                           index: params.rowIndex,
                           rowIndexData: params.rowIndex,
                         });
