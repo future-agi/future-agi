@@ -6439,7 +6439,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "get_error_cluster",
@@ -6488,7 +6489,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_read"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "get_error_cluster_overview",
@@ -6536,7 +6538,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_overview_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "list_error_cluster_traces",
@@ -6590,7 +6593,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_traces_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "list_annotation_queues",
@@ -7618,7 +7622,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_list"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "get_optimization_run",
@@ -7660,7 +7665,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_read"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "create_optimization_run",
@@ -7752,7 +7758,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_create"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "list_agents",

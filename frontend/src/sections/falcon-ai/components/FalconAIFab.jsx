@@ -1,3 +1,7 @@
+import {
+  isEditableShortcutTarget,
+  registerFalconCommandKOwner,
+} from "src/sections/common/CommandPalette/shortcutOwner";
 import React, { useCallback, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Fab from "@mui/material/Fab";
@@ -45,6 +49,7 @@ export default function FalconAIFab() {
   // Cmd/Ctrl+K free for the command palette instead of routing to an upsell.
   useEffect(() => {
     if (!falconAllowed) return undefined;
+    const unregisterOwner = registerFalconCommandKOwner("falcon-ai-fab");
 
     const handleKeyDown = (e) => {
       if (
@@ -53,6 +58,7 @@ export default function FalconAIFab() {
         !e.altKey &&
         e.key.toLowerCase() === "k"
       ) {
+        if (isEditableShortcutTarget(e.target)) return;
         e.preventDefault();
         e.stopPropagation();
         openFalconAI();
@@ -60,7 +66,10 @@ export default function FalconAIFab() {
     };
 
     window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
+    return () => {
+      unregisterOwner();
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
   }, [falconAllowed, openFalconAI]);
 
   // Hide FAB when Falcon AI is not licensed for this deployment

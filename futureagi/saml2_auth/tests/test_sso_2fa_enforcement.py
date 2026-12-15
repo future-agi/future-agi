@@ -256,8 +256,10 @@ class TestSSOTwoFactorEnforcement:
         issue_mock = MagicMock(return_value="should-not-be-minted")
         monkeypatch.setattr(views, "issue_token", issue_mock)
 
+        from saml2_auth.oauth_state import saml_binder_cookie_name
+
         client = APIClient()
-        client.cookies[f"fai_saml_b_{attempt.id.hex[:16]}"] = "binder-1"
+        client.cookies[saml_binder_cookie_name(attempt.id)] = "binder-1"
         response = client.get(reverse("complete"), {"c": candidate.candidate_key})
 
         issue_mock.assert_not_called()

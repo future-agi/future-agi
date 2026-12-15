@@ -7,9 +7,10 @@ within it, the caller's workspace. A default workspace also covers the
 organization's projects that sit in no workspace or in another default
 workspace; any other workspace covers only its own projects.
 
-Every tracing tool that stores, changes or sends anything first asks
-``write_refusal``: the caller writes only with write access to the context's
-workspace.
+Every tracing tool that stores, changes or sends anything checks
+``write_refusal`` before mutating state (at entry for alert-rule tools, or
+after verifying the target trace is in scope for finding/score tools): the
+caller writes only with write access to the context's workspace.
 """
 
 from __future__ import annotations
@@ -70,8 +71,9 @@ def write_refusal(context: ToolContext) -> ToolResult | None:
     A write needs a user and a workspace on the context, and
     ``User.can_write_to_workspace`` must allow that user to write to that
     workspace: workspace members and admins write, workspace viewers only
-    read. A context with no workspace writes nothing. Tools call this after
-    resolving what they would write to and before their first change.
+    read. A context with no workspace writes nothing. Alert-rule tools call
+    this at entry; trace-writing tools call it after confirming the target
+    trace is in scope and before their first change.
     """
     user = context.user
     workspace = context.workspace
