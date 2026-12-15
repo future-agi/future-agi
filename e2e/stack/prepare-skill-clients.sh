@@ -35,6 +35,11 @@ case "$cohort" in
     for command in inventory plan apply verify; do "$envdir/bin/python" -I -m fi.context "$command" --help >/dev/null; done
     "$envdir/bin/python" -I -c 'import fi.context.journal, fi.context.lock, fi.context.materialize'
     echo "CTXHUB_J5_PYTHON=$envdir/bin/python" >> "$GITHUB_ENV"
+    if [[ $cohort == campaign-installation-only ]]; then
+      # The PostHog cohort also runs the skill-traces switch flows, which seed
+      # traces with the same two interpreters as the host cohort.
+      e2e/stack/prepare-skill-traces.sh interpreters "$dist" "$RUNNER_TEMP/skills-python"
+    fi
     if [[ $cohort == campaign-cold || $cohort == campaign-configured || $cohort == campaign-registered* ]]; then
       npm install --prefix "$RUNNER_TEMP/codex" --ignore-scripts --include=optional --no-audit --no-fund @openai/codex@0.167.1
       binary="$RUNNER_TEMP/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"

@@ -145,6 +145,90 @@ def test_tool_argument_entries_in_the_file_read_namespace_are_dropped(key):
     assert converted[key] == {"query": "kept"}
 
 
+def _ordinals(*values):
+    return {"arrayValue": {"values": [{"intValue": v} for v in values]}}
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"arrayValue": {"values": [{"stringValue": PATHS[0]}]}},
+        {"stringValue": PATHS[0]},
+        _ordinals(*[str(i) for i in range(33)]),
+        PATHS[0],
+        ["1"],
+        {"arrayValue": "1"},
+    ],
+)
+def test_a_repeated_file_evidence_key_keeps_its_last_usable_entry(invalid):
+    """Valid then invalid: the invalid last entry drops the key; it never
+    revives the earlier valid one, and no emitter text is kept."""
+    counts = [
+        {"key": UNMANAGED_COUNT_KEY, "value": {"intValue": "3"}},
+        {"key": UNMANAGED_COUNT_KEY, "value": invalid},
+    ]
+    attrs = [
+        {"key": ORDINAL_KEY, "value": _ordinals("1", "2")},
+        {"key": ORDINAL_KEY, "value": invalid},
+        *counts,
+    ]
+    converted = _convert_span_attributes(attrs)
+    assert converted == {}
+    assert PATHS[0] not in json.dumps(converted)
+
+    # Invalid then valid: the valid last entry wins.
+    assert _convert_span_attributes(list(reversed(attrs))) == {
+        ORDINAL_KEY: [1, 2],
+        UNMANAGED_COUNT_KEY: 3,
+    }
+
+
+@pytest.mark.parametrize("empty", [None, {}, [], ""])
+def test_an_empty_repeated_file_evidence_entry_is_not_usable(empty):
+    attrs = [
+        {"key": ORDINAL_KEY, "value": _ordinals("4")},
+        {"key": ORDINAL_KEY, "value": empty},
+        {"key": DROPPED_COUNT_KEY, "value": {"intValue": "5"}},
+        {"key": DROPPED_COUNT_KEY, "value": empty},
+    ]
+    assert _convert_span_attributes(attrs) == {ORDINAL_KEY: [4], DROPPED_COUNT_KEY: 5}
+
+
+def test_reserved_keys_stay_out_of_non_span_attributes():
+    span = {
+        "trace_id": "AAAAAAAAAAAAAAAAAAAAAQ==",
+        "span_id": "AAAAAAAAAAE=",
+        "name": "s",
+        "attributes": [{"key": ORDINAL_KEY, "value": _ordinals("1")}],
+        "events": [
+            {
+                "name": "e",
+                "attributes": [
+                    {"key": ORDINAL_KEY, "value": _ordinals("1")},
+                    {"key": "keep", "value": {"stringValue": "x"}},
+                ],
+            }
+        ],
+    }
+    request = {
+        "resource_spans": [
+            {
+                "resource": {
+                    "attributes": [
+                        {"key": UNMANAGED_COUNT_KEY, "value": {"intValue": "2"}},
+                        {"key": "project_name", "value": {"stringValue": "p"}},
+                    ]
+                },
+                "scope_spans": [{"spans": [span]}],
+            }
+        ]
+    }
+    (parsed,) = _parse_otel_request(request)
+    assert parsed["attributes"] == {ORDINAL_KEY: [1]}
+    assert parsed["resource"]["attributes"] == {"project_name": "p"}
+    assert parsed["events"][0]["attributes"] == {"keep": "x"}
+
+
 @pytest.mark.parametrize("camel", [False, True])
 def test_json_queue_drops_rejected_evidence_and_nonspan_attributes(camel):
     resource_key, scope_key, array, integer = (

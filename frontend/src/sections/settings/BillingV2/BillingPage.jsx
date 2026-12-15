@@ -38,6 +38,7 @@ import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
+import { replayBlockProps } from "src/utils/replay-block";
 import BudgetManager from "./BudgetManager";
 import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
@@ -294,9 +295,11 @@ function InvoiceRow({ inv }) {
           />
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
+          {/* The link holds the invoice's own address, so replay records it
+              as a blocked box. */}
           {inv.stripe_pdf_url && (
             <IconButton
-              className="row-hover-action"
+              {...replayBlockProps("row-hover-action")}
               size="small"
               href={inv.stripe_pdf_url}
               target="_blank"
@@ -504,7 +507,7 @@ const INVOICE_METER_DISPLAY_NAMES = {
   deployment_vcpu_hours: "Deployment Compute (vCPU-hr)",
   deployment_ram_gib_hours: "Deployment Memory (GiB-hr)",
   deployment_edge_requests: "Deployment Edge Requests",
-  rl_environment_model_usd: "RL Environments (1.2× model usage)",
+  rl_environment_model_usd: "RL environment model credits",
   mcp_byo_calls: "MCP Tool Calls",
   mcp_managed_calls: "Managed MCP Calls",
   retention_traces_gb_month: "Extended Trace Retention",

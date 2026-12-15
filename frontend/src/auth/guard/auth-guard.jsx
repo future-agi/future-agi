@@ -55,40 +55,10 @@ function Container({ children }) {
   } = useOrganization();
 
   const check = useCallback(() => {
-    const queryParams = new URLSearchParams(location.search);
-    const sso_token =
-      queryParams.get("sso_token") || queryParams.get("access_token");
-    const refreshToken = queryParams.get("refresh_token");
-    const isNewOAuthUser = queryParams.get("is_new_user") === "true";
-    const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
-
+    // Single sign-on sessions arrive as a one-time handoff that main.jsx
+    // exchanges before the first render (src/auth/handoff-redeem.js); the
+    // guard reads no tokens from the address.
     if (!authenticated) {
-      if (sso_token) {
-        if (refreshToken) {
-          localStorage.setItem("refreshToken", refreshToken);
-        }
-        localStorage.setItem("accessToken", sso_token);
-
-        if (isNewOAuthUser) {
-          localStorage.setItem("isNewOAuthSignup", "1");
-          localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
-        }
-        // if (newOrg) {
-        //   // redirect to onboarding page
-        //   window.location.href = "/auth/jwt/setup-org";
-        // } else {
-        if (returnTo) {
-          localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
-          window.location.href = returnTo;
-        } else {
-          localStorage.removeItem("redirectUrl");
-          window.location.href = window.location.pathname;
-        }
-        // }
-        return;
-      }
-
       const existingToken = localStorage.getItem("accessToken");
       if (existingToken && !hydrateAttempted.current) {
         hydrateAttempted.current = true;
@@ -131,9 +101,13 @@ function Container({ children }) {
     // Skip redirect logic for standalone pages (e.g. MCP OAuth consent) and
     // the org-setup onboarding wizard so reloading on the org-name step does
     // not bounce owners to the dashboard before they submit their org name.
+    // An invite link is followed as it is, also by someone who is in no
+    // organization yet: joining from it is how they get one.
     const setupOrgPath = paths.auth?.jwt?.setup_org || "/auth/jwt/setup-org";
+    const inviteJoinPrefix = paths.inviteJoinPrefix || "/invite/join/";
     if (
       window.location.pathname.startsWith("/mcp/") ||
+      window.location.pathname.startsWith(inviteJoinPrefix) ||
       window.location.pathname === setupOrgPath
     ) {
       return;

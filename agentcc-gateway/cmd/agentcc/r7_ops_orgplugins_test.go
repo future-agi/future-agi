@@ -222,9 +222,9 @@ mcp:
 	})
 	t.Run("org_sections_enforced", func(t *testing.T) {
 		got := r7Sections(t, g)
-		want := []string{"alerting", "budgets", "ip_acl", "rate_limiting", "tool_policy"}
+		want := []string{"alerting", "budgets", "cache", "ip_acl", "rate_limiting", "tool_policy"}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("GET /-/config org_sections_enforced = %v, want %v (no node cache: cache is not enforced)", got, want)
+			t.Errorf("GET /-/config org_sections_enforced = %v, want %v (no cache block: an org's cache is enforced unless cache.enabled is false)", got, want)
 		}
 	})
 }

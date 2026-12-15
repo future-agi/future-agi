@@ -43,6 +43,7 @@ from simulate.services.harness_usage import (
     native_sim_usd,
     provisional_sim_usd,
     provisional_sim_usd_batch,
+    sandbox_compute_usd,
     workspace_max_run_credits,
 )
 from simulate.services.hosted_harness import (
@@ -410,22 +411,67 @@ def _hosted_job_cost(
                 dimension,
             )
             rate_credits = None
-        result["by_action"] = [
+        try:
+            sbx_usd, sbx_usage = sandbox_compute_usd(job, org_id=job_org_id)
+            sbx_credits_dec = credits_decimal(sbx_usd)
+            sbx_vcpu_rate_credits: float | None = float(
+                dimension_unit_usd("sandbox_vcpu_hours", org_id=job_org_id)
+                * Decimal("100")
+            )
+        except Exception:
+            logger.exception("run_cost_sandbox_rate_lookup_failed job_id=%s", job.id)
+            sbx_credits_dec = Decimal("0.00")
+            sbx_usage = {"sandbox_vcpu_hours": Decimal("0")}
+            sbx_vcpu_rate_credits = None
+        has_sandbox_compute = (
+            sbx_credits_dec > 0
+            or (sbx_usage.get("sandbox_vcpu_hours") or 0) > 0
+            or (sbx_usage.get("sandbox_ram_gib_hours") or 0) > 0
+        )
+        # Only split sandbox compute out of simulation credits when the job's
+        # stored/computed simulation total actually covers it (preserves exact
+        # sum(by_action) == total_credits for older finalized snapshots).
+        include_sandbox_row = has_sandbox_compute and (
+            state != "final" or sim_credits_dec >= sbx_credits_dec
+        )
+        sim_only_credits_dec = (
+            max(Decimal("0.00"), sim_credits_dec - sbx_credits_dec)
+            if include_sandbox_row
+            else sim_credits_dec
+        )
+        by_action: list[dict[str, Any]] = [
             {
                 "action": "simulation",
                 "quantity": quantity,
                 "unit": unit,
                 "rate_credits": rate_credits,
-                "credits": float(sim_credits_dec),
+                "credits": float(sim_only_credits_dec),
             },
+        ]
+        if include_sandbox_row:
+            sbx_ram_hours = Decimal(str(sbx_usage.get("sandbox_ram_gib_hours") or 0))
+            by_action.append(
+                {
+                    "action": "sandbox compute",
+                    "quantity": float(sbx_usage.get("sandbox_vcpu_hours") or 0),
+                    "unit": "vcpu_hours",
+                    # Combined vCPU + RAM compute row has no single unit rate when RAM > 0.
+                    "rate_credits": (
+                        None if sbx_ram_hours > 0 else sbx_vcpu_rate_credits
+                    ),
+                    "credits": float(sbx_credits_dec),
+                }
+            )
+        by_action.append(
             {
                 "action": "evaluations",
                 "quantity": None,
                 "unit": None,
                 "rate_credits": None,
                 "credits": float(eval_credits_dec),
-            },
-        ]
+            }
+        )
+        result["by_action"] = by_action
         result["not_in_total"] = [
             {"item": "not_started", "count": not_started},
             {"item": "platform_failure", "count": platform_failure},

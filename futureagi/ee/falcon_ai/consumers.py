@@ -233,7 +233,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         # Resolve workspace. Without one, only organization-wide roles may chat:
         # tools treat a missing workspace as covering the whole organization.
         # An explicit selector that was unavailable can still land for reads, but
-        # never perform writes.
+        # never perform writes. A malformed selector is no selector: it lands on
+        # the user's own workspace as if none was sent.
         try:
             self.workspace = await self._get_workspace()
         except ValidationError:
@@ -433,25 +434,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             await self._refuse_workspace_unavailable(content)
             return
         conversation_id = content.get("conversation_id")
-        if conversation_id:
-            try:
-                uuid.UUID(str(conversation_id))
-            except (TypeError, ValueError):
-                await self.send_json(
-                    {
-                        "type": "error",
-                        "data": {
-                            "error": "Conversation not found",
-                            "conversation_id": conversation_id,
-                        },
-                    }
-                )
-                return
-            # Recovery can reconnect to a new landing while a client still names
-            # the old chat. Authorize that target before skills, files or URL work.
-            if not await self._owns_conversation(conversation_id):
-                await self._refuse_workspace_unavailable(content)
-                return
+        # Recovery can reconnect to a new landing while a client still names
+        # the old chat. Authorize that target before skills, files or URL work.
+        # A malformed id gets the same refusal as an old or unknown one.
+        if conversation_id and not await self._owns_conversation(conversation_id):
+            await self._refuse_workspace_unavailable(content)
+            return
         message_content = content.get("message", "")
         # Context can be a string or an object {page: "...", path: "...", entity_type: "...", entity_id: "..."}
         raw_context = content.get("context", content.get("context_page", ""))
@@ -879,19 +867,32 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         return False
 
     async def _on_saml_revoked(self):
-        """The guard refused the sign-in, possibly from its window timer with
-        no frame in flight: stop every run now, as ``_ensure_live`` does."""
+        """The guard refused the sign-in (a SAML credential or a retired access
+        token), possibly with no frame in flight: stop every run now, as
+        ``_ensure_live`` does."""
 
         await self._stop_all_agent_runs()
 
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships has changed.
+
+        The access token is rechecked for every notification, whichever
+        organization it names: ending a membership in one organization retires
+        the user's access tokens, which sockets bound to other organizations
+        may hold.
+        """
 
         organization_id = event.get("organization_id")
-        if organization_id is not None and organization_id != self.organization_id:
-            return
         self._guard.expire()
-        await self._ensure_member(force=True)
+        # Membership first for this socket's organization: a removal that
+        # retired the user's tokens still closes as a membership change.
+        if organization_id in (None, self.organization_id):
+            if not await self._ensure_member(force=True):
+                return
+        # The notification may also mean the sign-in ended (logout, password
+        # reset, a removal from another organization, or a SAML IdP change); a
+        # refusal stops the runs through ``_on_saml_revoked``.
+        await self._guard.ensure_token_live()
 
     async def _handle_feedback(self, content):
         if not await self._ensure_workspace():
@@ -1408,7 +1409,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
                 self._explicit_workspace_unavailable = False
                 return workspace
-            except (Workspace.DoesNotExist, ValueError, ValidationError):
+            # A malformed id is not an unavailable selector: its ValidationError
+            # reaches connect(), which lands as if no selector was sent.
+            except (Workspace.DoesNotExist, ValueError):
                 pass
 
         from ee.falcon_ai._compat import resolve_user_workspace
@@ -1668,44 +1671,26 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _get_files_metadata(self, file_ids):
-        """Get file metadata for storing on messages (not content, just display info)."""
+        """Get file metadata for storing on messages (not content, just display info).
+
+        Never stores raw presigned or public storage URLs; serve-time signed
+        backend download URLs are minted via ``build_falcon_file_download_url``
+        so every download carries ``Content-Disposition: attachment`` and
+        ``X-Content-Type-Options: nosniff`` across S3, GCS, and bundled storage.
+        """
         from ee.falcon_ai.models import FalconFile
-        from tfc.settings.settings import UPLOAD_BUCKET_NAME
-        from tfc.utils import storage_client
+        from ee.falcon_ai.views import build_falcon_file_download_url
 
         files = FalconFile.objects.filter(id__in=file_ids, user=self.user)
         result = []
         for f in files:
-            url = f.storage_url
-            if f.storage_key and f.storage_key.startswith(
-                storage_client.PRIVATE_PREFIXES
-            ):
-                from minio.error import MinioException
-
-                try:
-                    url = storage_client.get_presigned_object_url(
-                        UPLOAD_BUCKET_NAME,
-                        f.storage_key,
-                        response_headers={
-                            "response-content-disposition": f'attachment; filename="{f.name}"',
-                            "response-content-type": f.content_type
-                            or "application/octet-stream",
-                        },
-                    )
-                except (MinioException, OSError, RuntimeError, ValueError):
-                    logger.warning(
-                        "falcon_file_presign_failed",
-                        storage_key=f.storage_key,
-                        exc_info=True,
-                    )
-                    url = f.storage_url
             result.append(
                 {
                     "id": str(f.id),
                     "name": f.name,
                     "size": f.size,
                     "content_type": f.content_type,
-                    "url": url,
+                    "url": build_falcon_file_download_url(None, f),
                 }
             )
         return result

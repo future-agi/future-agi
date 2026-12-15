@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 )
 
 // Only the separator within Claude's major.minor version is interchangeable.
@@ -97,8 +98,13 @@ func (p *Pricer) tokenCost(
 			_, catalogued = table.Cost(alias, promptTokens, completionTokens)
 		}
 		perMillion := catalogued || types[projectID] == auth.ProjectTypeObserve
+		lookupCtx := ctx
+		if pricingname.SavedNamesFrom(ctx).Redacts(projectID) {
+			// The name may be the one sent before the scrub: never log it.
+			lookupCtx = withHiddenModelName(ctx)
+		}
 		// An org's own price for the exact name beats the prefix fallbacks.
-		if c, ok := p.custom.Cost(ctx, orgID, workspaceID, model, promptTokens, completionTokens, perMillion); ok {
+		if c, ok := p.custom.Cost(lookupCtx, orgID, workspaceID, model, promptTokens, completionTokens, perMillion); ok {
 			return c, true
 		}
 	}

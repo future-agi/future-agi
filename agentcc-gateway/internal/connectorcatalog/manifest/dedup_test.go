@@ -184,3 +184,59 @@ func TestSunsetTwinWithReplacedByIsAllowed(t *testing.T) {
 		t.Fatalf("sunset twin with replacedBy should be allowed, got: %v", err)
 	}
 }
+
+func TestCheckDuplicatesAllowsExplicitlyAllowlistedSharedMCPURL(t *testing.T) {
+	cat := &Catalog{
+		Apps: []*App{
+			{
+				ID:        "microsoft-outlook",
+				Lifecycle: Lifecycle{Status: "active"},
+				Providers: []*Provider{
+					{
+						App:       "microsoft-outlook",
+						ID:        "workiq",
+						Kind:      KindVendorMCP,
+						Transport: Transport{Kind: "http", URL: "https://mcp.workiq.microsoft.com/mcp"},
+						Lifecycle: ProviderLifecycle{Status: "active"},
+					},
+				},
+			},
+			{
+				ID:        "microsoft-teams",
+				Lifecycle: Lifecycle{Status: "active"},
+				Providers: []*Provider{
+					{
+						App:       "microsoft-teams",
+						ID:        "workiq",
+						Kind:      KindVendorMCP,
+						Transport: Transport{Kind: "http", URL: "https://mcp.workiq.microsoft.com/mcp"},
+						Lifecycle: ProviderLifecycle{Status: "active"},
+					},
+				},
+			},
+		},
+	}
+	if err := CheckDuplicates(cat); err != nil {
+		t.Fatalf("expected allowlisted shared MCP pair to pass CheckDuplicates, got %v", err)
+	}
+}
+
+func TestResolveAppAliasFollowsSunsetReplacedBy(t *testing.T) {
+	cat := &Catalog{
+		Apps: []*App{
+			{ID: "grafana", Lifecycle: Lifecycle{Status: "active"}},
+			{ID: "grafana-mcp", Lifecycle: Lifecycle{Status: "sunset", ReplacedBy: "grafana"}},
+		},
+	}
+	resolved, chain := ResolveAppAlias(cat, "grafana-mcp")
+	if resolved == nil || resolved.ID != "grafana" {
+		t.Fatalf("expected grafana-mcp to resolve to grafana, got %+v", resolved)
+	}
+	if len(chain) != 1 || chain[0] != "grafana-mcp" {
+		t.Fatalf("expected alias chain [grafana-mcp], got %v", chain)
+	}
+	direct, directChain := ResolveAppAlias(cat, "grafana")
+	if direct == nil || direct.ID != "grafana" || len(directChain) != 0 {
+		t.Fatalf("expected direct resolution for grafana, got %+v chain=%v", direct, directChain)
+	}
+}

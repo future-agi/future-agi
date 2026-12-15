@@ -10,9 +10,20 @@ vi.mock("ag-grid-react", async () => {
   return { AgGridReact: MockAgGrid };
 });
 const { query } = vi.hoisted(() => ({ query: { current: {} } }));
-vi.mock("../hooks/useMCPConfig", () => ({
-  useMCPResources: () => query.current,
-}));
+vi.mock("../hooks/useMCPConfig", () => {
+  const idleMutation = {
+    mutate: vi.fn(),
+    reset: vi.fn(),
+    isPending: false,
+    isError: false,
+    data: undefined,
+    error: null,
+  };
+  return {
+    useMCPResources: () => query.current,
+    useReadMCPResource: () => idleMutation,
+  };
+});
 
 describe("ResourcesTab", () => {
   it("lists resources on the FA grid", () => {

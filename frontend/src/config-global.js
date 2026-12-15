@@ -131,8 +131,17 @@ export const REACT_QUERY_DEVTOOLS_ENABLED =
   import.meta.env.VITE_REACT_QUERY_DEVTOOLS_ENABLED !== "false";
 export const GOOGLE_SITE_KEY = resolveGoogleSiteKey();
 export const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN;
-export const POSTHOG_KEY = import.meta.env.VITE_POSTHOG_KEY;
-export const POSTHOG_HOST = import.meta.env.VITE_POSTHOG_HOST;
+// Runtime > build-time. docker-entrypoint.sh writes these to /config.js only
+// when the container sets them, so a deployment that does not keeps its build's
+// PostHog project; the E2E PostHog cohort sets them to the flags mock.
+export const POSTHOG_KEY = readRuntimeString(
+  "VITE_POSTHOG_KEY",
+  import.meta.env.VITE_POSTHOG_KEY,
+);
+export const POSTHOG_HOST = readRuntimeString(
+  "VITE_POSTHOG_HOST",
+  import.meta.env.VITE_POSTHOG_HOST,
+);
 
 export const GOOGLE_ADS_ID = import.meta.env.VITE_GOOGLE_ADS_ID;
 export const GOOGLE_ADS_SIGNUP_LABEL = import.meta.env

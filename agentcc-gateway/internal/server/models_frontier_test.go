@@ -71,3 +71,34 @@ func TestListModelsFrontierCatalogEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestListModelsFrontierGrok4DeprecatedAndOrgScopedBypass(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	var dbPtr atomic.Pointer[modeldb.ModelDB]
+	dbPtr.Store(db)
+	h := &Handlers{modelDB: &dbPtr}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/models?catalog=frontier", nil)
+	rec := httptest.NewRecorder()
+	h.ListModels(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var resp models.EnrichedModelListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	byID := make(map[string]models.EnrichedModelObject, len(resp.Data))
+	for _, m := range resp.Data {
+		byID[m.ID] = m
+	}
+	for _, depID := range []string{"grok-4", "gemini-2.5-pro", "gpt-5", "o3"} {
+		m, ok := byID[depID]
+		if !ok {
+			t.Fatalf("missing %q in ?catalog=frontier", depID)
+		}
+		if !m.Deprecated {
+			t.Errorf("?catalog=frontier model %q has deprecated=false, want true", depID)
+		}
+	}
+}

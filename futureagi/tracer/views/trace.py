@@ -2364,6 +2364,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         responses={
             200: TraceDetailResponseSerializer,
             **ERROR_RESPONSES,
+            404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
         },
     )
@@ -2423,7 +2424,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     query.get("test_execution_id") or query.get("call_execution_id")
                 ),
             )
-            return self._gm.bad_request(
+            return self._gm.not_found(
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
         except TraceDetailReadUnavailable as exc:
@@ -4370,8 +4371,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             test_execution_id = request.validated_query_data.get("test_execution_id")
             call_execution_id = request.validated_query_data.get("call_execution_id")
             run_scope = None
+            run_denied = False
             if test_execution_id is not None or call_execution_id is not None:
                 from tracer.services.simulation_project import (
+                    run_read_denied,
                     run_scope_project_ids,
                     simulation_scope_for_run,
                 )
@@ -4381,6 +4384,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     test_execution_id=test_execution_id,
                     call_execution_id=call_execution_id,
                 )
+                run_denied = run_scope is None and run_read_denied(
+                    request,
+                    test_execution_id=test_execution_id,
+                    call_execution_id=call_execution_id,
+                )
+            if run_denied:
+                # A run the caller may not read finds nothing; it never falls
+                # back to the caller's own projects.
+                return self._gm.not_found("trace_id not found")
             if run_scope is not None:
                 project_ids = run_scope_project_ids(run_scope, pinned_project_id)
             else:

@@ -78,7 +78,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 	},
 	// OpenAI (legacy / retiring)
 	{
-		ID: "gpt-5", Provider: "openai",
+		ID: "gpt-5", Provider: "openai", // calendar:allow deprecated frontier metadata entry
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    272000, MaxOutputTokens: 128000,
 		InputPerMTok: 1.25, OutputPerMTok: 10.00, CachedInputPerM: 0.125,
@@ -90,7 +90,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 	{
-		ID: "gpt-5-mini", Provider: "openai",
+		ID: "gpt-5-mini", Provider: "openai", // calendar:allow deprecated frontier metadata entry
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    272000, MaxOutputTokens: 128000,
 		InputPerMTok: 0.25, OutputPerMTok: 2.00, CachedInputPerM: 0.025,
@@ -102,7 +102,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 	{
-		ID: "gpt-5-nano", Provider: "openai",
+		ID: "gpt-5-nano", Provider: "openai", // calendar:allow deprecated frontier metadata entry
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    272000, MaxOutputTokens: 128000,
 		InputPerMTok: 0.05, OutputPerMTok: 0.40, CachedInputPerM: 0.005,
@@ -164,7 +164,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 	{
-		ID: "o3", Provider: "openai",
+		ID: "o3", Provider: "openai", // calendar:allow deprecated frontier metadata entry
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 100000,
 		InputPerMTok: 2.00, OutputPerMTok: 8.00, CachedInputPerM: 0.50,
@@ -487,6 +487,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    256000, MaxOutputTokens: 65536,
 		InputPerMTok: 1.25, OutputPerMTok: 2.50, CachedInputPerM: 0.20,
+		DeprecationDate: "2026-05-15",
+		SourceURL:       "https://docs.x.ai/docs/models",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -731,15 +733,8 @@ func addFrontierModels(bundled map[string]*ModelInfo) {
 				upsertFrontierModel(bundled, spec.Provider+"/"+alias, spec.Provider, spec)
 			}
 		}
-		for _, fb := range spec.FallbackProviders {
-			if fb == "" || fb == spec.Provider {
-				continue
-			}
-			key := fb + "/" + spec.ID
-			if _, exists := bundled[key]; !exists {
-				bundled[key] = spec.toModelInfo(key, fb)
-			}
-		}
+		// Do not synthesize unsourced fallback-provider pricing entries here;
+		// fallback routing chains are resolved via ResolveFallbackChain.
 	}
 }
 
@@ -818,6 +813,11 @@ func FrontierCatalog() []*ModelInfo {
 			}
 			if existing.DeprecationDate != "" {
 				info.DeprecationDate = existing.DeprecationDate
+			}
+		}
+		if info.DeprecationDate == "" && spec.Provider != "" {
+			if qualified, ok := base[spec.Provider+"/"+spec.ID]; ok && qualified != nil && qualified.DeprecationDate != "" {
+				info.DeprecationDate = qualified.DeprecationDate
 			}
 		}
 		out = append(out, info)

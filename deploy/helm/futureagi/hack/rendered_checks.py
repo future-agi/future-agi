@@ -1950,6 +1950,167 @@ def check_native_tls(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
+# What eval code may never reach over IPv4: the except list of the code
+# sandbox's internet rule (templates/networkpolicy.yaml), as the executor
+# blocks it, before the cluster's own CIDRs.
+SANDBOX_BLOCKED_IPV4 = (
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+    "255.255.255.255/32",
+    "168.63.129.16/32",
+)
+
+
+def code_executor_env(docs: list[dict]) -> dict | None:
+    deployment = next(
+        (
+            d
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "code-executor"
+        ),
+        None,
+    )
+    if deployment is None:
+        return None
+    return env_values(pod_spec(deployment)["containers"][0])
+
+
+def code_executor_egress(docs: list[dict]) -> list[dict]:
+    """The egress rules of the NetworkPolicies that select the code sandbox."""
+    return [
+        rule
+        for d in docs
+        if d["kind"] == "NetworkPolicy"
+        and d["spec"]["podSelector"].get("matchLabels", {}).get(
+            "app.kubernetes.io/component"
+        )
+        == "code-executor"
+        and "Egress" in d["spec"].get("policyTypes", [])
+        for rule in d["spec"].get("egress", [])
+    ]
+
+
+def internet_rules(rules: list[dict]) -> list[dict]:
+    return [r for r in rules if any("ipBlock" in peer for peer in r.get("to", []))]
+
+
+def check_code_executor_network(name: str, docs: list[dict]) -> list[str]:
+    """The code sandbox's NetworkPolicy sends DNS to the cluster's DNS pods
+    only, and has an internet rule exactly when CODE_EXECUTOR_ALLOW_NETWORK is
+    on: 0.0.0.0/0 except every blocked range and the cluster's IPv4 CIDRs, on
+    TCP 80 and 443 only, with no IPv6 block."""
+    env = code_executor_env(docs)
+    if env is None:
+        return []
+    failed = []
+    where = f"{name}: code-executor"
+    allowed = env.get("CODE_EXECUTOR_ALLOW_NETWORK") == "true"
+    cidrs = [c for c in (env.get("CODE_EXECUTOR_BLOCKED_CIDRS") or "").split(",") if c]
+    if allowed and not cidrs:
+        failed.append(f"{where} has network access without CODE_EXECUTOR_BLOCKED_CIDRS")
+    rules = code_executor_egress(docs)
+    if not rules:
+        return failed  # networkPolicy.enabled=false
+    dns = 0
+    for rule in rules:
+        ports = {(p.get("port"), p.get("protocol", "TCP")) for p in rule.get("ports", [])}
+        peers = rule.get("to", [])
+        if not peers or not ports:
+            failed.append(f"{where}: an egress rule open to every destination or port: {rule}")
+        elif ports <= {(53, "UDP"), (53, "TCP")}:
+            dns += 1
+            for peer in peers:
+                if (
+                    "ipBlock" in peer
+                    or not peer.get("namespaceSelector", {}).get("matchLabels")
+                    or not peer.get("podSelector", {}).get("matchLabels")
+                ):
+                    failed.append(
+                        f"{where}: DNS goes to {peer}, not to the cluster's DNS pods "
+                        "(a namespaceSelector and a podSelector in one peer)"
+                    )
+        elif not all("ipBlock" in peer for peer in peers):
+            failed.append(f"{where}: an egress rule to pods other than DNS: {rule}")
+    if not dns:
+        failed.append(f"{where}: no DNS rule to the cluster's DNS pods")
+    internet = internet_rules(rules)
+    if allowed != bool(internet):
+        failed.append(
+            f"{where}: CODE_EXECUTOR_ALLOW_NETWORK is "
+            f"{env.get('CODE_EXECUTOR_ALLOW_NETWORK')!r}, and the NetworkPolicy has "
+            f"{len(internet)} internet rules"
+        )
+    wanted = set(SANDBOX_BLOCKED_IPV4) | {c for c in cidrs if ":" not in c}
+    for rule in internet:
+        ports = {(p.get("port"), p.get("protocol", "TCP")) for p in rule.get("ports", [])}
+        if ports != {(80, "TCP"), (443, "TCP")}:
+            failed.append(
+                f"{where}: the internet rule opens {sorted(ports, key=str)}, not TCP 80 and 443 only"
+            )
+        for peer in rule.get("to", []):
+            block = peer.get("ipBlock") or {}
+            excepted = set(block.get("except", []))
+            if block.get("cidr") != "0.0.0.0/0":
+                failed.append(
+                    f"{where}: an internet rule to {block.get('cidr')!r}, not 0.0.0.0/0 with exceptions"
+                )
+            if wanted - excepted:
+                failed.append(
+                    f"{where}: the internet rule does not leave out {sorted(wanted - excepted)}"
+                )
+            if any(":" in c for c in [block.get("cidr") or "", *excepted]):
+                failed.append(f"{where}: an IPv6 ipBlock {block}: no IPv6 egress rule")
+    return failed
+
+
+def check_code_executor_renders(renders: dict[str, list[dict]]) -> list[str]:
+    """The renders check_code_executor_network relies on: ci/all-components.yaml
+    runs the sandbox without network access, ci/code-executor-network.yaml
+    with it and the cluster's CIDRs (one IPv6)."""
+    failed = []
+    if "all-components" in renders:
+        docs = renders["all-components"]
+        env = code_executor_env(docs)
+        if env is None or not code_executor_egress(docs):
+            failed.append("all-components: no code sandbox and NetworkPolicy rendered")
+        elif "CODE_EXECUTOR_ALLOW_NETWORK" in env or internet_rules(code_executor_egress(docs)):
+            failed.append("all-components: the code sandbox has network access by default")
+    if "code-executor-network" in renders:
+        docs = renders["code-executor-network"]
+        env = code_executor_env(docs) or {}
+        if env.get("CODE_EXECUTOR_ALLOW_NETWORK") != "true" or env.get(
+            "CODE_EXECUTOR_BLOCKED_CIDRS"
+        ) != "10.96.0.0/12,10.244.0.0/16,fd00:10:96::/112":
+            failed.append(
+                "code-executor-network: the sandbox's environment does not follow "
+                "codeExecutor.allowNetwork and networkPolicy.clusterCIDRs"
+            )
+        internet = internet_rules(code_executor_egress(docs))
+        excepted = {
+            c
+            for rule in internet
+            for peer in rule.get("to", [])
+            for c in (peer.get("ipBlock") or {}).get("except", [])
+        }
+        if len(internet) != 1 or not {"10.96.0.0/12", "10.244.0.0/16"} <= excepted:
+            failed.append(
+                "code-executor-network: no internet rule leaving out the cluster's IPv4 CIDRs"
+            )
+    return failed
+
+
 def main() -> int:
     out = Path(sys.argv[1])
     compose = Path(sys.argv[3]) if sys.argv[2:3] == ["--compose"] else None
@@ -1964,6 +2125,7 @@ def main() -> int:
         failed += check_tls_key_mode(name, docs)
         failed += check_bootstrap_order(name, docs)
         failed += check_alb_health_checks(name, docs)
+        failed += check_code_executor_network(name, docs)
         # ci/all-components.yaml turns serviceAccount.automountServiceAccountToken on.
         failed += check_token_mounts(name, docs, mounted=name == "all-components")
     # examples/cloud/gke.yaml: the UI, API and collector; ci/gateway-api.yaml
@@ -2001,6 +2163,7 @@ def main() -> int:
         failed += check_all_components(renders["all-components"])
     if "dockerhub-mirror" in renders:
         failed += check_dockerhub_mirror(renders["dockerhub-mirror"])
+    failed += check_code_executor_renders(renders)
     # ci/all-components.yaml is an external MinIO (backend minio, mode external).
     for render, bundled in (("bundled", True), ("all-components", False)):
         if render in renders:

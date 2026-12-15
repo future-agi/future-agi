@@ -1,4 +1,5 @@
 import math
+import uuid
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -240,14 +241,11 @@ def source_project(source_obj, organization=None):
     if project is not None:
         return project
     project_id = getattr(source_obj, "project_id", None)
-    if not project_id:
+    if not project_id or organization is None:
         return None
     from tracer.models.project import Project
 
-    qs = Project.objects.filter(id=project_id)
-    if organization is not None:
-        qs = qs.filter(organization=organization)
-    return qs.first()
+    return Project.objects.filter(id=project_id, organization=organization).first()
 
 
 _TRACER_SOURCE_TYPES = frozenset(
@@ -273,6 +271,108 @@ def tracer_project_id_for_source(source_type, source_obj):
         return project_id
     project = getattr(source_obj, "project", None)
     return getattr(project, "id", None) if project is not None else None
+
+
+def _valid_uuid_str(value) -> str | None:
+    if value is None:
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def span_source_trace_id(source_type, source_obj) -> str | None:
+    """Valid-UUID ``trace_id`` of an ``observation_span`` source, else ``None``.
+
+    Stamped as a denormalized locator on span ``Score`` rows so span scores
+    roll up to their trace in reads (including CH-only spans with no PG row)."""
+    if source_type != QueueItemSourceType.OBSERVATION_SPAN.value or source_obj is None:
+        return None
+    return _valid_uuid_str(getattr(source_obj, "trace_id", None))
+
+
+def span_locators_for_queue_item(
+    item, *, source_obj=None, organization=None, workspace=None
+) -> tuple[str | None, Any]:
+    """Resolve ``(trace_id, tracer_project_id)`` for a ``QueueItem``.
+
+    For ``observation_span`` items, prefers an already-resolved ``source_obj``
+    and cached ``source_preview`` / ``metadata`` fields (zero extra queries),
+    falling back to source resolution and a tenant-scoped Postgres lookup for
+    legacy items."""
+    if item is None:
+        return None, None
+    tracer_project_id = getattr(
+        item, "project_id", None
+    ) or tracer_project_id_for_source(item.source_type, source_obj)
+    if item.source_type != QueueItemSourceType.OBSERVATION_SPAN.value:
+        return None, tracer_project_id
+    if not item.observation_span_id:
+        return None, tracer_project_id
+
+    trace_id = span_source_trace_id(item.source_type, source_obj)
+    if not trace_id:
+        for container in (
+            getattr(item, "source_preview", None),
+            getattr(item, "metadata", None),
+        ):
+            if isinstance(container, dict):
+                cached = _valid_uuid_str(container.get("trace_id"))
+                if cached:
+                    trace_id = cached
+                    break
+
+    if trace_id and tracer_project_id:
+        return trace_id, tracer_project_id
+
+    org = organization or getattr(item, "organization", None)
+    ws = workspace or getattr(item, "workspace", None)
+    resolved = resolve_source_object(
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        item.observation_span_id,
+        organization=org,
+        workspace=ws,
+        project_id=tracer_project_id,
+    )
+    if resolved is not None:
+        trace_id = trace_id or span_source_trace_id(item.source_type, resolved)
+        tracer_project_id = tracer_project_id or tracer_project_id_for_source(
+            item.source_type, resolved
+        )
+        if trace_id and tracer_project_id:
+            return trace_id, tracer_project_id
+
+    org_id = getattr(org, "pk", None) or getattr(item, "organization_id", None)
+    if org_id is not None and (not trace_id or not tracer_project_id):
+        from tracer.models.observation_span import ObservationSpan
+
+        row = (
+            ObservationSpan.no_workspace_objects.filter(
+                pk=item.observation_span_id,
+                project__organization_id=org_id,
+            )
+            .values_list("trace_id", "project_id")
+            .first()
+        )
+        if row is not None:
+            pg_trace_id, pg_project_id = row
+            trace_id = trace_id or _valid_uuid_str(pg_trace_id)
+            tracer_project_id = tracer_project_id or pg_project_id
+    return trace_id, tracer_project_id
+
+
+def span_trace_id_for_queue_item(
+    item, *, source_obj=None, organization=None, workspace=None
+) -> str | None:
+    """Resolve the denormalized ``trace_id`` for an ``observation_span`` QueueItem."""
+    trace_id, _ = span_locators_for_queue_item(
+        item,
+        source_obj=source_obj,
+        organization=organization,
+        workspace=workspace,
+    )
+    return trace_id
 
 
 def _resolve_default_queue_scope(source_type, source_obj, organization=None):
@@ -488,6 +588,19 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
             # from another copy's. Other default queues have no project.
             "project_id": queue.project_id,
             "status": QueueItemStatus.PENDING.value,
+            **(
+                {"source_preview": preview_payload}
+                if (
+                    source_type == QueueItemSourceType.OBSERVATION_SPAN.value
+                    and (
+                        preview_payload := preview_payload_for_source(
+                            source_type, source_obj
+                        )
+                    )
+                    is not None
+                )
+                else {}
+            ),
         },
     )
     return item
@@ -1653,10 +1766,12 @@ def _trace_preview_payload(root_span):
 
 def _span_preview_payload(ch_span):
     """Grid payload for an observation span."""
+    trace_id = _valid_uuid_str(getattr(ch_span, "trace_id", None))
     return {
         "type": "observation_span",
         "name": ch_span.name or "",
         "observation_type": ch_span.observation_type or "",
+        **({"trace_id": trace_id} if trace_id else {}),
         "input_preview": _truncate(str(ch_span.input or ""), 200),
         "output_preview": _truncate(str(ch_span.output or ""), 200),
         # CH has no response_time column; latency is the only signal.
@@ -1821,10 +1936,20 @@ SOURCE_RECORDING_EVIDENCE_WALL_MS = 30_000
 # with no URL at all, rather than holding the page.
 SOURCE_RECORDING_LIST_WALL_MS = 5_000
 
+# The source types whose content :class:`SourceRecordingGate` decides, and whose
+# preview and the text served beside them pass as they are only once kept.
+_RECORDING_GATED_TYPES = frozenset(
+    {
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE.value,
+        QueueItemSourceType.CALL_EXECUTION.value,
+    }
+)
+
 
 class SourceRecordingsUnavailable(RuntimeError):
-    """No recording verdict was reached for the span or trace of a queue item,
-    so its content is not served."""
+    """No recording verdict was reached for the span, trace or simulation call
+    of a queue item, so its content is not served."""
 
 
 def _with_marks(attributes, marks):
@@ -1859,8 +1984,9 @@ class _ServedScore:
 
 class SourceRecordingGate:
     """Serves the span and trace content of queue items as the span detail
-    serves a span: without its recordings, and with no URL at all, where its
-    run keeps none.
+    serves a span, and the simulation call content as the call detail serves
+    the call (:meth:`serve_call`): without its recordings, and with no URL at
+    all, where its run keeps none.
 
     Build one per request and pass it to :func:`resolve_source_content`, so the
     recording lookups, the evidence read of each trace and the trace row's
@@ -1894,18 +2020,14 @@ class SourceRecordingGate:
 
     def preview(self, item, preview):
         """``preview``, the grid payload of ``item``, as served: as it is only
-        where :meth:`serve` decided to serve the item's span or trace content
-        as it is, and with no URL at all otherwise, so a span or trace item
-        whose content could not be decided (an error before or in
-        :meth:`serve`) never passes its preview through. Any other source type
-        is served as it is."""
+        where :meth:`serve` (or :meth:`serve_call`) decided to serve the
+        item's span, trace or call content as it is, and with no URL at all
+        otherwise, so such an item whose content could not be decided (an
+        error before or in the gate, or a call that is gone) never passes its
+        preview through. Any other source type is served as it is."""
         from simulate.utils.recording_visibility import without_urls
 
-        gated_types = (
-            QueueItemSourceType.OBSERVATION_SPAN.value,
-            QueueItemSourceType.TRACE.value,
-        )
-        if item.source_type in gated_types:
+        if item.source_type in _RECORDING_GATED_TYPES:
             # Kept only where no serve of it withheld it.
             if item.id in self._kept_items and item.id not in self._withheld_items:
                 return preview
@@ -1916,14 +2038,11 @@ class SourceRecordingGate:
 
     def _served_as_it_is(self, item):
         """Whether the text an export serves beside ``item``'s content is
-        served as it is: for any source type but a span or a trace, and for a
-        span or trace only where :meth:`serve` decided to serve its content
-        as it is. An item that was also served withheld is not kept."""
-        gated_types = (
-            QueueItemSourceType.OBSERVATION_SPAN.value,
-            QueueItemSourceType.TRACE.value,
-        )
-        if item.source_type not in gated_types:
+        served as it is: for any source type but a span, a trace or a call,
+        and for those only where :meth:`serve` (or :meth:`serve_call`)
+        decided to serve its content as it is. An item that was also served
+        withheld is not kept."""
+        if item.source_type not in _RECORDING_GATED_TYPES:
             return True
         return item.id in self._kept_items and item.id not in self._withheld_items
 
@@ -1931,8 +2050,8 @@ class SourceRecordingGate:
         """``values``, the text an export serves beside ``item``'s content
         (eval explanations and errors, score notes and text-label values,
         item notes and review notes: they quote what they read), as served:
-        as they are only where :meth:`serve` decided to serve the item's span
-        or trace content as it is; otherwise with no URL at all and no
+        as they are only where the gate decided to serve the item's span,
+        trace or call content as it is; otherwise with no URL at all and no
         recording of the content quoted, as the span detail serves the eval
         metrics of a withheld span. Any other source type is served as it
         is."""
@@ -1981,15 +2100,23 @@ class SourceRecordingGate:
 
         The span or trace the item names is decided as :meth:`serve` decides
         it, so the preview holds no URL at all where its content is served
-        without recordings. Where no verdict is reached, or the source cannot
-        be read to reach one, the preview is served with no URL at all too.
-        Any other source type is returned as it is.
+        without recordings. A simulation call is decided by its run, as
+        :meth:`serve_call` decides it, without building its content. Where no
+        verdict is reached, or the source cannot be read to reach one, the
+        preview is served with no URL at all too. Any other source type is
+        returned as it is.
         """
         from simulate.utils.recording_visibility import without_urls
         from tracer.services.clickhouse.v2.span_reader import (
             chspan_to_annotation_source_dict,
         )
 
+        if item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
+            if self._listed_call_kept(item):
+                self._kept_items.add(item.id)
+            else:
+                self._withheld_items.add(item.id)
+            return self.preview(item, preview)
         if item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
             source = (
                 ch_cache.span(item.observation_span_id)
@@ -2021,6 +2148,29 @@ class SourceRecordingGate:
         served = without_urls(preview)
         return served if isinstance(served, dict) else {}
 
+    def _listed_call_kept(self, item):
+        """Whether a list serves the preview of ``item``, a simulation call
+        item, as it is: only where its call is the organization's and its run
+        is known to keep recordings. A call that is gone, and a verdict not
+        reached, read ``False``, so the list is never held or failed."""
+        from tracer.services.simulation_recordings import (
+            RecordingLookupUnavailable,
+            recording_lookups,
+        )
+
+        try:
+            with recording_lookups():
+                call = item.call_execution
+            if call is None or not source_belongs_to_item_organization(item, call):
+                return False
+            return self._call_kept(item, call)
+        except (
+            ObjectDoesNotExist,
+            RecordingLookupUnavailable,
+            SourceRecordingsUnavailable,
+        ):
+            return False
+
     def _organization(self, item):
         key = getattr(item, "organization_id", None)
         if key not in self._organizations:
@@ -2045,7 +2195,9 @@ class SourceRecordingGate:
         ``ch_cache`` is the :class:`CollectorSourceCache` of the items. Only
         a trace the read would run for is asked (``spans_may_link_a_call``).
         A read that fails primes nothing: each item is then decided by its own
-        read, which raises or withholds as :meth:`serve` says.
+        read, which raises or withholds as :meth:`serve` says. The runs of
+        the simulation calls the items name are asked first, on their own
+        (:meth:`_prime_calls`).
         """
         from model_hub.utils.eval_playground_span_context import TraceSpanEvidence
         from tracer.services.clickhouse.v2.span_reader import (
@@ -2061,11 +2213,13 @@ class SourceRecordingGate:
             trace_evidence_key,
         )
 
+        items = list(items or ())
+        self._prime_calls(items)
         wanted: dict = {}
         row_keys: set = set()
         page: list = []
         try:
-            for item in items or ():
+            for item in items:
                 if item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
                     source = ch_cache.span(item.observation_span_id)
                 elif item.source_type == QueueItemSourceType.TRACE.value:
@@ -2119,6 +2273,39 @@ class SourceRecordingGate:
                         elements=tuple(evidence.elements[evidence_key])
                     )
         self._prime_lookups(page)
+
+    def _prime_calls(self, items):
+        """Ask whether the run of every simulation call ``items`` name keeps
+        recordings, once for them all (``prime_recordings_kept``: at most one
+        query for the test executions not loaded and one for the levels), so
+        :meth:`serve_call` finds each in the shared memo. A lookup that fails
+        primes nothing: each call item then asks its own, which raises or
+        withholds as :meth:`serve_call` says."""
+        from simulate.utils.recording_visibility import prime_recordings_kept
+        from tracer.services.simulation_recordings import (
+            RecordingLookupUnavailable,
+            recording_lookups,
+        )
+
+        try:
+            with recording_lookups():
+                calls = []
+                for item in items:
+                    if (
+                        item.source_type == QueueItemSourceType.CALL_EXECUTION.value
+                        and item.call_execution_id
+                    ):
+                        try:
+                            calls.append(item.call_execution)
+                        except ObjectDoesNotExist:
+                            continue
+                if not calls:
+                    return
+                prime_recordings_kept(calls, self._memo)
+        except RecordingLookupUnavailable as exc:
+            logger.warning(
+                "source_recordings_prime_failed", error_type=type(exc).__name__
+            )
 
     def _prime_lookups(self, page):
         """Ask the calls, provider call ids and runs that the spans of
@@ -2411,6 +2598,61 @@ class SourceRecordingGate:
                         attributes.pop(key, None)
         return served
 
+    def _call_kept(self, item, call):
+        """Whether ``call``, the simulation call ``item`` names, is served
+        with its recordings: only where its run is known to keep them, as the
+        call detail decides it (``call_recordings_kept``), asked through the
+        shared memo. A lookup that fails or runs past its timeout reaches no
+        verdict: :class:`SourceRecordingsUnavailable` is raised, or, in a
+        gate built to withhold, the call is not kept."""
+        from simulate.utils.recording_visibility import call_recordings_kept
+        from tracer.services.simulation_recordings import (
+            RecordingLookupUnavailable,
+            recording_lookups,
+        )
+
+        try:
+            with recording_lookups():
+                return call_recordings_kept(call, self._memo) is True
+        except RecordingLookupUnavailable as exc:
+            logger.warning(
+                "source_recordings_unavailable",
+                item_id=str(item.id),
+                error_type=type(exc).__name__,
+            )
+            if not self._withhold_when_unavailable:
+                raise SourceRecordingsUnavailable("no recording verdict") from exc
+            return False
+
+    def serve_call(self, item, call, content):
+        """``content``, the simulation call ``item`` names as
+        :func:`resolve_source_content` builds it, as served.
+
+        Returned as it is where the call's run keeps recordings. Otherwise,
+        and where no verdict is reached in a gate built to withhold, it is
+        served without the call's recordings (``withhold_call_recordings``,
+        with the call's own recording fields as its source) and with no URL
+        at all, its transcript, provider data and metadata included.
+        """
+        from simulate.utils.recording_visibility import (
+            call_recording_source,
+            recording_urls_in,
+            withhold_call_recordings,
+            without_urls,
+        )
+
+        if self._call_kept(item, call):
+            self._kept_items.add(item.id)
+            return content
+        self._withheld_items.add(item.id)
+        source = call_recording_source(call)
+        # Read before withholding, which changes ``content`` in place.
+        self._content_urls[item.id] = frozenset(
+            recording_urls_in(content) | recording_urls_in(source)
+        )
+        served = without_urls(withhold_call_recordings(content, source))
+        return served if isinstance(served, dict) else {}
+
 
 def resolve_source_content(
     item, *, ch_cache=None, cell_cache=None, recording_gate=None
@@ -2424,7 +2666,8 @@ def resolve_source_content(
     read from the page-batched map instead of a per-item ``Cell`` query. Single-item
     callers pass ``None`` for both and keep the per-item reads.
 
-    A span, or the root span of a trace, is served as the span detail serves it
+    A span, or the root span of a trace, is served as the span detail serves it,
+    and a simulation call as the call detail serves it
     (:class:`SourceRecordingGate`): without its recordings where its run keeps
     none. ``recording_gate`` (opt-in) is the request's gate, so the lookups are
     shared by its items; without one the item gets a gate of its own. Raises
@@ -2571,7 +2814,7 @@ def resolve_source_content(
                 scenario_input = {"scenario_name": scenario_name}
             else:
                 scenario_input = {}
-            return {
+            data = {
                 "type": "call_execution",
                 "call_id": str(call.id),
                 "source_id": str(call.id),
@@ -2615,6 +2858,9 @@ def resolve_source_content(
                     getattr(call, "customer_latency_metrics", {}) or {}
                 ),
             }
+            # Served as the call detail serves the call.
+            gate = recording_gate or SourceRecordingGate()
+            return gate.serve_call(item, call, data)
 
         elif item.source_type == QueueItemSourceType.TRACE_SESSION.value:
             # CH-only: resolve the session from CH (first_seen is the

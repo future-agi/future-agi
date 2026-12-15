@@ -36,7 +36,12 @@ from accounts.models.user import User
 from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
 from saml2_auth import microsoft_oauth, oauth_state, views
 from saml2_auth.models import MicrosoftIdentityLink
-from saml2_auth.tests.oauth_helpers import start_oauth_login
+from saml2_auth.tests.oauth_helpers import (
+    assert_handoff_redirect,
+    assert_no_handoff,
+    redeem_login_handoff,
+    start_oauth_login,
+)
 
 CLIENT_ID = "synthetic-microsoft-client"
 # Every sign-in in these tests sends this nonce, so tokens can be issued
@@ -283,16 +288,17 @@ def _assert_refused(client, response, before, reason):
     assert query["denied"] == ["true"]
     assert urlsafe_base64_decode(query["reason"][0]) == reason
     assert "sso_token" not in query
+    assert_no_handoff(response)
     assert "_auth_user_id" not in client.session
     assert AuthToken.objects.count() == before
 
 
 def _assert_signed_in(response, user, before, *, new_user="false"):
     assert response.status_code == 302
-    query = parse_qs(urlparse(response["Location"]).query)
-    assert query["sso_token"]
-    assert query["is_new_user"] == [new_user]
-    assert "denied" not in query
+    # Only a one-time code, in the fragment; its session signs this user in.
+    fragment, _, signed_in = redeem_login_handoff(response)
+    assert fragment["is_new_user"] == [new_user]
+    assert signed_in.pk == user.pk
     assert AuthToken.objects.filter(user=user, is_active=True).count() == before + 1
 
 
@@ -906,7 +912,7 @@ def test_rotated_signing_key_refreshes_cached_keys_once(
 ):
     # Pins the one refetch on an unknown kid when the cached keys are warm.
     _, response = _callback()
-    assert "sso_token=" in response["Location"]
+    assert_handoff_redirect(response)
     identity_server["keys"] = [signing_keys[0][1], signing_keys[1][1]]
     identity_server["issue"](key=1, kid="rotated")
     identity_server["requests"].clear()
@@ -920,7 +926,7 @@ def test_rotated_signing_key_refreshes_cached_keys_once(
 def test_signing_keys_are_cached_between_sign_ins(identity_server, existing_user):
     # Pins the signing-key cache: a known kid needs no second key fetch.
     _, response = _callback()
-    assert "sso_token=" in response["Location"]
+    assert_handoff_redirect(response)
     identity_server["issue"]()
     identity_server["requests"].clear()
     before = AuthToken.objects.filter(user=existing_user).count()
@@ -971,7 +977,7 @@ def test_callback_keeps_tokens_and_ids_out_of_logs(
     before = AuthToken.objects.count()
     client, response = _callback()
     if outcome == "signed-in":
-        assert "sso_token=" in response["Location"]
+        assert_handoff_redirect(response)
     else:
         reason = REFUSED if outcome == "refused" else GENERIC
         _assert_refused(client, response, before, reason)
@@ -1058,7 +1064,7 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
         file_log = (tmp_path / "logs" / "wsgi.log").read_text()
     if outcome == "signed-in":
         assert response.status_code == 302
-        assert "sso_token=" in response["Location"]
+        assert_handoff_redirect(response)
         assert AuthToken.objects.filter(user=existing_user).count() == before + 1
     else:
         reason = REFUSED if outcome == "refused" else GENERIC

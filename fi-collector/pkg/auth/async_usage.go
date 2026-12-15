@@ -173,25 +173,63 @@ collect:
 }
 
 func (u *UsageEmitter) flushIngestCounters(ctx context.Context, totals map[string]int64) {
-	cpipe := u.rdb.Pipeline()
+	type counterItem struct {
+		key   string
+		bytes int64
+	}
+	items := make([]counterItem, 0, len(totals))
 	for key, bytes := range totals {
 		if bytes <= 0 {
 			continue
 		}
-		cpipe.IncrBy(ctx, key, bytes)
-		cpipe.ExpireNX(ctx, key, observeIngestCounterTTL)
+		items = append(items, counterItem{key: key, bytes: bytes})
 	}
-	if _, err := cpipe.Exec(ctx); err != nil {
-		// Fallback for older Redis/miniredis without EXPIRE NX support:
-		// still record INCRBY and apply standard EXPIRE.
+	if len(items) == 0 {
+		return
+	}
+	cpipe := u.rdb.Pipeline()
+	for _, item := range items {
+		cpipe.IncrBy(ctx, item.key, item.bytes)
+		cpipe.ExpireNX(ctx, item.key, observeIngestCounterTTL)
+	}
+	cmds, err := cpipe.Exec(ctx)
+	if err != nil {
+		// Fall back to standard EXPIRE only for keys whose INCRBY succeeded and
+		// whose EXPIRE NX command was rejected as unsupported by Redis/miniredis.
+		// Never blindly replay INCRBY on ambiguous network/timeout errors.
 		fallback := u.rdb.Pipeline()
-		for key, bytes := range totals {
-			if bytes <= 0 {
+		var fallbackCount int
+		var incrFailed uint64
+		for i, item := range items {
+			incrIdx := i * 2
+			expIdx := incrIdx + 1
+			incrErr := error(nil)
+			if incrIdx < len(cmds) {
+				incrErr = cmds[incrIdx].Err()
+			} else {
+				incrErr = err
+			}
+			if incrErr != nil {
+				incrFailed++
+				u.log.Warn("observe ingest counter increment failed", "key", item.key, "err", incrErr)
 				continue
 			}
-			fallback.Expire(ctx, key, observeIngestCounterTTL)
+			if expIdx < len(cmds) && cmds[expIdx].Err() != nil {
+				fallback.Expire(ctx, item.key, observeIngestCounterTTL)
+				fallbackCount++
+			}
 		}
-		_, _ = fallback.Exec(ctx)
+		if fallbackCount > 0 {
+			if _, fbErr := fallback.Exec(ctx); fbErr != nil {
+				u.log.Warn("observe ingest counter ttl fallback failed", "err", fbErr)
+				if u.worker != nil {
+					u.worker.failed.Add(uint64(fallbackCount))
+				}
+			}
+		}
+		if incrFailed > 0 && u.worker != nil {
+			u.worker.failed.Add(incrFailed)
+		}
 	}
 }
 

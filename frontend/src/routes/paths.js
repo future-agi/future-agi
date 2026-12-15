@@ -11,6 +11,9 @@ export const paths = {
   minimalUI: "https://mui.com/store/items/minimal-dashboard/",
   // OSS self-hosted first-run flow (pre-auth, no dashboard layout)
   ossSetup: "/setup",
+  // Link in the invite email to an account that already exists.
+  inviteJoin: (inviteId, token) => `/invite/join/${inviteId}/${token}`,
+  inviteJoinPrefix: "/invite/join/",
   // AUTH
   auth: {
     jwt: {

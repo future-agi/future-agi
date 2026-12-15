@@ -230,7 +230,8 @@ class TestAddItemsEnumeratedRegression:
             },
             format="json",
         )
-        assert resp.status_code == 200, resp.data
+        # Nothing added and no duplicates: a 400 that still reports the result.
+        assert resp.status_code == 400, resp.data
         assert resp.data["result"]["added"] == 0
         assert resp.data["result"]["errors"]
 
@@ -281,7 +282,8 @@ class TestAddItemsEnumeratedRegression:
         self, auth_client, active_queue, observe_project
     ):
         """A CH read failure during resolve fails OPEN — the unresolved items surface in
-        ``errors`` and the request is a clean 200, never a 500 that pins a worker."""
+        ``errors`` and the request answers with the result, never a 500 that pins a
+        worker. Adding nothing, it is the add-items 400 with ``result`` kept."""
         import uuid
         from unittest import mock
 
@@ -308,7 +310,7 @@ class TestAddItemsEnumeratedRegression:
                 resp = auth_client.post(
                     _add_items_url(active_queue.id), payload, format="json"
                 )
-        assert resp.status_code == 200, resp.data
+        assert resp.status_code == 400, resp.data
         assert resp.data["result"]["added"] == 0
         assert resp.data["result"]["errors"]
         # A CH fail-open emits one canonical, alertable event carrying the

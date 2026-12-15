@@ -446,6 +446,15 @@ def test_migrate_and_reconcile_preserve_ui_guardrail_secrets_for_config_push():
     policy = AgentccGuardrailPolicy.objects.create(
         organization=org,
         name="__ui_guardrails__",
+        checks=[
+            {
+                "name": "external_partner",
+                "config": {
+                    "provider": "external_partner",
+                    "api_key": "__encrypted__",
+                },
+            }
+        ],
         encrypted_check_configs=blob,
     )
 
@@ -461,8 +470,48 @@ def test_migrate_and_reconcile_preserve_ui_guardrail_secrets_for_config_push():
     checks = {
         "external_partner": {
             "_policy": str(policy.id),
-            "config": {"api_key": "__encrypted__"},
+            "config": {"provider": "external_partner", "api_key": "__encrypted__"},
         }
     }
     _inject_guardrail_credentials(checks, org.id)
     assert checks["external_partner"]["config"]["api_key"] == "partner-secret-xyz"
+
+
+@pytest.mark.django_db
+def test_reconcile_evals_backfills_null_and_empty_eval_type():
+    """reconcile_evals must backfill rows where eval_type is SQL NULL as well as empty string."""
+    from django.db import connection
+
+    from model_hub.models.evaluation import EvalTemplate
+    from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_evals
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'ALTER TABLE "{EvalTemplate._meta.db_table}" ALTER COLUMN "eval_type" DROP NOT NULL'
+        )
+    tpl_empty = EvalTemplate.objects.create(
+        name="legacy-empty-eval-type",
+        eval_type="llm",
+        config={"eval_type_id": "AgentEvaluator"},
+    )
+    tpl_null = EvalTemplate.objects.create(
+        name="legacy-null-eval-type",
+        eval_type="llm",
+        config={"eval_type_id": "AgentEvaluator"},
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'UPDATE "{EvalTemplate._meta.db_table}" SET "eval_type" = %s WHERE id = %s',
+            ["", tpl_empty.pk],
+        )
+        cursor.execute(
+            f'UPDATE "{EvalTemplate._meta.db_table}" SET "eval_type" = NULL WHERE id = %s',
+            [tpl_null.pk],
+        )
+
+    res = reconcile_evals()
+    tpl_empty.refresh_from_db()
+    tpl_null.refresh_from_db()
+    assert tpl_empty.eval_type == "agent"
+    assert tpl_null.eval_type == "agent"
+    assert res["eval_templates_normalized"] >= 2

@@ -12,11 +12,10 @@ Fire-and-forget. Non-blocking (~0.5ms). On Redis failure, logs but does NOT rais
 
 from __future__ import annotations
 
-from typing import Optional
-
 import redis
 import structlog
 from django.conf import settings
+
 from ee.usage.schemas.events import UsageEvent
 from tfc.logging.sentry import capture_message
 
@@ -24,7 +23,7 @@ logger = structlog.get_logger(__name__)
 
 STREAM_KEY = "usage:events"
 
-_redis_client: Optional[redis.Redis] = None
+_redis_client: redis.Redis | None = None
 _consumer_started: bool = False
 
 
@@ -37,27 +36,27 @@ def get_redis() -> redis.Redis:
     return _redis_client
 
 
-def emit(event: UsageEvent) -> None:
-    """Emit a usage event to the Redis Stream.
+def emit_checked(event: UsageEvent) -> bool:
+    """Emit a usage event to the Redis Stream and report whether delivery succeeded.
 
-    This is the ONLY way to record usage in the system.
     Non-blocking, fire-and-forget. ~0.5ms.
 
-    On Redis failure: logs the error, does NOT raise.
+    On Redis failure: logs the error, does NOT raise, and returns False.
     The user's action must not fail because metering failed.
 
-    A no-op unless settings.USAGE_EVENTS_ENABLED: without the consumer that
-    drains the stream, it would only grow until Redis is full.
+    A no-op returning False unless settings.USAGE_EVENTS_ENABLED: without the
+    consumer that drains the stream, it would only grow until Redis is full.
     """
     if not settings.USAGE_EVENTS_ENABLED:
-        return
+        return False
 
     # Lazy-start the consumer workflow on first emit (singleton, non-blocking)
     global _consumer_started
     if not _consumer_started:
         try:
-            from ee.cloud.temporal.workflows import UsageConsumerWorkflow
             from temporalio.common import WorkflowIDConflictPolicy
+
+            from ee.cloud.temporal.workflows import UsageConsumerWorkflow
             from tfc.temporal.common.client import (
                 _run_async_in_sync_context,
                 get_client_sync,
@@ -90,6 +89,7 @@ def emit(event: UsageEvent) -> None:
                 data[key] = str(value)
 
         get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
+        return True
     except Exception:
         # Fire-and-forget billing: a failure here is permanently lost usage,
         # otherwise invisible. The structured log already reaches Sentry via the
@@ -109,3 +109,12 @@ def emit(event: UsageEvent) -> None:
             tags={"alarm": "emit_failed_total", "event_type": str(event.event_type)},
             context={"billing": {"org_id": event.org_id, "amount": event.amount}},
         )
+        return False
+
+
+def emit(event: UsageEvent) -> None:
+    """Emit a usage event to the Redis Stream (fire-and-forget)."""
+    emit_checked(event)
+
+
+_DEFAULT_EMIT = emit

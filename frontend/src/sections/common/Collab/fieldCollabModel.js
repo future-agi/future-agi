@@ -3,6 +3,11 @@
 // cell's `Translate cell…` deep link. Pure.
 import { commentDeepLink } from "./commentModel";
 import { sectionFields, sectionTargets } from "./translateModel";
+import {
+  getColDefCol,
+  getColDefDataType,
+  getColDefOriginType,
+} from "src/utils/ag-grid-coldef";
 
 // The Row view param that opens one field's Translate to… (D2).
 export const TRANSLATE_FIELD_PARAM = "rtranslate";
@@ -62,15 +67,19 @@ export function noTargetText(info, name, rowLabel) {
  * The grid offers `Translate cell…` on a text field the translate read
  * covers (a user column of type text with a value).
  */
-export const canTranslateCell = (colDef, value) =>
-  colDef?.dataType === "text" &&
-  colDef?.col?.is_user_data !== false &&
-  !["evaluation", "evaluation_reason", "run_prompt"].includes(
-    colDef?.originType ?? colDef?.col?.origin_type,
-  ) &&
-  typeof value === "string" &&
-  value.trim() !== "" &&
-  !looksEnglish(value);
+export const canTranslateCell = (colDef, value) => {
+  const column = getColDefCol(colDef);
+  return (
+    getColDefDataType(colDef) === "text" &&
+    column?.is_user_data !== false &&
+    !["evaluation", "evaluation_reason", "run_prompt"].includes(
+      getColDefOriginType(colDef) ?? column?.origin_type,
+    ) &&
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    !looksEnglish(value)
+  );
+};
 
 // v2.1 g8 (translate:field-or-cell): the grid offers `Translate cell…` only
 // on text that is not English (a non-Latin script, accented letters, or

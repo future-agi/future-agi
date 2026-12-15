@@ -24,6 +24,8 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
     MemberWorkspaceScope,
     RefuseOrgApiKeyChanges,
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
 )
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
@@ -378,7 +380,8 @@ class InviteCreateAPIView(APIView):
             ).exists():
                 return gm.bad_request(get_error_message("WS_NOT_IN_ORG"))
 
-        # R1: WS Admins can only invite to workspaces they manage
+        # R1: WS Admins can only invite to workspaces they manage, and only
+        # at levels strictly below Workspace Admin.
         if actor_level < Level.ADMIN and workspace_access:
             for ws_entry in workspace_access:
                 ws_id = ws_entry.get("workspace_id")
@@ -386,6 +389,11 @@ class InviteCreateAPIView(APIView):
                 if actor_ws_level is None or actor_ws_level < Level.WORKSPACE_ADMIN:
                     return gm.forbidden_response(
                         get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
+                    )
+                requested_ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
+                if requested_ws_level >= Level.WORKSPACE_ADMIN:
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                     )
 
         targets: dict[str, tuple[str, User | None]] = {}
@@ -559,6 +567,41 @@ class InviteCreateAPIView(APIView):
                     "invite_skipped_removed_membership", user_id=str(recipient.pk)
                 )
                 return None
+            if below_admin:
+                existing_org_mem = (
+                    OrganizationMembership.no_workspace_objects.select_for_update()
+                    .filter(
+                        user=recipient,
+                        organization=organization,
+                        is_active=True,
+                    )
+                    .first()
+                )
+                if (
+                    existing_org_mem is not None
+                    and (existing_org_mem.level_or_legacy or 0) >= Level.ADMIN
+                ):
+                    raise InviteGrantRefused
+                requested_ws_ids = [
+                    ws_entry.get("workspace_id")
+                    for ws_entry in workspace_access
+                    if ws_entry.get("workspace_id")
+                ]
+                if requested_ws_ids:
+                    peer_ws_seats = list(
+                        WorkspaceMembership.no_workspace_objects.select_for_update()
+                        .filter(
+                            user=recipient,
+                            workspace_id__in=requested_ws_ids,
+                            is_active=True,
+                        )
+                        .order_by("pk")
+                    )
+                    if any(
+                        (seat.level_or_legacy or 0) >= Level.WORKSPACE_ADMIN
+                        for seat in peer_ws_seats
+                    ):
+                        raise InviteGrantRefused
             offer = offers.filter(**offer_key).first()
             if offer:
                 _check_overwrite(
@@ -720,24 +763,24 @@ class InviteCreateAPIView(APIView):
                 # A user who has never had a membership here stays inactive,
                 # even if their account is active in another org. Their
                 # membership becomes active when they accept the invite. A
-                # membership still waiting on an earlier invite keeps waiting,
-                # whatever the account's state, so a resend never turns it on.
+                # membership still waiting on an earlier invite, or one whose
+                # invite was cancelled (soft-deleted), also waits for accept
+                # for every account regardless of whether it is active elsewhere.
                 membership_active = (
                     allow_active_grant
                     and existing_membership is not None
+                    and not existing_membership.deleted
                     and not awaiting_accept
                 )
                 if target_user.is_active:
-                    # For an account that is active elsewhere, only a member
-                    # who was removed from this org comes back at once. A
-                    # membership still waiting on an earlier invite, or one
-                    # whose invite was cancelled, waits for the user to accept.
-                    membership_active = (
-                        allow_active_grant
-                        and existing_membership is not None
-                        and not existing_membership.deleted
-                        and not awaiting_accept
-                    )
+                    # An account that can sign in joins only from the link in
+                    # its invite email: one with no membership here, one
+                    # still waiting on an earlier invite or whose invite was
+                    # cancelled, and a member who was removed or left. Its
+                    # membership stays inactive until it follows the link.
+                    # Reactivate on the Members page is the way to turn a
+                    # removed member back on directly.
+                    membership_active = False
                 OrganizationMembership.all_objects.update_or_create(
                     user=target_user,
                     organization=organization,
@@ -1010,7 +1053,13 @@ class MemberListAPIView(APIView):
     """
 
     authentication_classes = [MemberWorkspaceAuthentication]
-    permission_classes = [IsAuthenticated, MemberWorkspaceScope, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        MemberWorkspaceScope,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @validated_request(
         query_serializer=MemberListRequestSerializer,
@@ -1576,6 +1625,18 @@ class MemberRemoveAPIView(APIView):
                 else OrganizationInvite.objects.none()
             )
 
+            if target_user and was_active:
+                from accounts.views.workspace_management import clear_user_redis_cache
+
+                # Only an active membership ends the user's sessions: removing
+                # an invite that was never accepted, or a membership already
+                # off, leaves the user's sign-ins in other organizations alone.
+                # A cache refill must see the committed membership changes.
+                # Registered before the membership save below, whose signal
+                # notifies the user's sockets on commit: commit hooks run in
+                # order, so the tokens are retired before any socket rechecks.
+                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
+
             if not was_active and pending_invites.exists():
                 # This person has not joined yet, so removing them cancels
                 # the invite, as InviteCancelAPIView does: the invite is
@@ -1609,14 +1670,11 @@ class MemberRemoveAPIView(APIView):
                 pending_invites.update(status=InviteStatus.CANCELLED)
 
             if target_user:
-                from accounts.views.workspace_management import clear_user_redis_cache
-                from agentcc.services.auth_bridge import revoke_user_keys
-
-                # A cache refill must see the committed membership changes.
-                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
-                # Immediately revoke user-owned gateway API keys in this org.
                 from functools import partial
 
+                from agentcc.services.auth_bridge import revoke_user_keys
+
+                # Immediately revoke user-owned gateway API keys in this org.
                 transaction.on_commit(
                     partial(revoke_user_keys, target_user.id, organization.id)
                 )

@@ -57,6 +57,7 @@ from simulate.services.agent_definition import (
     merge_websocket_secrets,
     resolve_stored_api_key,
     sync_provider_credentials,
+    validate_agent_knowledge_base,
 )
 from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_overview import (
@@ -130,6 +131,7 @@ from tracer.services.observability_providers import (
     OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
 )
 from tracer.services.observability_switch import (
+    ObservabilityProjectError,
     ObservabilityRefused,
     lock_org_project_links,
     observability_is_on,
@@ -514,6 +516,11 @@ class CreateAgentDefinitionView(APIView):
             workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
             )
+            validate_agent_knowledge_base(
+                validated.get("knowledge_base"),
+                organization=organization,
+                workspace=workspace,
+            )
             user_id = str(request.user.id)
             project_selection = extract_project_selection(validated, request.data)
             enable_observability = validated.get("observability_enabled", False)
@@ -649,6 +656,8 @@ class CreateAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_201_CREATED)
 
+        except serializers.ValidationError as error:
+            return self._gm.bad_request(error.detail)
         except CredentialsNeedReentry as error:
             return self._gm.bad_request(error)
         except HostedHarnessError as exc:
@@ -663,9 +672,15 @@ class CreateAgentDefinitionView(APIView):
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
-        except Exception as e:
+        except ObservabilityProjectError as error:
+            logger.exception("create_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to create agent definition: {str(e)}"
+                f"Failed to create agent definition: {error}"
+            )
+        except Exception:
+            logger.exception("create_agent_definition_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to create agent definition"
             )
 
     def _create_agent(
@@ -1207,6 +1222,11 @@ class EditAgentDefinitionView(APIView):
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
                 validate_agent_edit_changes(agent, validated)
+                if "knowledge_base" in validated:
+                    validate_agent_knowledge_base(
+                        validated["knowledge_base"],
+                        agent=agent,
+                    )
                 validated.update(
                     merge_websocket_secrets(
                         cast(WebsocketFields, validated),
@@ -1319,9 +1339,19 @@ class EditAgentDefinitionView(APIView):
             first = error.errors()[0] if error.errors() else None
             detail = first.get("msg") if isinstance(first, dict) else str(error)
             return self._gm.bad_request(f"Invalid epoch constraints: {detail}")
-        except Exception as e:
+        except ObservabilityProjectError as error:
+            logger.exception("update_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to update agent definition: {str(e)}"
+                f"Failed to update agent definition: {error}"
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.error(
+                "update_agent_definition_failed",
+                agent_id=str(agent_id),
+                error_type=type(e).__name__,
+            )
+            return self._gm.internal_server_error_response(
+                "Failed to update agent definition"
             )
 
 

@@ -20,13 +20,15 @@ class StandalonePermissionsTests(unittest.TestCase):
         start_script = (ROOT / "deploy" / "standalone" / "bin" / "start").read_text(
             encoding="utf-8"
         )
-        self.assertIn("chmod 710 /data", start_script)
-        self.assertIn("chmod 711 /data", start_script)
+        # prepare_object_store_dirs, called with the data directory.
+        self.assertIn("prepare_object_store_dirs /data\n", start_script)
+        self.assertIn('chmod 710 "$data"', start_script)
+        self.assertIn('chmod 711 "$data"', start_script)
         self.assertIn(
-            "find /data/objects \\( ! -user objects -o ! -group objects \\) -exec chown objects:objects {} +",
+            'find "$data/objects" \\( ! -user objects -o ! -group objects \\) -exec chown objects:objects {} +',
             start_script,
         )
-        self.assertIn("cannot set ownership of /data to root:objects", start_script)
+        self.assertIn("cannot set ownership of $data to root:objects", start_script)
         self.assertIn("touch /app/backend/tfc/logs/wsgi.log", start_script)
         self.assertIn("chown -R appuser:appuser /app/backend/tfc/logs", start_script)
         self.assertIn("AGENTCC_CONFIG_FILE", start_script)

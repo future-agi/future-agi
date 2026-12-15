@@ -182,10 +182,12 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		// Failure policy precedes scoring; admission remains an auditable outcome.
 		if checkResult.FailureAdmitted {
 			effectiveAction = ActionLog
+		} else if remediatorFailureBlocks(rule.guardrail, checkResult) {
+			effectiveAction = ActionBlock
 		}
 
 		// Apply threshold.
-		triggered := shouldTrigger(checkResult, effectiveThreshold)
+		triggered := remediatorFailureBlocks(rule.guardrail, checkResult) || shouldTrigger(checkResult, effectiveThreshold)
 		if !triggered {
 			continue
 		}
@@ -317,6 +319,16 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 	if request {
 		checkInput, commit = isolate(rule.guardrail, input)
 	}
+	mutates := mutatesInput(rule.guardrail)
+	if commit == nil && input != nil && (input.InspectionOnly || mutates) {
+		// Run content-rewriting and inspection-only static checks on a private
+		// snapshot so failed or timed-out checks never leave partial edits.
+		owned, err := cloneCheckInput(input)
+		if err != nil {
+			return e.handleError(rule, err), ""
+		}
+		checkInput = owned
+	}
 
 	// Run check with panic recovery.
 	type result struct {
@@ -372,7 +384,19 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 		return e.handleError(rule, res.err), ""
 	}
 	if commit != nil {
-		commit()
+		if input == nil || !input.InspectionOnly {
+			commit()
+		}
+	} else if mutates && input != nil && !input.InspectionOnly {
+		if input.Request != nil && checkInput.Request != nil {
+			input.Request.Messages = checkInput.Request.Messages
+		}
+		if input.Response != nil && checkInput.Response != nil {
+			input.Response.Choices = checkInput.Response.Choices
+		}
+	}
+	if input != nil && input.InspectionOnly && (mutates || commit != nil) && res.cr != nil && !res.cr.Pass {
+		res.cr.Message += passThroughNote
 	}
 	return res.cr, ""
 }
@@ -384,6 +408,24 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 // shares what the request's checks read in its tool calls' arguments
 // (ctx's argumentsCache), and none of ctx's deadline or cancellation.
 func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckInput) {
+	// The check outlives the request, so it runs on its own snapshot of
+	// metadata and caller metadata keys.
+	owned, err := asyncCheckInput(input)
+	if err != nil {
+		e.handleError(rule, err)
+		return
+	}
+	if mutatesInput(rule.guardrail) && !input.InspectionOnly {
+		cloned, err := cloneCheckInput(owned)
+		if err != nil {
+			e.handleError(rule, err)
+			return
+		}
+		cloned.Metadata = owned.Metadata
+		cloned.CallerMetadataKeys = owned.CallerMetadataKeys
+		owned = cloned
+	}
+	input = owned
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:

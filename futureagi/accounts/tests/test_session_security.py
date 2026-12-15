@@ -898,13 +898,24 @@ class TestLoginAfterOrgRemovalAndReinvite:
         assert data.get("requires_org_setup") is not True
 
 
-@pytest.mark.django_db
-def test_login_accepts_pending_invite_from_another_org(api_client, user, organization):
-    """Logging in accepts a pending invite the user has not joined yet.
+def _join_by_link(invite, user, access):
+    """Follow the invite email's link with the signed-in session ``access``."""
+    from accounts.invite_tokens import invite_join_token_generator
 
-    The invite email tells an existing user to sign in. Login calls
-    invite.accept for that pending invite, so the membership becomes active
-    when the user signs in.
+    token = invite_join_token_generator.make_join_token(invite, user)
+    session = APIClient()
+    session.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+    return session.post(f"/accounts/organization/invite/join/{invite.id}/{token}/")
+
+
+@pytest.mark.django_db
+def test_login_leaves_a_pending_invite_from_another_org_pending(
+    api_client, user, organization
+):
+    """Logging in does not accept a pending invite the user has not joined yet.
+
+    The invite email links to the invite; following it while signed in is
+    what accepts it and makes the membership active.
     """
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
@@ -948,6 +959,14 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
 
     membership.refresh_from_db()
     invite.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+
+    joined = _join_by_link(invite, user, resp.json()["access"])
+    assert joined.status_code == status.HTTP_200_OK, joined.content
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=user, workspace=other_ws
     )
@@ -961,10 +980,11 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
 
 
 @pytest.mark.django_db
-def test_login_with_only_a_pending_invite_signs_into_that_org(
+def test_login_with_only_a_pending_invite_joins_that_org_from_the_link(
     api_client, user, organization
 ):
-    """A user whose only membership is a pending invite gets into that org."""
+    """A user whose only membership is a pending invite signs in with no
+    organization, then joins the invited one from the invite's link."""
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
     OrganizationMembership.no_workspace_objects.filter(
@@ -987,14 +1007,21 @@ def test_login_with_only_a_pending_invite_signs_into_that_org(
 
     resp = _login(api_client, user.email)
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.json().get("requires_org_setup") is not True
+    assert resp.json().get("requires_org_setup") is True
+
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+
+    joined = _join_by_link(invite, user, resp.json()["access"])
+    assert joined.status_code == status.HTTP_200_OK, joined.content
+    assert joined.json()["result"]["organization_id"] == str(other.id)
 
     membership.refresh_from_db()
     invite.refresh_from_db()
     assert membership.is_active is True
     assert invite.status == InviteStatus.ACCEPTED
-    user.refresh_from_db()
-    assert user.config.get("currentOrganizationId") == str(other.id)
 
 
 # ---------------------------------------------------------------------------

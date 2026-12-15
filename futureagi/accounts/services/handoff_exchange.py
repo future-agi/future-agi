@@ -3,10 +3,13 @@
 CR-07: a bearer,
 access or refresh token must never travel in a URL, where browser history,
 proxy and CDN access logs and every page-URL analytics or error SDK would keep
-it. Every login handoff (OAuth SSO, SAML, SOS and AWS Marketplace)
-redirects with an opaque code instead. The app redeems the code once, by a
-JSON POST from its own origin, and receives the tokens only in that response
-body.
+it. The Google, GitHub, Microsoft (``KIND_SSO``) and SAML (``KIND_SAML``)
+sign-in callbacks and the AWS Marketplace launch (``KIND_AWS_MARKETPLACE``)
+redirect with an opaque code in the URL fragment instead
+(``accounts.views.handoff_exchange.login_handoff_redirect``). The SOS
+copy-link is to move to the same exchange under ``KIND_SOS``. The app redeems
+the code once, by a JSON POST from its own origin, and receives the tokens
+only in that response body.
 
 The record lives in the Django cache under a digest of the code, never the
 code itself, and is bound to the handoff kind it was issued for. Single use

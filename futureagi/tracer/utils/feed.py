@@ -100,14 +100,15 @@ def update_feed_issue(
     read as ``get_feed_detail`` reads it in ``organization``; where the
     recording gate of its traces reaches no verdict, with every preview and
     the RCA in strict mode, as the update is already saved."""
-    logger.info(
-        "feed_issue_updated",
-        cluster_id=cluster_id,
-        status=payload.status,
-        severity=payload.severity,
-        assignee=payload.assignee,
-    )
-    return feed_queries.update_cluster(cluster_id, project_ids, payload, organization)
+    detail = feed_queries.update_cluster(cluster_id, project_ids, payload, organization)
+    if detail is not None:
+        logger.info(
+            "feed_issue_updated",
+            cluster_id=cluster_id,
+            status=payload.status,
+            severity=payload.severity,
+        )
+    return detail
 
 
 def get_overview_tab(

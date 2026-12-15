@@ -121,8 +121,16 @@ type CheckInput struct {
 	// content. Empty for every other check.
 	Refusals []string
 
-	// InspectionOnly marks a projection that must not be mutated for wire remediation.
-	InspectionOnly bool
+	// CallerMetadataKeys names the Metadata entries the caller sent as its own
+	// dimensions (models.RequestContext.CustomMetadataKeys). Every other entry
+	// was written by the gateway. A check that sends metadata out of the
+	// gateway, such as a webhook, sends only these and a few named identifiers.
+	CallerMetadataKeys []string
+
+	// InspectionOnly marks a projection of bytes forwarded unchanged by the
+	// handler. Remediation may be observed, but must never alter the content
+	// seen by subsequent checks: only a wire-backed request can be rewritten.
+	InspectionOnly bool `json:"-"`
 }
 
 // CheckResult is the output of a guardrail check.

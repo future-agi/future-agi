@@ -3852,6 +3852,24 @@ function ValuePicker({
     [anchorEl],
   );
 
+  // ValuePicker renders in a Popper portal instead of a nested Modal/Popover.
+  // Capture Escape at the document level while open so Escape always closes
+  // only the value picker (and restores focus inside the filter panel) even if
+  // focus moved outside the Popper paper, rather than dismissing the outer
+  // TraceFilterPanel Popover.
+  useEffect(() => {
+    if (!anchorEl) return undefined;
+    const doc = anchorEl.ownerDocument || document;
+    const handleEscape = (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePicker({ restoreFocus: true });
+    };
+    doc.addEventListener("keydown", handleEscape, true);
+    return () => doc.removeEventListener("keydown", handleEscape, true);
+  }, [anchorEl, closePicker]);
+
   return (
     <>
       {runtimeValuesField && anchorEl && (
@@ -4236,6 +4254,10 @@ function ValuePicker({
               {filtered.length > 0 && <Divider />}
               <Box
                 data-filter-value-option={customSearchValue}
+                // Match regular options: keep focus in the search input on
+                // pointer press so picking a custom value does not drop focus
+                // out of the picker before Escape is pressed.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   // singleSelect: replace the selection. Otherwise: append
                   // (but skip if the value is already selected).

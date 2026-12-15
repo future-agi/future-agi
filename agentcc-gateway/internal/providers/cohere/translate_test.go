@@ -2,6 +2,7 @@ package cohere
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -767,8 +768,9 @@ func TestParseStreamData_UnknownType(t *testing.T) {
 func TestParseStreamData_InvalidJSON(t *testing.T) {
 	state := newStreamState("command-r")
 	chunk, done, err := state.parseStreamData("not json at all")
-	if err != nil {
-		t.Error("should not return error for unparseable data (skip it)")
+	var syntaxErr *json.SyntaxError
+	if !errors.As(err, &syntaxErr) {
+		t.Fatalf("err = %T (%v), want *json.SyntaxError", err, err)
 	}
 	if done {
 		t.Error("should not be done")

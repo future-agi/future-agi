@@ -72,7 +72,9 @@ def validate_allowed_ips(values):
     cleaned = []
     for raw in values:
         if not isinstance(raw, str) or not raw.strip():
-            raise ValueError("Each allowed_ips entry must be a non-empty IP address or CIDR.")
+            raise ValueError(
+                "Each allowed_ips entry must be a non-empty IP address or CIDR."
+            )
         entry = raw.strip()
         try:
             if "/" in entry:
@@ -93,7 +95,6 @@ def key_allowed_ips(metadata):
     if not isinstance(raw, list):
         return []
     return [str(item) for item in raw if isinstance(item, str) and item.strip()]
-
 
 
 def platform_speech_marker(gateway_key_id):

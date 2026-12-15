@@ -443,6 +443,17 @@ def literal_azure_ad_token(config):
     return token
 
 
+def validate_custom_api_base(url: object) -> str:
+    """Validate a custom endpoint URL before creating a direct upstream client."""
+    from tfc.utils.ssrf_httpx import SsrfBlocked, check_outbound_url
+
+    if not isinstance(url, str):
+        raise SsrfBlocked("URL must be a string.")
+    cleaned = url.strip()
+    check_outbound_url(cleaned, allow_private=False, allow_unresolvable=True)
+    return cleaned
+
+
 def api_key_kwargs(config):
     """A saved ``{"key"|"api_key", "api_base"}`` config as LiteLLM kwargs.
 
@@ -456,7 +467,9 @@ def api_key_kwargs(config):
     if is_filled_secret(api_key):
         kwargs["api_key"] = api_key
     if config.get("api_base"):
-        kwargs["api_base"] = config["api_base"]
+        if is_secret_reference(config["api_base"]):
+            raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
+        kwargs["api_base"] = validate_custom_api_base(config["api_base"])
     return kwargs
 
 
@@ -603,14 +616,19 @@ def check_litellm_payload_credentials(
         elif payload.get("api_key") not in (None, ""):
             raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
 
-    # A user-supplied endpoint never goes out without its own API key; AWS
-    # providers sign with their own access keys, which count as that key.
+    # A user-supplied endpoint must carry its own API key (or AWS credentials
+    # for AWS providers) and target a permitted outbound address.
     if any(payload.get(field) for field in _ENDPOINT_FIELDS):
-        if is_filled_secret(payload.get("api_key")):
-            return
-        if effective in _AWS_PROVIDERS and has_aws_credentials(payload):
-            return
-        raise CustomModelCredentialError(API_KEY_REQUIRED)
+        has_cred = is_filled_secret(payload.get("api_key")) or (
+            effective in _AWS_PROVIDERS and has_aws_credentials(payload)
+        )
+        if not has_cred:
+            raise CustomModelCredentialError(API_KEY_REQUIRED)
+        for field in _ENDPOINT_FIELDS:
+            endpoint_url = payload.get(field)
+            if endpoint_url:
+                validate_custom_api_base(endpoint_url)
+        return
 
 
 def audio_api_key(api_key, provider, model):

@@ -5,18 +5,14 @@ import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 
 import { AuthGuard } from "src/auth/guard";
-import DashboardLayout from "src/layouts/dashboard";
 
-import { LoadingScreen } from "src/components/loading-screen";
-import EmptyContent from "src/components/empty-content";
+import { LoadingScreen, SplashScreen } from "src/components/loading-screen";
 import { Events, getPageViewEvent, trackEvent } from "src/utils/Mixpanel";
 import HarnessToEnvironment from "../components/harness-to-environment";
 import LegacyMetricsRedirect from "../components/legacy_metrics_redirect";
 import MetricsGate from "src/sections/derived-metrics/MetricsGate";
 import RoleProtection from "../components/role-protection";
 import WorkspaceRoleProtection from "../components/workspace-role-protection";
-import { GatewayProvider } from "src/sections/gateway/context/GatewayContext";
-import GatewayGuard from "src/sections/gateway/components/GatewayGuard";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
@@ -25,6 +21,19 @@ import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
+
+const DashboardLayout = lazyWithRetry(() => import("src/layouts/dashboard"));
+const EmptyContent = lazyWithRetry(
+  () => import("src/components/empty-content"),
+);
+const GatewayProvider = lazyWithRetry(() =>
+  import("src/sections/gateway/context/GatewayContext").then((m) => ({
+    default: m.GatewayProvider,
+  })),
+);
+const GatewayGuard = lazyWithRetry(
+  () => import("src/sections/gateway/components/GatewayGuard"),
+);
 // Lazy load all route components (with retry for chunk errors after deploys)
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
@@ -639,11 +648,13 @@ const DashboardRoutes = () => {
 
   return (
     <AuthGuard>
-      <DashboardLayout>
-        <Suspense fallback={<LoadingScreen sx={undefined} />}>
-          <Outlet />
-        </Suspense>
-      </DashboardLayout>
+      <Suspense fallback={<SplashScreen />}>
+        <DashboardLayout>
+          <Suspense fallback={<LoadingScreen sx={undefined} />}>
+            <Outlet />
+          </Suspense>
+        </DashboardLayout>
+      </Suspense>
     </AuthGuard>
   );
 };
@@ -716,10 +727,6 @@ export const dashboardRoutes = (
     {
       path: "keys",
       element: <Navigate to="/dashboard/keys" replace />,
-    },
-    {
-      path: "sandboxes",
-      element: <Navigate to="/dashboard/settings/profile-settings" replace />,
     },
     {
       path: "usage-summary",

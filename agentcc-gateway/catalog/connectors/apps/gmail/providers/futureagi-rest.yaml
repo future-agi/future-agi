@@ -30,7 +30,7 @@
 schema: "connector-manifest/v1#provider"
 app: gmail
 id: futureagi-rest
-version: 1.1.0
+version: 3.0.0
 kind: rest
 publisher: futureagi
 vendorStatus:
@@ -54,6 +54,7 @@ auth:
       - https://www.googleapis.com/auth/gmail.send
       - https://www.googleapis.com/auth/gmail.modify
       - https://www.googleapis.com/auth/gmail.labels
+      - https://www.googleapis.com/auth/gmail.settings.basic
     pkce: true
     tokenBody: form
     clientAuth: body

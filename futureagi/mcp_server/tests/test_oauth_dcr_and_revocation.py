@@ -123,6 +123,10 @@ async def test_exchange_authorization_code_omits_refresh_token_when_not_requeste
 
     expires_at = datetime.now(UTC) + timedelta(hours=1)
     with (
+        patch(
+            "mcp_server.oauth_provider._grant_connection_on_fresh_connection",
+            return_value=("conn-1", "gen-1", None),
+        ),
         patch("mcp_server.oauth_provider._record_client_owner", return_value=None),
         patch.object(cache, "get", return_value={"code": "code-123"}),
         patch.object(cache, "delete", return_value=True),

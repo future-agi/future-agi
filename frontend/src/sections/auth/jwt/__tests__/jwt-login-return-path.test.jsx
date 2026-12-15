@@ -178,6 +178,48 @@ describe("login return path", () => {
   });
 });
 
+describe("sign-in for someone in no organization", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    mocks.post.mockResolvedValue({
+      status: 200,
+      data: { requires_org_setup: true, access: "access", refresh: "refresh" },
+    });
+  });
+
+  it("returns to the invite link they signed in to follow", async () => {
+    const link = "/invite/join/invite-1/token-1";
+    window.history.replaceState(
+      {},
+      "",
+      `/auth/jwt/login?returnTo=${encodeURIComponent(link)}`,
+    );
+    await signIn();
+
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledExactlyOnceWith(link),
+    );
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+    expect(mocks.login).not.toHaveBeenCalled();
+  });
+
+  it("goes to the removed-from-organization page for any other return path", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      `/auth/jwt/login?returnTo=${encodeURIComponent("/dashboard/develop")}`,
+    );
+    await signIn();
+
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledExactlyOnceWith(
+        "/auth/jwt/org-removed",
+      ),
+    );
+  });
+});
+
 describe("invitation accept step", () => {
   beforeEach(() => {
     vi.clearAllMocks();

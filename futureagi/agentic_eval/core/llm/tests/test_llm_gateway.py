@@ -4,6 +4,8 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 class TestLLMOrgId:
     def test_org_id_defaults_to_none(self):
@@ -202,3 +204,83 @@ class TestLLMGatewayFirstRouting:
         mock_gateway.chat.completions.create.assert_not_called()
         mock_litellm.completion.assert_not_called()
         assert llm.token_usage["total_tokens"] == 5
+
+
+class _GatewayStatusError(Exception):
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class TestLLMGatewayPolicyRefusal:
+    def _make_platform_llm(self, *, sync_client=None, async_client=None):
+        with patch("agentic_eval.core.llm.llm.LLM._init_client"):
+            from agentic_eval.core.llm.llm import LLM
+
+            llm = LLM.__new__(LLM)
+            llm.provider = "openai"
+            llm.model_name = "gpt-4o"
+            llm.temperature = 0.7
+            llm.max_tokens = 8100
+            llm.history = []
+            llm.config = {}
+            llm.optimizer = False
+            llm.api_key = None
+            llm.org_id = "org-123"
+            llm.is_judge = False
+            llm.cost = {"total_cost": 0, "prompt_cost": 0, "completion_cost": 0}
+            llm.token_usage = {
+                "total_tokens": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+            }
+            llm._gateway_client = sync_client
+            llm._async_gateway_client = async_client
+            llm.provider_api_keys = {"openai": "test-key"}
+            return llm
+
+    @pytest.mark.parametrize("status_code", [403, 429])
+    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
+    def test_sync_gateway_policy_refusal_reraises_without_fallback(
+        self, mock_ch, status_code
+    ):
+        mock_gateway = MagicMock()
+        mock_gateway.chat.completions.create.side_effect = _GatewayStatusError(
+            status_code, "gateway refusal"
+        )
+        llm = self._make_platform_llm(sync_client=mock_gateway)
+
+        with patch("agentic_eval.core.llm.llm.litellm") as mock_litellm:
+            with pytest.raises(_GatewayStatusError) as exc_info:
+                llm._get_completion_content(
+                    messages=[{"role": "user", "content": "hello"}]
+                )
+
+        assert exc_info.value.status_code == status_code
+        assert mock_gateway.chat.completions.create.call_count == 1
+        mock_litellm.completion.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status_code", [403, 429])
+    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
+    async def test_async_gateway_policy_refusal_reraises_without_fallback(
+        self, mock_ch, status_code
+    ):
+        from unittest.mock import AsyncMock
+
+        mock_async_gateway = MagicMock()
+        mock_async_gateway.chat.completions.create = AsyncMock(
+            side_effect=_GatewayStatusError(status_code, "gateway refusal")
+        )
+        llm = self._make_platform_llm(async_client=mock_async_gateway)
+
+        with patch("agentic_eval.core.llm.llm.litellm") as mock_litellm:
+            mock_litellm.acompletion = AsyncMock()
+            with pytest.raises(_GatewayStatusError) as exc_info:
+                await llm._get_completion_content_async(
+                    messages=[{"role": "user", "content": "hello"}]
+                )
+
+        assert exc_info.value.status_code == status_code
+        assert mock_async_gateway.chat.completions.create.await_count == 1
+        mock_litellm.acompletion.assert_not_awaited()

@@ -10,30 +10,42 @@ vi.mock("ag-grid-react", async () => {
   const { MockAgGrid } = await import("../testing/agGridMock");
   return { AgGridReact: MockAgGrid };
 });
-vi.mock("../hooks/useMCPConfig", () => ({
-  useMCPResources: () => ({
-    isLoading: false,
-    data: [
-      {
-        uri: "docs://handbook/refunds",
-        name: "Refund policy",
-        mimeType: "text/markdown",
-        server_id: "support-tools",
-      },
-    ],
-  }),
-  useMCPPrompts: () => ({
-    isLoading: false,
-    data: [
-      {
-        name: "summarize",
-        server_id: "support-tools",
-        description: "Summarize a chat",
-        arguments: [{ name: "chat_id", required: true }],
-      },
-    ],
-  }),
-}));
+vi.mock("../hooks/useMCPConfig", () => {
+  const idleMutation = {
+    mutate: vi.fn(),
+    reset: vi.fn(),
+    isPending: false,
+    isError: false,
+    data: undefined,
+    error: null,
+  };
+  return {
+    useMCPResources: () => ({
+      isLoading: false,
+      data: [
+        {
+          uri: "docs://handbook/refunds",
+          name: "Refund policy",
+          mimeType: "text/markdown",
+          server_id: "support-tools",
+        },
+      ],
+    }),
+    useMCPPrompts: () => ({
+      isLoading: false,
+      data: [
+        {
+          name: "summarize",
+          server_id: "support-tools",
+          description: "Summarize a chat",
+          arguments: [{ name: "chat_id", required: true }],
+        },
+      ],
+    }),
+    useReadMCPResource: () => idleMutation,
+    useGetMCPPrompt: () => idleMutation,
+  };
+});
 
 const original = window.matchMedia;
 afterEach(() => {

@@ -880,13 +880,8 @@ def test_organization_member_list_stays_in_the_keys_workspace(level):
     bound = _key_client(key).get(url)
     session = _session_client(key.user).get(url)
 
-    assert bound.status_code == status.HTTP_200_OK, bound.data
-    rows = {row["email"]: row for row in bound.data["result"]["results"]}
-    assert shared.email in rows
-    assert only_other.email not in rows
-    assert [w["workspace_id"] for w in rows[shared.email]["workspaces"]] == [
-        str(key.workspace_id)
-    ]
+    _refused(bound)
+    assert only_other.email not in str(bound.data)
     assert session.status_code == status.HTTP_200_OK, session.data
     session_rows = {row["email"]: row for row in session.data["result"]["results"]}
     assert {shared.email, only_other.email} <= set(session_rows)
@@ -974,13 +969,8 @@ def test_organization_member_list_filters_invites_for_a_bound_key():
 
     response = _key_client(key).get("/accounts/organization/members/")
 
-    assert response.status_code == status.HTTP_200_OK, response.data
-    invites = {
-        row["email"]
-        for row in response.data["result"]["results"]
-        if row["type"] == "invite"
-    }
-    assert invites == {"own-workspace@example.invalid", "admin-level@example.invalid"}
+    _refused(response)
+    assert "other-only@example.invalid" not in str(response.data)
 
 
 def test_team_list_for_a_bound_key_includes_only_active_organization_admins():

@@ -18,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -268,6 +269,10 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 		}
 		if strings.HasPrefix(err.Error(), "create request:") {
 			return nil, err
+		}
+		var refused *egress.RefusedError
+		if errors.As(err, &refused) {
+			return nil, fmt.Errorf("http request: %w", refused)
 		}
 		var ue *url.Error
 		if errors.As(err, &ue) {

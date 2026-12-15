@@ -789,6 +789,36 @@ class TestPlainRetryAfterMakeDefault:
         assert BUILD_CHECKPOINT_KEY not in metadata
         assert first_build.BASE_KEY not in metadata
 
+    def test_a_build_still_stopping_is_refused_before_it_is_rebased(
+        self, user, workspace, storage, scheduled, auth_client
+    ):
+        environment, a1, a2 = _made_default(
+            auth_client, user, workspace, storage, "fb-plain-stopping"
+        )
+        before = copy.deepcopy(environment.payload["metadata"])
+        with (
+            patch("simulate.services.harness_usage.require_harness_authoring"),
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=True,
+            ) as running,
+            patch.object(first_build, "decide_reuse") as decided,
+            patch("simulate.services.harness_build_retry._queue_and_start") as queued,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            _retry(environment, user)
+
+        assert refused.value.code == "build_still_stopping"
+        assert refused.value.status_code == 409
+        running.assert_called_once_with(str(environment.id))
+        decided.assert_not_called()
+        queued.assert_not_called()
+        environment.refresh_from_db()
+        metadata = environment.payload["metadata"]
+        assert metadata == before
+        assert metadata[first_build.BASE_KEY] == str(a1.id)
+        assert metadata[BUILD_PIN_KEY] == str(a2.id)
+
     def test_a_version_not_read_yet_is_refused_and_read_then_starts_over_if_it_fails(
         self, user, workspace, storage, scheduled, auth_client
     ):

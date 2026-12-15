@@ -109,6 +109,6 @@ class TestKnowledgeBaseSyntheticReadiness:
         for kb in (mixed, completed):
             assert knowledge_base_has_indexed_content(kb) is True
             assert _knowledge_base_refusal(gm, req, {"kb_id": str(kb.id)}) is None
-            assert _dataset_knowledge_base_id(str(kb.id), ds.id, organization.id) == str(
-                kb.id
-            )
+            assert _dataset_knowledge_base_id(
+                str(kb.id), ds.id, organization.id
+            ) == str(kb.id)

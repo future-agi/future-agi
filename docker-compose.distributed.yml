@@ -63,7 +63,7 @@ x-backend-env: &backend-env
   # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
   # x-release-please-start-version
-  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
+  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.66.0}
   # x-release-please-end
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-true}
@@ -86,7 +86,7 @@ x-backend-env: &backend-env
   # accepted as hosted from silently falling back to the local sandbox path.
   HARNESS_PUBLIC_BASE_URL: ${HARNESS_PUBLIC_BASE_URL:-}
   HARNESS_PROVIDER: ${HARNESS_PROVIDER:-daytona}
-  HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-1073741824}
+  HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-5368709120}
   HOSTED_SANDBOX_PROVIDER: ${HOSTED_SANDBOX_PROVIDER:-daytona}
   ALK_HOSTED_BASE_EGRESS_DOMAINS: ${ALK_HOSTED_BASE_EGRESS_DOMAINS:-}
   ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
@@ -686,8 +686,14 @@ services:
   # code it is sent, without authentication, so only this host reaches it.
   # It is on the executor network alone: the backend and Temporal workers join
   # that network to call it, while Temporal, the data stores and every other
-  # service are only on default. The executor network is not internal: code
-  # evals may fetch URLs, and the loopback host port needs it.
+  # service are only on default. The executor network is not internal: the
+  # loopback host port needs it, and so do code evals with network access on.
+  # Each code eval gets a network namespace of its
+  # own with no network unless CODE_EXECUTOR_ALLOW_NETWORK is true (not set
+  # here); then it may reach public IPv4 addresses on TCP 80 and 443 only,
+  # never private, loopback, link-local or metadata addresses, the executor,
+  # another eval, or IPv6. An eval cannot reach Docker's DNS at 127.0.0.11,
+  # so set CODE_EXECUTOR_DNS_IP too (e.g. 1.1.1.1).
   # A service added in docker-compose.override.yml that calls code-executor
   # must list both networks: [default, executor].
   code-executor:
@@ -810,7 +816,7 @@ services:
         condition: service_healthy
 
   property-catalog-kafka-volume-init:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     user: "0:0"
     restart: "no"
     entrypoint: ["/bin/sh", "-ec"]
@@ -833,7 +839,7 @@ services:
       - fi-collector-data:/runtime
 
   property-catalog-kafka:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     hostname: property-catalog-kafka
     restart: unless-stopped
     cpus: "${PROPERTY_CATALOG_KAFKA_CPUS:-1.0}"
@@ -868,11 +874,11 @@ services:
     volumes:
       - property-catalog-kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 9092"]
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms32m -Xmx96m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list >/dev/null"]
       interval: 5s
-      timeout: 5s
+      timeout: 15s
       retries: 30
-      start_period: 10s
+      start_period: 30s
     deploy:
       resources:
         limits:

@@ -925,10 +925,10 @@ class TestReinviteAndReactivation:
             format="json",
         )
 
-    def test_reinvite_deactivated_member_restores_membership(
+    def test_reinvite_deactivated_member_restores_membership_from_the_link(
         self, auth_client, api_client, organization, workspace
     ):
-        """Remove → re-invite → org membership becomes active again."""
+        """Remove → re-invite → follow the link → membership active again."""
         target = _make_user(
             organization,
             "reinvite@futureagi.com",
@@ -955,11 +955,23 @@ class TestReinviteAndReactivation:
         )
         assert resp.status_code == status.HTTP_200_OK
 
-        # Since user already exists and is active, membership should be restored
+        # The account exists and is active, so it rejoins only from the
+        # invite's link: the membership stays off until then.
         org_mem = OrganizationMembership.no_workspace_objects.get(
             user=target,
             organization=organization,
         )
+        assert org_mem.is_active is False
+        invite = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email="reinvite@futureagi.com",
+            status=InviteStatus.PENDING,
+        )
+
+        # Following the link accepts the invite, as the link's POST does.
+        invite.accept(target)
+
+        org_mem.refresh_from_db()
         assert org_mem.is_active is True
 
     def test_reactivate_deactivated_member(self, auth_client, organization, workspace):
@@ -1296,7 +1308,7 @@ class TestFullLifecycleScenarios:
         2. Promote to Admin
         3. Demote to Member
         4. Remove from org
-        5. Re-invite as Viewer
+        5. Re-invite as Viewer, then follow the invite's link
         6. Verify final state
         """
         # 1. Invite as Viewer
@@ -1354,13 +1366,22 @@ class TestFullLifecycleScenarios:
             Level.WORKSPACE_VIEWER,
         )
         assert resp.status_code == status.HTTP_200_OK
-
-        # 6. Verify final state: active membership
         org_mem = OrganizationMembership.no_workspace_objects.get(
             user=target,
             organization=organization,
         )
+        assert org_mem.is_active is False
+        # Following the link accepts the invite, as the link's POST does.
+        OrganizationInvite.objects.get(
+            organization=organization,
+            target_email="churn@futureagi.com",
+            status=InviteStatus.PENDING,
+        ).accept(target)
+
+        # 6. Verify final state: active membership at the invite's level
+        org_mem.refresh_from_db()
         assert org_mem.is_active is True
+        assert org_mem.level == Level.VIEWER
 
     def test_two_workspaces_remove_from_one(
         self, auth_client, organization, workspace, user

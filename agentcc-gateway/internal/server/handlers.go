@@ -609,27 +609,46 @@ func (h *Handlers) applyPeekedKey(rc *models.RequestContext, found *authpkg.APIK
 	rc.Metadata[privacy.KeyLogContentRequestMetadata] = apiKey.Metadata[privacy.KeyLogContentMetadata]
 }
 
-// applyOrgProviderOverride checks if the org has a custom API key for the
-// resolved provider and returns a provider instance with the org's key.
-// If no override exists, returns the original provider unchanged.
-func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider, dryRun ...bool) providers.Provider {
+// orgProviderOverride returns the org's own provider instance for providerID
+// when the org has enabled credentials for it. It returns (nil, nil) when no
+// enabled org credentials exist for providerID, or (nil, err) when they do but
+// building the provider instance fails.
+func (h *Handlers) orgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, dryRun ...bool) (providers.Provider, error) {
 	if orgCfg == nil || h.orgProviderCache == nil || orgID == "" {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the org has a custom config for this provider.
 	provCfg, ok := orgCfg.Providers[providerID]
 	if !ok || provCfg == nil || !provCfg.HasCredentials() {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the provider is enabled for this org.
 	if !provCfg.Enabled {
-		return provider
+		return nil, nil
 	}
 
 	// Get or create a cached provider instance with the org's API key.
 	orgProvider, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, provCfg.APIKey, provCfg, dryRun...)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(dryRun) == 0 || !dryRun[0] {
+		slog.Debug("using per-org provider API key",
+			"org_id", orgID,
+			"provider", providerID,
+		)
+	}
+	return orgProvider, nil
+}
+
+// applyOrgProviderOverride checks if the org has a custom API key for the
+// resolved provider and returns a provider instance with the org's key.
+// If no override exists, returns the original provider unchanged.
+func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider, dryRun ...bool) providers.Provider {
+	orgProvider, err := h.orgProviderOverride(orgID, orgCfg, providerID, dryRun...)
 	if err != nil {
 		if len(dryRun) > 0 && dryRun[0] {
 			return provider
@@ -641,14 +660,9 @@ func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConf
 		)
 		return provider
 	}
-
-	if len(dryRun) > 0 && dryRun[0] {
-		return orgProvider
+	if orgProvider == nil {
+		return provider
 	}
-	slog.Debug("using per-org provider API key",
-		"org_id", orgID,
-		"provider", providerID,
-	)
 	return orgProvider
 }
 
@@ -1641,6 +1655,39 @@ func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType strin
 	return h.keyStore != nil && keyType != "internal" && !middleware.IsLicenseAuthorized(ctx)
 }
 
+// requestedProviderLock applies the routing settings for just this request.
+// The shared resolver stays immutable across organizations.
+func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.Header, orgCfg *tenant.OrgConfig) (string, *models.APIError) {
+	var orgLock *tenant.ProviderLockConfig
+	if orgCfg != nil && orgCfg.Routing != nil {
+		orgLock = orgCfg.Routing.ProviderLock
+	}
+	_, fromMetadata := rc.Metadata["provider_lock"]
+	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
+	if !requested {
+		return "", nil
+	}
+	resolver := h.providerLockResolver
+	if resolver == nil || !resolver.IsEnabled() {
+		return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
+	}
+	target := strings.TrimSpace(resolver.ExtractLock(rc, header))
+	if target == "" {
+		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
+	}
+	// Organization lists apply only when the organization enables its lock;
+	// they can only narrow the operator policy checked by ValidateForOrg.
+	var allowed, denied []string
+	if orgLock != nil && orgLock.Enabled {
+		allowed = orgLock.AllowedProviders
+		denied = orgLock.DenyProviders
+	}
+	if err := resolver.ValidateForOrg(target, allowed, denied); err != nil {
+		return "", models.ErrForbidden(err.Error())
+	}
+	return target, nil
+}
+
 // resolveProvider resolves the provider for a model under the stored config
 // of the request's org: resolveProviderFor for the handlers that do not run
 // call-order step 4.
@@ -1684,43 +1731,39 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		if primaryErr == nil {
 			primaryErr = h.unavailableModelError(rc, orgCfg, model)
 		}
-		// Only a 5xx org-provider setup failure (e.g. unresolvable base_url)
-		// falls back at resolution time; local availability/permission denials
-		// (unavailableModelError, SSRF/config blocks) must reject the request.
+		// A 5xx org-provider setup failure (e.g. unresolvable base_url) or an
+		// explicit OpenRouter-style models[]/fallbacks[] 404 resolution error
+		// (model_not_found / no endpoints) falls back at resolution time; other
+		// local availability/permission denials (blocked base URL or config
+		// errors) reject immediately.
 		var orgAPIErr *models.APIError
-		if rc.Request != nil && orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError) {
+		allowOrgFallback := (orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError)) ||
+			requestResolutionFallbackErr(rc, orgCfg, primaryErr)
+		if rc.Request != nil && allowOrgFallback {
 			orgID := rc.Metadata["org_id"]
-			refusedProviders := make(map[string]bool)
+			// The request was routed to the org's own provider, which could not
+			// be built, so it is billed on the org's own key: its fallback plan
+			// is held to that mode (MIXED-HOP-GUARD-1), as every other hop is.
+			setChainMode(rc, models.CredentialBYOK)
+			excluded := make(map[string]bool)
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
-				before := saveHopRouting(rc)
-				fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
-				if !ok {
-					before.restore(rc)
-					continue
-				}
-				var apiErr *models.APIError
+				// Each hop goes through the one model-fallback admission: the
+				// mixed-billing check (a refused hop is a recorded cross-mode
+				// skip, never an attempt), then the hop's eligibility and hold,
+				// judged as the pipeline will judge the request's key.
+				var (
+					fbP           providers.Provider
+					fbProviderID  string
+					upstreamModel string
+					ok            bool
+				)
 				h.withKeyIdentity(rc, func() {
-					if !h.keyProviderAllowed(rc, fbProviderID) {
-						apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
-						refusedProviders[fbProviderID] = true
-						return
-					}
-					if err := h.engine.AdmitProvider(ctx, rc, fbProviderID); err != nil {
-						apiErr = err
-						refusedProviders[fbProviderID] = true
-						if rc.RefusedFallbackProvider == "" {
-							rc.RefusedFallbackProvider = fbProviderID
-						}
-						return
-					}
-					apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
+					fbP, fbProviderID, upstreamModel, ok = h.admitModelFallbackExcluding(ctx, orgID, orgCfg, rc, fbModel, excluded)
 				})
-				if apiErr != nil {
-					before.restore(rc)
+				if !ok {
 					continue
 				}
 				rc.Provider = fbProviderID
-				noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
 				rc.Request.Model = upstreamModel
 				rc.Flags.FallbackUsed = true
 				rc.Metadata["original_model"] = model
