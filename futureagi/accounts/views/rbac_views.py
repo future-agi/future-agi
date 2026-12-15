@@ -1061,6 +1061,11 @@ class InviteCancelAPIView(APIView):
                         user=user,
                         organization=organization,
                     ).update(is_active=False, deleted=True, deleted_at=now)
+                    from mcp_server.oauth_revocation import revoke_mcp_oauth_grants
+
+                    revoke_mcp_oauth_grants(
+                        user_id=user.id, organization_id=organization.id
+                    )
                     WorkspaceMembership._base_manager.filter(
                         user=user,
                         workspace__organization=organization,

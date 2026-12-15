@@ -2137,6 +2137,11 @@ class DeactivateUserAPIView(APIView):
                     OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, organization=organization
                     ).update(is_active=False, updated_at=timezone.now())
+                    from mcp_server.oauth_revocation import revoke_mcp_oauth_grants
+
+                    revoke_mcp_oauth_grants(
+                        user_id=target_user.id, organization_id=organization.id
+                    )
 
                     # Deactivate all workspace memberships for this user in this org
                     WorkspaceMembership.no_workspace_objects.filter(
