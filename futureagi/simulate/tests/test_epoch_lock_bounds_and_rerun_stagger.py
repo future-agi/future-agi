@@ -177,7 +177,7 @@ def test_rerun_launch_batch_staggers_only_when_patched(
         rerun_id="rerun-1",
         org_id="org-1",
         workspace_id="ws-1",
-        call_ids=[],
+        call_execution_ids=[],
     )
     calls = [(f"call-{i}", False) for i in range(25)]
 

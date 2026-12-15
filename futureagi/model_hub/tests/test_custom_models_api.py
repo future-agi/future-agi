@@ -157,6 +157,7 @@ class CustomModelsAPITestCase(APITestCase):
 
     def tearDown(self):
         """Clean up workspace context after each test."""
+        self.client.stop_workspace_injection()
         self._model_volume_patcher.stop()
         clear_workspace_context()
 
