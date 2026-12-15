@@ -1,6 +1,7 @@
 import copy
 import uuid
 from collections.abc import Mapping
+from typing import Any
 
 import structlog
 from rest_framework import serializers
@@ -19,7 +20,6 @@ from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
-    SENSITIVE_KEYS,
     guardrail_env_reference_error,
     guardrail_settings_error,
 )
@@ -91,7 +91,7 @@ def _extract_secrets(checks):
         name = check.get("name")
         if not name:
             continue
-        check_secrets = {}
+        check_secrets: dict[str, Any] = {}
         cfg = check.get("config")
         if isinstance(cfg, dict):
             _extract_mapping_secrets(cfg, check_secrets)
