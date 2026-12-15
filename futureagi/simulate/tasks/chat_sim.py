@@ -271,7 +271,8 @@ def store_chat_messages(
                         call_execution, attempt_messages_only=True
                     )
                     logger.info(
-                        f"Successfully deducted cost for chat call {call_execution.id}"
+                        "chat_call_cost_deducted",
+                        call_execution_id=str(call_execution.id),
                     )
 
                     call_execution.status = CallExecution.CallStatus.COMPLETED
