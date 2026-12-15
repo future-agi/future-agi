@@ -1740,16 +1740,23 @@ class MemberRemoveAPIView(APIView):
                     else:
                         # Soft-deactivate org membership (row preserved for audit trail
                         # and future re-invite via update_or_create).
+                        removal_ts = timezone.now()
                         target_membership.is_active = False
-                        target_membership.save(update_fields=["is_active"])
+                        target_membership.updated_at = removal_ts
+                        target_membership.save(
+                            update_fields=["is_active", "updated_at"]
+                        )
 
                         # Removal covers the member's seats in this organization,
                         # including legacy seats without an organization_membership FK.
+                        # Stamp the same removal timestamp so reactivation restores
+                        # only seats switched off by this removal (leaving seats
+                        # deactivated earlier by an admin or prior removal off).
                         WorkspaceMembership.no_workspace_objects.filter(
                             user_id=target_membership.user_id,
                             workspace__organization=organization,
                             is_active=True,
-                        ).update(is_active=False)
+                        ).update(is_active=False, updated_at=removal_ts)
 
                         # Removal ends any invite still open for this person here, so
                         # a later invite starts fresh and brings a removed member back.
@@ -2013,16 +2020,24 @@ class MemberReactivateAPIView(APIView):
                         )
                     restores_account = True
 
+            # Capture the removal timestamp before reactivating so we restore
+            # only the workspace seats switched off by that removal.
+            deactivated_at = target_membership.updated_at
+
             # Re-activate org membership
             target_membership.is_active = True
             target_membership.save(update_fields=["is_active"])
 
-            # Re-activate workspace memberships that were soft-deactivated during removal.
-            ws_restored = WorkspaceMembership._base_manager.filter(
+            # Re-activate only workspace memberships deactivated by this removal.
+            ws_restore_qs = WorkspaceMembership._base_manager.filter(
                 user_id=user_id,
                 workspace__organization=organization,
                 is_active=False,
-            ).update(
+                deleted=False,
+            )
+            if deactivated_at is not None:
+                ws_restore_qs = ws_restore_qs.filter(updated_at=deactivated_at)
+            ws_restored = ws_restore_qs.update(
                 is_active=True,
                 granted_by=request.user,
                 updated_at=timezone.now(),
