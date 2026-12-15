@@ -617,6 +617,7 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
                 "request_count": count,
                 "priced_request_count": priced_count,
                 "unpriced_request_count": unpriced_count,
+                "unpriced_requests": unpriced_count,
                 "total_tokens": row["total_tokens"],
                 "avg_cost_per_request": avg_cost,
             }
@@ -647,17 +648,21 @@ def get_cost_breakdown(queryset, period_start, period_end, group_by="model", top
                 "request_count": other_count,
                 "priced_request_count": other_priced,
                 "unpriced_request_count": other_unpriced,
+                "unpriced_requests": other_unpriced,
                 "total_tokens": sum(r["total_tokens"] for r in remaining_rows),
                 "avg_cost_per_request": other_avg,
             }
         )
 
     grand_total_str = str(grand_total_value) if grand_total_value is not None else None
+    # ``unpriced_requests`` repeats ``unpriced_request_count`` under the name the
+    # Gateway analytics UI reads for the range, each group and each model row.
     return {
         "group_by": group_by,
         "total_cost": grand_total_str,
         "priced_request_count": grand_priced,
         "unpriced_request_count": grand_unpriced,
+        "unpriced_requests": grand_unpriced,
         "breakdown": breakdown,
     }
 
@@ -997,6 +1002,7 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
                 "request_count": request_count,
                 "priced_request_count": priced_count,
                 "unpriced_request_count": unpriced_count,
+                "unpriced_requests": unpriced_count,
                 "total_tokens": row["total_tokens"],
                 "avg_input_tokens": round(row["avg_input_tokens"], 1),
                 "avg_output_tokens": round(row["avg_output_tokens"], 1),

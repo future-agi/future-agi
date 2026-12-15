@@ -262,6 +262,8 @@ def test_cost_breakdown_and_model_comparison_exclude_unpriced_from_averages(
     assert Decimal(cb["total_cost"]) == Decimal("0.010000")
     assert cb["priced_request_count"] == 3
     assert cb["unpriced_request_count"] == 5
+    # The analytics UI reads the same count as ``unpriced_requests``.
+    assert cb["unpriced_requests"] == 5
 
     # Priced models (including $0 free) sort ahead of all-unpriced models
     assert [row["name"] for row in cb["breakdown"]] == [
@@ -274,6 +276,7 @@ def test_cost_breakdown_and_model_comparison_exclude_unpriced_from_averages(
     assert by_model["mixed-model"]["request_count"] == 4
     assert by_model["mixed-model"]["priced_request_count"] == 1
     assert by_model["mixed-model"]["unpriced_request_count"] == 3
+    assert by_model["mixed-model"]["unpriced_requests"] == 3
     assert Decimal(by_model["mixed-model"]["total_cost"]) == Decimal("0.010000")
     assert Decimal(by_model["mixed-model"]["avg_cost_per_request"]) == Decimal(
         "0.010000"
@@ -288,6 +291,7 @@ def test_cost_breakdown_and_model_comparison_exclude_unpriced_from_averages(
     assert by_model["unpriced-model"]["request_count"] == 2
     assert by_model["unpriced-model"]["priced_request_count"] == 0
     assert by_model["unpriced-model"]["unpriced_request_count"] == 2
+    assert by_model["unpriced-model"]["unpriced_requests"] == 2
     assert by_model["unpriced-model"]["total_cost"] is None
     assert by_model["unpriced-model"]["avg_cost_per_request"] is None
 
@@ -300,6 +304,7 @@ def test_cost_breakdown_and_model_comparison_exclude_unpriced_from_averages(
     assert other["request_count"] == 4
     assert other["priced_request_count"] == 2
     assert other["unpriced_request_count"] == 2
+    assert other["unpriced_requests"] == 2
     assert Decimal(other["total_cost"]) == Decimal("0")
     assert Decimal(other["avg_cost_per_request"]) == Decimal("0")
 
@@ -321,6 +326,7 @@ def test_cost_breakdown_and_model_comparison_exclude_unpriced_from_averages(
     assert mc_by_model["mixed-model"]["request_count"] == 4
     assert mc_by_model["mixed-model"]["priced_request_count"] == 1
     assert mc_by_model["mixed-model"]["unpriced_request_count"] == 3
+    assert mc_by_model["mixed-model"]["unpriced_requests"] == 3
     assert Decimal(mc_by_model["mixed-model"]["avg_cost_per_request"]) == Decimal(
         "0.010000"
     )
@@ -412,6 +418,19 @@ def test_overview_and_usage_timeseries_report_unpriced_counts(user, workspace):
     ]
     assert len(mixed_buckets) == 1
     assert Decimal(mixed_buckets[0]["total_cost"]) == Decimal("0.025000")
+
+    grouped_resp = client.get(
+        "/agentcc/analytics/usage-timeseries/?granularity=hour&group_by=model"
+    )
+    assert grouped_resp.status_code == status.HTTP_200_OK
+    grouped_series = grouped_resp.json()["result"]["groups"]["gpt-4o"]
+    grouped_unpriced = [
+        row
+        for row in grouped_series
+        if row["unpriced_request_count"] == 2 and row["priced_request_count"] == 0
+    ]
+    assert len(grouped_unpriced) == 1
+    assert grouped_unpriced[0]["total_cost"] is None
 
 
 @pytest.mark.django_db
