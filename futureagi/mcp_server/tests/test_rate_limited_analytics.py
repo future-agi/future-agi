@@ -19,9 +19,9 @@ def test_stdio_rate_limited_call_recorded_and_reported_separately(
     rate_limit_effects = [None, RateLimitExceededError(retry_after=60)]
     mock_emit = MagicMock()
 
-    # The usage event is emitted once the call's row commits.
+    # The usage event is emitted once the call's row commits: run the commit
+    # callbacks while emit is still patched (the innermost context exits first).
     with (
-        django_capture_on_commit_callbacks(execute=True),
         patch(
             "mcp_server.views.transport.check_rate_limit",
             side_effect=rate_limit_effects,
@@ -31,6 +31,7 @@ def test_stdio_rate_limited_call_recorded_and_reported_separately(
             return_value={"user": user.email},
         ) as mock_exec,
         patch("ee.usage.services.emitter.emit", mock_emit),
+        django_capture_on_commit_callbacks(execute=True),
     ):
         resp1 = auth_client.post(
             "/mcp/internal/tool-call/",
