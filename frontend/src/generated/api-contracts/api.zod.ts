@@ -152527,6 +152527,80 @@ export const ObserveMediaUrlResponse = zod.object({
   expires_in: zod.number(),
 });
 
+/**
+ * Get or create the Observe project and default monitors for one workspace deployment.
+ */
+export const TracerOmegaDeploymentsObserveCreateParams = zod.object({
+  deployment_id: zod.string(),
+});
+
+export const tracerOmegaDeploymentsObserveCreateBodyNameMax = 40;
+
+export const tracerOmegaDeploymentsObserveCreateBodyNameRegExp = new RegExp(
+  "^[a-z][a-z0-9-]{0,39}$",
+);
+
+export const TracerOmegaDeploymentsObserveCreateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(tracerOmegaDeploymentsObserveCreateBodyNameMax)
+    .regex(tracerOmegaDeploymentsObserveCreateBodyNameRegExp),
+});
+
+export const tracerOmegaDeploymentsObserveCreateResponseStatusDefault = true;
+export const tracerOmegaDeploymentsObserveCreateResponseResultProjectNameMax = 255;
+
+export const tracerOmegaDeploymentsObserveCreateResponseResultAlertsDeferredCurrentUsageMin = 0;
+
+export const TracerOmegaDeploymentsObserveCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerOmegaDeploymentsObserveCreateResponseStatusDefault),
+  result: zod.object({
+    projectId: zod.string().uuid(),
+    projectName: zod
+      .string()
+      .min(1)
+      .max(tracerOmegaDeploymentsObserveCreateResponseResultProjectNameMax),
+    alerts: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        kind: zod.enum(["errors_spike", "daily_tokens"]),
+        name: zod.string().min(1),
+        metricType: zod.string().min(1),
+        thresholdType: zod.string().min(1),
+        criticalThreshold: zod.number(),
+        warningThreshold: zod.number(),
+        alertFrequencyMinutes: zod.number().min(1),
+        isMuted: zod.boolean(),
+      }),
+    ),
+    alertsDeferred: zod.object({
+      code: zod.string().min(1),
+      message: zod.string().min(1),
+      needed: zod.number().min(1),
+      limit: zod.number(),
+      currentUsage: zod
+        .number()
+        .min(
+          tracerOmegaDeploymentsObserveCreateResponseResultAlertsDeferredCurrentUsageMin,
+        ),
+      upgradeCta: zod.object({
+        text: zod.string().min(1),
+        plan: zod.string().min(1),
+      }),
+    }),
+  }),
+});
+
+/**
+ * Webhook delivery outcome of each run notice of one linked deployment.
+ */
+export const TracerOmegaDeploymentsRunEventsOutcomesListParams = zod.object({
+  deployment_id: zod.string(),
+});
+
 export const TracerProjectVersionListQueryParams = zod.object({
   page: zod
     .number()
