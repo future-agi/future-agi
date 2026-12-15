@@ -652,7 +652,12 @@ export default function OverviewPanel({
           the summary). Skipped for locked public benchmarks whose release is
           already immutable. */}
       {canManageVersions && !buildMode && !env.benchmarkRelease?.isLocked && (
-        <LockedVersionCard envId={env.id} onGo={onGo} />
+        <LockedVersionCard
+          envId={env.id}
+          onGo={onGo}
+          // a ready-made release keeps its own RL row on BenchmarkReleaseCard
+          surface={env.benchmarkRelease ? undefined : env.surface}
+        />
       )}
 
       <GroupHeading>{OVERVIEW_COPY.capabilities}</GroupHeading>

@@ -1,0 +1,95 @@
+import PropTypes from "prop-types";
+import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+import { useRlAccess } from "src/api/rl-training/rlAccess";
+import { useTrainingRuns } from "src/api/rl-training/trainingRuns";
+import { RL_COPY, RL_ROW_COPY } from "./rl.constants";
+import { TextLink } from "./RlTrainingGuide";
+import useOpenRlSetup from "./useOpenRlSetup";
+
+// The locked-version card's line into RL training. Voice has none, so it only says why.
+export default function RlTrainingRow({ envId, surface }) {
+  const voice = surface === "voice";
+  const access = useRlAccess(envId, { enabled: !voice });
+  const lock = access.data?.locked ? access.data.lock : null;
+  const runs = useTrainingRuns(envId, { enabled: Boolean(lock) });
+  const openRlSetup = useOpenRlSetup();
+  // Held until the count lands too, so it doesn't pop in after the label.
+  const loading = !voice && (access.isPending || (lock && runs.isPending));
+  const count = runs.data?.namedCount;
+  const text = voice
+    ? RL_ROW_COPY.voice
+    : lock
+      ? [
+          RL_ROW_COPY.openOn(lock.label),
+          count ? RL_ROW_COPY.runs(count) : null,
+          lock.stale ? RL_ROW_COPY.stale : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : RL_ROW_COPY.notLocked;
+
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      data-testid="rl-training-row"
+      sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}
+    >
+      <Typography
+        sx={{
+          typography: "s2",
+          fontWeight: "fontWeightSemiBold",
+          flexShrink: 0,
+        }}
+      >
+        {RL_COPY.title}
+      </Typography>
+      {loading ? (
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Skeleton
+            variant="rounded"
+            width={140}
+            height={12}
+            sx={{ bgcolor: "divider" }}
+          />
+        </Box>
+      ) : access.isLoadingError ? (
+        <Typography sx={{ typography: "s3", color: "text.secondary", flex: 1 }}>
+          {RL_ROW_COPY.loadError}{" "}
+          <TextLink onClick={() => access.refetch()}>{RL_COPY.retry}</TextLink>
+        </Typography>
+      ) : (
+        <OverflowTooltip title={text}>
+          <Typography
+            noWrap
+            sx={{
+              typography: "s3",
+              color: lock ? "text.secondary" : "text.tertiary",
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {text}
+          </Typography>
+        </OverflowTooltip>
+      )}
+      {!voice && (
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={openRlSetup}
+          sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
+        >
+          {RL_ROW_COPY.open}
+        </Button>
+      )}
+    </Stack>
+  );
+}
+
+RlTrainingRow.propTypes = {
+  envId: PropTypes.string.isRequired,
+  surface: PropTypes.string.isRequired,
+};

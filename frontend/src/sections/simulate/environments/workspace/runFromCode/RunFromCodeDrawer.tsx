@@ -17,6 +17,7 @@ import CodeBlock from "src/components/code-block";
 import { useSimulationRunPolicy } from "src/api/simulate-environments/runPolicy";
 import {
   mintRlTrainerKey,
+  rlTrainerKeyName,
   useRlAccess,
   type MintedRlTrainerKey,
   type RlAccessResponse,
@@ -149,15 +150,6 @@ function AgentPrompt({ prompt }: { prompt: string }) {
   );
 }
 
-// Key names are unique per organization, so each mint gets its own suffix:
-// a second mint for the same environment (a lost secret, a teammate) must not
-// collide with the first.
-function rlTrainerKeyName(envId: string): string {
-  const stamp = Date.now().toString(36);
-  const random = Math.random().toString(36).slice(2, 6);
-  return `rl-trainer-${envId.slice(0, 8)}-${stamp}${random}`;
-}
-
 // The API client rejects with the response's error body ({ message, result, ... }).
 function mintErrorMessage(error: unknown): string {
   const body = (error ?? {}) as { message?: unknown; result?: unknown };
@@ -176,7 +168,6 @@ interface TabBodyProps {
   tab: RunFromCodeTab;
   input: RunFromCodeInput;
 }
-
 
 function RlTrainPanelContent({
   input,
