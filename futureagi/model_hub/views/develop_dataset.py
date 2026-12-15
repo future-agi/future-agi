@@ -6342,12 +6342,11 @@ class UpdateCellValueView(APIView):
             payload = request.validated_data
             row_id = payload.get("row_id")
             column_id = payload.get("column_id")
-            new_value = payload.get("new_value", "")
-
-            if not all([row_id, column_id]):
+            if not all([row_id, column_id]) or "new_value" not in payload:
                 return self._gm.bad_request(
                     get_error_message("MISSING_ROW_ID_COLUMN_ID_AND_NEW_VALUE")
                 )
+            new_value = payload.get("new_value")
 
             dataset_pk = (
                 _request_dataset_queryset(request)
@@ -14000,18 +13999,32 @@ class DuplicateDatasetView(APIView):
                     return self._gm.bad_request(get_error_message("ROW_NOT_FOUND"))
             source_row_count = source_rows.count()
 
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            call_log_row_entry = None
+            call_log_row = None
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     api_call_type=APICallTypeChoices.DATASET_ADD.value,
                     workspace=request.workspace,
                 )
                 refusal = dataset_add_refusal(call_log_row_entry)
                 if refusal is not None:
                     return refusal
-                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
-                call_log_row_entry.save()
+
+                call_log_row = log_and_deduct_cost_for_resource_request(
+                    organization=organization,
+                    api_call_type=APICallTypeChoices.ROW_ADD.value,
+                    config={"total_rows": source_row_count},
+                    workspace=request.workspace,
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
+                ):
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
 
             # Create new dataset with copied attributes
             new_dataset = Dataset.objects.create(
@@ -14032,6 +14045,12 @@ class DuplicateDatasetView(APIView):
                 user=request.user,
                 workspace=getattr(request, "workspace", None),
             )
+            if call_log_row_entry is not None:
+                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
+                call_log_row_entry.save()
+            if call_log_row is not None:
+                call_log_row.status = APICallStatusChoices.SUCCESS.value
+                call_log_row.save()
 
             # Copy columns
             column_id_mapping = {}  # Map old column IDs to new ones
@@ -14081,22 +14100,6 @@ class DuplicateDatasetView(APIView):
 
             new_rows = []
             new_cells = []
-
-            if log_and_deduct_cost_for_resource_request is not None:
-                call_log_row = log_and_deduct_cost_for_resource_request(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    api_call_type=APICallTypeChoices.ROW_ADD.value,
-                    config={"total_rows": source_row_count},
-                    workspace=request.workspace,
-                )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
-                call_log_row.status = APICallStatusChoices.SUCCESS.value
-                call_log_row.save()
             # Process in batches of 1000 rows
             batch_size = 1000
             for i in range(0, source_rows.count(), batch_size):

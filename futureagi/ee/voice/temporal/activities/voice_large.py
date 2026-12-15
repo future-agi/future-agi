@@ -1130,10 +1130,23 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         run_id = activity.info().workflow_run_id
         event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
         if is_voice:
+            from asgiref.sync import sync_to_async
+
+            from simulate.services.test_executor import (
+                claim_voice_call_charge,
+                voice_call_usage_event_id,
+            )
+
+            claimed = await sync_to_async(claim_voice_call_charge)(call)
+            if not claimed:
+                activity.logger.info(
+                    f"Voice call {input.call_id} already charged for this attempt, skipping usage emit"
+                )
+                return
             emitted_amount: float | int = float(billable_minutes)
             emit(
                 UsageEvent(
-                    event_id=event_id,
+                    event_id=voice_call_usage_event_id(call),
                     org_id=org_id,
                     event_type=BillingEventType.VOICE_CALL,
                     amount=emitted_amount,

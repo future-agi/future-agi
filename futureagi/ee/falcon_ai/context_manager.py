@@ -12,6 +12,8 @@ Flow:
   4. Build final message list: system + summary + recent messages + user message
 """
 
+import json
+
 import structlog
 from channels.db import database_sync_to_async
 
@@ -35,6 +37,7 @@ class ContextManager:
     # history. The previous 2000 was tight enough that one page of raw API
     # records arrived cut in half.
     MAX_RESULT_CHARS = 6000  # Max chars for a tool result in history
+    MAX_EXACT_RESULT_CHARS = 24000  # Max chars for explicit exact-read tool results
     MAX_MESSAGE_CHARS = 4000  # Max chars for any single message in history
     KEEP_RECENT_MESSAGES = 8  # Always keep last N messages uncompacted
     MAX_TOOL_SUMMARY_CHARS = 200  # Max chars of a saved tool call summary
@@ -85,13 +88,18 @@ class ContextManager:
             text = text[: cls.MAX_TOOL_SUMMARY_CHARS].rstrip() + "..."
         return text
 
-    def truncate_result(self, result_text):
-        """Truncate large tool results while keeping head + tail."""
-        if len(result_text) <= self.MAX_RESULT_CHARS:
+    def truncate_result(self, result_text, *, max_chars: int | None = None):
+        """Truncate large tool results while preserving head + tail within budget."""
+        limit = max_chars if max_chars is not None else self.MAX_RESULT_CHARS
+        if len(result_text) <= limit:
             return result_text
-        head = result_text[:1500]
-        tail = result_text[-300:]
-        omitted = len(result_text) - 1800
+        marker_reserve = 80
+        usable = max(limit - marker_reserve, 200)
+        tail_len = min(max(usable // 7, 300), 1000)
+        head_len = max(usable - tail_len, 100)
+        head = result_text[:head_len]
+        tail = result_text[-tail_len:]
+        omitted = len(result_text) - head_len - tail_len
         return f"{head}\n\n... [truncated {omitted} chars] ...\n\n{tail}"
 
     def _truncate_content(self, content):
@@ -248,6 +256,16 @@ class ContextManager:
             context_summary=summary,
             total_tokens=total_tokens,
         )
+
+    def estimate_tools_tokens(self, openai_tools: list[dict] | None) -> int:
+        """Estimate token usage for serialized tool definitions sent to the model."""
+        if not openai_tools:
+            return 0
+        try:
+            serialized = json.dumps(openai_tools, default=str)
+        except (TypeError, ValueError):
+            serialized = str(openai_tools)
+        return int(self._estimate_tokens(serialized))
 
     def _build_compaction_text(self, conversation, old_messages):
         """Build the text to send to the summarization LLM."""
