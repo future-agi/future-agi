@@ -15,7 +15,62 @@ from tfc.middleware.workspace_context import (
 )
 from tfc.utils.base_viewset import workspace_read_allowed
 
-_MISSING = object()
+_UNSET = object()
+
+
+def _authenticated_request_organization(request):
+    """Return the organization bound on ``request``, or ``_UNSET``."""
+    organization = getattr(request, "organization", _UNSET)
+    if organization is not _UNSET:
+        return organization
+    for target in (request, getattr(request, "_request", None)):
+        scope = getattr(target, "_authenticated_request_scope", _UNSET)
+        if isinstance(scope, tuple) and scope:
+            return scope[0]
+    return _UNSET
+
+
+def request_organization(request=None):
+    """Return the authenticated organization for ``request``.
+
+    When ``request`` is supplied, trust only the organization bound on the
+    request (including an explicit ``None`` when authentication denied or
+    resolved no organization); never fall back to the legacy
+    ``user.organization`` FK or ambient context. When ``request`` is ``None``
+    (background tasks / non-request code), return the current context's
+    organization.
+    """
+    if request is None:
+        return get_current_organization()
+    organization = _authenticated_request_organization(request)
+    return None if organization is _UNSET else organization
+
+
+def _authenticated_request_workspace(request):
+    """Return the workspace bound on ``request``, or ``_UNSET``."""
+    workspace = getattr(request, "workspace", _UNSET)
+    if workspace is not _UNSET:
+        return workspace
+    for target in (request, getattr(request, "_request", None)):
+        scope = getattr(target, "_authenticated_request_scope", _UNSET)
+        if isinstance(scope, tuple) and len(scope) > 1:
+            return scope[1]
+    return _UNSET
+
+
+def request_workspace(request=None):
+    """Return the workspace for ``request``.
+
+    When ``request`` carries a bound ``workspace`` attribute or
+    ``_authenticated_request_scope`` (including explicit ``None``), return it
+    without consulting the ambient context. Unbound requests and non-request
+    callers (``request=None``) continue reading ``get_current_workspace()``.
+    """
+    if request is not None:
+        workspace = _authenticated_request_workspace(request)
+        if workspace is not _UNSET:
+            return workspace
+    return get_current_workspace()
 
 
 def _org_lookup_for(field_name: str) -> str:
@@ -45,18 +100,31 @@ def _resolve_scope(request=None):
     """Resolve one caller identity and eligibility decision without mixing sources.
 
     When ``request`` is supplied, only its explicit ``user``, ``organization``,
-    and ``workspace`` attributes are inspected (never ambient context or
+    and ``workspace`` bindings are inspected (never ambient context or
     ``user.organization``). Ambient context is assembled only when ``request``
     is ``None``, and context-assembled callers re-verify active organization
     membership and workspace access before checking ``workspace_read_allowed``.
     """
     if request is not None:
-        organization = getattr(request, "organization", None)
-        workspace = getattr(request, "workspace", _MISSING)
-        if workspace is _MISSING:
+        raw_org = _authenticated_request_organization(request)
+        organization = None if raw_org is _UNSET else raw_org
+        workspace = _authenticated_request_workspace(request)
+        if workspace is _UNSET:
             return request, organization, None, False
-        allowed = workspace_read_allowed(request, organization)
-        return request, organization, workspace, allowed
+        caller = (
+            request
+            if (
+                getattr(request, "organization", _UNSET) is not _UNSET
+                and getattr(request, "workspace", _UNSET) is not _UNSET
+            )
+            else SimpleNamespace(
+                user=getattr(request, "user", None),
+                organization=organization,
+                workspace=workspace,
+            )
+        )
+        allowed = workspace_read_allowed(caller, organization)
+        return caller, organization, workspace, allowed
 
     user = get_current_user()
     organization = get_current_organization()
@@ -66,27 +134,6 @@ def _resolve_scope(request=None):
         return caller, organization, workspace, False
     allowed = workspace_read_allowed(caller, organization)
     return caller, organization, workspace, allowed
-
-
-def request_organization(request=None):
-    if request is not None:
-        organization = getattr(request, "organization", None)
-        if organization is not None:
-            return organization
-        user = getattr(request, "user", None)
-        organization = getattr(user, "organization", None)
-        if organization is not None:
-            return organization
-        return None
-    return get_current_organization()
-
-
-def request_workspace(request=None):
-    if request is not None:
-        workspace = getattr(request, "workspace", None)
-        if workspace is not None:
-            return workspace
-    return get_current_workspace()
 
 
 def request_workspace_filter(request=None, field_name="workspace"):
