@@ -1310,3 +1310,112 @@ class TestSessionComparisonChatSimViewUnit:
 
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         assert "Failed to compare session chat simulations" in response.data["result"]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_out_of_scope_session_returns_404_not_500(
+    auth_client,
+    completed_text_call_execution,
+    tracer_project,
+    run_test,
+    session_id,
+):
+    other_org = Organization.objects.create(name="Foreign Session Org")
+    other_project = Project.objects.create(
+        name="Foreign Session Project",
+        organization=other_org,
+        model_type=tracer_project.model_type,
+        trace_type=tracer_project.trace_type,
+    )
+    Trace.objects.create(project=other_project, session_id=uuid.UUID(session_id))
+
+    url = f"/simulate/call-executions/{completed_text_call_execution.pk}/session-comparison/"
+    with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+        response = auth_client.get(url)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.json()["status"] is False
+    get_reader.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_legacy_account_without_membership_row_fails_closed_with_404(
+    completed_text_call_execution,
+    trace_session,
+    tracer_project,
+    organization,
+    workspace,
+    user,
+):
+    membership = user.get_membership(organization)
+    assert membership is not None
+    membership.delete()
+    session_id = str(trace_session.id)
+
+    with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+        response = _compare_without_workspace(
+            completed_text_call_execution,
+            session_id,
+            organization,
+            user,
+            expect_resolve=False,
+        )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.data["status"] is False
+    get_reader.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_transcripts_and_metrics_use_the_same_remap_survivor_session_id(
+    auth_client,
+    completed_text_call_execution,
+    tracer_project,
+    run_test,
+    session_id,
+    session_reader,
+):
+    from datetime import UTC, datetime
+
+    survivor_id = str(uuid.uuid4())
+    session_reader.remap_groups.return_value = {session_id: survivor_id}
+    session_reader.aggregate_by_session_ids.return_value = {
+        survivor_id: {
+            "start_time": datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC),
+            "end_time": datetime(2026, 1, 1, 12, 0, 10, tzinfo=UTC),
+            "tokens": 120,
+            "traces_count": 1,
+        }
+    }
+    ReplaySession.objects.create(
+        project=tracer_project,
+        scenario=completed_text_call_execution.scenario,
+        run_test=run_test,
+        replay_type=ReplayType.SESSION,
+        ids=[session_id],
+    )
+    Trace.objects.create(
+        project=tracer_project,
+        session_id=uuid.UUID(survivor_id),
+        input="hello survivor",
+        output="hi from survivor",
+    )
+
+    url = f"/simulate/call-executions/{completed_text_call_execution.pk}/session-comparison/"
+    response = auth_client.get(url)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    session_reader.aggregate_by_session_ids.assert_called_once_with(
+        [survivor_id],
+        project_id=str(tracer_project.pk),
+    )
+    base_transcripts = response.json()["result"]["comparison_transcripts"][
+        "base_session_transcripts"
+    ]
+    assert [m["messages"] for m in base_transcripts] == [
+        ["hello survivor"],
+        ["hi from survivor"],
+    ]
