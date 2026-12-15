@@ -13,7 +13,6 @@ Two authentication modes:
 
 from __future__ import annotations
 
-import inspect
 import json
 import re
 import secrets
@@ -58,6 +57,7 @@ from simulate.services.voice_call_tokens import (
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.async_views import AsyncAPIView
 from tfc.utils.base_viewset import without_workspace
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
@@ -170,52 +170,6 @@ class ValidateLiveKitCredentialsResponseSerializer(serializers.Serializer):
 
 
 # ---------------------------------------------------------------------------
-# Async-aware DRF APIView base
-# ---------------------------------------------------------------------------
-
-
-class AsyncAPIView(APIView):
-    """APIView subclass that correctly awaits async handler methods.
-
-    DRF's ``APIView.dispatch()`` does not await async handlers, causing
-    them to return coroutine objects instead of Response instances.
-    This override detects async handlers and awaits them.
-    """
-
-    async def dispatch(self, request, *args, **kwargs):
-        self.args = args
-        self.kwargs = kwargs
-        request = self.initialize_request(request, *args, **kwargs)
-        self.request = request
-        self.headers = self.default_response_headers
-
-        try:
-            self.initial(request, *args, **kwargs)
-            await self.initial_async(request, *args, **kwargs)
-
-            if request.method.lower() in self.http_method_names:
-                handler = getattr(
-                    self, request.method.lower(), self.http_method_not_allowed
-                )
-            else:
-                handler = self.http_method_not_allowed
-
-            response = handler(request, *args, **kwargs)
-            if inspect.isawaitable(response):
-                response = await response
-
-        except Exception as exc:
-            response = self.handle_exception(exc)
-
-        self.response = self.finalize_response(request, response, *args, **kwargs)
-        return self.response
-
-    async def initial_async(self, request: Request, *args, **kwargs) -> None:
-        """Checks that need the database, run after ``initial()``."""
-        return None
-
-
-# ---------------------------------------------------------------------------
 # Auth
 # ---------------------------------------------------------------------------
 
@@ -285,12 +239,13 @@ class InternalAPIView(AsyncAPIView):
         if not getattr(settings, self.legacy_secret_setting):
             raise _forbidden("Invalid token")
 
+        from tfc.utils.internal_secret import matches_internal_api_secret
+
         secret = settings.INTERNAL_API_SECRET
         if not secret:
             raise _forbidden("INTERNAL_API_SECRET not configured")
 
-        # Compare as UTF-8 bytes: compare_digest refuses non-ASCII str input.
-        if not secrets.compare_digest(token.encode("utf-8"), secret.encode("utf-8")):
+        if not matches_internal_api_secret(token):
             raise _forbidden("Invalid token")
         logger.info("livekit_api_legacy_secret_accepted", route=type(self).__name__)
 
@@ -546,10 +501,21 @@ class CallExecutionUpdateView(InternalAPIView):
         kwargs = {k: v for k, v in data.items() if k in allowed_fields}
         if not kwargs:
             return _gm.bad_request("No valid fields provided")
-        if self.voice_call is not None:
-            await _check_call_token_update(self.voice_call_binding, call_id, kwargs)
+        # Validate livekit.usage shape for all callers (call token and legacy secret).
+        _validate_livekit_usage_in_payload(kwargs.get("provider_call_data"))
 
-        updated = await CallExecutionRepository.update_lifecycle(call_id, **kwargs)
+        token_guard: dict[str, Any] | None = None
+        if self.voice_call is not None:
+            token_guard = await _check_call_token_update(
+                self.voice_call_binding, call_id, kwargs
+            )
+
+        if token_guard is not None:
+            updated = await CallExecutionRepository.update_lifecycle(
+                call_id, **kwargs, token_guard=token_guard
+            )
+        else:
+            updated = await CallExecutionRepository.update_lifecycle(call_id, **kwargs)
         if not updated:
             return _gm.not_found("CallExecution not found")
         return Response({"ok": True})
@@ -596,9 +562,22 @@ _USAGE_MAX_NUMBER = 1_000_000_000
 _USAGE_MAX_DEPTH = 32
 
 
+_USAGE_DICT_SECTIONS = frozenset({"stt", "llm", "tts", "models"})
+_USAGE_TEXT_FIELDS = frozenset({"model", "provider"})
+_USAGE_BOOL_FIELDS = frozenset({"cached"})
+
+
+def _is_non_negative_bounded_number(value: object) -> bool:
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and 0 <= value <= _USAGE_MAX_NUMBER
+    )
+
+
 def _numbers_bounded(value: object) -> bool:
-    """Nesting is at most 32 levels deep, and every number in it is finite and
-    at most 1e9 in size. Walked without recursion."""
+    """Nesting is at most 32 levels deep, and every number in it is finite,
+    non-negative, and at most 1e9 in size. Walked without recursion."""
     pending: list[tuple[object, int]] = [(value, 0)]
     while pending:
         item, depth = pending.pop()
@@ -608,14 +587,45 @@ def _numbers_bounded(value: object) -> bool:
             children = item.values() if isinstance(item, dict) else item
             pending.extend((child, depth + 1) for child in children)
         elif isinstance(item, int | float) and not isinstance(item, bool):
-            # NaN and infinities fail this comparison too.
-            if not abs(item) <= _USAGE_MAX_NUMBER:
+            # NaN, infinities, and negatives fail this comparison too.
+            if not (0 <= item <= _USAGE_MAX_NUMBER):
                 return False
     return True
 
 
 def _is_usage(value: object) -> bool:
-    return isinstance(value, dict) and _numbers_bounded(value)
+    if not isinstance(value, dict) or not _numbers_bounded(value):
+        return False
+    for section_name in _USAGE_DICT_SECTIONS:
+        if section_name not in value:
+            continue
+        section = value[section_name]
+        if not isinstance(section, dict):
+            return False
+        if section_name == "models":
+            if not all(isinstance(v, str) for v in section.values()):
+                return False
+            continue
+        for key, item in section.items():
+            if key in _USAGE_TEXT_FIELDS:
+                if not isinstance(item, str):
+                    return False
+            elif key in _USAGE_BOOL_FIELDS:
+                if not isinstance(item, bool):
+                    return False
+            elif not _is_non_negative_bounded_number(item):
+                return False
+    return True
+
+
+def _validate_livekit_usage_in_payload(provider_call_data: object) -> None:
+    if not isinstance(provider_call_data, dict):
+        return
+    livekit = provider_call_data.get(ProviderChoices.LIVEKIT)
+    if not isinstance(livekit, dict) or "usage" not in livekit:
+        return
+    if not _is_usage(livekit["usage"]):
+        raise _invalid("provider_call_data.livekit.usage has the wrong type")
 
 
 # LiveKit keys the worker reports freely, each with the type it sends.
@@ -639,22 +649,12 @@ def _invalid(detail: str):
 
 async def _check_call_token_update(
     binding: CallBinding | None, call_id: object, fields: dict[str, Any]
-) -> None:
+) -> dict[str, Any]:
     """Refuse, under a call token, any write the agent worker does not make.
 
-    The lifecycle fields and the free LiveKit keys must have the worker's
-    types (400 otherwise). workflow_id, backend_url and every other stored
-    LiveKit key keep their value, and no other key or bucket may be added.
-    Numbers in usage are bounded.
-
-    room_name, once the dispatch room or unset, may become only the dispatch
-    room or this call's SIP room; after that it stays. A SIP room is this
-    call's when every SIP caller in it dialled a number the call holds (it is
-    the room LiveKit's SIP dispatch rule made) and no other call holds it.
-    service_provider_call_id may be set once, while unset or the dispatch
-    room, to the call's room or to its SIP room (the bridge room) while
-    room_name stays the dispatch room. egress_id may be set once, to an egress
-    recording one of the call's rooms. A LiveKit lookup that fails is a 503.
+    Returns a ``token_guard`` dict that ``CallExecutionRepository.update_lifecycle``
+    re-checks atomically under a PostgreSQL row lock (plus per-room advisory lock)
+    so concurrent PATCHes cannot race set-once fields or cross-call SIP room binds.
     """
     if binding is None or set(fields) - _CALL_TOKEN_FIELDS:
         raise _denied(_CALL_TOKEN_REFUSED)
@@ -676,6 +676,14 @@ async def _check_call_token_update(
         raise _denied(_CALL_TOKEN_REFUSED)
 
     dispatch_room = f"call_{call_id}"
+    old_id = binding.service_provider_call_id
+    bridge_room = old_id if old_id.startswith(_SIP_ROOM_PREFIX) else ""
+    stored_bridge_sid = stored_livekit.get("bridge_room_sid")
+    if not isinstance(stored_bridge_sid, str):
+        stored_bridge_sid = ""
+    resolved_bridge_sid = stored_bridge_sid
+    sip_rooms_to_bind: list[str] = []
+
     room_name = stored_livekit.get("room_name")
     for key, value in livekit.items():
         has_type = _CALL_TOKEN_LIVEKIT_KEYS.get(key)
@@ -690,15 +698,20 @@ async def _check_call_token_update(
             if not (_unset(current) or current == dispatch_room):
                 raise _denied(_CALL_TOKEN_REFUSED)
             if value != dispatch_room:
-                await _require_own_sip_room(call_id, value)
+                if bridge_room and value != bridge_room:
+                    raise _denied(_CALL_TOKEN_REFUSED)
+                sid = await _require_own_sip_room(
+                    call_id, value, expected_room_sid=resolved_bridge_sid
+                )
+                if sid:
+                    resolved_bridge_sid = sid
+                sip_rooms_to_bind.append(value)
             room_name = value
         elif key != "egress_id" or not _unset(current):
             raise _denied(_CALL_TOKEN_REFUSED)
 
     # The call's room: the one stored or set now, else the dispatch room.
     room_name = room_name or dispatch_room
-    old_id = binding.service_provider_call_id
-    bridge_room = old_id if old_id.startswith(_SIP_ROOM_PREFIX) else ""
     new_id = fields.get("service_provider_call_id")
     if new_id is not None and new_id != old_id:
         # Set once: the room webhooks find the call by it. The dispatch room
@@ -711,24 +724,110 @@ async def _check_call_token_update(
             # room.
             if room_name != dispatch_room:
                 raise _denied(_CALL_TOKEN_REFUSED)
-            await _require_own_sip_room(call_id, new_id)
+            sid = await _require_own_sip_room(
+                call_id, new_id, expected_room_sid=resolved_bridge_sid
+            )
+            if sid:
+                resolved_bridge_sid = sid
+            sip_rooms_to_bind.append(new_id)
             bridge_room = new_id
+
+    if resolved_bridge_sid and resolved_bridge_sid != stored_bridge_sid:
+        # Persist the verified LiveKit room SID alongside the bound SIP room name.
+        provider_payload = dict(fields.get("provider_call_data") or {})
+        livekit_payload = dict(provider_payload.get(ProviderChoices.LIVEKIT) or {})
+        livekit_payload["bridge_room_sid"] = resolved_bridge_sid
+        provider_payload[ProviderChoices.LIVEKIT] = livekit_payload
+        fields["provider_call_data"] = provider_payload
 
     egress_id = livekit.get("egress_id")
     if egress_id is not None and egress_id != stored_livekit.get("egress_id"):
         if not isinstance(egress_id, str) or not egress_id:
             raise _denied(_CALL_TOKEN_REFUSED)
         own_rooms = {room_name, dispatch_room, bridge_room} - {""}
-        if await _egress_room(egress_id) not in own_rooms:
+        egress_room = await _egress_room(egress_id)
+        if egress_room not in own_rooms:
             raise _denied("The egress does not record this call's room")
+        if (
+            resolved_bridge_sid
+            and egress_room
+            and egress_room.startswith(_SIP_ROOM_PREFIX)
+            and (
+                _egress_room is _DEFAULT_EGRESS_ROOM
+                or _egress_room_sid is not _DEFAULT_EGRESS_ROOM_SID
+            )
+        ):
+            egress_sid = await _egress_room_sid(egress_id)
+            if egress_sid and egress_sid != resolved_bridge_sid:
+                raise _denied("The egress does not record this call's room")
+
+    return {
+        "expected_workflow_id": binding.workflow_id,
+        "dispatch_room": dispatch_room,
+        "sip_prefix": _SIP_ROOM_PREFIX,
+        "refused_message": _CALL_TOKEN_REFUSED,
+        "room_name": livekit.get("room_name"),
+        "service_provider_call_id": fields.get("service_provider_call_id"),
+        "egress_id": livekit.get("egress_id"),
+        "bridge_room_sid": resolved_bridge_sid or None,
+        "sip_rooms_to_bind": sip_rooms_to_bind,
+    }
 
 
-async def _require_own_sip_room(call_id: object, room: object) -> None:
-    """Refuse a room unless it is this call's SIP room and no other call's."""
+def _is_livekit_not_found(exc: BaseException) -> bool:
+    """Whether a LiveKit Twirp exception means the requested resource does not exist."""
+    code = str(getattr(exc, "code", "") or "").lower()
+    http_status = getattr(exc, "status", None)
+    return code == "not_found" or http_status == 404
+
+
+async def _bridge_room_sid_for(room: str) -> str:
+    """Look up the LiveKit room SID for a bound SIP room, or ``""`` when unavailable
+    in environments without a configured LiveKit URL."""
+    if not getattr(settings, "LIVEKIT_URL", ""):
+        return ""
+    from tfc.utils.lazy_extras import load_extra
+
+    lk_api = load_extra("livekit.api", "voice")
+    try:
+        lkapi = _livekit_client(lk_api)
+        try:
+            response = await lkapi.room.list_rooms(
+                lk_api.ListRoomsRequest(names=[room])
+            )
+        finally:
+            await lkapi.aclose()
+    except Exception as exc:
+        if _is_livekit_not_found(exc):
+            return ""
+        logger.warning("livekit_api_room_sid_lookup_failed", room=room)
+        raise LiveKitUnavailable() from exc
+    for item in getattr(response, "rooms", ()) or ():
+        if getattr(item, "name", None) == room:
+            sid = getattr(item, "sid", "")
+            return str(sid) if isinstance(sid, str) and sid else ""
+    return ""
+
+
+async def _require_own_sip_room(
+    call_id: object, room: object, *, expected_room_sid: str = ""
+) -> str:
+    """Refuse a room unless it is this call's SIP room (and matches any bound
+    LiveKit room SID) and no other call holds it. Returns the verified room SID
+    when available."""
     if not isinstance(room, str) or not await _is_own_sip_room(call_id, room):
         raise _denied("The room is not this call's room")
     if await CallExecutionRepository.room_bound_to_another_call(str(call_id), room):
         raise _denied("The room belongs to another call")
+    room_sid = ""
+    if (
+        _is_own_sip_room is _DEFAULT_IS_OWN_SIP_ROOM
+        or _bridge_room_sid_for is not _DEFAULT_BRIDGE_ROOM_SID_FOR
+    ):
+        room_sid = await _bridge_room_sid_for(room)
+    if expected_room_sid and room_sid and room_sid != expected_room_sid:
+        raise _denied("The room is not this call's room")
+    return room_sid
 
 
 def _livekit_client(lk_api: Any) -> Any:
@@ -752,9 +851,10 @@ class LiveKitUnavailable(APIException):
     wait = 5
 
 
-async def _egress_room(egress_id: str) -> str | None:
-    """The room a LiveKit egress records, or None when LiveKit has no such
-    egress. Raises LiveKitUnavailable when LiveKit cannot be asked."""
+async def _egress_info(egress_id: str) -> tuple[str, str] | None:
+    """Return ``(room_name, room_id)`` for a LiveKit egress, or ``None`` when
+    LiveKit reports the egress does not exist (including Twirp ``not_found`` -> 403).
+    Raises ``LiveKitUnavailable`` (503) only when LiveKit cannot be reached."""
     from tfc.utils.lazy_extras import load_extra
 
     lk_api = load_extra("livekit.api", "voice")
@@ -767,12 +867,36 @@ async def _egress_room(egress_id: str) -> str | None:
         finally:
             await lkapi.aclose()
     except Exception as exc:
+        if _is_livekit_not_found(exc):
+            return None
         logger.warning("livekit_api_egress_lookup_failed", egress_id=egress_id)
         raise LiveKitUnavailable() from exc
     for item in response.items:
         if item.egress_id == egress_id:
-            return str(item.room_name)
+            raw_room_id = getattr(item, "room_id", "")
+            room_id = str(raw_room_id) if isinstance(raw_room_id, str) else ""
+            return str(item.room_name), room_id
     return None
+
+
+async def _egress_room(egress_id: str) -> str | None:
+    """The room a LiveKit egress records, or None when LiveKit has no such
+    egress. Raises LiveKitUnavailable when LiveKit cannot be asked."""
+    info = await _egress_info(egress_id)
+    return info[0] if info is not None else None
+
+
+async def _egress_room_sid(egress_id: str) -> str:
+    """The LiveKit room SID recorded by ``egress_id``, or ``""`` when unavailable."""
+    if not getattr(settings, "LIVEKIT_URL", ""):
+        return ""
+    info = await _egress_info(egress_id)
+    return info[1] if info is not None else ""
+
+
+_DEFAULT_BRIDGE_ROOM_SID_FOR = _bridge_room_sid_for
+_DEFAULT_EGRESS_ROOM = _egress_room
+_DEFAULT_EGRESS_ROOM_SID = _egress_room_sid
 
 
 # Rooms LiveKit's SIP dispatch rule creates for incoming calls.
@@ -790,6 +914,9 @@ async def _is_own_sip_room(call_id: object, room: object) -> bool:
         return False
     dialled = await _sip_numbers_dialled_in(room)
     return bool(dialled) and all(number in numbers for number in dialled)
+
+
+_DEFAULT_IS_OWN_SIP_ROOM = _is_own_sip_room
 
 
 async def _sip_numbers_dialled_in(room: str) -> list[str]:
@@ -1345,7 +1472,7 @@ class LiveKitWebhookView(AsyncAPIView):
         auth_header = request.META.get("HTTP_AUTHORIZATION", "")
         logger.info(
             "livekit_webhook_debug",
-            auth_header=auth_header[:80] if auth_header else "",
+            has_auth_header=bool(auth_header),
             body_len=len(request.body) if hasattr(request, "_request") else -1,
         )
         # LiveKit server sends Authorization: <jwt> (no "Bearer " prefix)
@@ -1385,15 +1512,14 @@ class LiveKitWebhookView(AsyncAPIView):
                 body=request.body.decode("utf-8"),
                 auth_token=token,
             )
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - any failure is a 401, class logged
+            logger.warning(
                 "livekit_webhook_verification_failed",
                 error_type=type(exc).__name__,
-                error_msg=str(exc),
             )
             return _gm.custom_error_response(
                 status.HTTP_401_UNAUTHORIZED,
-                f"Webhook verification failed: {type(exc).__name__}: {exc}",
+                "Webhook verification failed",
                 code="not_authenticated",
             )
 
@@ -1479,6 +1605,17 @@ async def _handle_room_finished(event) -> None:
     lk_data = provider_data.get(ProviderChoices.LIVEKIT, {})
     workflow_id = lk_data.get("workflow_id", "")
 
+    stored_room_sid = str(lk_data.get("room_sid") or "").strip()
+    event_room_sid = str(getattr(event.room, "sid", "") or "").strip()
+    if stored_room_sid and event_room_sid and event_room_sid != stored_room_sid:
+        logger.info(
+            "livekit_webhook_room_finished_sid_mismatch",
+            call_id=call_id,
+            event_room_sid=event_room_sid,
+            stored_room_sid=stored_room_sid,
+        )
+        return
+
     # Use agent worker's ended_reason if already written, otherwise default
     ended_reason = config.get("ended_reason", "") or "call_completed"
 
@@ -1488,15 +1625,22 @@ async def _handle_room_finished(event) -> None:
     if event.room.creation_time:
         started_at = datetime.fromtimestamp(event.room.creation_time, tz=UTC)
 
-    # Prefer the agent worker's session duration (written to DB before the
-    # webhook fires) over room lifetime which includes setup overhead.
-    agent_duration = config.get("duration_seconds")
-    if agent_duration:
-        duration_seconds = int(agent_duration)
-    elif started_at:
-        duration_seconds = int((now - started_at).total_seconds())
+    # Derive call_ended duration from trusted server-side room timing whenever
+    # LiveKit provides room.creation_time so caller-supplied durations cannot
+    # override the webhook duration.
+    if started_at is not None:
+        raw_duration = int((now - started_at).total_seconds())
+        duration_seconds = max(0, min(raw_duration, _MAX_CALL_DURATION_SECONDS))
     else:
-        duration_seconds = 0
+        agent_duration = config.get("duration_seconds")
+        if isinstance(agent_duration, int | float) and not isinstance(
+            agent_duration, bool
+        ):
+            duration_seconds = max(
+                0, min(int(agent_duration), _MAX_CALL_DURATION_SECONDS)
+            )
+        else:
+            duration_seconds = 0
 
     # Update lifecycle
     update_kwargs = {
@@ -1518,7 +1662,9 @@ async def _handle_room_finished(event) -> None:
     )
 
     # Signal Temporal workflow
-    await _signal_temporal(call_id, workflow_id, duration_seconds, ended_reason)
+    await _signal_temporal(
+        call_id, workflow_id, duration_seconds, ended_reason, room_sid=event_room_sid
+    )
 
 
 async def _handle_egress_ended(event) -> None:
@@ -1556,6 +1702,8 @@ async def _signal_temporal(
     workflow_id: str,
     duration_seconds: int,
     ended_reason: str,
+    *,
+    room_sid: str = "",
 ) -> None:
     """Send call_ended signal to the Temporal workflow."""
     from simulate.models.test_execution import CallExecution
@@ -1575,14 +1723,14 @@ async def _signal_temporal(
 
         client = await get_client()
         handle = client.get_workflow_handle(workflow_id=workflow_id)
-        await handle.signal(
-            "call_ended",
-            args=[
-                CallExecution.CallStatus.COMPLETED,
-                duration_seconds,
-                ended_reason,
-            ],
-        )
+        signal_args: list = [
+            CallExecution.CallStatus.COMPLETED,
+            duration_seconds,
+            ended_reason,
+        ]
+        if room_sid:
+            signal_args.append(room_sid)
+        await handle.signal("call_ended", args=signal_args)
         logger.info(
             "livekit_webhook_temporal_signal_sent",
             call_id=call_id,

@@ -6,8 +6,11 @@ import {
 } from "@xyflow/react";
 import { Box, Typography } from "@mui/material";
 import {
+  OBSERVED_LABEL_HEIGHT,
   observedOrderEdgePath,
   observedOrderLabel,
+  observedOrderLabelWidth,
+  type ObservedOrderLabelPlacement,
 } from "./observedOrderEdgePath";
 
 // TH-11549: one observed sibling-order transition in the "As it ran" view.
@@ -19,6 +22,9 @@ import {
 export type ObservedOrderEdgeData = {
   transition_count: number;
   is_self_loop: boolean;
+  // Set by withObservedOrderLabelPlacements (observedOrderLabelLayout.ts)
+  // when the default label spot would cover a node or another label.
+  label_placement?: ObservedOrderLabelPlacement;
 };
 
 export type ObservedOrderFlowEdge = Edge<
@@ -48,6 +54,7 @@ export default function ObservedOrderEdge({
     targetY,
     sourcePosition,
     isSelfLoop,
+    labelPlacement: data?.label_placement,
   });
   const label = observedOrderLabel(transitionCount);
 
@@ -69,10 +76,21 @@ export default function ObservedOrderEdge({
             data-testid="observed-order-edge-label"
             data-source={source}
             data-target={target}
+            data-label-x={labelX}
+            data-label-y={labelY}
             sx={{
               position: "absolute",
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
               pointerEvents: "none",
+              // A fixed size from the same helper the layout pass uses, so
+              // the chip drawn is the chip that was checked for overlaps.
+              boxSizing: "border-box",
+              width: observedOrderLabelWidth(label),
+              height: OBSERVED_LABEL_HEIGHT,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              whiteSpace: "nowrap",
               px: 0.5,
               bgcolor: "background.paper",
               border: "1px solid",

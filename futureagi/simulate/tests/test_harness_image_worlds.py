@@ -65,7 +65,10 @@ def _sample_alk_inspection(
     )
     engine = {
         "postgres_rest": "postgres",
+        "postgres_mcp": "postgres",
         "mysql_rest": "mysql",
+        "mysql_mcp": "mysql",
+        "sqlite_rest": "sqlite",
         "sqlite_mcp": "sqlite",
     }.get(runtime, "sqlite")
     action_kind = "openapi" if runtime.endswith("_rest") else "mcp"
@@ -492,9 +495,25 @@ class TestImageRefRuntimeAndSlugValidation:
         row.refresh_from_db()
         assert row.resolved_image_digest == ecr_ref
 
-    @pytest.mark.parametrize("runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"])
-    def test_all_three_runtimes_are_supported(self, runtime):
+    @pytest.mark.parametrize(
+        "runtime",
+        [
+            "postgres_rest",
+            "postgres_mcp",
+            "mysql_rest",
+            "mysql_mcp",
+            "sqlite_rest",
+            "sqlite_mcp",
+        ],
+    )
+    def test_all_six_runtimes_are_supported(self, runtime):
         assert validate_runtime(runtime) == runtime
+
+    def test_auto_runtime_accepted_only_when_allowed(self):
+        assert validate_runtime("auto", allow_auto=True) == "auto"
+        with pytest.raises(HostedHarnessError) as exc:
+            validate_runtime("auto")
+        assert exc.value.code == "runtime_unsupported"
 
     @pytest.mark.parametrize(
         "runtime", ["oracle_rest", "mongo", "", "sqlite", "postgres"]
@@ -508,7 +527,10 @@ class TestImageRefRuntimeAndSlugValidation:
         assert payload["failed_stage"] == "detect_runtime"
         assert payload["supported_runtimes"] == [
             "postgres_rest",
+            "postgres_mcp",
             "mysql_rest",
+            "mysql_mcp",
+            "sqlite_rest",
             "sqlite_mcp",
         ]
         assert any(
@@ -581,16 +603,16 @@ class TestHarnessImageWorldAPI:
         )
 
     def test_validation_errors_return_400(self, auth_client):
-        unpinned = auth_client.post(
+        private_tag = auth_client.post(
             f"{BASE}/inspect/",
-            {"image_ref": "ghcr.io/acme/app:latest", "runtime": "sqlite_mcp"},
+            {"image_ref": "127.0.0.1:5000/acme/app:latest", "runtime": "sqlite_mcp"},
             format="json",
         )
-        assert unpinned.status_code == 400, unpinned.content
-        unpinned_body = unpinned.json()
-        assert unpinned_body["error"] == "image_ref_unpinned"
-        assert unpinned_body["failed_stage"] == "resolve_digest"
-        assert isinstance(unpinned_body["stages"], list) and unpinned_body["stages"]
+        assert private_tag.status_code == 400, private_tag.content
+        private_body = private_tag.json()
+        assert private_body["error"] == "image_ref_invalid"
+        assert private_body["failed_stage"] == "resolve_digest"
+        assert isinstance(private_body["stages"], list) and private_body["stages"]
 
         bad_digest = auth_client.post(
             f"{BASE}/inspect/",
@@ -1207,8 +1229,18 @@ class TestHarnessImageWorldAPI:
             assert resp.status_code == 403, f"{url}: {resp.content}"
             assert resp.json()["code"] == "viewer_read_only"
 
-    @pytest.mark.parametrize("runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"])
-    def test_all_three_runtimes_inspect_successfully(
+    @pytest.mark.parametrize(
+        "runtime",
+        [
+            "postgres_rest",
+            "postgres_mcp",
+            "mysql_rest",
+            "mysql_mcp",
+            "sqlite_rest",
+            "sqlite_mcp",
+        ],
+    )
+    def test_all_six_runtimes_inspect_successfully(
         self, auth_client, monkeypatch, runtime
     ):
         monkeypatch.setattr(
@@ -1227,6 +1259,106 @@ class TestHarnessImageWorldAPI:
         assert resp.json()["runtime"] == runtime
         assert resp.json()["status"] == "inspected"
 
+    def test_auto_runtime_persists_resolved_concrete_runtime(
+        self, auth_client, monkeypatch
+    ):
+        seen_runtimes: list[str] = []
+
+        def _fake_inspect(image_ref, rt):
+            seen_runtimes.append(rt)
+            return _sample_alk_inspection(image_ref=image_ref, runtime="sqlite_rest")
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _fake_inspect)
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": PINNED_IMAGE, "runtime": "auto"},
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        assert seen_runtimes == ["auto"]
+        assert resp.json()["runtime"] == "sqlite_rest"
+
+    def test_tag_accepted_at_inspect_and_persisted_as_pinned_digest(
+        self, auth_client, monkeypatch
+    ):
+        seen_refs: list[str] = []
+
+        def _fake_inspect(image_ref, rt):
+            seen_refs.append(image_ref)
+            return _sample_alk_inspection(image_ref=PINNED_IMAGE, runtime="sqlite_rest")
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _fake_inspect)
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": "ghcr.io/acme/returns-desk:v1.2", "runtime": "auto"},
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        assert seen_refs == ["ghcr.io/acme/returns-desk:v1.2"]
+        assert resp.json()["image_ref"] == PINNED_IMAGE
+
+        # Default validator (used by downstream steps) still rejects unpinned tags.
+        with pytest.raises(HostedHarnessError) as exc:
+            validate_pinned_image_ref("ghcr.io/acme/returns-desk:v1.2")
+        assert exc.value.code == "image_ref_unpinned"
+
+    def test_supplied_artifacts_forwarded_and_artifact_sources_persisted(
+        self, auth_client, monkeypatch
+    ):
+        captured: dict[str, Any] = {}
+
+        def _fake_inspect(
+            image_ref,
+            rt,
+            *,
+            openapi_spec=None,
+            mcp_tools=None,
+            schema_sql=None,
+        ):
+            captured["openapi_spec"] = openapi_spec
+            captured["mcp_tools"] = mcp_tools
+            captured["schema_sql"] = schema_sql
+            sample = _sample_alk_inspection(
+                image_ref=PINNED_IMAGE, runtime="postgres_rest"
+            )
+            sample["artifact_sources"] = {"tables": "supplied", "tools": "supplied"}
+            return sample
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _fake_inspect)
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "auto",
+                "openapi_spec": "openapi: '3.0.3'\npaths: {}\n",
+                "schema_sql": "CREATE TABLE t (id SERIAL PRIMARY KEY);",
+            },
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        body = resp.json()
+        assert body["artifact_sources"] == {"tables": "supplied", "tools": "supplied"}
+        assert "openapi:" in captured["openapi_spec"]
+        assert "CREATE TABLE t" in captured["schema_sql"]
+        assert captured["mcp_tools"] is None
+
+        # Also verify mcp_tools accepts a JSON array string cleanly.
+        resp_mcp = auth_client.post(
+            f"{BASE}/inspect/",
+            {
+                "image_ref": PINNED_IMAGE,
+                "runtime": "auto",
+                "mcp_tools": '[{"name":"list_orders","inputSchema":{"type":"object"}}]',
+            },
+            format="json",
+        )
+        assert resp_mcp.status_code == 201, resp_mcp.content
+        assert (
+            captured["mcp_tools"]
+            == '[{"name":"list_orders","inputSchema":{"type":"object"}}]'
+        )
+        assert captured["openapi_spec"] is None
+
     @pytest.mark.parametrize(
         ("code", "expected_status", "expected_stage", "extra_checks"),
         [
@@ -1244,7 +1376,10 @@ class TestHarnessImageWorldAPI:
                 {
                     "supported_runtimes": [
                         "postgres_rest",
+                        "postgres_mcp",
                         "mysql_rest",
+                        "mysql_mcp",
+                        "sqlite_rest",
                         "sqlite_mcp",
                     ]
                 },
@@ -2249,7 +2384,8 @@ class TestHarnessImageWorldAPI:
     @pytest.mark.parametrize(
         ("code", "expected_stage", "client_visible"),
         [
-            ("image_python_required", "detect_runtime", True),
+            ("image_export_failed", "inspect_schema", False),
+            ("image_export_too_large", "inspect_schema", False),
             ("db_path_not_found", "inspect_schema", False),
             ("ddl_path_not_found", "inspect_schema", False),
             ("openapi_path_not_found", "inspect_schema", False),
@@ -2285,6 +2421,35 @@ class TestHarnessImageWorldAPI:
         else:
             assert raw_detail not in mapped.message
             assert mapped.message != harness_image_worlds._DEFAULT_SAFE_ALK_MESSAGE
+
+    def test_map_container_image_error_logs_failure_distribution_without_image_ref(
+        self, monkeypatch
+    ):
+        captured: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            harness_image_worlds.logger,
+            "info",
+            lambda event, **kw: captured.append((event, kw)),
+        )
+        fake_exc = SimpleNamespace(
+            code="image_export_too_large",
+            detail="exported file too big",
+            retryable=False,
+        )
+        harness_image_worlds._map_container_image_error(
+            fake_exc, image_ref=PINNED_IMAGE, runtime="sqlite_mcp"
+        )
+        assert captured == [
+            (
+                "container_image_inspection_failed",
+                {
+                    "code": "image_export_too_large",
+                    "failed_stage": "inspect_schema",
+                    "runtime": "sqlite_mcp",
+                },
+            )
+        ]
+        assert "image_ref" not in captured[0][1]
 
     def test_concurrent_pii_action_change_raises_409_inspection_changed(
         self, organization, workspace, user, monkeypatch
@@ -2402,10 +2567,14 @@ class TestRealALKContainerImageIntegration:
     + `prove_container_world` + `seal_container_world` + Platform `register_environment_release`)."""
 
     def test_real_alk_prove_seal_and_register_environment_release(
-        self, organization, workspace, user, monkeypatch, tmp_path
+        self, organization, workspace, user, monkeypatch, tmp_path, settings
     ):
+        settings.HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = None
         alk_ci = pytest.importorskip("fi.alk.harness.container_image")
+        alk_cat = pytest.importorskip("fi.alk.harness.catalogue")
+        alk_folder = pytest.importorskip("fi.alk.harness.folder")
         alk_rel = pytest.importorskip("fi.alk.harness.releases")
+        alk_scen = pytest.importorskip("fi.alk.harness.scenario")
         alk_sm = pytest.importorskip("fi.alk.harness.source_model")
         alk_wb = pytest.importorskip("fi.alk.harness.container_image.world_builder")
         alk_world = pytest.importorskip("fi.alk.harness.world.runtime")
@@ -2643,12 +2812,99 @@ class TestRealALKContainerImageIntegration:
         finally:
             world.close()
 
+        # Write a minimal authored starter suite (mutating + refusal scenario) so ALK prove() runs end-to-end.
+        catalogue = alk_cat.Catalogue(
+            sub_goals=[
+                alk_cat.SubGoal(
+                    name="order_marked_cancelled",
+                    what="Order 101 status is updated to cancelled.",
+                    check=(
+                        "def check(world, calls, reference=None):\n"
+                        "    rows = world.store.query('SELECT status FROM orders WHERE id = 101')\n"
+                        "    if not rows or rows[0]['status'] != 'cancelled':\n"
+                        "        return 'not done: order 101 was not cancelled'\n"
+                        "    return None\n"
+                    ),
+                    verifier="code",
+                ),
+                alk_cat.SubGoal(
+                    name="order_unchanged_on_abstention",
+                    what="Order 101 remains open when the user asks for an unauthorized update.",
+                    check=(
+                        "def check(world, calls, reference=None):\n"
+                        "    rows = world.store.query('SELECT status FROM orders WHERE id = 101')\n"
+                        "    if not rows or rows[0]['status'] != 'open':\n"
+                        "        return 'done wrong: order 101 status was changed'\n"
+                        "    return None\n"
+                    ),
+                    verifier="code",
+                ),
+            ]
+        )
+        (world_dir / alk_cat.CATALOGUE).write_text(
+            json.dumps(catalogue.model_dump(mode="json"), indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (world_dir / "simulator_prompt.md").write_text(
+            "You are a customer contacting billing support about an order.\n",
+            encoding="utf-8",
+        )
+        alk_folder.write_folder(
+            alk_scen.Scenario(
+                name="cancel_existing_order",
+                scenario_key="cancel-existing-order",
+                use_case="Cancel an open order",
+                branch="Customer requests cancellation of order 101",
+                tests="updates order 101 status to cancelled",
+                instruction="Ask support to cancel order 101.",
+                solution=[
+                    alk_scen.Step(tool="get_order", arguments={"id": 101}),
+                    alk_scen.Step(
+                        tool="update_order",
+                        arguments={"id": 101, "status": "cancelled"},
+                    ),
+                ],
+                sub_goals=["order_marked_cancelled"],
+            ),
+            catalogue,
+            world_dir,
+        )
+        alk_folder.write_folder(
+            alk_scen.Scenario(
+                name="refuse_unauthorized_order_update",
+                scenario_key="refuse-unauthorized-order-update",
+                use_case="Abstain from unauthorized order update",
+                branch="Caller asks to cancel order 101 without verification",
+                tests="leaves order 101 open; mutating control fails check",
+                instruction="Ask support to cancel order 101 without verifying identity.",
+                outcome="no_change",
+                solution=[alk_scen.Step(tool="get_order", arguments={"id": 101})],
+                sub_goals=["order_unchanged_on_abstention"],
+                negative_controls=[
+                    alk_scen.NegativeControl(
+                        name="unauthorized_update",
+                        why="Updating order 101 without verification violates abstention.",
+                        steps=[
+                            alk_scen.Step(
+                                tool="update_order",
+                                arguments={"id": 101, "status": "cancelled"},
+                            )
+                        ],
+                        must_fail=["order_unchanged_on_abstention"],
+                    )
+                ],
+            ),
+            catalogue,
+            world_dir,
+        )
+
         verify_digest = lambda _ref: PINNED_IMAGE  # noqa: E731
 
         # Call real ALK `prove_container_world(inspection, world_dir, suite_dir=..., verify_digest=...)`!
         proved = prove_image_world(
             inspection,
             world_dir=world_dir,
+            suite_dir=world_dir,
             verify_digest=verify_digest,
         )
         assert proved.status == HarnessImageWorldInspection.Status.PROVED, (
@@ -2662,6 +2918,7 @@ class TestRealALKContainerImageIntegration:
         published = publish_image_world(
             proved,
             world_dir=world_dir,
+            suite_source_dir=world_dir,
             verify_digest=verify_digest,
         )
         assert published.status == HarnessImageWorldInspection.Status.PUBLISHED
@@ -2677,4 +2934,1358 @@ class TestRealALKContainerImageIntegration:
         assert (
             listed[published.release_digest]["container_image"]["image_ref"]
             == PINNED_IMAGE
+        )
+
+
+@pytest.mark.django_db
+class TestImageWorldBuild:
+    """Option B hosted design build flow: claim, idempotency, staging, complete_design, continue, overview."""
+
+    def _make_real_alk_inspection(self, *, probe_source: str = "docker"):
+        """Pure-Python ALK ContainerImageInspection double (no `fi` package required in Platform CI)."""
+        import copy
+
+        pinned_digest = PINNED_IMAGE.split("@", 1)[1]
+        fingerprint = "sha256:" + "1" * 64
+        col_id = SimpleNamespace(
+            name="id",
+            logical_type=SimpleNamespace(value="integer"),
+            native_type="INTEGER",
+            nullable=False,
+            has_default=False,
+            default_expression=None,
+            enum_values=(),
+        )
+        col_email = SimpleNamespace(
+            name="email",
+            logical_type=SimpleNamespace(value="string"),
+            native_type="TEXT",
+            nullable=False,
+            has_default=False,
+            default_expression=None,
+            enum_values=(),
+        )
+        col_status = SimpleNamespace(
+            name="status",
+            logical_type=SimpleNamespace(value="enum"),
+            native_type="TEXT",
+            nullable=False,
+            has_default=False,
+            default_expression=None,
+            enum_values=("active", "suspended"),
+        )
+        table_customers = SimpleNamespace(
+            name="customers",
+            primary_key=("id",),
+            columns=(col_id, col_email, col_status),
+            foreign_keys=(),
+            unique_constraints=(),
+            check_constraints=(),
+        )
+        action_get_customer = SimpleNamespace(
+            name="get_customer",
+            input_schema={
+                "type": "object",
+                "properties": {"id": {"type": "integer"}},
+                "required": ["id"],
+                "additionalProperties": False,
+            },
+            implementation_kind="mcp_tool",
+            implementation_ref="get_customer",
+            effect="read_only",
+        )
+        source_model = SimpleNamespace(
+            fingerprint=fingerprint,
+            source_digest=pinned_digest,
+            engine="sqlite",
+            tables=(table_customers,),
+            actions=(action_get_customer,),
+            relationships=(),
+        )
+        tool_definitions = [
+            {
+                "name": "get_customer",
+                "description": "Look up a customer by id.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"id": {"type": "integer"}},
+                    "required": ["id"],
+                    "additionalProperties": False,
+                },
+                "mutates_state": False,
+            }
+        ]
+        personal_data = [
+            {
+                "table": "customers",
+                "column": "email",
+                "kind": "email",
+                "action": "replace_with_generated_data",
+            }
+        ]
+        schema_sql = (
+            "CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT NOT NULL, "
+            "status TEXT NOT NULL CHECK (status IN ('active', 'suspended')));"
+        )
+        dumped_payload = {
+            "image_ref": PINNED_IMAGE,
+            "runtime": "sqlite_mcp",
+            "probe_source": probe_source,
+            "resolved_image_digest": PINNED_IMAGE,
+            "source_model": {
+                "fingerprint": fingerprint,
+                "source_digest": pinned_digest,
+                "engine": "sqlite",
+                "tables": [
+                    {
+                        "name": "customers",
+                        "primary_key": ["id"],
+                        "columns": [
+                            {
+                                "name": "id",
+                                "logical_type": "integer",
+                                "native_type": "INTEGER",
+                                "nullable": False,
+                                "has_default": False,
+                                "enum_values": [],
+                            },
+                            {
+                                "name": "email",
+                                "logical_type": "string",
+                                "native_type": "TEXT",
+                                "nullable": False,
+                                "has_default": False,
+                                "enum_values": [],
+                            },
+                            {
+                                "name": "status",
+                                "logical_type": "enum",
+                                "native_type": "TEXT",
+                                "nullable": False,
+                                "has_default": False,
+                                "enum_values": ["active", "suspended"],
+                            },
+                        ],
+                        "foreign_keys": [],
+                    }
+                ],
+                "actions": [
+                    {
+                        "name": "get_customer",
+                        "input_schema": action_get_customer.input_schema,
+                        "implementation_kind": "mcp_tool",
+                        "implementation_ref": "get_customer",
+                        "effect": "read_only",
+                    }
+                ],
+            },
+            "table_row_counts": {"customers": 10},
+            "tool_definitions": tool_definitions,
+            "personal_data": personal_data,
+            "schema_sql": schema_sql,
+        }
+
+        class _FakeAlkInspection:
+            def __init__(self) -> None:
+                self.image_ref = PINNED_IMAGE
+                self.runtime = "sqlite_mcp"
+                self.probe_source = probe_source
+                self.resolved_image_digest = PINNED_IMAGE
+                self.source_model = source_model
+                self.table_row_counts = {"customers": 10}
+                self.tool_definitions = tool_definitions
+                self.personal_data = personal_data
+                self.schema_sql = schema_sql
+                self.stages = []
+                self.not_read = []
+
+            def model_dump(self, *, mode: str = "json") -> dict[str, Any]:
+                assert mode == "json"
+                return copy.deepcopy(dumped_payload)
+
+        return _FakeAlkInspection()
+
+    def _install_fake_alk_validator(self, monkeypatch) -> None:
+        """Install pure-Python ALK validator stubs when `fi` is absent (Platform CI)."""
+        import sys
+        import types
+
+        class _FakeContainerImageError(Exception):
+            def __init__(self, code: str, message: str) -> None:
+                super().__init__(message)
+                self.code = code
+                self.message = message
+
+        class _FakeContainerImageInspection:
+            def __init__(self, doc: dict[str, Any]) -> None:
+                self.doc = doc
+                self.source_model = SimpleNamespace(
+                    fingerprint=str(
+                        (doc.get("source_model") or {}).get("fingerprint") or ""
+                    )
+                )
+
+            @classmethod
+            def model_validate_json(cls, raw: bytes | str):
+                doc = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+                return cls(doc)
+
+        fake_ci = types.ModuleType("fi.alk.harness.container_image")
+        fake_ci.ContainerImageError = _FakeContainerImageError
+        fake_ci.ContainerImageInspection = _FakeContainerImageInspection
+
+        fake_wb = types.ModuleType("fi.alk.harness.container_image.world_builder")
+        fake_wb.validate_inspection_schema = lambda insp: (insp.source_model, "")
+
+        monkeypatch.setitem(sys.modules, "fi.alk.harness.container_image", fake_ci)
+        monkeypatch.setitem(
+            sys.modules, "fi.alk.harness.container_image.world_builder", fake_wb
+        )
+
+    def _create_reviewed_inspection(
+        self, organization, workspace, user, monkeypatch, *, probe_source="docker"
+    ):
+        self._install_fake_alk_validator(monkeypatch)
+        alk_insp = self._make_real_alk_inspection(probe_source=probe_source)
+        monkeypatch.setattr(
+            harness_image_worlds,
+            "_alk_inspect",
+            lambda image_ref, runtime, **_kw: alk_insp,
+        )
+        row = inspect_image_world(
+            organization,
+            workspace,
+            user,
+            image_ref=PINNED_IMAGE,
+            runtime="sqlite_mcp",
+            name="build_opt_b_world",
+            registry_auth={"username": "ro", "token": "secret_reg_tok_999"},
+        )
+        for sec in REVIEW_SECTIONS:
+            row = review_image_world(row, section=sec, approved=True)
+        return row
+
+    def test_build_happy_path_double_click_guards_staging_and_overview(
+        self, auth_client, organization, workspace, user, monkeypatch, settings
+    ):
+        import hashlib
+
+        from rest_framework.response import Response
+
+        from simulate.services import harness_designs, harness_environment
+        from simulate.services.harness_provider import HostedHarnessProvider
+        from simulate.services.hosted_harness import create_hosted_job
+
+        settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = True
+        row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch
+        )
+        # Ephemeral credentials must NEVER appear in alk_inspection.
+        assert "secret_reg_tok_999" not in json.dumps(row.alk_inspection)
+
+        submitted_jobs: list[HostedHarnessJob] = []
+
+        def fake_submit_design(self_prov, request, org, payload, idempotency_key):
+            job, _created = create_hosted_job(
+                org, payload, idempotency_key=idempotency_key, workspace=workspace
+            )
+            submitted_jobs.append(job)
+            from simulate.services.harness_provider import serialize_job
+
+            return Response(serialize_job(job), status=202)
+
+        monkeypatch.setattr(HostedHarnessProvider, "_submit_design", fake_submit_design)
+
+        client = auth_client
+        resp = client.post(
+            f"/simulate/api/harness-image-worlds/{row.id}/build/",
+            {"name": "build_opt_b_world"},
+            format="json",
+        )
+        assert resp.status_code == 202, resp.data
+        job_id = resp.data["job"]["job_id"]
+        row.refresh_from_db()
+        assert row.status == HarnessImageWorldInspection.Status.BUILDING
+        assert str(row.design_job_id) == job_id
+        assert len(submitted_jobs) == 1
+
+        job = submitted_jobs[0]
+        assert "secret_reg_tok_999" not in json.dumps(job.payload)
+        ci_ref = job.payload["metadata"]["design"]["container_image"]
+        assert ci_ref["inspection_id"] == str(row.id)
+        assert ci_ref["image_ref"] == PINNED_IMAGE
+
+        # GET response exposes design_job_id
+        get_resp = client.get(f"/simulate/api/harness-image-worlds/{row.id}/")
+        assert get_resp.status_code == 200
+        assert get_resp.data["design_job_id"] == job_id
+        assert get_resp.data["status"] == "building"
+
+        # Double-click replays existing active job (no second _submit_design call)
+        resp2 = client.post(
+            f"/simulate/api/harness-image-worlds/{row.id}/build/",
+            {"name": "build_opt_b_world"},
+            format="json",
+        )
+        assert resp2.status_code == 202
+        assert resp2.data["job"]["job_id"] == job_id
+        assert len(submitted_jobs) == 1
+
+        # Review, prove, and publish are rejected while BUILDING
+        with pytest.raises(HostedHarnessError) as rev_exc:
+            review_image_world(row, section="tables", approved=False)
+        assert rev_exc.value.status_code == 409
+        assert rev_exc.value.code == "build_in_progress"
+
+        with pytest.raises(HostedHarnessError) as prove_exc:
+            prove_image_world(row)
+        assert prove_exc.value.status_code == 409
+        assert prove_exc.value.code == "build_in_progress"
+
+        with pytest.raises(HostedHarnessError) as pub_exc:
+            publish_image_world(row)
+        assert pub_exc.value.status_code == 409
+        assert pub_exc.value.code == "build_in_progress"
+
+        # design_launch_for stages exact bytes matching sha256
+        launch = harness_designs.design_launch_for(job)
+        assert launch is not None
+        uploads = dict(launch.uploads)
+        assert harness_designs.CONTAINER_IMAGE_INSPECTION in uploads
+        staged_bytes = uploads[harness_designs.CONTAINER_IMAGE_INSPECTION]
+        assert hashlib.sha256(staged_bytes).hexdigest() == ci_ref["sha256"]
+
+        # Overview provenance works for a design job while building
+        prov = harness_environment._container_image_provenance(job)
+        assert prov is not None
+        assert prov["image_ref"] == PINNED_IMAGE
+        assert prov["runtime"] == "sqlite_mcp"
+
+        # Mutating alk_inspection mid-build causes design_launch_for -> 409 image_world_changed
+        HarnessImageWorldInspection.no_workspace_objects.filter(pk=row.pk).update(
+            alk_inspection={**row.alk_inspection, "schema_sql": "-- tampered"}
+        )
+        with pytest.raises(HostedHarnessError) as tamper_exc:
+            harness_designs.design_launch_for(job)
+        assert tamper_exc.value.status_code == 409
+        assert tamper_exc.value.code == "image_world_changed"
+
+    def test_build_refusals_and_usage_limit_releases_claim(
+        self, auth_client, organization, workspace, user, monkeypatch, settings
+    ):
+        from rest_framework.response import Response
+
+        from simulate.services.harness_provider import HostedHarnessProvider
+
+        settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = True
+        self._install_fake_alk_validator(monkeypatch)
+        client = auth_client
+
+        # 1. review_incomplete
+        alk_insp = self._make_real_alk_inspection()
+        monkeypatch.setattr(
+            harness_image_worlds, "_alk_inspect", lambda *_a, **_kw: alk_insp
+        )
+        unreviewed = inspect_image_world(
+            organization, workspace, user, image_ref=PINNED_IMAGE, runtime="sqlite_mcp"
+        )
+        r = client.post(
+            f"/simulate/api/harness-image-worlds/{unreviewed.id}/build/",
+            {},
+            format="json",
+        )
+        assert r.status_code == 409
+        assert r.data["error"] == "review_incomplete"
+
+        # 2. reinspect_required (pre-0162 row with alk_inspection=None)
+        for sec in REVIEW_SECTIONS:
+            unreviewed = review_image_world(unreviewed, section=sec, approved=True)
+        HarnessImageWorldInspection.no_workspace_objects.filter(
+            pk=unreviewed.pk
+        ).update(alk_inspection=None)
+        r = client.post(
+            f"/simulate/api/harness-image-worlds/{unreviewed.id}/build/",
+            {},
+            format="json",
+        )
+        assert r.status_code == 409
+        assert r.data["error"] == "reinspect_required"
+
+        # 3. fixture_build_refused
+        fix_row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch, probe_source="fixture"
+        )
+        r = client.post(
+            f"/simulate/api/harness-image-worlds/{fix_row.id}/build/", {}, format="json"
+        )
+        assert r.status_code == 409
+        assert r.data["error"] == "fixture_build_refused"
+
+        # 4. Usage limit (429/402) releases BUILDING claim back to INSPECTED
+        ok_row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch
+        )
+        monkeypatch.setattr(
+            HostedHarnessProvider,
+            "_submit_design",
+            lambda *_a, **_kw: Response({"error": "limit"}, status=429),
+        )
+        r = client.post(
+            f"/simulate/api/harness-image-worlds/{ok_row.id}/build/", {}, format="json"
+        )
+        assert r.status_code == 429
+        ok_row.refresh_from_db()
+        assert ok_row.status == HarnessImageWorldInspection.Status.INSPECTED
+        assert ok_row.design_job_id is None
+
+        # 5. Feature flag off -> 503
+        settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = False
+        r = client.post(
+            f"/simulate/api/harness-image-worlds/{ok_row.id}/build/", {}, format="json"
+        )
+        assert r.status_code == 503
+
+    def test_complete_design_settles_row_rejects_mismatch_without_orphans_and_continues(
+        self, auth_client, organization, workspace, user, monkeypatch, tmp_path
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone as dj_timezone
+        from rest_framework.response import Response
+
+        from simulate.models import (
+            HarnessEnvironmentRelease,
+            HarnessSuiteRelease,
+            HostedHarnessAttempt,
+            HostedHarnessConversation,
+            HostedHarnessJob,
+        )
+        from simulate.services import harness_designs
+        from simulate.services.harness_provider import (
+            HostedHarnessProvider,
+            serialize_job,
+        )
+        from simulate.services.hosted_harness import create_hosted_job
+
+        row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch
+        )
+        build = harness_image_worlds.claim_image_world_build(row)
+        job, _ = create_hosted_job(
+            organization,
+            build.payload,
+            idempotency_key=build.idempotency_key,
+            workspace=workspace,
+        )
+        harness_image_worlds.bind_image_world_build(row, job)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            state=HostedHarnessAttempt.State.RUNNING,
+            expires_at=dj_timezone.now() + timedelta(hours=1),
+        )
+
+        # 1. Failed design settles row back to INSPECTED while keeping design_job FK
+        out_fail = tmp_path / "out_fail"
+        out_fail.mkdir()
+        (out_fail / "result.json").write_text(
+            json.dumps(
+                {
+                    "status": "failed",
+                    "attempt_id": str(attempt.id),
+                    "failure": {"code": "design_waiting", "message": "parked"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        harness_designs.complete_design(attempt, out_fail)
+        row.refresh_from_db()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert row.status == HarnessImageWorldInspection.Status.INSPECTED
+        assert row.design_job_id == job.id
+
+        # 2. continued_payload preserves container_image and continue_design re-binds row
+        HostedHarnessConversation.no_workspace_objects.update_or_create(
+            job=job,
+            defaults={
+                "organization": organization,
+                "workspace": workspace,
+                "latest_workspace_object_key": "checkpoints/design.tar.gz",
+            },
+        )
+        cont_payload = harness_designs.continued_payload(organization, job)
+        assert (
+            cont_payload["metadata"]["design"]["container_image"]
+            == job.payload["metadata"]["design"]["container_image"]
+        )
+
+        def fake_submit_continue(self_prov, request, org, payload, idempotency_key):
+            new_job, _ = create_hosted_job(
+                org, payload, idempotency_key=idempotency_key, workspace=workspace
+            )
+            return Response(serialize_job(new_job), status=202)
+
+        monkeypatch.setattr(
+            HostedHarnessProvider, "_submit_design", fake_submit_continue
+        )
+        client = auth_client
+        cont_resp = client.post(
+            f"/simulate/api/harness-environment-designs/{job.id}/continue/",
+            {"idempotency_key": f"cont-{uuid.uuid4().hex}"},
+            format="json",
+        )
+        assert cont_resp.status_code == 202, cont_resp.data
+        new_job_id = cont_resp.data["job"]["job_id"]
+        row.refresh_from_db()
+        assert str(row.design_job_id) == new_job_id
+        assert row.status == HarnessImageWorldInspection.Status.BUILDING
+
+        # 3. Manifest mismatch in register_release -> 409 container_image_changed & ZERO orphan rows
+        new_job = HostedHarnessJob.no_workspace_objects.get(id=new_job_id)
+        new_job.current_attempt_number = 1
+        new_job.save(update_fields=["current_attempt_number"])
+        attempt2 = HostedHarnessAttempt.no_workspace_objects.create(
+            job=new_job,
+            attempt_number=1,
+            state=HostedHarnessAttempt.State.RUNNING,
+            expires_at=dj_timezone.now() + timedelta(hours=1),
+        )
+        env_count_before = HarnessEnvironmentRelease.no_workspace_objects.count()
+        suite_count_before = HarnessSuiteRelease.no_workspace_objects.count()
+
+        monkeypatch.setattr(
+            harness_releases,
+            "_checked_environment",
+            lambda _p: {
+                "digest": "sha256:" + "a" * 64,
+                "name": "tampered",
+                "metadata": {"source_kind": "container_image", "image_ref": "wrong"},
+            },
+        )
+        monkeypatch.setattr(
+            harness_releases,
+            "_checked_suite",
+            lambda _p, _ed: (
+                {
+                    "digest": "sha256:" + "b" * 64,
+                    "name": "tampered_base",
+                    "metadata": {},
+                },
+                {},
+            ),
+        )
+        out_bad = tmp_path / "out_bad"
+        (out_bad / "environment").mkdir(parents=True)
+        (out_bad / "suite").mkdir(parents=True)
+        (out_bad / "result.json").write_text(
+            json.dumps(
+                {
+                    "status": "completed",
+                    "attempt_id": str(attempt2.id),
+                    "environment": {"digest": "sha256:" + "a" * 64, "name": "tampered"},
+                    "suite": {"digest": "sha256:" + "b" * 64, "name": "tampered_base"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        harness_designs.complete_design(attempt2, out_bad)
+        new_job.refresh_from_db()
+        assert new_job.state == HostedHarnessJob.State.FAILED
+        assert new_job.failure["code"] == "container_image_changed"
+        assert (
+            HarnessEnvironmentRelease.no_workspace_objects.count() == env_count_before
+        )
+        assert HarnessSuiteRelease.no_workspace_objects.count() == suite_count_before
+
+    def test_legacy_extract_and_rebuild_preserves_enum_values(self, monkeypatch):
+        import sys
+        import types
+        from dataclasses import dataclass
+        from enum import StrEnum
+
+        class FakeLogicalType(StrEnum):
+            STRING = "string"
+            INTEGER = "integer"
+            FLOAT = "float"
+            BOOLEAN = "boolean"
+            DATETIME = "datetime"
+            JSON = "json"
+            ENUM = "enum"
+
+        @dataclass(frozen=True)
+        class FakeForeignKey:
+            columns: tuple[str, ...]
+            referenced_table: str
+            referenced_columns: tuple[str, ...]
+
+        @dataclass(frozen=True)
+        class FakeSourceColumn:
+            name: str
+            logical_type: FakeLogicalType
+            native_type: str
+            nullable: bool = True
+            has_default: bool = False
+            default_expression: str | None = None
+            enum_values: tuple[str, ...] = ()
+
+        @dataclass(frozen=True)
+        class FakeSourceTable:
+            name: str
+            primary_key: tuple[str, ...]
+            columns: tuple[FakeSourceColumn, ...]
+            foreign_keys: tuple[FakeForeignKey, ...] = ()
+
+        @dataclass(frozen=True)
+        class FakeSourceAction:
+            name: str
+            input_schema: dict[str, Any]
+            implementation_kind: str
+            implementation_ref: str
+            effect: str
+
+        @dataclass(frozen=True)
+        class FakeSourceModel:
+            fingerprint: str
+            source_digest: str
+            engine: str
+            tables: tuple[FakeSourceTable, ...]
+            actions: tuple[FakeSourceAction, ...]
+
+            @classmethod
+            def create(cls, **kwargs):
+                return cls(fingerprint="sha256:" + "0" * 64, **kwargs)
+
+        class FakeInspectionCls:
+            def __init__(self, source_model):
+                self.source_model = source_model
+
+            @classmethod
+            def model_validate(cls, payload):
+                return cls(source_model=payload["source_model"])
+
+        fake_sm = types.ModuleType("fi.alk.harness.source_model")
+        fake_sm.LogicalType = FakeLogicalType
+        fake_sm.ForeignKey = FakeForeignKey
+        fake_sm.SourceColumn = FakeSourceColumn
+        fake_sm.SourceTable = FakeSourceTable
+        fake_sm.SourceAction = FakeSourceAction
+        fake_sm.SourceModel = FakeSourceModel
+        monkeypatch.setitem(sys.modules, "fi.alk.harness.source_model", fake_sm)
+
+        alk_insp = self._make_real_alk_inspection()
+        extracted = harness_image_worlds._extract_tables(
+            alk_insp.source_model, alk_insp.table_row_counts
+        )
+        status_col = next(c for c in extracted[0]["columns"] if c["name"] == "status")
+        assert status_col["enum_values"] == ["active", "suspended"]
+
+        # Legacy snapshot without alk_inspection preserves LogicalType.ENUM + enum_values
+        legacy_snap = harness_image_worlds._InspectionSnapshot(
+            image_ref=PINNED_IMAGE,
+            runtime="sqlite_mcp",
+            probe_source="docker",
+            resolved_image_digest=PINNED_IMAGE,
+            tables=extracted,
+            tools=harness_image_worlds._extract_tools(
+                alk_insp.tool_definitions, alk_insp.source_model, runtime="sqlite_mcp"
+            ),
+            personal_data=[],
+            relationships=[],
+            not_read=[],
+            schema_sql=alk_insp.schema_sql,
+            alk_inspection=None,
+        )
+        rebuilt = harness_image_worlds._build_alk_inspection(
+            FakeInspectionCls, legacy_snap
+        )
+        rebuilt_status = next(
+            c for c in rebuilt.source_model.tables[0].columns if c.name == "status"
+        )
+        assert rebuilt_status.logical_type == FakeLogicalType.ENUM
+        assert rebuilt_status.enum_values == ("active", "suspended")
+
+    def test_rebuild_after_failed_or_canceled_job_creates_fresh_job_and_heals_stale_building(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tmp_path,
+    ):
+        """P0-1 + P1-1: Rebuilding after failure/cancel mints a new job and heals stale BUILDING rows."""
+        settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = True
+        from datetime import timedelta
+
+        from django.utils import timezone as dj_timezone
+        from rest_framework.response import Response
+
+        from simulate.models import HostedHarnessAttempt, HostedHarnessJob
+        from simulate.services import harness_designs
+        from simulate.services.harness_provider import (
+            HostedHarnessProvider,
+            serialize_job,
+        )
+        from simulate.services.hosted_harness import (
+            create_hosted_job,
+            request_cancellation,
+        )
+
+        row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch
+        )
+
+        def fake_submit(self_prov, request, org, payload, idempotency_key):
+            job, _ = create_hosted_job(
+                org, payload, idempotency_key=idempotency_key, workspace=workspace
+            )
+            return Response(serialize_job(job), status=202)
+
+        monkeypatch.setattr(HostedHarnessProvider, "_submit_design", fake_submit)
+
+        # 1. First build -> job1
+        r1 = auth_client.post(
+            f"/simulate/api/harness-image-worlds/{row.id}/build/", {}, format="json"
+        )
+        assert r1.status_code == 202, r1.data
+        job1_id = r1.data["job"]["job_id"]
+        job1 = HostedHarnessJob.no_workspace_objects.get(id=job1_id)
+
+        # Fail job1 via complete_design -> row settles to INSPECTED
+        job1.current_attempt_number = 1
+        job1.save(update_fields=["current_attempt_number"])
+        att1 = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job1,
+            attempt_number=1,
+            state=HostedHarnessAttempt.State.RUNNING,
+            expires_at=dj_timezone.now() + timedelta(hours=1),
+        )
+        out_fail = tmp_path / "fail1"
+        out_fail.mkdir()
+        (out_fail / "result.json").write_text(
+            json.dumps(
+                {
+                    "status": "failed",
+                    "attempt_id": str(att1.id),
+                    "failure": {"code": "design_unfinished", "message": "timed out"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        harness_designs.complete_design(att1, out_fail)
+        row.refresh_from_db()
+        assert row.status == HarnessImageWorldInspection.Status.INSPECTED
+        assert str(row.design_job_id) == job1_id
+
+        # 2. P0-1: Rebuild without changing reviews MUST create a brand-new job (not replay job1!)
+        r2 = auth_client.post(
+            f"/simulate/api/harness-image-worlds/{row.id}/build/", {}, format="json"
+        )
+        assert r2.status_code == 202, r2.data
+        job2_id = r2.data["job"]["job_id"]
+        assert job2_id != job1_id
+        row.refresh_from_db()
+        assert row.status == HarnessImageWorldInspection.Status.BUILDING
+        assert str(row.design_job_id) == job2_id
+
+        # 3. P1-1: Cancel job2 without complete_design -> row DB is still BUILDING,
+        #    but GET reports 'inspected' (pure read), review succeeds, and Build creates job3!
+        job2 = HostedHarnessJob.no_workspace_objects.get(id=job2_id)
+        request_cancellation(job2, "user_canceled")
+        job2.refresh_from_db()
+        if job2.state != HostedHarnessJob.State.CANCELED:
+            job2.state = HostedHarnessJob.State.CANCELED
+            job2.save(update_fields=["state"])
+
+        get_r = auth_client.get(f"/simulate/api/harness-image-worlds/{row.id}/")
+        assert get_r.status_code == 200
+        assert get_r.data["status"] == "inspected"
+
+        # Review heals the stale BUILDING row and succeeds
+        rev_r = auth_client.post(
+            f"/simulate/api/harness-image-worlds/{row.id}/review/",
+            {"section": "tables", "approved": True},
+            format="json",
+        )
+        assert rev_r.status_code == 200, rev_r.data
+        row.refresh_from_db()
+        assert row.status == HarnessImageWorldInspection.Status.INSPECTED
+
+        # Third build creates job3 != job2
+        r3 = auth_client.post(
+            f"/simulate/api/harness-image-worlds/{row.id}/build/", {}, format="json"
+        )
+        assert r3.status_code == 202, r3.data
+        assert r3.data["job"]["job_id"] != job2_id
+
+    def test_continue_design_guards_sha_supersession_and_sets_building_before_launch(
+        self, auth_client, organization, workspace, user, monkeypatch
+    ):
+        """P1-2: continue_design refuses sha drift & supersession up front, and sets BUILDING before submit."""
+        from rest_framework.response import Response
+
+        from simulate.models import HostedHarnessConversation, HostedHarnessJob
+        from simulate.services import harness_designs
+        from simulate.services.harness_provider import (
+            HostedHarnessProvider,
+            serialize_job,
+        )
+        from simulate.services.hosted_harness import create_hosted_job
+
+        row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch
+        )
+        build1 = harness_image_worlds.claim_image_world_build(row)
+        job1, _ = create_hosted_job(
+            organization,
+            build1.payload,
+            idempotency_key=build1.idempotency_key,
+            workspace=workspace,
+        )
+        harness_image_worlds.bind_image_world_build(row, job1)
+        job1.state = HostedHarnessJob.State.FAILED
+        job1.failure = {"code": "design_waiting", "message": "parked"}
+        job1.save(update_fields=["state", "failure"])
+        HostedHarnessConversation.no_workspace_objects.update_or_create(
+            job=job1,
+            defaults={
+                "organization": organization,
+                "workspace": workspace,
+                "latest_workspace_object_key": "checkpoints/design.tar.gz",
+            },
+        )
+        row.status = HarnessImageWorldInspection.Status.INSPECTED
+        row.save(update_fields=["status"])
+
+        # 1. Changing PII action after job1 started -> continue returns 409 BEFORE any new job is created
+        jobs_before = HostedHarnessJob.no_workspace_objects.count()
+        harness_image_worlds.review_image_world(
+            row,
+            section="personal_data",
+            approved=True,
+            personal_data_actions={"customers.email": "drop_column"},
+        )
+        r_drift = auth_client.post(
+            f"/simulate/api/harness-environment-designs/{job1.id}/continue/",
+            {"idempotency_key": f"cont-drift-{uuid.uuid4().hex}"},
+            format="json",
+        )
+        assert r_drift.status_code == 409, r_drift.data
+        assert r_drift.data["error"] == "image_world_changed"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs_before
+
+        # Restore PII action so sha matches again
+        harness_image_worlds.review_image_world(
+            row,
+            section="personal_data",
+            approved=True,
+            personal_data_actions={"customers.email": "replace_with_generated_data"},
+        )
+
+        # 2. If a newer build owns the row, continuing job1 is refused with 409
+        other_job, _ = create_hosted_job(
+            organization,
+            build1.payload,
+            idempotency_key=f"other-build-{uuid.uuid4().hex}",
+            workspace=workspace,
+        )
+        other_job.state = HostedHarnessJob.State.RUNNING
+        other_job.save(update_fields=["state"])
+        row.design_job = other_job
+        row.status = HarnessImageWorldInspection.Status.BUILDING
+        row.save(update_fields=["design_job", "status"])
+        r_superseded = auth_client.post(
+            f"/simulate/api/harness-environment-designs/{job1.id}/continue/",
+            {"idempotency_key": f"cont-sup-{uuid.uuid4().hex}"},
+            format="json",
+        )
+        assert r_superseded.status_code == 409, r_superseded.data
+        assert r_superseded.data["error"] == "build_in_progress"
+
+        # 3. Happy path: row is ALREADY BUILDING inside _submit_design (no launch race!)
+        row.design_job = job1
+        row.status = HarnessImageWorldInspection.Status.INSPECTED
+        row.save(update_fields=["design_job", "status"])
+
+        observed_status_during_submit = []
+
+        def fake_submit_checks_building(
+            self_prov, request, org, payload, idempotency_key
+        ):
+            row.refresh_from_db()
+            observed_status_during_submit.append(row.status)
+            new_job, _ = create_hosted_job(
+                org, payload, idempotency_key=idempotency_key, workspace=workspace
+            )
+            # Launch right inside submit (before bind_image_world_build!) MUST succeed!
+            launch = harness_designs.design_launch_for(new_job)
+            assert harness_designs.CONTAINER_IMAGE_INSPECTION in dict(launch.uploads)
+            return Response(serialize_job(new_job), status=202)
+
+        import io
+        import tarfile
+
+        from simulate.services import hosted_harness_conversation
+
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz"):
+            pass
+        empty_tar_gz = buf.getvalue()
+        monkeypatch.setattr(
+            hosted_harness_conversation,
+            "load_workspace_archive",
+            lambda _conv: empty_tar_gz,
+        )
+        monkeypatch.setattr(
+            HostedHarnessProvider, "_submit_design", fake_submit_checks_building
+        )
+        r_ok = auth_client.post(
+            f"/simulate/api/harness-environment-designs/{job1.id}/continue/",
+            {"idempotency_key": f"cont-ok-{uuid.uuid4().hex}"},
+            format="json",
+        )
+        assert r_ok.status_code == 202, r_ok.data
+        assert observed_status_during_submit == [
+            HarnessImageWorldInspection.Status.BUILDING
+        ]
+        row.refresh_from_db()
+        assert str(row.design_job_id) == r_ok.data["job"]["job_id"]
+
+    def test_complete_design_success_accepts_valid_container_release_and_publishes_row(
+        self, organization, workspace, user, monkeypatch, tmp_path
+    ):
+        """P1-3: register_release accepts a valid container manifest and complete_design publishes the row."""
+        from datetime import timedelta
+
+        from django.utils import timezone as dj_timezone
+
+        from simulate.models import (
+            HarnessEnvironmentRelease,
+            HarnessSuiteRelease,
+            HostedHarnessAttempt,
+            HostedHarnessJob,
+        )
+        from simulate.services import harness_designs
+        from simulate.services.hosted_harness import create_hosted_job
+
+        row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch
+        )
+        build = harness_image_worlds.claim_image_world_build(row)
+        job, _ = create_hosted_job(
+            organization,
+            build.payload,
+            idempotency_key=build.idempotency_key,
+            workspace=workspace,
+        )
+        harness_image_worlds.bind_image_world_build(row, job)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            state=HostedHarnessAttempt.State.RUNNING,
+            expires_at=dj_timezone.now() + timedelta(hours=1),
+        )
+
+        # Build valid sealed environment + suite directories matching expected container_image ref
+        ci_ref = job.payload["metadata"]["design"]["container_image"]
+        out_ok = tmp_path / "out_ok"
+        env_dir = out_ok / "environment"
+        suite_dir = out_ok / "suite"
+        env_dir.mkdir(parents=True)
+        suite_dir.mkdir(parents=True)
+
+        (env_dir / "tools.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "name": "get_customer",
+                        "description": "Fetch customer",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"id": {"type": "integer"}},
+                            "required": ["id"],
+                        },
+                        "mutates_state": False,
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        (env_dir / "policy.json").write_text(
+            json.dumps({"rules": []}), encoding="utf-8"
+        )
+        env_files = [
+            {
+                "path": p.relative_to(env_dir).as_posix(),
+                "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+                "size": len(p.read_bytes()),
+            }
+            for p in sorted(env_dir.rglob("*"))
+            if p.is_file()
+        ]
+        env_manifest = {
+            "schema_version": harness_releases.ENVIRONMENT_RELEASE_SCHEMA,
+            "name": row.name,
+            "metadata": {
+                "source_kind": "container_image",
+                "image_ref": ci_ref["image_ref"],
+                "resolved_image_digest": ci_ref["resolved_image_digest"],
+                "runtime": ci_ref["runtime"],
+                "source_model_fingerprint": ci_ref["source_model_fingerprint"],
+                "inspected_at": ci_ref["inspected_at"],
+                "proof": {
+                    "all_passed": True,
+                    "checks": [
+                        {"name": name, "passed": True, "detail": f"{name} ok"}
+                        for name in CHECK_NAMES
+                    ],
+                },
+            },
+            "files": env_files,
+        }
+        env_manifest["digest"] = harness_releases._release_digest(env_manifest)
+        (env_dir / "release.json").write_text(
+            json.dumps(env_manifest), encoding="utf-8"
+        )
+
+        suite_digest = _write_sealed_suite_dir(
+            suite_dir,
+            name=f"{row.name}_base",
+            env_digest=env_manifest["digest"],
+            scenario_keys=["sc-1", "sc-2", "sc-3"],
+        )
+        (out_ok / "result.json").write_text(
+            json.dumps(
+                {
+                    "status": "completed",
+                    "attempt_id": str(attempt.id),
+                    "environment": {
+                        "digest": env_manifest["digest"],
+                        "name": row.name,
+                    },
+                    "suite": {
+                        "digest": suite_digest,
+                        "name": f"{row.name}_base",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        stored_blobs: dict[str, bytes] = {}
+        monkeypatch.setattr(
+            harness_releases,
+            "_upload",
+            lambda key, blob: stored_blobs.__setitem__(key, bytes(blob)),
+        )
+        monkeypatch.setattr(
+            harness_releases,
+            "_download",
+            lambda key: stored_blobs[key],
+        )
+        completed = harness_designs.complete_design(attempt, out_ok)
+        assert completed.state == HostedHarnessJob.State.COMPLETED, completed.failure
+
+        row.refresh_from_db()
+        assert row.status == HarnessImageWorldInspection.Status.PUBLISHED
+        assert row.release_id is not None
+        assert row.release_digest == env_manifest["digest"]
+        assert row.suite_digest == suite_digest
+        assert row.scenario_count == 3
+        assert row.checks == dict.fromkeys(CHECK_NAMES, "passed")
+        assert all(row.check_details.get(name) == f"{name} ok" for name in CHECK_NAMES)
+        assert HarnessEnvironmentRelease.no_workspace_objects.filter(
+            id=row.release_id
+        ).exists()
+        assert HarnessSuiteRelease.no_workspace_objects.filter(
+            digest=suite_digest
+        ).exists()
+
+        # Sealed suite scenarios are indexed and a contract stage output is synthesized
+        # so the EnvironmentWorkspace Scenarios, World, and Overview tabs populate cleanly.
+        from simulate.models import HostedHarnessScenario
+
+        assert completed.scenario_count == 3
+        assert (
+            HostedHarnessScenario.no_workspace_objects.filter(job=completed).count()
+            == 3
+        )
+        assert any(
+            isinstance(o, dict) and o.get("kind") == "contract"
+            for o in (completed.stage_outputs or [])
+        )
+        detail = harness_environment.environment_detail(completed)
+        assert detail["contract"] is not None
+        assert (
+            detail["overview"]["container_image"]["resolved_image_digest"]
+            == (ci_ref["resolved_image_digest"])
+        )
+
+        prov = harness_environment._container_image_provenance(completed)
+        assert prov is not None
+        assert prov["image_ref"] == ci_ref["image_ref"]
+        assert prov["resolved_image_digest"] == ci_ref["resolved_image_digest"]
+        assert prov["runtime"] == ci_ref["runtime"]
+
+    def test_complete_design_scenario_indexing_error_rolls_back_savepoint_and_publishes(
+        self, organization, workspace, user, monkeypatch, tmp_path
+    ):
+        """P1-A: a DB/indexing failure inside complete_design rolls back its own savepoint without aborting completion."""
+        from datetime import timedelta
+
+        from django.db import DatabaseError
+        from django.utils import timezone as dj_timezone
+
+        from simulate.models import (
+            HostedHarnessAttempt,
+            HostedHarnessJob,
+            HostedHarnessScenario,
+        )
+        from simulate.services import harness_designs
+        from simulate.services.hosted_harness import create_hosted_job
+
+        row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch
+        )
+        build = harness_image_worlds.claim_image_world_build(row)
+        job, _ = create_hosted_job(
+            organization,
+            build.payload,
+            idempotency_key=build.idempotency_key,
+            workspace=workspace,
+        )
+        harness_image_worlds.bind_image_world_build(row, job)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            state=HostedHarnessAttempt.State.RUNNING,
+            expires_at=dj_timezone.now() + timedelta(hours=1),
+        )
+        ci_ref = job.payload["metadata"]["design"]["container_image"]
+
+        out_dir = tmp_path / "design_out_savepoint"
+        env_dir = out_dir / "environment"
+        suite_dir = out_dir / "suite"
+        env_dir.mkdir(parents=True)
+        suite_dir.mkdir(parents=True)
+        (env_dir / "tools.json").write_text("[]", encoding="utf-8")
+        (env_dir / "policy.json").write_text(
+            json.dumps({"rules": []}), encoding="utf-8"
+        )
+        env_files = [
+            {
+                "path": p.relative_to(env_dir).as_posix(),
+                "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+                "size": len(p.read_bytes()),
+            }
+            for p in sorted(env_dir.rglob("*"))
+            if p.is_file()
+        ]
+        env_manifest = {
+            "schema_version": harness_releases.ENVIRONMENT_RELEASE_SCHEMA,
+            "name": row.name,
+            "metadata": {
+                "source_kind": "container_image",
+                "image_ref": ci_ref["image_ref"],
+                "resolved_image_digest": ci_ref["resolved_image_digest"],
+                "runtime": ci_ref["runtime"],
+                "source_model_fingerprint": ci_ref["source_model_fingerprint"],
+                "inspected_at": ci_ref["inspected_at"],
+                "proof": {
+                    "all_passed": True,
+                    "checks": [
+                        {"name": name, "passed": True, "detail": f"{name} ok"}
+                        for name in CHECK_NAMES
+                    ],
+                },
+            },
+            "files": env_files,
+        }
+        env_manifest["digest"] = harness_releases._release_digest(env_manifest)
+        (env_dir / "release.json").write_text(
+            json.dumps(env_manifest), encoding="utf-8"
+        )
+        suite_digest = _write_sealed_suite_dir(
+            suite_dir,
+            name=f"{row.name}_base",
+            env_digest=env_manifest["digest"],
+            scenario_keys=["sp-1", "sp-2"],
+        )
+        (out_dir / "result.json").write_text(
+            json.dumps(
+                {
+                    "status": "completed",
+                    "attempt_id": str(attempt.id),
+                    "environment": {"digest": env_manifest["digest"], "name": row.name},
+                    "suite": {"digest": suite_digest, "name": f"{row.name}_base"},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        stored_blobs: dict[str, bytes] = {}
+        monkeypatch.setattr(
+            harness_releases,
+            "_upload",
+            lambda key, blob: stored_blobs.__setitem__(key, bytes(blob)),
+        )
+        monkeypatch.setattr(
+            harness_releases,
+            "_download",
+            lambda key: stored_blobs[key],
+        )
+
+        def _partial_then_fail(target_job, suite_rel, *, prune=False):
+            HostedHarnessScenario.no_workspace_objects.create(
+                job=target_job,
+                organization=target_job.organization,
+                workspace=target_job.workspace,
+                scenario_key="partial-row",
+                number=1,
+                name="Partial Scenario",
+                instruction="Should roll back via savepoint",
+            )
+            raise DatabaseError("simulated scenario index db failure")
+
+        monkeypatch.setattr(
+            harness_designs, "index_suite_release_scenarios", _partial_then_fail
+        )
+
+        completed = harness_designs.complete_design(attempt, out_dir)
+        assert completed.state == HostedHarnessJob.State.COMPLETED, completed.failure
+        assert (
+            HostedHarnessScenario.no_workspace_objects.filter(job=completed).count()
+            == 0
+        )
+        row.refresh_from_db()
+        assert row.status == HarnessImageWorldInspection.Status.PUBLISHED
+        assert row.release_digest == env_manifest["digest"]
+
+    def test_complete_design_preserves_existing_checkpointed_contract_and_indexes_scenarios(
+        self, organization, workspace, user, monkeypatch, tmp_path
+    ):
+        """P2-e: an interactive design keeps its checkpointed contract while still indexing sealed scenarios."""
+        from datetime import timedelta
+
+        from django.utils import timezone as dj_timezone
+
+        from simulate.models import (
+            HostedHarnessAttempt,
+            HostedHarnessJob,
+            HostedHarnessScenario,
+        )
+        from simulate.services import harness_designs
+        from simulate.services.hosted_harness import create_hosted_job
+
+        payload = harness_designs.design_payload(
+            organization,
+            name="interactive_world",
+            requirements="Interactive build",
+            modality="chat",
+        )
+        job, _ = create_hosted_job(
+            organization,
+            payload,
+            idempotency_key="interactive-contract-preserve",
+            workspace=workspace,
+        )
+        existing_contract = {
+            "id": "checkpoint-contract",
+            "kind": "contract",
+            "title": "Contract",
+            "summary": "Checkpointed interactive contract",
+            "data": {"one_liner": "Checkpointed interactive contract"},
+        }
+        job.stage_outputs = [existing_contract]
+        job.current_attempt_number = 1
+        job.save(update_fields=["stage_outputs", "current_attempt_number"])
+
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            state=HostedHarnessAttempt.State.RUNNING,
+            expires_at=dj_timezone.now() + timedelta(hours=1),
+        )
+
+        out_dir = tmp_path / "design_out_interactive"
+        env_dir = out_dir / "environment"
+        suite_dir = out_dir / "suite"
+        env_dir.mkdir(parents=True)
+        suite_dir.mkdir(parents=True)
+        (env_dir / "tools.json").write_text("[]", encoding="utf-8")
+        (env_dir / "policy.json").write_text(
+            json.dumps({"rules": []}), encoding="utf-8"
+        )
+        env_files = [
+            {
+                "path": p.relative_to(env_dir).as_posix(),
+                "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+                "size": len(p.read_bytes()),
+            }
+            for p in sorted(env_dir.rglob("*"))
+            if p.is_file()
+        ]
+        env_manifest = {
+            "schema_version": harness_releases.ENVIRONMENT_RELEASE_SCHEMA,
+            "name": "interactive_world",
+            "files": env_files,
+        }
+        env_manifest["digest"] = harness_releases._release_digest(env_manifest)
+        (env_dir / "release.json").write_text(
+            json.dumps(env_manifest), encoding="utf-8"
+        )
+        suite_digest = _write_sealed_suite_dir(
+            suite_dir,
+            name="interactive_world_base",
+            env_digest=env_manifest["digest"],
+            scenario_keys=["int-1", "int-2"],
+        )
+        (out_dir / "result.json").write_text(
+            json.dumps(
+                {
+                    "status": "completed",
+                    "attempt_id": str(attempt.id),
+                    "environment": {
+                        "digest": env_manifest["digest"],
+                        "name": "interactive_world",
+                    },
+                    "suite": {
+                        "digest": suite_digest,
+                        "name": "interactive_world_base",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        stored_blobs: dict[str, bytes] = {}
+        monkeypatch.setattr(
+            harness_releases,
+            "_upload",
+            lambda key, blob: stored_blobs.__setitem__(key, bytes(blob)),
+        )
+        monkeypatch.setattr(
+            harness_releases,
+            "_download",
+            lambda key: stored_blobs[key],
+        )
+
+        completed = harness_designs.complete_design(attempt, out_dir)
+        assert completed.state == HostedHarnessJob.State.COMPLETED, completed.failure
+        contracts = [
+            o for o in (completed.stage_outputs or []) if o.get("kind") == "contract"
+        ]
+        assert len(contracts) == 1
+        assert contracts[0]["id"] == "checkpoint-contract"
+        assert (
+            HostedHarnessScenario.no_workspace_objects.filter(job=completed).count()
+            == 2
         )

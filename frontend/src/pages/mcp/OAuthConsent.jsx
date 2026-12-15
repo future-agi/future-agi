@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import { Alert, Button, Head, Ic, Wait } from "src/sections/auth/signal/parts";
+import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
 import axios from "src/utils/axios";
 import { endpoints } from "src/utils/axios";
 import { safeOAuthRedirectUrl } from "src/utils/oauth-redirect";
@@ -134,6 +136,36 @@ export default function OAuthConsent() {
     fetchConsentData();
   }, [isNewFlow, requestId, clientId, redirectUri, responseType, scope, state]);
 
+  // The permission list scrolls inside the card, and many systems hide
+  // scrollbars until someone scrolls. While part of the list is still below,
+  // a fade and a short line over its bottom edge say so.
+  const scrollRef = useRef(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+
+  const updateMoreBelow = useCallback(() => {
+    const list = scrollRef.current;
+    setMoreBelow(
+      Boolean(list) &&
+        list.scrollHeight - list.scrollTop - list.clientHeight > 1,
+    );
+  }, []);
+
+  // Measure again once the list is on screen and whenever the list or its
+  // content resizes (a window resize, or text reflowing once fonts load).
+  useEffect(() => {
+    updateMoreBelow();
+    const list = scrollRef.current;
+    if (!list) return undefined;
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateMoreBelow);
+      return () => window.removeEventListener("resize", updateMoreBelow);
+    }
+    const observer = new ResizeObserver(updateMoreBelow);
+    observer.observe(list);
+    Array.from(list.children).forEach((child) => observer.observe(child));
+    return () => observer.disconnect();
+  }, [updateMoreBelow, loading, error, consentData]);
+
   const handleToggleGroup = (slug) => {
     setSelectedGroups((prev) => ({ ...prev, [slug]: !prev[slug] }));
   };
@@ -212,63 +244,149 @@ export default function OAuthConsent() {
       )}
 
       {!loading && !error && consentData && (
-        <>
-          <Head
-            center
-            title="Authorize MCP Connection"
-            sub={
-              <>
-                <b className="sg-em">{consentData.client_name}</b> wants to
-                access your Future AGI account
-              </>
-            }
-          />
-          <div className="sg-field">
-            <div className="sg-label">
-              <span>
-                Permissions ({selectedCount} of {totalCount})
-              </span>
+        // The card limits its height and the list scrolls inside it, so the
+        // header and the Deny/Authorize footer always stay on screen.
+        <div
+          data-testid="mcp-consent-card"
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+            maxHeight: "90dvh",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              minHeight: 0,
+              gap: 16,
+            }}
+          >
+            <div style={{ flexShrink: 0 }}>
+              <Head
+                center
+                title="Authorize MCP Connection"
+                sub={
+                  <>
+                    <b className="sg-em">{consentData.client_name}</b> wants to
+                    access your Future AGI account
+                  </>
+                }
+              />
             </div>
-            <div className="sg-opts sg-scroll">
-              {(consentData.available_groups || []).map((group) => (
-                <label
-                  key={group.slug}
-                  className={`sg-opt goal ${selectedGroups[group.slug] ? "on" : ""}`}
+            <div
+              data-testid="mcp-consent-scroll"
+              ref={scrollRef}
+              onScroll={updateMoreBelow}
+              className="sg-scroll"
+              style={{ overflow: "auto", minHeight: 0 }}
+            >
+              {isNewFlow ? (
+                // In this flow the editor's tool list comes from the person's
+                // MCP Server settings, not from a choice made here, so the
+                // page only says where that list is set. The approval still
+                // sends the groups the server pre-selected (see handleConsent).
+                <p
+                  className="sg-sub sg-center"
+                  data-testid="mcp-consent-tools-note"
                 >
-                  <input
-                    type="checkbox"
-                    checked={!!selectedGroups[group.slug]}
-                    onChange={() => handleToggleGroup(group.slug)}
-                  />
-                  <span className="sg-box">{Ic.tick(9)}</span>
-                  <div>
-                    <b>{group.name}</b>
-                    <span className="d">{group.description}</span>
+                  This editor gets the tool groups that are switched on for you
+                  in{" "}
+                  <RouterLink
+                    className="sg-link"
+                    to={paths.dashboard.settings.mcpServer}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {"Settings > MCP Server"}
+                  </RouterLink>
+                  .
+                </p>
+              ) : (
+                <div className="sg-field">
+                  <div className="sg-label">
+                    <span>
+                      Permissions ({selectedCount} of {totalCount})
+                    </span>
                   </div>
-                </label>
-              ))}
+                  <div className="sg-opts">
+                    {(consentData.available_groups || []).map((group) => (
+                      <label
+                        key={group.slug}
+                        className={`sg-opt goal ${selectedGroups[group.slug] ? "on" : ""}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={!!selectedGroups[group.slug]}
+                          onChange={() => handleToggleGroup(group.slug)}
+                        />
+                        <span className="sg-box">{Ic.tick(9)}</span>
+                        <div>
+                          <b>{group.name}</b>
+                          <span className="d">{group.description}</span>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Over the list's bottom edge while more of it is below. It takes
+                no room and lets clicks through, so nothing moves when it goes.
+                Screen readers already get the whole list and its count. */}
+            {!isNewFlow && moreBelow && (
+              <div style={{ position: "relative", height: 0, flexShrink: 0 }}>
+                <div
+                  data-testid="mcp-consent-more"
+                  aria-hidden="true"
+                  className="sg-help"
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    zIndex: 1,
+                    height: 56,
+                    display: "flex",
+                    alignItems: "flex-end",
+                    justifyContent: "center",
+                    gap: 4,
+                    paddingBottom: 8,
+                    pointerEvents: "none",
+                    background:
+                      "linear-gradient(to bottom, transparent, rgba(10, 10, 11, 0.95) 65%)",
+                  }}
+                >
+                  More permissions below
+                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                </div>
+              </div>
+            )}
+
+            <div
+              data-testid="mcp-consent-actions"
+              className="sg-grid2"
+              style={{ flexShrink: 0 }}
+            >
+              <Button
+                variant="secondary"
+                onClick={() => handleConsent(false)}
+                disabled={submitting}
+              >
+                Deny
+              </Button>
+              <Button
+                onClick={() => handleConsent(true)}
+                busy={submitting}
+                disabled={selectedCount === 0}
+              >
+                Authorize
+              </Button>
             </div>
           </div>
-          <p className="sg-help sg-center">
-            You can revoke access anytime in Settings.
-          </p>
-          <div className="sg-grid2">
-            <Button
-              variant="secondary"
-              onClick={() => handleConsent(false)}
-              disabled={submitting}
-            >
-              Deny
-            </Button>
-            <Button
-              onClick={() => handleConsent(true)}
-              busy={submitting}
-              disabled={selectedCount === 0}
-            >
-              Authorize
-            </Button>
-          </div>
-        </>
+        </div>
       )}
     </AuthSignalLayout>
   );

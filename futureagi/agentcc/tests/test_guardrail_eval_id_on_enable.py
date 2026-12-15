@@ -406,24 +406,39 @@ def test_reordering_inline_policies_with_one_id_keeps_each_identity(
 
 @pytest.mark.parametrize("url", [UPDATE, TOGGLE])
 @pytest.mark.parametrize("turn_on", [False, True])
-def test_gateway_edit_uses_the_last_rule_of_a_name(
+def test_gateway_edit_of_a_name_stored_twice_is_refused(
     auth_client: APIClient, organization: Organization, url: str, turn_on: bool
 ) -> None:
     shadow = {"name": NAME, "enabled": turn_on, "config": {"eval_id": "shadow"}}
     winner = {"name": NAME, "enabled": not turn_on}
     _seed(organization, {"rules": [shadow, winner]})
-    _post(
-        auth_client,
-        organization,
-        url,
-        _request(url, NAME, {"enabled": turn_on}, {}),
-        error_at="guardrails.rules[1].config.eval_ids" if turn_on else None,
-    )
+    payload = _request(url, NAME, {"enabled": turn_on}, {})
+    if turn_on:
+        # The edit lands on the last rule, which has no Protect Template.
+        _post(
+            auth_client,
+            organization,
+            url,
+            payload,
+            error_at="guardrails.rules[1].config.eval_ids",
+        )
+    else:
+        versions = AgentccOrgConfig.no_workspace_objects.filter(
+            organization=organization
+        )
+        with patch("agentcc.views.gateway.push_org_config", return_value=True) as push:
+            response = auth_client.post(url, payload, format="json")
+        assert response.status_code == 400, response.json()
+        assert "name one check twice" in str(response.json())
+        assert NAME in str(response.json())
+        assert list(versions.values_list("version", "is_active")) == [(1, True)]
+        push.assert_not_called()
     active = AgentccOrgConfig.no_workspace_objects.get(
         organization=organization, is_active=True
     )
-    assert active.guardrails["rules"][0] == shadow
-    assert _transform_guardrails(active.guardrails)["checks"][NAME]["enabled"] is False
+    assert active.guardrails["rules"] == [shadow, winner]
+    # Until the stored copy is removed, the check runs while either rule is on.
+    assert _transform_guardrails(active.guardrails)["checks"][NAME]["enabled"] is True
 
 
 @pytest.mark.django_db(transaction=True)

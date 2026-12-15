@@ -196,7 +196,7 @@ class TestTraceKeyedReadsArePinnedToAProject:
         query, params = mock_ch.execute_read.call_args[0][:2]
         # One per typed Map branch (string / number / bool).
         assert query.count("project_id = %(pid)s AND is_deleted = 0") == 3
-        assert query.count("toString(trace_id) = %(trace_id)s") == 3
+        assert query.count("trace_id = %(trace_id)s") == 3
         assert params == {"pid": "proj-2", "trace_id": "t1"}
 
     def test_simulator_lookup_is_pinned_to_the_project(self, mock_ch):

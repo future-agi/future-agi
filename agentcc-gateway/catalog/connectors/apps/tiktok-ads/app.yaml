@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tiktok-ads"
+version: "1.0.0"
+name: "TikTok for Business"
+description: "TikTok Marketing API for performance video ad campaigns, Spark Ads, custom audiences, and pixels."
+vendor:
+  name: "TikTok"
+  domains:
+    - "ads.tiktok.com"
+    - "tiktok.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "paid-social"
+  - "video-advertising"
+  - "performance-marketing"
+tags:
+  - "tiktok"
+  - "video-ads"
+  - "spark-ads"
+  - "pixels"
+docsUrl: "https://business-api.tiktok.com/portal/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://business-api.tiktok.com/portal/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

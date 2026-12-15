@@ -92,6 +92,7 @@ UPDATE_CI_NAMES = {
     "frontend",
     "futureagi",
     "futureagi/code-executor",
+    "services",
 }
 # Glob literals that are workflow text a test pins, not files it reads.
 UPDATE_CI_PINNED_TEXT = {
@@ -1597,18 +1598,24 @@ class CandidateScope(unittest.TestCase):
                 self.assertTrue(
                     any(scope["matches"]((pattern,), path) for path in tracked)
                 )
-        # The suite's modules, as futureagi/tracer/tests/conftest.py marks them.
+        # The suite's modules, as futureagi/tracer/tests/conftest.py marks them
+        # via the single source of truth in futureagi/.ci/suite_paths.py.
         conftest = (ROOT / "futureagi/tracer/tests/conftest.py").read_text()
-        modules = ast.literal_eval(
-            re.search(r"^METRICS_SUITE_MODULES = (\(.*\))$", conftest, re.M).group(1)
+        self.assertIn(
+            "METRICS_SUITE_MODULES = _SUITE_PATHS.METRICS_SUITE_MODULES", conftest
         )
+        suite_paths = runpy.run_path(str(ROOT / "futureagi/.ci/suite_paths.py"))
+        modules = suite_paths["METRICS_SUITE_MODULES"]
         suite = [
             path.relative_to(ROOT).as_posix()
             for pattern in modules
             for path in (ROOT / "futureagi/tracer/tests").glob(pattern)
         ]
         self.assertTrue(suite)
-        for path in suite + ["futureagi/tracer/tests/conftest.py"]:
+        for path in suite + [
+            "futureagi/tracer/tests/conftest.py",
+            "futureagi/.ci/suite_paths.py",
+        ]:
             self.assertTrue(scope["matches"](scope["METRICS_INPUTS"], path.encode()), path)
         # Every frontend file a suite module names (a quoted "frontend/..."
         # literal) keeps the Metrics legs when it changes.
@@ -2477,6 +2484,46 @@ class CandidateScope(unittest.TestCase):
         unrelated = self.commit()
         self.git("checkout", "-q", "--detach", merge)
         self.assertIsNone(run(unrelated, head))
+
+    def test_pr_workflows_cancel_superseded_runs_and_cap_fanout(self):
+        workflows = SCRIPTS.parent / "workflows"
+        for name in (
+            "ci-scope-pilot.yml",
+            "devflow-approval-selftest.yml",
+            "reviewer-assigner-selftest.yml",
+            "worker-release-checks.yml",
+        ):
+            text = (workflows / name).read_text(encoding="utf-8")
+            self.assertIn("\nconcurrency:\n", text, name)
+            self.assertIn("cancel-in-progress: true", text, name)
+            self.assertIn("${{ github.ref }}", text, name)
+
+        base_digest = (workflows / "base-digest-check.yml").read_text(encoding="utf-8")
+        self.assertIn("\nconcurrency:\n", base_digest)
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            base_digest,
+        )
+        self.assertIn("github.run_id", base_digest)
+
+        expected_cap = (
+            "max-parallel: ${{ fromJSON(github.event_name == 'pull_request' "
+            "&& github.base_ref != 'main' "
+            "&& !startsWith(github.head_ref, 'release-please--') "
+            "&& vars.PR_MATRIX_MAX_PARALLEL != '' "
+            "&& vars.PR_MATRIX_MAX_PARALLEL != '0' "
+            "&& vars.PR_MATRIX_MAX_PARALLEL || '256') }}"
+        )
+        for workflow_name, job_name, expected_fail_fast in (
+            ("backend-ci.yml", "test", "fail-fast: ${{ github.event_name == 'merge_group' }}"),
+            ("e2e-ci.yml", "e2e", "fail-fast: false"),
+        ):
+            job_block = workflow_job(
+                (workflows / workflow_name).read_text(encoding="utf-8"), job_name
+            )
+            self.assertIn(expected_cap, job_block, f"{workflow_name}:{job_name}")
+            self.assertIn("github.base_ref != 'main'", job_block, f"{workflow_name}:{job_name}")
+            self.assertIn(expected_fail_fast, job_block, f"{workflow_name}:{job_name}")
 
 
 def receipt_script():

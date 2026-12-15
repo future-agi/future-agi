@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ensembl-mcp"
+version: "1.0.0"
+name: "Ensembl Genomics MCP"
+description: "Run Variant Effect Predictor (VEP), gene lookups, and comparative genomics via Ensembl MCP."
+vendor:
+  name: "EMBL-EBI Ensembl"
+  domains:
+    - "ensembl.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "genomics"
+  - "bioinformatics"
+  - "mcp"
+tags:
+  - "ensembl"
+  - "vep"
+  - "orthologs"
+  - "mcp"
+docsUrl: "https://rest.ensembl.org/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://rest.ensembl.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

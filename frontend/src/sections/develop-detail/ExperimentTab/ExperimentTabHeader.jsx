@@ -1,10 +1,11 @@
-import { Box, Button, Typography, useTheme } from "@mui/material";
+import { Box, Button, Tooltip, Typography, useTheme } from "@mui/material";
 import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import { useMemo, useRef, useState } from "react";
 import { useAuthContext } from "src/auth/hooks";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show";
 import SvgColor from "src/components/svg-color";
@@ -27,6 +28,9 @@ const ExperimentTabHeader = ({
   const [openDialog, setOpenDialog] = useState(null);
   const timeoutRef = useRef(null);
   const { role } = useAuthContext();
+  const canCreateExp = Boolean(
+    RolePermission.PROTOTYPING[PERMISSIONS.CREATE_EXP][role],
+  );
   const { initiateCreateMode } = useRunExperimentStoreShallow((state) => ({
     initiateCreateMode: state.initiateCreateMode,
   }));
@@ -126,16 +130,7 @@ const ExperimentTabHeader = ({
   }, [role]);
 
   return (
-    <Box
-      sx={{
-        display: "flex",
-        flexDirection: "row",
-        justifyContent: "space-between",
-        paddingY: 1,
-        paddingX: 1,
-        paddingBottom: -1,
-      }}
-    >
+    <ListToolbar flexWrap="wrap" rowGap={1} sx={{ py: 1, px: 1 }}>
       <FormSearchField
         size="small"
         placeholder="Search"
@@ -143,6 +138,7 @@ const ExperimentTabHeader = ({
         onChange={(e) => setExperimentSearch(e.target.value)}
         sx={{ minWidth: "360px" }}
       />
+      <Box sx={{ flex: 1 }} />
       <ShowComponent condition={rowSelected?.length === 0}>
         <Box
           sx={{
@@ -160,20 +156,31 @@ const ExperimentTabHeader = ({
           >
             Rerun all
           </Button> */}
-          <Button
-            size="medium"
-            variant="contained"
-            color={"primary"}
-            startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={() => {
-              setCurrentTab("data");
-              timeoutRef.current = setTimeout(() => {
-                initiateCreateMode();
-              }, 700);
-            }}
+          <Tooltip
+            title={
+              !canCreateExp
+                ? "Viewers can't create experiments. Ask a workspace admin for Member access."
+                : ""
+            }
           >
-            Add Experiments
-          </Button>
+            <span>
+              <Button
+                size="medium"
+                variant="contained"
+                color={"primary"}
+                startIcon={<Iconify icon="solar:add-linear" />}
+                disabled={!canCreateExp}
+                onClick={() => {
+                  setCurrentTab("data");
+                  timeoutRef.current = setTimeout(() => {
+                    initiateCreateMode();
+                  }, 700);
+                }}
+              >
+                Add Experiments
+              </Button>
+            </span>
+          </Tooltip>
 
           {/* <Button
             size="medium"
@@ -278,7 +285,7 @@ const ExperimentTabHeader = ({
           {`Are you sure you want to re-run the selected ${rowSelected?.length} experiment${rowSelected?.length > 1 ? "s" : ""}? Existing run data will be overwritten`}
         </Typography>
       </CustomDialog>
-    </Box>
+    </ListToolbar>
   );
 };
 

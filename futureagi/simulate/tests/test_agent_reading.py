@@ -18,6 +18,7 @@ from simulate.services.hosted_sandbox import (
     SandboxFileNotFoundError,
     SandboxProviderError,
 )
+from simulate.tests.sandbox_reads import reading_exec
 
 SHA = "a" * 40
 CHUNK = 64 * 1024
@@ -52,24 +53,24 @@ REFUSAL = {
 def _sandbox(files, read=None):
     read = read if read is not None else []
 
-    def download_file(path, _timeout=None):
+    def download_file_stream(path, _timeout=None):
+        assert path in {AGENTS_FILE, CONTRACT_FILE, AGENT_FILE}
         if path not in files:
             raise SandboxFileNotFoundError(path)
         body = files[path]
         if isinstance(body, Exception):
             raise body
-        return body if isinstance(body, bytes) else json.dumps(body).encode()
-
-    def download_file_stream(path, _timeout=None):
-        body = download_file(path)
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
         for start in range(0, len(body), CHUNK):
             read.append(path)
             yield body[start : start + CHUNK]
 
+    # The failure record alone is served by the capped shell read, not the stream.
+    failures = {path: body for path, body in files.items() if path == FAILURE_FILE}
     return SimpleNamespace(
-        fs=SimpleNamespace(
-            download_file=download_file, download_file_stream=download_file_stream
-        )
+        fs=SimpleNamespace(download_file_stream=download_file_stream),
+        process=SimpleNamespace(exec=reading_exec(failures)),
     )
 
 
@@ -92,6 +93,37 @@ def test_a_found_scan_is_returned_as_written():
     assert result.scan["commit_sha"] == SHA
     assert result.scan["agents"][0]["subfolder"] == "agents/support"
     assert result.scan["agents"][0]["framework"]["name"] == "langgraph"
+
+
+def test_collect_scan_strips_runner_reserved_env_names():
+    scan = _agent(
+        env_names=[
+            "OPENAI_API_KEY",
+            "FI_API_KEY",
+            "FI_SECRET_KEY",
+            "FI_BASE_URL",
+            "HARNESS_OBSERVABILITY_API_KEY",
+            "harness_observability_secret_key",
+            "HARNESS_PLATFORM_API_KEY",
+            "harness_platform_url",
+            "SIMULATOR_API_KEY",
+            "simulator_token",
+            "ALK_SCAN_MAX_SECONDS",
+            "alk_internal",
+            "DB_URL",
+        ]
+    )
+
+    result = collect_scan(_sandbox({AGENTS_FILE: scan}))
+
+    assert result.failure is None
+    assert result.scan["agents"][0]["env_names"] == [
+        "OPENAI_API_KEY",
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+        "FI_BASE_URL",
+        "DB_URL",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -132,6 +164,7 @@ def test_every_agreed_shape_is_accepted(scan):
         _agent(evidence=["x" * 201]),
         _agent(env_names=["OPENAI_API_KEY=sk-123"]),
         _agent(estimates={"tools": -1, "prompt_files": 0}),
+        _agent(instrumentation="datadog"),
     ],
     ids=[
         "unknown_schema",
@@ -151,6 +184,7 @@ def test_every_agreed_shape_is_accepted(scan):
         "evidence_too_long",
         "env_value_not_name",
         "negative_estimate",
+        "unknown_instrumentation",
     ],
 )
 def test_a_scan_outside_the_format_is_a_retryable_failure(scan):
@@ -289,3 +323,423 @@ def test_a_read_that_times_out_is_unreadable_not_invalid(files, path):
         collect_scan(_sandbox(files))
 
     assert (raised.value.code, raised.value.path) == ("reading_file_unreadable", path)
+
+
+def test_reading_required_names_excludes_runner_reserved_env_names():
+    from simulate.services.harness_agent_versions import reading_required_names
+
+    contract = {
+        "runtime": {
+            "required_environment": {
+                "agent": [
+                    "OPENAI_API_KEY",
+                    "FI_API_KEY",
+                    "FI_SECRET_KEY",
+                    "FI_BASE_URL",
+                    "HARNESS_OBSERVABILITY_API_KEY",
+                    "harness_platform_url",
+                    "SIMULATOR_OPENAI_API_KEY",
+                    "simulator_token",
+                    "ALK_HARNESS_MODEL",
+                    "alk_internal",
+                    "DB_URL",
+                ]
+            }
+        }
+    }
+
+    assert reading_required_names(contract, {}) == [
+        "DB_URL",
+        "FI_API_KEY",
+        "FI_BASE_URL",
+        "FI_SECRET_KEY",
+        "OPENAI_API_KEY",
+    ]
+
+
+def test_scan_body_strips_reserved_env_names_from_stored_reports(monkeypatch):
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+    scan = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000001",
+        organization_id=1,
+        workspace_id=1,
+        status="found",
+        source={"kind": "github", "repository": "acme/agent", "ref": "main"},
+        report=_agent(
+            env_names=[
+                "OPENAI_API_KEY",
+                "FI_API_KEY",
+                "FI_SECRET_KEY",
+                "HARNESS_OBSERVABILITY_API_KEY",
+                "harness_platform_url",
+                "SIMULATOR_KEY",
+                "alk_internal",
+            ]
+        ),
+        failure=None,
+    )
+
+    body = views._scan_body(scan)
+
+    assert body["agents"][0]["env_names"] == [
+        "OPENAI_API_KEY",
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+    ]
+    assert body["agents"][0]["required_env_names"] == []
+
+
+def test_collect_scan_preserves_sanitized_required_env_names_and_subset_invariant():
+    payload = _agent(
+        env_names=[
+            "LOG_LEVEL",
+            "OPENAI_API_KEY",
+            "FI_API_KEY",
+            "HARNESS_OBSERVABILITY_URL",
+        ],
+        required_env_names=[
+            "OPENAI_API_KEY",
+            "SUPPORT_DB_URL",
+            "FI_SECRET_KEY",
+            "HARNESS_OBSERVABILITY_API_KEY",
+            "SIMULATOR_TOKEN",
+            "simulator_token",
+            "ALK_HARNESS_MODEL",
+            "alk_internal",
+        ],
+    )
+    result = collect_scan(_sandbox({AGENTS_FILE: payload}))
+    assert result.failure is None
+    assert result.scan is not None
+    agent = result.scan["agents"][0]
+    assert agent["required_env_names"] == [
+        "OPENAI_API_KEY",
+        "SUPPORT_DB_URL",
+        "FI_SECRET_KEY",
+    ]
+    assert agent["env_names"] == [
+        "OPENAI_API_KEY",
+        "SUPPORT_DB_URL",
+        "FI_SECRET_KEY",
+        "LOG_LEVEL",
+        "FI_API_KEY",
+    ]
+    assert set(agent["required_env_names"]).issubset(set(agent["env_names"]))
+
+
+def test_required_names_survive_the_env_name_cap():
+    payload = _agent(
+        env_names=[f"ENV_{i}" for i in range(200)],
+        required_env_names=["MUST_HAVE_KEY"],
+    )
+
+    result = collect_scan(_sandbox({AGENTS_FILE: payload}))
+
+    agent = result.scan["agents"][0]
+    assert agent["required_env_names"] == ["MUST_HAVE_KEY"]
+    assert "MUST_HAVE_KEY" in agent["env_names"]
+    assert len(agent["env_names"]) == 200
+
+
+def test_scan_body_sanitizes_required_env_names_and_merges_into_env_names(monkeypatch):
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+    scan = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000002",
+        organization_id=1,
+        workspace_id=1,
+        status="found",
+        source={"kind": "github", "repository": "acme/agent", "ref": "main"},
+        report=_agent(
+            env_names=["LOG_LEVEL", "FI_API_KEY", "HARNESS_OBSERVABILITY_API_KEY"],
+            required_env_names=[
+                "OPENAI_API_KEY",
+                "DATABASE_URL",
+                "FI_SECRET_KEY",
+                "harness_platform_url",
+                "alk_internal",
+            ],
+        ),
+        failure=None,
+    )
+
+    body = views._scan_body(scan)
+    agent = body["agents"][0]
+    assert agent["required_env_names"] == [
+        "OPENAI_API_KEY",
+        "DATABASE_URL",
+        "FI_SECRET_KEY",
+    ]
+    assert agent["env_names"] == [
+        "OPENAI_API_KEY",
+        "DATABASE_URL",
+        "FI_SECRET_KEY",
+        "LOG_LEVEL",
+        "FI_API_KEY",
+    ]
+
+
+def test_collect_scan_keeps_the_choices_of_usable_names_outside_the_required():
+    payload = _agent(
+        env_names=["AGENTCC_API_KEY", "OPENAI_API_KEY", "DB_URL"],
+        required_env_names=["DB_URL"],
+        required_env_choices=[
+            ["OPENAI_API_KEY", "AGENTCC_API_KEY"],
+            ["DB_URL", "OPENAI_API_KEY"],
+            ["HARNESS_OBSERVABILITY_API_KEY", "OPENAI_API_KEY"],
+            ["harness_platform_url", "OPENAI_API_KEY"],
+        ],
+    )
+
+    result = collect_scan(_sandbox({AGENTS_FILE: payload}))
+
+    agent = result.scan["agents"][0]
+    assert agent["required_env_choices"] == [["AGENTCC_API_KEY", "OPENAI_API_KEY"]]
+
+
+def test_a_scan_without_choices_reads_as_none():
+    result = collect_scan(_sandbox({AGENTS_FILE: _agent(env_names=["DB_URL"])}))
+
+    assert result.scan["agents"][0]["required_env_choices"] == []
+
+
+def test_scan_body_answers_the_stored_choices(monkeypatch):
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+    scan = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000003",
+        organization_id=1,
+        workspace_id=1,
+        status="found",
+        source={"kind": "github", "repository": "acme/agent", "ref": "main"},
+        report=_agent(
+            env_names=["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+            required_env_choices=[["OPENAI_API_KEY", "AGENTCC_API_KEY"]],
+        ),
+        failure=None,
+    )
+
+    body = views._scan_body(scan)
+
+    assert body["agents"][0]["required_env_choices"] == [
+        ["AGENTCC_API_KEY", "OPENAI_API_KEY"]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        ("traceai", "traceai"),
+        ("opentelemetry", "opentelemetry"),
+        ("none", "none"),
+        (None, "none"),
+    ],
+    ids=["traceai", "opentelemetry", "none", "omitted"],
+)
+def test_collect_scan_accepts_and_defaults_instrumentation(raw_value, expected):
+    payload = _agent(instrumentation=raw_value) if raw_value is not None else _agent()
+
+    result = collect_scan(_sandbox({AGENTS_FILE: payload}))
+
+    assert result.failure is None
+    assert result.scan["agents"][0]["instrumentation"] == expected
+
+
+@pytest.mark.parametrize(
+    ("stored_agent", "expected"),
+    [
+        (_agent(instrumentation="traceai")["agents"][0], "traceai"),
+        (_agent(instrumentation="opentelemetry")["agents"][0], "opentelemetry"),
+        (copy.deepcopy(SUPPORT), "none"),
+    ],
+    ids=["traceai", "opentelemetry", "legacy_missing"],
+)
+def test_scan_body_preserves_instrumentation_and_defaults_legacy_rows(
+    monkeypatch, stored_agent, expected
+):
+    from simulate.serializers.response.agent_connect import (
+        AgentScanResponseSerializer,
+    )
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+    scan = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000004",
+        organization_id=1,
+        workspace_id=1,
+        status="found",
+        source={"kind": "archive", "archive_artifact_id": "arch-1"},
+        report=_scan(commit_sha=None, agents=[stored_agent]),
+        failure=None,
+    )
+
+    body = views._scan_body(scan)
+
+    assert body["agents"][0]["instrumentation"] == expected
+    serialized = AgentScanResponseSerializer(body).data
+    assert serialized["agents"][0]["instrumentation"] == expected
+
+
+OPTIONS = [
+    {"path": "agents/support/server.py", "reason": "start_command"},
+    {"path": "agents/support/main.py", "reason": "runnable"},
+]
+
+
+def test_collect_scan_keeps_the_entry_options_offered():
+    result = collect_scan(_sandbox({AGENTS_FILE: _agent(entry_options=OPTIONS)}))
+
+    assert result.scan["agents"][0]["entry_options"] == OPTIONS
+
+
+def test_collect_scan_drops_entry_options_outside_the_format():
+    offered = [
+        {"path": "server.ts", "reason": "serves"},
+        {"path": "../outside.ts", "reason": "runnable"},
+        {"path": "/abs/main.ts", "reason": "runnable"},
+        {"path": "src/main.ts", "reason": "unknown"},
+        {"path": 7, "reason": "runnable"},
+        "src/app.ts",
+        {"path": "server.ts", "reason": "picked"},
+        *({"path": f"src/file{n}.ts", "reason": "runnable"} for n in range(12)),
+    ]
+
+    result = collect_scan(_sandbox({AGENTS_FILE: _agent(entry_options=offered)}))
+
+    options = result.scan["agents"][0]["entry_options"]
+    assert options[0] == {"path": "server.ts", "reason": "serves"}
+    assert [option["path"] for option in options[1:]] == [
+        f"src/file{n}.ts" for n in range(9)
+    ]
+
+
+def test_a_scan_entry_options_that_are_not_a_list_read_as_none():
+    result = collect_scan(
+        _sandbox({AGENTS_FILE: _agent(entry_options={"path": "server.ts"})})
+    )
+
+    assert result.failure is None
+    assert result.scan["agents"][0]["entry_options"] == []
+
+
+def test_a_scan_without_entry_options_is_read_as_before():
+    result = collect_scan(_sandbox({AGENTS_FILE: FOUND}))
+
+    assert result.failure is None
+    assert "entry_options" not in result.scan["agents"][0]
+    assert result.scan["agents"][0]["entry"] == "agents/support/main.py"
+
+
+def _stored_scan(report):
+    return SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000004",
+        organization_id=1,
+        workspace_id=1,
+        status="found",
+        source={"kind": "archive", "archive_artifact_id": "a-1"},
+        report=report,
+        failure=None,
+    )
+
+
+def test_scan_body_answers_the_stored_entry_options(monkeypatch):
+    from simulate.serializers.response.agent_connect import (
+        AgentScanResponseSerializer,
+    )
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+
+    body = AgentScanResponseSerializer(
+        views._scan_body(
+            _stored_scan(
+                _agent(
+                    entry_options=[
+                        *OPTIONS,
+                        {"path": "../x.py", "reason": "runnable"},
+                    ]
+                )
+            )
+        )
+    ).data
+
+    assert body["agents"][0]["entry_options"] == OPTIONS
+
+
+def test_scan_body_of_a_report_without_entry_options_answers_none(monkeypatch):
+    from simulate.serializers.response.agent_connect import (
+        AgentScanResponseSerializer,
+    )
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+
+    body = AgentScanResponseSerializer(views._scan_body(_stored_scan(FOUND))).data
+
+    assert body["agents"][0]["entry_options"] == []
+    assert body["agents"][0]["entry"] == "agents/support/main.py"
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [
+        (401, "provider_refused"),
+        (403, "provider_refused"),
+        (429, "provider_busy"),
+        (500, "provider_busy"),
+        (501, "provider_busy"),
+        (503, "provider_busy"),
+        (599, "provider_busy"),
+        (400, None),
+        (404, None),
+        (408, None),
+        (409, None),
+        (425, None),
+        (99, None),
+        (600, None),
+        (True, None),
+        ("429", None),
+        (None, None),
+    ],
+)
+def test_the_provider_failure_kind_follows_the_retry_rule(status, kind):
+    from simulate.services.agent_reading import gateway_failure_kind
+
+    assert gateway_failure_kind(status) == kind
+
+
+@pytest.mark.parametrize("status", [401, 403, 408, 409, 425, 429, 500, 501, 503, 599])
+def test_a_status_has_a_kind_exactly_when_the_reading_stays_retryable(status):
+    from simulate.services.agent_reading import gateway_failure_kind
+
+    reading = collect_reading(_sandbox({FAILURE_FILE: _model_error(status)}))
+
+    assert (gateway_failure_kind(status) is not None) is reading.failure["retryable"]

@@ -6,6 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization_membership import OrganizationMembership
 from saml2_auth.models import SAMLMetadataModel
+from saml2_auth.tests.conftest import seat
 from tfc.constants.levels import Level
 from tfc.tests.sign_in import sign_in
 
@@ -41,6 +42,7 @@ def test_config_retrieve_foreign_is_404_envelope(saml_tenants, idp_b):
 def test_config_list_excludes_foreign_idp(saml_tenants, idp_a, idp_b):
     """Any authenticated member must not see another org's IdP row."""
 
+    seat(saml_tenants.a2, saml_tenants.workspace_a)
     client = _bind_org(saml_tenants.a2, saml_tenants.org_a)
     response = client.get("/saml2_auth/idp-uploads/")
 

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "frame-io"
+version: "1.0.0"
+name: "Frame.io"
+description: "Manage Frame.io video review links, media stacks, timecode comments, and camera-to-cloud dailies."
+vendor:
+  name: "Adobe Frame.io"
+  domains:
+    - "frame.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video"
+  - "review"
+  - "post-production"
+tags:
+  - "frameio"
+  - "dailies"
+  - "timecode"
+  - "c2c"
+docsUrl: "https://developer.frame.io/api/reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.frame.io/api/reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

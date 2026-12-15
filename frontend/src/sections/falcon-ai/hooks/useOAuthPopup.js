@@ -88,16 +88,23 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
   const popupRef = useRef(null);
   const timerRef = useRef(null);
   // The attempt this hook started and has not settled, or null:
-  //   { connectorId, popup, passesText }
+  //   { connectorId, popup, passesText, alreadyConnected }
   // `popup` is the window it opened (including via Continue sign-in). Only a
   // message whose event.source is that window is the attempt's callback. A
   // blocked attempt opened no window and leaves null, so nothing is believed
   // then. `passesText` is true while the attempt is pending and turns false
   // when the popup read as closed and the user was told sign-in did not report
-  // back. Settling the attempt, a newer attempt and unmount set this to null.
+  // back. `alreadyConnected` is true when the connector was already verified
+  // before this sign-in started: closing the popup without a callback must
+  // report "closed" rather than mistaking the pre-existing connection for a
+  // newly completed sign-in. Settling the attempt, a newer attempt, explicit
+  // cancellation and unmount set this to null.
   const pendingRef = useRef(null);
-  // Moves on every new attempt, every settled one and unmount, so an
-  // isSignedIn answer that arrives after any of those is dropped.
+  // Preserves `alreadyConnected` across a blocked open -> continueSignIn retry
+  // without altering the public `notice` shape.
+  const blockedOptionsRef = useRef(null);
+  // Moves on every new attempt, every settled one, cancellation and unmount,
+  // so an isSignedIn answer that arrives after any of those is dropped.
   const attemptRef = useRef(0);
   const onCallbackRef = useRef(onCallback);
   const isSignedInRef = useRef(isSignedIn);
@@ -115,11 +122,25 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
     popupRef.current = null;
   }, []);
 
+  // Ends the pending attempt without reporting a callback. Callers invoke this
+  // immediately on a new sign-in click (before awaiting the backend auth URL)
+  // so an older pending attempt cannot deliver a late callback in the interim.
+  const cancelPendingSignIn = useCallback(() => {
+    stopWatching();
+    attemptRef.current += 1;
+    const previous = pendingRef.current?.popup;
+    if (previous && !previous.closed) previous.close?.();
+    pendingRef.current = null;
+    blockedOptionsRef.current = null;
+    setNotice(null);
+  }, [stopWatching]);
+
   // Ends the pending attempt and reports it. Nothing from its popup is
   // believed after this, so one attempt is reported at most once.
   const settle = useCallback(
     (connectorId, status, message) => {
       pendingRef.current = null;
+      blockedOptionsRef.current = null;
       attemptRef.current += 1;
       stopWatching();
       setNotice(null);
@@ -132,13 +153,16 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
     async (connectorId) => {
       stopWatching();
       const attempt = attemptRef.current;
+      const wasAlreadyConnected = Boolean(pendingRef.current?.alreadyConnected);
       let signedIn = false;
-      try {
-        signedIn = Boolean(await isSignedInRef.current?.(connectorId));
-      } catch {
-        signedIn = false;
+      if (!wasAlreadyConnected) {
+        try {
+          signedIn = Boolean(await isSignedInRef.current?.(connectorId));
+        } catch {
+          signedIn = false;
+        }
       }
-      // A newer attempt, the popup's own callback or unmount came first.
+      // A newer attempt, the popup's own callback, cancellation or unmount came first.
       if (attempt !== attemptRef.current) return;
       if (signedIn) {
         settle(connectorId, "success");
@@ -156,7 +180,8 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
   );
 
   const openPopup = useCallback(
-    (connectorId, authUrl) => {
+    (connectorId, authUrl, options = {}) => {
+      const alreadyConnected = Boolean(options?.alreadyConnected);
       stopWatching();
       attemptRef.current += 1;
       // One sign-in window at a time, as when every attempt reused one window.
@@ -170,10 +195,17 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
         OAUTH_POPUP_FEATURES,
       );
       if (!popup) {
+        blockedOptionsRef.current = { connectorId, alreadyConnected };
         setNotice({ connectorId, authUrl, reason: "blocked" });
         return false;
       }
-      pendingRef.current = { connectorId, popup, passesText: true };
+      blockedOptionsRef.current = null;
+      pendingRef.current = {
+        connectorId,
+        popup,
+        passesText: true,
+        alreadyConnected,
+      };
       setNotice(null);
       popupRef.current = popup;
       timerRef.current = window.setInterval(() => {
@@ -187,10 +219,10 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
   // Opens the popup for a freshly returned authorization url. Anything that is
   // not an https authorization page is refused (returns false, nothing opens).
   const startSignIn = useCallback(
-    (connectorId, authUrl) => {
+    (connectorId, authUrl, options) => {
       const safeUrl = safeOAuthAuthorizationUrl(authUrl);
       if (!safeUrl) return false;
-      return openPopup(connectorId, safeUrl.href);
+      return openPopup(connectorId, safeUrl.href, options);
     },
     [openPopup],
   );
@@ -199,7 +231,11 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
   // Only a blocked attempt is continued: its url never opened.
   const continueSignIn = useCallback(() => {
     if (notice?.reason !== "blocked" || !notice.authUrl) return;
-    openPopup(notice.connectorId, notice.authUrl);
+    const alreadyConnected =
+      blockedOptionsRef.current?.connectorId === notice.connectorId
+        ? blockedOptionsRef.current.alreadyConnected
+        : false;
+    openPopup(notice.connectorId, notice.authUrl, { alreadyConnected });
   }, [notice, openPopup]);
 
   // The callback page posts this when it finishes, success or not.
@@ -227,11 +263,12 @@ export function useOAuthPopup({ onCallback, isSignedIn } = {}) {
       window.removeEventListener("message", handler);
       stopWatching();
       pendingRef.current = null;
+      blockedOptionsRef.current = null;
       attemptRef.current += 1;
     };
   }, [stopWatching, settle]);
 
-  return { notice, startSignIn, continueSignIn };
+  return { notice, startSignIn, continueSignIn, cancelPendingSignIn };
 }
 
 export default useOAuthPopup;

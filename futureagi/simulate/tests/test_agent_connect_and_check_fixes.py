@@ -134,15 +134,29 @@ class TestSerializerValidationFixes:
             active_version=SimpleNamespace(credentials=legacy_lk_creds),
             latest_version=None,
         )
-        # Re-sending unchanged legacy ws:// URL and renaming succeeds, and LiveKit skips phone check.
+        # Re-sending unchanged legacy ws:// URL and unchanged contact_number (or blank) succeeds.
         validate_agent_edit_changes(
             legacy_lk_agent,
             {
                 "agent_name": "Renamed LK",
                 "livekit_url": "ws://self-hosted.example.com:7880",
-                "contact_number": "not-e164",
+                "contact_number": "4155550199",
             },
         )
+        validate_agent_edit_changes(
+            legacy_lk_agent,
+            {
+                "agent_name": "Cleared LK",
+                "contact_number": "",
+            },
+        )
+        # Changing contact_number on LiveKit to a new invalid value fails (no LiveKit exemption).
+        with pytest.raises(drf_serializers.ValidationError) as lk_phone_err:
+            validate_agent_edit_changes(
+                legacy_lk_agent,
+                {"contact_number": "not-e164"},
+            )
+        assert "contact_number" in lk_phone_err.value.detail
         # Changing livekit_url to a new ws:// or http:// fails.
         with pytest.raises(drf_serializers.ValidationError) as lk_err:
             validate_agent_edit_changes(
@@ -277,6 +291,24 @@ class TestCheckFailureAndSecretSafety:
         msg = preflight_failure_message(report)
         assert "credentials didn't pass" not in msg.lower()
         assert "couldn't find this agent" in msg.lower()
+
+    def test_version_not_ready_message_says_a_version_being_read_is_still_being_read(
+        self,
+    ):
+        reading = HarnessAgentVersionRuntime(
+            preflight_status=Status.PENDING, preflight_report={"step": "reading"}
+        )
+        checking = HarnessAgentVersionRuntime(
+            preflight_status=Status.PENDING, preflight_report={"step": "check"}
+        )
+
+        read_msg = version_not_ready_message(reading)
+        check_msg = version_not_ready_message(checking)
+
+        assert "is still being read, so nothing was built" in read_msg
+        assert "once the read finishes" in read_msg
+        assert "is still being checked, so nothing was built" in check_msg
+        assert "once the check passes" in check_msg
 
     def test_version_not_ready_message_distinguishes_pending_failed_and_discarded(self):
         pending = HarnessAgentVersionRuntime(preflight_status=Status.PENDING)

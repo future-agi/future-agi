@@ -1,4 +1,7 @@
+from uuid import UUID
+
 import structlog
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import ValidationError
@@ -6,7 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from model_hub.models.develop_dataset import Row
-from simulate.models import CallExecution
+from simulate.models import CallExecution, RunTest, Scenarios
 from simulate.serializers.response.call_execution import (
     CallExecutionErrorResponseSerializer,
     SessionComparisonResponseSerializer,
@@ -23,6 +26,7 @@ from simulate.utils.session_comparison import (
     resolve_session_project_id,
 )
 from simulate.views.scoping import run_test_workspace_filter
+from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
@@ -47,7 +51,9 @@ class SessionComparisonChatSimView(APIView):
 
         Returns:
             Tuple of (baseline_id, baseline_type) where:
-            - baseline_type is "session" (multi-trace session) or "trace" (single voice trace)
+            - baseline_type is "session" (multi-trace session), "intent_session"
+              (session ID read from a replay row's intent ID) or "trace"
+              (single voice trace)
             - baseline_id is the session_id or trace_id
         """
         if not call_exec:
@@ -95,11 +101,29 @@ class SessionComparisonChatSimView(APIView):
 
             raise ValidationError("Comparison is only available for replay sessions")
 
-        # Chat replay: look for session_id
+        # Trace replays store a trace UUID, not a session UUID, as the intent ID.
         session_id = metadata.get("session_id")
+        baseline_type = "session"
+        intent_id = metadata.get("intent_id")
+        if (
+            not session_id
+            and isinstance(intent_id, str)
+            and Scenarios.objects.filter(
+                pk=call_exec.scenario_id,
+                organization=organization,
+                metadata__created_from="replay_session",
+            )
+            .exclude(replay_sessions__replay_type="trace")
+            .exists()
+        ):
+            try:
+                session_id = str(UUID(intent_id))
+                baseline_type = "intent_session"
+            except ValueError:
+                session_id = None
         if not session_id:
             raise ValidationError("No session ID found for comparison")
-        return session_id, "session"
+        return session_id, baseline_type
 
     @swagger_auto_schema(
         responses={
@@ -110,14 +134,20 @@ class SessionComparisonChatSimView(APIView):
     )
     def get(self, request, call_execution_id, *args, **kwargs):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
+            organization = getattr(request, "organization", None)
+            readable_runs = limit_to_readable_workspace(
+                RunTest.objects.filter(
+                    run_test_workspace_filter(request),
+                    organization=organization,
+                    deleted=False,
+                ),
+                request,
+                organization=organization,
             )
             call_exec = get_object_or_404(
                 CallExecution,
-                run_test_workspace_filter(request, "test_execution__run_test"),
                 id=call_execution_id,
-                test_execution__run_test__organization=organization,
+                test_execution__run_test__in=readable_runs,
             )
 
             baseline_id, baseline_type = self._validate(organization, call_exec)
@@ -155,18 +185,26 @@ class SessionComparisonChatSimView(APIView):
                         "simulated": {},
                     }
             else:
-                project_id = resolve_session_project_id(
-                    baseline_id,
-                    organization=organization,
-                    workspace=getattr(request, "workspace", None),
-                    user=request.user,
-                    scenario_id=call_exec.scenario_id,
-                )
-                result_metrics = fetch_comparison_metrics(
-                    call_exec,
-                    baseline_id,
-                    project_id=project_id,
-                )
+                try:
+                    project_id = resolve_session_project_id(
+                        baseline_id,
+                        organization=organization,
+                        workspace=getattr(request, "workspace", None),
+                        user=request.user,
+                        scenario_id=call_exec.scenario_id,
+                    )
+                    result_metrics = fetch_comparison_metrics(
+                        call_exec,
+                        baseline_id,
+                        project_id=project_id,
+                    )
+                except ValueError as exc:
+                    # An intent ID that names no session in scope, or a session
+                    # with no recorded duration, such as a trace ID that a replay
+                    # keyed its rows by, has no baseline to compare against.
+                    if baseline_type != "intent_session":
+                        raise
+                    raise ValidationError("No session ID found for comparison") from exc
                 comparison_transcripts = fetch_comparison_transcripts(
                     call_exec,
                     baseline_id,
@@ -189,6 +227,8 @@ class SessionComparisonChatSimView(APIView):
                 result["comparison_recordings"] = comparison_recordings
 
             return self._gm.success_response(result)
+        except Http404:
+            return self._gm.not_found("Call execution not found")
         except ValidationError as e:
             logger.exception("Validation error", error=str(e))
             return self._gm.bad_request(format_validation_error(e))

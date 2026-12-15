@@ -9,6 +9,12 @@ export const pickLevels = (rowType) =>
     sessions: ["session", "user", "attribute"],
   })[rowType] || [];
 
+// A count with its noun in the right number ("1 conversation", "35 spans").
+// Every plural name in this file differs from its singular only by a final "s".
+export const singularNoun = (plural) => plural.replace(/s$/, "");
+export const countNoun = (count, plural) =>
+  `${count.toLocaleString()} ${count === 1 ? singularNoun(plural) : plural}`;
+
 export const pickNames = (unit) =>
   ({
     span: "spans",
@@ -367,5 +373,5 @@ export function compactSamplingPreview(preview, policy, rowType) {
   );
   if (!Number.isSafeInteger(selected) || !Number.isSafeInteger(rows))
     return null;
-  return `${selected.toLocaleString()} ${pickNames(policy.sampling_unit)} · ${rows.toLocaleString()} ${rowNames(rowType)} evaluated`;
+  return `${countNoun(selected, pickNames(policy.sampling_unit))} · ${countNoun(rows, rowNames(rowType))} evaluated`;
 }

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spendesk"
+version: "1.0.0"
+name: "Spendesk"
+description: "European spend platform covering purchase orders, virtual cards, invoices, and accounting."
+vendor:
+  name: "Spendesk"
+  domains:
+    - "spendesk.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "spend-mgmt"
+  - "europe"
+  - "accounting"
+tags:
+  - "spendesk"
+  - "payables"
+  - "corporate-cards"
+  - "expenses"
+docsUrl: "https://developer.spendesk.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.spendesk.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
