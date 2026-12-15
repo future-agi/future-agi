@@ -434,7 +434,11 @@ class ScenarioEditPromptsRequestSerializer(serializers.Serializer):
 class ScenarioAddRowsRequestSerializer(serializers.Serializer):
     """Request serializer for POST /scenarios/{scenario_id}/add-rows/."""
 
-    num_rows = serializers.IntegerField(min_value=10, max_value=20000)
+    num_rows = serializers.IntegerField(
+        min_value=10,
+        max_value=20000,
+        help_text="Number of rows to generate for the dataset scenario (minimum 10, maximum 20000).",
+    )
     description = serializers.CharField(required=False, allow_blank=True)
 
     def validate_num_rows(self, value):

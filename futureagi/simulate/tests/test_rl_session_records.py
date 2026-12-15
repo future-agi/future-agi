@@ -97,7 +97,7 @@ class TestTheRecord:
             False,
         )
         # Not scored, yet it still names the reward its lock pinned.
-        assert record["reward_version"] == "futureagi.reward.v1"
+        assert record["reward_version"] == "futureagi.reward.v2"
 
     def test_a_grading_failure_is_a_grading_error_never_a_zero(self, lock):
         session = RlSession.no_workspace_objects.create(

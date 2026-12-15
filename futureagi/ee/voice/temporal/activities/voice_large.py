@@ -58,6 +58,33 @@ from simulate.temporal.types.activities import (
 )
 
 
+async def _dispatch_credentials(input: InitiateCallInput) -> dict[str, str]:
+    """The customer's provider credentials the simulator dispatch carries.
+
+    Values the input carries are used as they are; otherwise they are read by
+    call id. The LiveKit key and secret go only with a LiveKit bridge call.
+    """
+    from ee.voice.temporal.activities.customer_credentials import (
+        read_customer_credentials,
+    )
+
+    carried = input.metadata or {}
+    api_key = input.user_api_key or ""
+    livekit_api_key = carried.get("customer_livekit_api_key") or ""
+    livekit_api_secret = carried.get("customer_livekit_api_secret") or ""
+    if not (api_key or livekit_api_key or livekit_api_secret):
+        credentials = await read_customer_credentials(input.call_id)
+        api_key = credentials.api_key
+        livekit_api_key = credentials.livekit_api_key
+        livekit_api_secret = credentials.livekit_api_secret
+
+    values = {"customer_api_key": api_key}
+    if input.connection_type == "web_livekit_bridge":
+        values["customer_livekit_api_key"] = livekit_api_key
+        values["customer_livekit_api_secret"] = livekit_api_secret
+    return values
+
+
 @activity.defn(name="initiate_call")
 async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
     """
@@ -87,6 +114,10 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
 
         try:
             from ee.voice.services.voice_service_manager import VoiceServiceManager
+            from ee.voice.temporal.activities.customer_credentials import (
+                read_customer_credentials,
+                strip_customer_secrets,
+            )
 
             call_data = input.call_data
             call_type = call_data.get("call_type")
@@ -100,7 +131,7 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
             # Common variables for both inbound and outbound
             system_prompt = input.system_prompt
             voice_settings = input.voice_settings
-            metadata = input.metadata
+            metadata = strip_customer_secrets(input.metadata)
             background_sound = voice_settings.get("background_sound")
             language = voice_settings.get("language", "en-US")
 
@@ -129,6 +160,7 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
 
                 from ee.voice.services.types.voice import InboundCallInput
 
+                dispatch_credentials = await _dispatch_credentials(input)
                 result = await sync_to_async(
                     system_vsm.initiate_inbound_call, thread_sensitive=False
                 )(
@@ -138,8 +170,8 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         system_prompt=system_prompt,
                         voice_settings=voice_settings,
                         metadata={
-                            **(metadata or {}),
-                            "customer_api_key": input.user_api_key or "",
+                            **metadata,
+                            **dispatch_credentials,
                             "customer_assistant_id": input.user_assistant_id or "",
                         },
                         connection_type=connection_type,
@@ -169,6 +201,9 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
 
                 # Validate required outbound parameters
                 user_api_key = input.user_api_key or None
+                if not user_api_key:
+                    credentials = await read_customer_credentials(input.call_id)
+                    user_api_key = credentials.api_key or None
                 user_assistant_id = input.user_assistant_id or None
                 user_phone = input.user_phone_number or None
                 system_phone_number = input.phone_number
@@ -266,7 +301,10 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         provider_data={
                             "assistant_id": setup_result.assistant_id,
                             "phone_number": setup_result.phone_number,
-                            "trigger_response": trigger_response,
+                            "trigger_response": {
+                                "id": provider_call_id,
+                                "status": trigger_response.get("status"),
+                            },
                         },
                     )
 
@@ -321,19 +359,24 @@ async def monitor_call_until_complete(input: MonitorCallInput) -> MonitorCallOut
 
         from ee.voice.services.vapi_service import is_permanent_call_rejection
         from ee.voice.services.voice_service_manager import VoiceServiceManager
+        from ee.voice.temporal.activities.customer_credentials import (
+            read_customer_credentials,
+        )
         from tracer.models.observability_provider import ProviderChoices
 
         # Only OUTBOUND calls poll the customer's provider account: the
         # provider_call_id belongs there and we poll with the customer's API key
-        # (via provider_config). Inbound flows through the VAPI simulator, so its
-        # call id lives in our VAPI account — poll with the system engine. An
-        # unknown/unregistered client_provider (web_<provider>, livekit_bridge)
-        # falls back to VAPI, preserving today's behavior; polling Bland with a
-        # VAPI call-id would throw every iteration and spin the monitor to its
-        # 4h cap.
+        # (from provider_config, or else read by call id). Inbound flows through
+        # the VAPI simulator, so its call id lives in our VAPI account — poll
+        # with the system engine. An unknown/unregistered client_provider
+        # (web_<provider>, livekit_bridge) falls back to VAPI, preserving
+        # today's behavior; polling Bland with a VAPI call-id would throw every
+        # iteration and spin the monitor to its 4h cap.
         api_key = (
             input.provider_config.get("api_key") if input.provider_config else None
         )
+        if not api_key and input.call_type == CallType.OUTBOUND.value:
+            api_key = (await read_customer_credentials(input.call_id)).api_key or None
         try:
             client_enum = ProviderChoices(input.client_provider)
         except ValueError:
@@ -386,10 +429,26 @@ async def monitor_call_until_complete(input: MonitorCallInput) -> MonitorCallOut
                 try:
                     # Async version avoids thread-pool exhaustion. Returns
                     # FAGICallData with normalized status/duration/ended_reason.
-                    fagi_call_data = await voice_manager.get_call_async(
-                        call_id=input.provider_call_id,
-                        call_data_stored=False,
-                    )
+                    # Bound Vapi poll requests to the remaining activity budget.
+                    if vapi_poll:
+                        from ee.voice.services.vapi_service import (
+                            CALL_RESULT_READ_BUDGET_SECONDS,
+                        )
+
+                        remaining = max(1.0, input.max_duration_seconds - elapsed)
+                        poll_timeout = min(CALL_RESULT_READ_BUDGET_SECONDS, remaining)
+                        fagi_call_data = await asyncio.wait_for(
+                            voice_manager.get_call_async(
+                                call_id=input.provider_call_id,
+                                call_data_stored=False,
+                            ),
+                            timeout=poll_timeout,
+                        )
+                    else:
+                        fagi_call_data = await voice_manager.get_call_async(
+                            call_id=input.provider_call_id,
+                            call_data_stored=False,
+                        )
                     call_status = fagi_call_data.status
                     duration_seconds = fagi_call_data.duration_seconds
                     ended_reason = fagi_call_data.ended_reason
@@ -572,8 +631,11 @@ async def fetch_and_persist_call_result(
             f"call_type={input.call_type}, provider={input.provider}"
         )
 
-        from simulate.models.run_test import CreateCallExecution
         from ee.voice.services.voice_service_manager import VoiceServiceManager
+        from ee.voice.temporal.activities.customer_credentials import (
+            read_customer_credentials,
+        )
+        from simulate.models.run_test import CreateCallExecution
         from tracer.models.observability_provider import ProviderChoices
 
         async with Heartbeater(factor=4) as heartbeater:
@@ -587,11 +649,12 @@ async def fetch_and_persist_call_result(
             )
             # SIP outbound: the customer's own account holds the call data, so
             # fetch from their provider engine (selected from the registry by
-            # client_provider) with their API key. Inbound / web bridge / LiveKit
-            # keep the system engine — transcripts and recordings live on our
-            # server. Every engine exposes the same fetch/recordings/costs
-            # methods the steps below call, so the rest of the activity is
-            # provider-agnostic.
+            # client_provider) with their API key (from provider_config, or
+            # else read by call id when there is a provider call to fetch).
+            # Inbound / web bridge / LiveKit keep the system engine —
+            # transcripts and recordings live on our server. Every engine
+            # exposes the same fetch/recordings/costs methods the steps below
+            # call, so the rest of the activity is provider-agnostic.
             use_customer_account = is_outbound and not is_web_bridge
 
             if use_customer_account:
@@ -600,6 +663,9 @@ async def fetch_and_persist_call_result(
                     if input.provider_config
                     else None
                 )
+                if not api_key and input.provider_call_id:
+                    credentials = await read_customer_credentials(input.call_id)
+                    api_key = credentials.api_key
                 voice_manager = VoiceServiceManager(
                     api_key=api_key or "",
                     system_voice_provider=ProviderChoices(input.client_provider),
@@ -756,12 +822,12 @@ async def fetch_and_persist_call_result(
                 rec["stereo"] = recording_urls.stereo_recording_url
             if recording_urls.recording_url:
                 rec["combined"] = recording_urls.recording_url
+            pending_provider_merges: list[tuple[str, dict[str, object]]] = []
             if recording_urls.provider_call_data is not None:
-                call.provider_call_data = recording_urls.provider_call_data
-                if "provider_call_data" not in update_fields:
-                    update_fields.append("provider_call_data")
+                for pkey, pval in recording_urls.provider_call_data.items():
+                    if isinstance(pval, dict):
+                        pending_provider_merges.append((pkey, dict(pval)))
             elif rec:
-                provider_data = call.provider_call_data or {}
                 # Store under the account that actually holds the call data. For
                 # SIP outbound that is the customer's provider key (already
                 # written by fetch_and_store — "bland" for Bland); using the
@@ -771,11 +837,7 @@ async def fetch_and_persist_call_result(
                 recording_provider = (
                     input.client_provider if use_customer_account else input.provider
                 )
-                pdata = provider_data.setdefault(recording_provider, {})
-                pdata["recording"] = rec
-                call.provider_call_data = provider_data
-                if "provider_call_data" not in update_fields:
-                    update_fields.append("provider_call_data")
+                pending_provider_merges.append((recording_provider, {"recording": rec}))
 
             activity.heartbeat(f"recordings persisted for {input.call_id}")
 
@@ -822,7 +884,8 @@ async def fetch_and_persist_call_result(
 
                 if costs.usage_snapshot is not None:
                     for category in ("stt", "llm", "tts"):
-                        cat_data = costs.usage_snapshot.get(category, {})
+                        raw_cat = costs.usage_snapshot.get(category)
+                        cat_data = raw_cat if isinstance(raw_cat, dict) else {}
                         cost_value = getattr(costs, category, 0.0)
                         if cat_data or cost_value:
                             cost_breakdown[category] = {
@@ -862,6 +925,13 @@ async def fetch_and_persist_call_result(
                 # Too close to the deadline: the workflow may already have
                 # failed the call, so this attempt writes nothing further.
                 raise VapiCallDataFetchError("VAPI call data unavailable.")
+            if pending_provider_merges:
+                from simulate.repositories.call_execution import CallExecutionRepository
+
+                for pkey, pval in pending_provider_merges:
+                    await CallExecutionRepository.merge_provider_call_data(
+                        input.call_id, pkey, pval
+                    )
             if update_fields:
                 await call.asave(update_fields=update_fields)
 
@@ -980,6 +1050,52 @@ async def fetch_and_persist_call_result(
         )
 
 
+def _resolve_text_call_tokens(call: object) -> int:
+    """Resolve token count for a Simulate text_call so voice_large.py uses the
+    exact same token unit as simulate/services/test_executor.py and billing.yaml
+    (text_sim_tokens / simulate_text_tokens)."""
+    for container in (
+        getattr(call, "call_metadata", None),
+        getattr(call, "provider_call_data", None),
+    ):
+        if not isinstance(container, dict):
+            continue
+        direct = container.get("total_tokens")
+        if (
+            isinstance(direct, int | float)
+            and not isinstance(direct, bool)
+            and direct > 0
+        ):
+            return int(direct)
+        usage = container.get("usage")
+        if isinstance(usage, dict):
+            u_total = usage.get("total_tokens")
+            if (
+                isinstance(u_total, int | float)
+                and not isinstance(u_total, bool)
+                and u_total > 0
+            ):
+                return int(u_total)
+            prompt_t = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
+            comp_t = usage.get("completion_tokens") or usage.get("output_tokens") or 0
+            if (
+                isinstance(prompt_t, int | float)
+                and isinstance(comp_t, int | float)
+                and not isinstance(prompt_t, bool)
+                and not isinstance(comp_t, bool)
+                and (prompt_t + comp_t) > 0
+            ):
+                return int(prompt_t + comp_t)
+    transcript = getattr(call, "transcript", None)
+    if isinstance(transcript, str) and transcript.strip():
+        return max(1, len(transcript) // 4)
+    if isinstance(transcript, list) and transcript:
+        chars = sum(len(str(item)) for item in transcript)
+        if chars > 0:
+            return max(1, chars // 4)
+    return 0
+
+
 @activity.defn(name="deduct_call_cost")
 async def deduct_call_cost(input: DeductCostInput) -> None:
     """
@@ -991,8 +1107,9 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
     Timeout: 1 minute
     Queue: tasks_l
     """
-    import math
     from uuid import NAMESPACE_URL, uuid5
+
+    from simulate.services.voice_billing import billable_voice_sim_minutes
 
     close_old_connections()
 
@@ -1015,32 +1132,40 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         # Emit usage event for the new billing pipeline
         try:
             from ee.usage.schemas.event_types import BillingEventType
-        except ImportError:
-            BillingEventType = None
-        try:
             from ee.usage.schemas.events import UsageEvent
-        except ImportError:
-            UsageEvent = None
-        try:
             from ee.usage.services.emitter import emit
         except ImportError:
-            emit = None
+            return
 
         org_id = str(call.test_execution.run_test.organization_id)
         is_voice = call.simulation_call_type == CallExecution.SimulationCallType.VOICE
-        duration_minutes = math.ceil(call.duration_seconds / 60)
+        billable_minutes = billable_voice_sim_minutes(call.duration_seconds)
 
         # One event per call execution and workflow run: activity retries share
         # it, and a rerun that reuses the row gets its own.
         run_id = activity.info().workflow_run_id
         event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
         if is_voice:
+            from asgiref.sync import sync_to_async
+
+            from simulate.services.test_executor import (
+                claim_voice_call_charge,
+                voice_call_usage_event_id,
+            )
+
+            claimed = await sync_to_async(claim_voice_call_charge)(call)
+            if not claimed:
+                activity.logger.info(
+                    f"Voice call {input.call_id} already charged for this attempt, skipping usage emit"
+                )
+                return
+            emitted_amount: float | int = float(billable_minutes)
             emit(
                 UsageEvent(
-                    event_id=event_id,
+                    event_id=voice_call_usage_event_id(call),
                     org_id=org_id,
                     event_type=BillingEventType.VOICE_CALL,
-                    amount=max(1, duration_minutes),
+                    amount=emitted_amount,
                     properties={
                         "source": "simulate",
                         "source_id": str(call.id),
@@ -1049,15 +1174,23 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                 )
             )
         else:
+            emitted_amount = _resolve_text_call_tokens(call)
+            if emitted_amount <= 0:
+                activity.logger.info(
+                    f"No token count for text_call {input.call_id}, skipping usage emit"
+                )
+                return
             emit(
                 UsageEvent(
                     event_id=event_id,
                     org_id=org_id,
                     event_type=BillingEventType.TEXT_CALL,
-                    amount=1,
+                    amount=emitted_amount,
                     properties={
                         "source": "simulate",
                         "source_id": str(call.id),
+                        "unit": "tokens",
+                        "total_tokens": emitted_amount,
                     },
                 )
             )
@@ -1065,7 +1198,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         activity.logger.info(
             f"Emitted {'voice_call' if is_voice else 'text_call'} usage: "
             f"call_id={input.call_id}, duration={call.duration_seconds}s, "
-            f"amount={max(1, duration_minutes) if is_voice else 1}"
+            f"amount={emitted_amount}"
         )
 
     except CallExecution.DoesNotExist:
@@ -1216,14 +1349,13 @@ async def calculate_conversation_metrics(
         # The raw latency includes our simulator's STT pipeline delay
         # (endpointing + transcription). Subtract it so the metric
         # reflects the customer agent's actual response time.
-        livekit_data = provider_call_data.get("livekit", {})
-        sim_metrics = livekit_data.get("usage", {}).get("simulator_metrics")
-        if sim_metrics and isinstance(sim_metrics, dict):
+        sim_metrics = _extract_livekit_simulator_metrics(provider_call_data)
+        if sim_metrics:
             raw_latency = metrics_dict.get("avg_agent_latency_ms")
-            if raw_latency is not None:
-                bridge_overhead_ms = sim_metrics.get(
-                    "endpointing", 0
-                ) + sim_metrics.get("transcriber", 0)
+            if isinstance(raw_latency, int | float) and not isinstance(
+                raw_latency, bool
+            ):
+                bridge_overhead_ms = _livekit_bridge_overhead_ms(sim_metrics)
                 adjusted = int(raw_latency - bridge_overhead_ms)
                 if adjusted > 0:
                     metrics_dict["avg_agent_latency_ms"] = adjusted
@@ -1284,3 +1416,40 @@ async def calculate_conversation_metrics(
         activity.logger.error(f"Failed to calculate conversation metrics: {str(e)}")
         activity.logger.exception(f"Failed to calculate conversation metrics: {str(e)}")
         raise
+
+
+def _extract_livekit_simulator_metrics(
+    provider_call_data: object,
+) -> dict[str, object] | None:
+    """Read LiveKit simulator_metrics from provider_call_data.livekit.simulator_metrics
+    (the path written by the agent worker), falling back to legacy usage.simulator_metrics."""
+    if not isinstance(provider_call_data, dict):
+        return None
+    raw_livekit = provider_call_data.get("livekit")
+    if not isinstance(raw_livekit, dict):
+        return None
+    top_level = raw_livekit.get("simulator_metrics")
+    if isinstance(top_level, dict):
+        return top_level
+    raw_usage = raw_livekit.get("usage")
+    if isinstance(raw_usage, dict):
+        nested = raw_usage.get("simulator_metrics")
+        if isinstance(nested, dict):
+            return nested
+    return None
+
+
+def _livekit_bridge_overhead_ms(sim_metrics: dict[str, object]) -> float:
+    endpointing = sim_metrics.get("endpointing", 0)
+    transcriber = sim_metrics.get("transcriber", 0)
+    ep_val = (
+        max(0.0, float(endpointing))
+        if isinstance(endpointing, int | float) and not isinstance(endpointing, bool)
+        else 0.0
+    )
+    tr_val = (
+        max(0.0, float(transcriber))
+        if isinstance(transcriber, int | float) and not isinstance(transcriber, bool)
+        else 0.0
+    )
+    return ep_val + tr_val

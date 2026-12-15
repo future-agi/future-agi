@@ -7,6 +7,13 @@ revalidate; a socket that no longer belongs to its organization closes itself.
 ``MembershipSocketGuard`` also revalidates before delivery on a short interval,
 which covers changes made without a notification (bulk updates, other
 processes).
+
+The same notification makes each socket recheck the access token it was opened
+with (see ``SamlSocketGuard``), whichever organization it names, so
+``revalidate_user_sockets`` closes the sockets of a session that ended, for
+example at logout or a password reset, and a removal from one organization
+closes the user's sockets in the others once their tokens are retired.
+``PromptStreamConsumer`` joins the per-user group for that check only.
 """
 
 from __future__ import annotations
@@ -24,10 +31,16 @@ from django.db import transaction
 
 from sockets.org_scope import organization_membership_is_active
 from sockets.template_scope import template_workspace_access
-from sockets.workspace_access import workspace_membership_is_active
+from sockets.workspace_access import (
+    has_global_workspace_access,
+    workspace_membership_is_active,
+)
 
 logger = structlog.get_logger(__name__)
 
+# Close code for a socket whose access token was retired; matches the
+# token revalidation close code so clients handle retired tokens uniformly.
+TOKEN_REVOKED_CLOSE_CODE = 4003
 # Close code for a socket whose organization no longer authorizes the user.
 # Shared with the connect refusal and the frontend's no-reconnect list.
 MEMBERSHIP_CLOSE_CODE = 4002
@@ -47,10 +60,13 @@ def user_socket_group(user_id) -> str:
 def close_sockets_for_membership(user_id, organization_id=None) -> None:
     """After commit, close the user's open sockets that lost their organization.
 
-    ``organization_id`` limits the check to sockets bound to that organization;
-    ``None`` asks every socket of the user to revalidate. Each socket re-reads
-    the membership before closing, so a call for a membership that is still
-    active changes nothing. Never raises into the caller.
+    ``organization_id`` limits the membership check to sockets bound to that
+    organization; ``None`` asks every socket of the user to revalidate. Every
+    socket of the user rechecks its access token either way: ending a
+    membership also retires the user's access tokens, and sockets bound to
+    other organizations may hold them. Each socket re-reads the membership and
+    the token before closing, so a call for a membership that is still active
+    changes nothing. Never raises into the caller.
     """
 
     if user_id is None:
@@ -62,6 +78,51 @@ def close_sockets_for_membership(user_id, organization_id=None) -> None:
         )
     except Exception as exc:  # noqa: BLE001 - membership changes must not fail on this
         logger.warning("socket_membership_notify_failed", error_type=type(exc).__name__)
+
+
+def close_sockets_for_tokens(user_id, token_ids) -> None:
+    """After commit, close open sockets authenticated by any token in ``token_ids``."""
+
+    if user_id is None or not token_ids:
+        return
+    revoked = sorted({str(tid) for tid in token_ids if tid is not None})
+    if not revoked:
+        return
+    try:
+        transaction.on_commit(
+            partial(_notify_revoked_tokens, str(user_id), revoked), robust=True
+        )
+    except Exception as exc:  # noqa: BLE001 - logout must not fail on this
+        logger.warning("socket_token_notify_failed", error_type=type(exc).__name__)
+
+
+def _notify_revoked_tokens(user_id: str, revoked_token_ids: list[str]) -> None:
+    try:
+        layer = get_channel_layer()
+        if layer is None:
+            return
+        async_to_sync(layer.group_send)(
+            user_socket_group(user_id),
+            {
+                "type": MEMBERSHIP_CHANGED_EVENT,
+                "organization_id": None,
+                "revoked_token_ids": revoked_token_ids,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - delivery revalidation still applies
+        logger.warning("socket_token_notify_failed", error_type=type(exc).__name__)
+
+
+def revalidate_user_sockets(user_id) -> None:
+    """After commit, ask every open socket of the user to recheck its sign-in.
+
+    A socket whose access token is inactive closes; the others stay open.
+    Logout, password reset, ``clear_user_redis_cache`` and the token
+    management commands call this after the write that retires the tokens.
+    Never raises into the caller.
+    """
+
+    close_sockets_for_membership(user_id)
 
 
 def _notify_user_sockets(user_id: str, organization_id: str | None) -> None:
@@ -97,6 +158,7 @@ class MembershipSocketGuard:
         self.closed = False
         self.template_id: UUID | None = None
         self.workspace_id: str | None = None
+        self.require_global_workspace_access = False
         self._subscription_revision = 0
         self._cached_template_frames = 0
         self._last_validated_at: float | None = None
@@ -124,6 +186,10 @@ class MembershipSocketGuard:
 
     def set_workspace(self, workspace_id: str | None) -> None:
         self.workspace_id = str(workspace_id) if workspace_id else None
+        self._subscription_revision += 1
+
+    def set_global_workspace_access(self, required: bool) -> None:
+        self.require_global_workspace_access = bool(required)
         self._subscription_revision += 1
 
     def _resolved_workspace_id(self) -> str | None:
@@ -188,6 +254,13 @@ class MembershipSocketGuard:
                 workspace_allowed = await database_sync_to_async(
                     workspace_membership_is_active
                 )(user.id, organization_id, workspace_id)
+            global_allowed = True
+            if member and self.require_global_workspace_access:
+                if self.closed or version != self.check_version:
+                    return False
+                global_allowed = bool(
+                    await has_global_workspace_access(user, organization_id)
+                )
         except Exception as exc:  # noqa: BLE001 - skip delivery until a check succeeds
             self._last_validated_at = None
             logger.warning(
@@ -202,7 +275,9 @@ class MembershipSocketGuard:
         if not member:
             await self._close()
             return False
-        if workspace_id is not None and not workspace_allowed:
+        if (workspace_id is not None and not workspace_allowed) or (
+            self.require_global_workspace_access and not global_allowed
+        ):
             await self._close(code=WORKSPACE_ACCESS_CLOSE_CODE)
             return False
         if template_id is not None and not template_allowed:
@@ -226,6 +301,7 @@ class MembershipSocketGuard:
             return True
         if (
             self._resolved_workspace_id() is None
+            and not self.require_global_workspace_access
             and self.consumer.scope.get("auth_scope") is not None
         ):
             return True

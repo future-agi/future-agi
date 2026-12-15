@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "drivewealth"
+version: "1.0.0"
+name: "DriveWealth"
+description: "Embedded investing API for fractional US equity trading, custody, and real-time clearing."
+vendor:
+  name: "DriveWealth"
+  domains:
+    - "drivewealth.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "embedded-investing"
+  - "brokerage"
+  - "fintech"
+tags:
+  - "drivewealth"
+  - "fractional-shares"
+  - "clearing"
+  - "us-equities"
+docsUrl: "https://developer.drivewealth.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.drivewealth.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

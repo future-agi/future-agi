@@ -477,6 +477,7 @@ def queue_evals_for_finished_calls(
     *,
     keep_replaced: bool,
     replaced_by=None,
+    bill_to=None,
 ) -> dict[str, dict[str, int]]:
     """Queue the eligible finished calls of this run for each of ``eval_configs``
     in one pass, one grading job per call carrying every config queued for it,
@@ -507,6 +508,10 @@ def queue_evals_for_finished_calls(
     replaced (``replaced_by`` names the user, when there is one). Every
     caller states the choice; if this function ever replaces an answer, the
     callers that pass ``False`` must be looked at again.
+
+    ``bill_to`` is the fix that pays for the evals this pass queues when it is
+    not the run's own (a later winner's top-up). Each pending row it writes
+    names that fix, and the eval task bills it from there (``top_up_payer``).
 
     Backstops for any other caller: each ``eval_config`` must be this run's own
     and have something to grade (``regrade_mapping``), and the run must not be
@@ -693,7 +698,9 @@ def queue_evals_for_finished_calls(
                 # lands, the way the native rerun views mark theirs.
                 metadata["eval_started"] = True
                 metadata[EVAL_COMPLETED_KEY] = False
-                outputs[config_id] = pending_placeholder(outputs.get(config_id))
+                outputs[config_id] = pending_placeholder(
+                    outputs.get(config_id), bill_to=str(bill_to) if bill_to else None
+                )
                 stamped[config_id].append(str(call_execution.id))
                 per_call.setdefault(str(call_execution.id), []).append(config_id)
                 queued_here = True

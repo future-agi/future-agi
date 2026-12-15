@@ -5,6 +5,7 @@ from django.db import models, transaction
 
 from accounts.models import Organization
 from model_hub.models.develop_dataset import KnowledgeBaseFile
+from simulate.models.fields import EncryptedTokenField
 from tfc.utils.base_model import BaseModel
 from tracer.models.observability_provider import ObservabilityProvider
 
@@ -155,7 +156,10 @@ class AgentDefinition(BaseModel):
         KnowledgeBaseFile, on_delete=models.CASCADE, null=True, blank=True
     )
 
-    api_key = models.CharField(
+    # Stored as enc:: ciphertext; reads return plaintext and still accept the
+    # plaintext rows written before encryption (encrypt_agent_api_keys converts
+    # them). max_length only bounds request input; the column is text.
+    api_key = EncryptedTokenField(
         max_length=255, null=True, blank=True, help_text="API key for the agent"
     )
 

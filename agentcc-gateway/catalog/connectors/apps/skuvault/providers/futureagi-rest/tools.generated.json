@@ -1,0 +1,694 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.skuvault.com/",
+    "sha256": "1cc17042e93e11e20f0dce611312b0c1a34684308f06a0b32b0153cd37e2064b"
+  },
+  "tools": [
+    {
+      "name": "list_sv_products",
+      "title": "List SkuVault sv products",
+      "description": "Retrieve a paginated list of sv products from SkuVault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/products/getProducts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sv products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sv_product",
+      "title": "Get SkuVault sv product",
+      "description": "Fetch full details for one SkuVault sv product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/products/getProducts/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "SkuVault sv product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sv_products",
+      "title": "Search SkuVault sv products",
+      "description": "Search and filter SkuVault sv products by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/products/getProducts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sv products"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sv_product",
+      "title": "Create SkuVault sv product",
+      "description": "Create a new sv product record in SkuVault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/products/getProducts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "brand": {
+            "type": "string",
+            "description": "Product brand name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sv_product",
+      "title": "Update SkuVault sv product",
+      "description": "Update fields on an existing SkuVault sv product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/products/getProducts/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "SkuVault sv product identifier"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "brand": {
+            "type": "string",
+            "description": "Product brand name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sv_warehouses",
+      "title": "List SkuVault sv warehouses",
+      "description": "Retrieve a paginated list of sv warehouses from SkuVault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/inventory/getWarehouses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sv warehouses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sv_warehouse",
+      "title": "Get SkuVault sv warehouse",
+      "description": "Fetch full details for one SkuVault sv warehouse by warehouse_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/inventory/getWarehouses/{warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "string",
+            "description": "SkuVault sv warehouse identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sv_warehouses",
+      "title": "Search SkuVault sv warehouses",
+      "description": "Search and filter SkuVault sv warehouses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/inventory/getWarehouses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sv warehouses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sv_pos",
+      "title": "List SkuVault sv pos",
+      "description": "Retrieve a paginated list of sv pos from SkuVault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/purchaseorders/getPOs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sv pos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sv_po",
+      "title": "Get SkuVault sv po",
+      "description": "Fetch full details for one SkuVault sv po by po_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/purchaseorders/getPOs/{po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "description": "SkuVault sv po identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sv_po",
+      "title": "Create SkuVault sv po",
+      "description": "Create a new sv po record in SkuVault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/purchaseorders/getPOs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_number": {
+            "type": "string",
+            "description": "Purchase order code"
+          },
+          "supplier_name": {
+            "type": "string",
+            "description": "Vendor name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "po_number",
+          "supplier_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sv_po",
+      "title": "Update SkuVault sv po",
+      "description": "Update fields on an existing SkuVault sv po.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/purchaseorders/getPOs/{po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "description": "SkuVault sv po identifier"
+          },
+          "po_number": {
+            "type": "string",
+            "description": "Purchase order code"
+          },
+          "supplier_name": {
+            "type": "string",
+            "description": "Vendor name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sv_sales",
+      "title": "List SkuVault sv sales",
+      "description": "Retrieve a paginated list of sv sales from SkuVault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sales/getSales"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sv sales per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sv_sale",
+      "title": "Get SkuVault sv sale",
+      "description": "Fetch full details for one SkuVault sv sale by sale_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sales/getSales/{sale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sale_id": {
+            "type": "string",
+            "description": "SkuVault sv sale identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "sale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sv_sales",
+      "title": "Search SkuVault sv sales",
+      "description": "Search and filter SkuVault sv sales by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sales/getSales/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sv sales"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sv_sale",
+      "title": "Update SkuVault sv sale",
+      "description": "Update fields on an existing SkuVault sv sale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sales/getSales/{sale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sale_id": {
+            "type": "string",
+            "description": "SkuVault sv sale identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Pending, Completed, or Cancelled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "sale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_sv_inventory",
+      "title": "Add stock to SkuVault location",
+      "description": "Record barcode-scanned stock putaway into a warehouse bin location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/inventory/addItem"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Warehouse ID"
+          },
+          "location_code": {
+            "type": "string",
+            "description": "Bin location barcode"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Units added"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "sku",
+          "warehouse_id",
+          "location_code",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "remove_sv_inventory",
+      "title": "Remove stock from SkuVault bin",
+      "description": "Deduct picked or damaged inventory units from a warehouse bin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/inventory/removeItem"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Warehouse ID"
+          },
+          "location_code": {
+            "type": "string",
+            "description": "Bin code"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Units removed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "sku",
+          "warehouse_id",
+          "location_code",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sv_item_quantities",
+      "title": "Check SkuVault available stock",
+      "description": "Fetch real-time available, pending, and held unit counts across SKUs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/inventory/getItemQuantities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_skus": {
+            "type": "array",
+            "description": "List of SKUs to query",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.skuvault.com",
+        "required": [
+          "product_skus"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

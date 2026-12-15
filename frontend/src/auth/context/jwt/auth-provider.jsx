@@ -9,9 +9,10 @@ import { HOST_API } from "src/config-global";
 import { AuthContext } from "./auth-context";
 import { confirmPendingAuthMethod } from "../../last-auth-method";
 import {
+  adoptRefreshCookie,
   clearTokens,
-  getRefreshToken,
-  setRefreshToken,
+  dropSosRefreshToken,
+  getLegacyRefreshToken,
   setRememberMe,
   setSession,
 } from "./utils";
@@ -133,6 +134,7 @@ export function AuthProvider({ children }) {
 
   const initialize = useCallback(async () => {
     try {
+      dropSosRefreshToken();
       const storedToken = localStorage.getItem(STORAGE_KEY);
       const current = storedToken ? await readStoredSession(storedToken) : null;
 
@@ -140,6 +142,16 @@ export function AuthProvider({ children }) {
         // The token the answer belongs to: after a renewed token it is the
         // renewed one, never the expired one read at the start.
         const { user, accessToken } = current;
+
+        // The tab's account, read by the cross-tab user check and named in
+        // every socket offer. Written for an org-less user too: an id left
+        // from an earlier account in this tab would make the server refuse
+        // every socket as another account's (4001).
+        if (user?.id) {
+          sessionStorage.setItem(SS_KEY_USER_ID, user.id);
+        } else {
+          sessionStorage.removeItem(SS_KEY_USER_ID);
+        }
 
         // Org-less user (removed from org) — still authenticated but flagged
         if (user?.requires_org_setup) {
@@ -152,9 +164,6 @@ export function AuthProvider({ children }) {
           });
           return;
         }
-
-        // Store user ID in sessionStorage for cross-tab user detection
-        sessionStorage.setItem(SS_KEY_USER_ID, user?.id);
 
         setSession(accessToken, pinResolvedOrganization(user));
         if (user?.remember_me) {
@@ -206,6 +215,8 @@ export function AuthProvider({ children }) {
           error?.config?.url?.includes("/accounts/user-info/"))
       ) {
         setSession(null);
+        // The tab has no signed-in account now.
+        sessionStorage.removeItem(SS_KEY_USER_ID);
       }
 
       dispatch({
@@ -291,8 +302,10 @@ export function AuthProvider({ children }) {
     const user = userResponse.data;
 
     setSession(accessToken, pinResolvedOrganization(user));
-    if (refreshToken) {
-      setRefreshToken(refreshToken);
+    // The API kept the refresh token in its HttpOnly cookie when the response
+    // carries none. One still in the body is never stored.
+    if (!refreshToken) {
+      adoptRefreshCookie();
     }
 
     // Store user ID in sessionStorage for cross-tab user detection
@@ -362,9 +375,10 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       const accessToken = localStorage.getItem(STORAGE_KEY);
-      // Sent with the logout so the server retires this session's refresh
-      // token too; read it before the local tokens are cleared.
-      const refreshToken = getRefreshToken();
+      // A refresh token an older version of the app stored is sent with the
+      // logout so the server retires it too; read it before the local tokens
+      // are cleared. The API clears its cookie on logout.
+      const refreshToken = getLegacyRefreshToken();
       setSession(null);
       clearTokens();
       resetPostHogUser();
