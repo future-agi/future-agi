@@ -581,7 +581,8 @@ class TestCheckCallBalance:
         )
 
         assert allowed is False
-        assert "Redis unreachable" in err
+        assert err == "Error checking balance."
+        assert "Redis unreachable" not in err
 
 
 # ============================================================================

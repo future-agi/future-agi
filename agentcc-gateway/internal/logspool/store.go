@@ -135,7 +135,6 @@ func (s *Store) metaOf(b *Batch) meta {
 const evictLua = `
 local function evict(id, keepSpend)
   local j = redis.call('HGET', KEYS[1], id)
-  if not j then return 0 end
   if keepSpend == 1 and redis.call('SISMEMBER', KEYS[3], id) == 0 then
     local m = redis.call('HGET', KEYS[4], id)
     if m then
@@ -149,10 +148,11 @@ local function evict(id, keepSpend)
       end
     end
   end
-  redis.call('HDEL', KEYS[1], id)
   redis.call('ZREM', KEYS[2], id)
   redis.call('SREM', KEYS[3], id)
   redis.call('HDEL', KEYS[4], id)
+  if not j then return 0 end
+  redis.call('HDEL', KEYS[1], id)
   redis.call('DECRBY', KEYS[5], string.len(j))
   return 1
 end
@@ -168,8 +168,10 @@ local total = redis.call('INCRBY', KEYS[5], string.len(ARGV[4]))
 local evicted = 0
 local max = tonumber(ARGV[7])
 while total > max do
-  local oldest = redis.call('ZRANGE', KEYS[2], 0, 0)[1]
-  if not oldest or oldest == id then break end
+  local candidates = redis.call('ZRANGE', KEYS[2], 0, 1)
+  local oldest = candidates[1]
+  if oldest == id then oldest = candidates[2] end
+  if not oldest then break end
   evicted = evicted + evict(oldest, 1)
   total = tonumber(redis.call('GET', KEYS[5]) or '0')
 end
