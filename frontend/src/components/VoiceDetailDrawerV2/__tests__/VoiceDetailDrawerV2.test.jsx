@@ -211,11 +211,7 @@ describe("VoiceDetailDrawerV2 load error", () => {
     });
     const ui = (nextProps) => (
       <QueryClientProvider client={queryClient}>
-        <VoiceDetailDrawerV2
-          data={callData}
-          onClose={vi.fn()}
-          {...nextProps}
-        />
+        <VoiceDetailDrawerV2 data={callData} onClose={vi.fn()} {...nextProps} />
       </QueryClientProvider>
     );
     const view = render(ui(props));
