@@ -86,7 +86,7 @@ import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import DataTabStatusBar from "./DataTabStatusBar";
-import { addParamAction, gridViewOnly } from "./dataAccessGate";
+import { addParamAction, gridViewOnly, resolveDevelopDatasetAccess } from "./dataAccessGate";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import { useEvalsList } from "src/sections/common/EvaluationDrawer/getEvalsList";
@@ -910,7 +910,10 @@ const DevelopDataV2 = ({
   // v2.1 g8 (access:gates): a member whose access to this dataset is View
   // gets the viewer grid (no cell edit, no column menu writes, no `+`
   // column), whatever their workspace role. The server's guard refuses too.
-  const access = useDatasetAccess(dataset);
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(dataset),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
   const isViewerRole = gridViewOnly({ roleViewer, can: access.can });
   // R7: the dataset page's grid is versioned (row numbers, splits, header
   // stats, pending edits). Scenario grids pass `datasetId` and stay classic.
@@ -1933,9 +1936,16 @@ const DevelopDataV2 = ({
             });
           },
           toggleSplit: async (id, splitId, on) => {
+            const splitsUrl = endpoints.develop?.splits?.list?.(dataset);
+            if (!splitsUrl) {
+              enqueueSnackbar("Splits are not available in this build", {
+                variant: "info",
+              });
+              return;
+            }
             try {
               await axios.post(
-                `${endpoints.develop.splits.list(dataset)}membership/`,
+                `${splitsUrl}membership/`,
                 {
                   row_ids: [id],
                   add: on ? [splitId] : [],

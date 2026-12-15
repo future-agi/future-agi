@@ -28,7 +28,7 @@ const VersionHistoryButton = () => {
           ...(historyOpen && { bgcolor: "action.selected" }),
         }}
       >
-        <Iconify icon="mdi:history" width={18} sx={{ color: "text.primary" }} />
+        <Iconify icon="solar:history-linear" width={18} sx={{ color: "text.primary" }} />
       </IconButton>
     </CustomTooltip>
   );

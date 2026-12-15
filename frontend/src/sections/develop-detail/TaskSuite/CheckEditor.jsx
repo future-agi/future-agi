@@ -80,7 +80,7 @@ const Field = ({ label, children, hint, tip }) => (
       {tip && (
         <CustomTooltip show size="small" placement="top" arrow title={tip}>
           <Iconify
-            icon="mdi:information-outline"
+            icon="solar:info-circle-linear"
             width={14}
             sx={{ color: "text.disabled" }}
           />
@@ -371,7 +371,7 @@ const CheckEditor = ({
             </Button>
           )}
           <IconButton size="small" aria-label="Close" onClick={close}>
-            <Iconify icon="mdi:close" width={18} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
 
@@ -688,7 +688,7 @@ const CheckEditor = ({
                         typography: "s2",
                       }}
                     >
-                      <Iconify icon="mdi:scale-balance" width={14} />
+                      <Iconify icon="solar:scale-linear" width={14} />
                       {draft.judge}
                       <Box
                         component="span"

@@ -40,19 +40,19 @@ const fieldColumns = (model) =>
 const NOT_SAVED_TITLE = "This row is not saved yet";
 const NEW_ROW_EMPTY = {
   runs: {
-    icon: "mdi:flask-outline",
+    icon: "solar:test-tube-linear",
     title: NOT_SAVED_TITLE,
     body: (draft) =>
       `Save ${draft}, then run an experiment on it: each run's answer to this row shows here.`,
   },
   annotations: {
-    icon: "mdi:account-check-outline",
+    icon: "solar:user-check-linear",
     title: NOT_SAVED_TITLE,
     body: (draft) =>
       `Save ${draft} first. Then you can add this row to an annotation queue.`,
   },
   activity: {
-    icon: "mdi:history",
+    icon: "solar:history-linear",
     title: NOT_SAVED_TITLE,
     body: (draft) =>
       `This row's history starts when you save ${draft}, the version that adds it.`,
@@ -203,7 +203,7 @@ const RowViewBody = ({
       <RowBanner
         key="asof"
         tone={deletedRow.inLatest ? undefined : "red"}
-        icon="mdi:lock-outline"
+        icon="solar:lock-linear"
         testId="row-banner-asof-deleted"
         action={deletedRow.canRestore ? "Restore this row…" : undefined}
         onAction={onRestoreRow}
@@ -215,7 +215,7 @@ const RowViewBody = ({
     banners.push(
       // RV#33: the page banner announces the version; the panel only says
       // it can't be edited.
-      <RowBanner key="asof" icon="mdi:lock-outline" testId="row-banner-asof">
+      <RowBanner key="asof" icon="solar:lock-linear" testId="row-banner-asof">
         Read-only
       </RowBanner>,
     );
@@ -267,7 +267,7 @@ const RowViewBody = ({
     banners.push(
       <RowBanner
         key="draft"
-        icon="mdi:file-document-edit-outline"
+        icon="solar:pen-new-square-linear"
         testId="row-banner-draft"
       >
         {`Imported into draft v${draftVersion ?? "?"} · read-only until you save it`}

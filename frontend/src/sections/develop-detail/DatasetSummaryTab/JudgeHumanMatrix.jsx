@@ -173,7 +173,7 @@ const JudgeHumanMatrix = ({ pairs, datasetId, version, evalOrder }) => {
 
   return (
     <AnalysisCard
-      icon="mdi:scale-balance"
+      icon="solar:scale-linear"
       title="Judge vs human"
       subtitle="Does the eval agree with your reviewers on the same rows? Click a cell to open its rows."
       actions={
@@ -360,7 +360,7 @@ const JudgeHumanMatrix = ({ pairs, datasetId, version, evalOrder }) => {
                       <Stack direction="row" gap={0.5} alignItems="center">
                         {active && (
                           <Iconify
-                            icon="mingcute:right-fill"
+                            icon="solar:alt-arrow-right-bold"
                             width={14}
                             sx={{ color: "primary.main" }}
                           />

@@ -222,7 +222,7 @@ const PendingChangesGate = () => {
               onClick={() => closeSnackbar(id)}
               sx={{ p: 0.5, color: "text.secondary" }}
             >
-              <Iconify width={18} icon="mingcute:close-line" />
+              <Iconify width={18} icon="solar:close-linear" />
             </IconButton>
           </Stack>
         ),

@@ -223,7 +223,7 @@ const History = ({ datasetId, onClose }) => {
               aria-label="Close version history"
               onClick={onClose}
             >
-              <Iconify icon="mingcute:close-line" width={18} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           </CustomTooltip>
         </Stack>
@@ -280,7 +280,7 @@ const History = ({ datasetId, onClose }) => {
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="mdi:compare-horizontal" width={14} />}
+            icon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
             label="Compare production with staging"
             onClick={compareEnvs}
             data-testid="compare-environments"
@@ -309,7 +309,7 @@ const History = ({ datasetId, onClose }) => {
               InputProps={{
                 startAdornment: (
                   <InputAdornment position="start">
-                    <Iconify icon="eva:search-fill" width={16} />
+                    <Iconify icon="solar:magnifer-linear" width={16} />
                   </InputAdornment>
                 ),
               }}

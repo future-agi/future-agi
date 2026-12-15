@@ -48,7 +48,7 @@ const Pill = ({ icon, label, tooltip, onDelete, active = false }) => (
     <Chip
       size="small"
       onDelete={onDelete}
-      deleteIcon={<Iconify icon="mdi:close" width={14} />}
+      deleteIcon={<Iconify icon="solar:close-linear" width={14} />}
       label={
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
           <Iconify
@@ -177,7 +177,7 @@ const SystemFilterPills = ({ datasetId }) => {
     >
       {cellErrorOnly && (
         <Pill
-          icon="mdi:alert-circle-outline"
+          icon="solar:danger-circle-linear"
           label="Errored cells"
           tooltip="Rows with a generated cell in error"
           onDelete={() => setCellErrorOnly(false)}
@@ -187,7 +187,7 @@ const SystemFilterPills = ({ datasetId }) => {
           language), answered by the server at query time. */}
       {collab?.key && (
         <Pill
-          icon="mdi:account-multiple-outline"
+          icon="solar:users-group-two-rounded-linear"
           label={collab.label ?? collabPillLabel(collab)}
           tooltip="Updates as comments, assignments and rows change"
           active
@@ -196,7 +196,7 @@ const SystemFilterPills = ({ datasetId }) => {
       )}
       {rowIds.length > 0 && (
         <Pill
-          icon={isNewView ? "mdi:new-box" : "mdi:format-list-checks"}
+          icon={isNewView ? "solar:stars-minimalistic-linear" : "solar:checklist-linear"}
           label={rowIdsPillLabel(rowIds, rowIdsLabel)}
           tooltip={
             isNewView
@@ -209,7 +209,7 @@ const SystemFilterPills = ({ datasetId }) => {
       )}
       {sourceKind && (
         <Pill
-          icon="mdi:import"
+          icon="solar:import-linear"
           label={sourceKindPillLabel(sourceKind)}
           tooltip="Rows imported from this kind of source"
           onDelete={() => setSourceKind(null)}
@@ -217,7 +217,7 @@ const SystemFilterPills = ({ datasetId }) => {
       )}
       {sourceProject && (
         <Pill
-          icon="mdi:folder-outline"
+          icon="solar:folder-linear"
           label={sourceProjectPillLabel(sourceProject, sourceProjectName)}
           tooltip="Rows imported from this Observe project"
           onDelete={() => setSourceProject(null)}
@@ -225,7 +225,7 @@ const SystemFilterPills = ({ datasetId }) => {
       )}
       {invalidOnly && (
         <Pill
-          icon="mdi:alert-outline"
+          icon="solar:danger-triangle-linear"
           label={INVALID_PILL_LABEL}
           tooltip="Rows whose values fail their column schema"
           onDelete={() => setInvalidOnly(false)}
@@ -238,7 +238,7 @@ const SystemFilterPills = ({ datasetId }) => {
             variant={statuses?.length ? "filled" : "outlined"}
             color={statuses?.length ? "primary" : "default"}
             data-testid="status-filter-chip"
-            icon={<Iconify icon="mdi:list-status" width={14} />}
+            icon={<Iconify icon="solar:list-check-linear" width={14} />}
             label={
               statuses?.length
                 ? `Status: ${statuses.map((st) => ROW_STATUS_LABEL[st] ?? st).join(", ")}`
@@ -288,7 +288,7 @@ const SystemFilterPills = ({ datasetId }) => {
             variant={tags?.length ? "filled" : "outlined"}
             color={tags?.length ? "primary" : "default"}
             data-testid="tags-filter-chip"
-            icon={<Iconify icon="mdi:tag-multiple-outline" width={14} />}
+            icon={<Iconify icon="solar:tag-horizontal-linear" width={14} />}
             label={tags?.length ? `Tags: ${tags.join(", ")}` : "Tags"}
             onClick={(e) => setTagAnchor(e.currentTarget)}
             onDelete={tags?.length ? () => setTags([]) : undefined}
@@ -325,7 +325,7 @@ const SystemFilterPills = ({ datasetId }) => {
       )}
       {expression && (
         <Pill
-          icon="mdi:code-parentheses"
+          icon="solar:code-linear"
           label={expressionPillLabel({ expr: expression })}
           tooltip={expression}
           active

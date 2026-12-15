@@ -21,25 +21,25 @@ export const CHECK_TYPES = Object.freeze([
     id: "end_state",
     chip: "End state",
     label: "End state equals",
-    icon: "mdi:database-check-outline",
+    icon: "solar:database-linear",
   },
   {
     id: "tool_call",
     chip: "Tool call",
     label: "Tool called / not called",
-    icon: "mdi:wrench-check-outline",
+    icon: "solar:tuning-2-linear",
   },
   {
     id: "rubric",
     chip: "Rubric",
     label: "Rubric (LLM judge)",
-    icon: "mdi:scale-balance",
+    icon: "solar:scale-linear",
   },
   {
     id: "python",
     chip: "Python",
     label: "Python function",
-    icon: "mdi:language-python",
+    icon: "solar:code-linear",
   },
   // W6 C1: one plain-language sentence, judged on its own by the one
   // scorer (sources/checksJudge.js: scoreEval with the sentence as criteria).
@@ -47,7 +47,7 @@ export const CHECK_TYPES = Object.freeze([
     id: "assertion",
     chip: "Assertion",
     label: "Plain-language assertion (judged)",
-    icon: "mdi:format-quote-close-outline",
+    icon: "solar:quote-linear",
   },
 ]);
 export const checkTypeMeta = (id) =>

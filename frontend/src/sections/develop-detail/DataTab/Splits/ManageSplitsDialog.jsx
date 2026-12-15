@@ -386,7 +386,7 @@ const ManageSplitsDialog = ({ datasetId }) => {
               loading={creating}
               disabled={catalogUnavailable || !newName || Boolean(newError)}
               onClick={addSplit}
-              startIcon={<Iconify icon="mdi:plus" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={16} />}
             >
               Create split
             </LoadingButton>

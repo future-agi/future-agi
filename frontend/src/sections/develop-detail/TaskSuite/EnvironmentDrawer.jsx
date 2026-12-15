@@ -42,7 +42,7 @@ const Section = ({ title, hint, children, right }) => (
       {hint && (
         <CustomTooltip show size="small" placement="top" arrow title={hint}>
           <Iconify
-            icon="mdi:information-outline"
+            icon="solar:info-circle-linear"
             width={14}
             sx={{ color: "text.disabled" }}
           />
@@ -219,7 +219,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
         }}
       >
         <Iconify
-          icon="mdi:docker"
+          icon="solar:box-linear"
           width={20}
           sx={{ color: "text.secondary" }}
         />
@@ -237,7 +237,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
         </Box>
         <Box sx={{ flex: 1 }} />
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="mdi:close" width={18} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Stack>
 
@@ -324,7 +324,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                   test.state === "testing" ? (
                     <CircularProgress size={12} />
                   ) : (
-                    <Iconify icon="mdi:connection" width={16} />
+                    <Iconify icon="solar:plug-circle-linear" width={16} />
                   )
                 }
                 sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
@@ -341,7 +341,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                   sx={{ mb: 0.75 }}
                 >
                   <Iconify
-                    icon="mdi:check-circle"
+                    icon="solar:check-circle-bold"
                     width={16}
                     sx={{ color: "status.success.fg" }}
                   />
@@ -443,7 +443,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
               }}
             >
               <Iconify
-                icon={schemaOpen ? "mdi:chevron-down" : "mdi:chevron-right"}
+                icon={schemaOpen ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
                 width={14}
               />
               JSON schema
@@ -501,7 +501,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                   }}
                 >
                   <Iconify
-                    icon="mdi:key-variant"
+                    icon="solar:key-linear"
                     width={14}
                     sx={{ color: "text.secondary" }}
                   />
@@ -588,7 +588,7 @@ const EnvironmentDrawer = ({ open, onClose, datasetId }) => {
                 onClick={() => changeSet.revert(pendingOp.id)}
                 sx={{ p: 0.25 }}
               >
-                <Iconify icon="mdi:undo" width={14} />
+                <Iconify icon="solar:restart-linear" width={14} />
               </IconButton>
             </CustomTooltip>
           </Box>

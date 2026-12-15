@@ -81,7 +81,7 @@ const RowFieldsStrip = ({
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ p: 0.5, color: "text.secondary", flexShrink: 0 }}
         >
-          <Iconify icon="mdi:dots-horizontal" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={18} />
         </IconButton>
       </CustomTooltip>
       <Menu
@@ -103,7 +103,7 @@ const RowFieldsStrip = ({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="mdi:file-compare" width={16} />
+              <Iconify icon="solar:documents-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary={diffOn ? `Hide ${diffLabel.toLowerCase()}` : diffLabel}
@@ -127,8 +127,8 @@ const RowFieldsStrip = ({
               <Iconify
                 icon={
                   outline.allOpen
-                    ? "mdi:unfold-less-horizontal"
-                    : "mdi:unfold-more-horizontal"
+                    ? "solar:chevrons-down-up-linear"
+                    : "solar:chevrons-up-down-linear"
                 }
                 width={16}
               />

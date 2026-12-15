@@ -25,6 +25,7 @@ import { useParams } from "src/routes/hooks";
 import DeleteDataset from "src/sections/develop/DeleteDataset/DeleteDataset";
 import AccessSection from "src/sections/common/Access/AccessSection";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { resolveDevelopDatasetAccess } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { deleteReason as deleteReasonFor } from "src/sections/common/Access/accessModel";
 import axios, { endpoints } from "src/utils/axios";
 import { z } from "zod";
@@ -68,7 +69,10 @@ const ConfigureDatasetModal = ({
   const [openDelete, setOpenDelete] = useState(false);
   // Update and Delete need edit access (W4-5): the server's reason shows on
   // the disabled buttons instead of a refusal after the click.
-  const access = useDatasetAccess(dataset);
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(dataset),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
   const editReason = access.can.edit ? null : access.reason("edit");
   // Delete needs Manage (owner, admin or a Manage grant), not Edit.
   const deleteReason = deleteReasonFor(access.view);
@@ -131,7 +135,7 @@ const ConfigureDatasetModal = ({
   };
   return (
     <>
-      <ClosableDialog closeLabel="close-share"
+      <ClosableDialog closeLabel="Close share dataset"
         open={open}
         onClose={onClose}
         PaperProps={{

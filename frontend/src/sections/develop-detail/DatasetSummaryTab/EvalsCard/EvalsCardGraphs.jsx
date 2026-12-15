@@ -214,7 +214,7 @@ const EvalsCardGraphs = ({
         {hasOverview ? (
           <>
             <AnalysisCard
-              icon="mdi:clipboard-check-outline"
+              icon="solar:clipboard-check-linear"
               title="Evals on this dataset"
               subtitle={`${overviewRows.length} ${overviewRows.length === 1 ? "eval" : "evals"} · pass rates use each eval's direction and threshold`}
               actions={

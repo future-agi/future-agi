@@ -99,7 +99,7 @@ const RowRunTraceChip = ({ run, rowId }) => {
             ? [
                 {
                   label: "Open trajectory",
-                  icon: "mdi:transit-connection-variant",
+                  icon: "solar:routing-2-linear",
                   onClick: openTrajectory,
                 },
               ]
@@ -108,7 +108,7 @@ const RowRunTraceChip = ({ run, rowId }) => {
             ? [
                 {
                   label: "Open full trace ↗",
-                  icon: "mdi:open-in-new",
+                  icon: "solar:square-top-down-linear",
                   onClick: () => setFull(true),
                 },
               ]
@@ -236,7 +236,7 @@ const RunRowMenu = ({
           }}
           data-testid={`row-run-menu-${run.label}`}
         >
-          <Iconify icon="mdi:dots-horizontal" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={18} />
         </IconButton>
       </CustomTooltip>
       <Menu
@@ -263,7 +263,7 @@ const RunRowMenu = ({
               }}
             >
               <ListItemIcon sx={{ mt: 0.25, opacity: 0.6 }}>
-                <Iconify icon="mdi:compare-horizontal" width={18} />
+                <Iconify icon="solar:transfer-horizontal-linear" width={18} />
               </ListItemIcon>
               <ListItemText
                 sx={{ my: 0 }}
@@ -284,7 +284,7 @@ const RunRowMenu = ({
             </MenuItem>
           ) : (
             item(
-              "mdi:compare-horizontal",
+              "solar:transfer-horizontal-linear",
               compareLabel,
               () => onSideBySide(run.run_id),
               { disabled: compareState !== "open" },
@@ -294,7 +294,7 @@ const RunRowMenu = ({
         {compareOffered && compareState === "retry" && onSideBySideRetry && (
           <MenuItem dense onClick={() => onSideBySideRetry(run.run_id)}>
             <ListItemIcon>
-              <Iconify icon="mdi:refresh" width={18} />
+              <Iconify icon="solar:refresh-linear" width={18} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s1" }}>
               Try again
@@ -303,27 +303,27 @@ const RunRowMenu = ({
         )}
         {resultHref &&
           ["agent", "graph"].includes(run.target_type) &&
-          item("mdi:transit-connection-variant", "Open the trajectory", () =>
+          item("solar:routing-2-linear", "Open the trajectory", () =>
             navigate(
               runResultHref(run, rowId, { trajectory: true, datasetId }),
             ),
           )}
         {resultHref &&
           item(
-            "mdi:open-in-new",
+            "solar:square-top-down-linear",
             run.experiment_id
               ? "Open this result in the experiment"
               : "Open this result",
             () => navigate(resultHref),
           )}
-        {item("mdi:identifier", "Copy run id", async () => {
+        {item("solar:hashtag-square-linear", "Copy run id", async () => {
           if (await copyText(run.run_id))
             notify(`Copied run id of ${run.label}`, { key: "run-id-copy" });
         })}
         {run.target_type === "external" &&
           onExternalHandoff &&
           item(
-            "mdi:code-braces",
+            "solar:braces-linear",
             "Run again in your code…",
             () => {
               if (!externalHandoffDisabled && run.example_id)

@@ -1172,7 +1172,7 @@ class AgentLoop:
                             type(result), result, result.__traceback__
                         ),
                     )
-                    result_text = f"Tool execution error: {str(result)}"
+                    result_text = self._sanitize_tool_exception(result).content
                     is_error = True
                 else:
                     result_text, is_error = result
@@ -1517,7 +1517,9 @@ class AgentLoop:
                 if pending_updates is not None:
                     pending_updates["title"] = title
                     return title
-                await self._save_conversation_title(title)
+                if not await self._save_conversation_title(title):
+                    # The stored title was changed meanwhile; keep it.
+                    return None
                 await send_callback(
                     {
                         "type": "title_generated",
@@ -1534,9 +1536,18 @@ class AgentLoop:
 
     @database_sync_to_async
     def _save_conversation_title(self, title):
-        """Save the generated title to the conversation."""
-        self.conversation.title = title
-        self.conversation.save(update_fields=["title", "updated_at"])
+        """Save the generated title unless the stored title is no longer the
+        default. Returns whether it was saved."""
+        from django.utils import timezone
+
+        from ee.falcon_ai.models import Conversation
+
+        saved = Conversation.no_workspace_objects.filter(
+            pk=self.conversation.pk, title="New conversation"
+        ).update(title=title, updated_at=timezone.now())
+        if saved:
+            self.conversation.title = title
+        return bool(saved)
 
     def _find_similar_tools(self, name, max_results=3):
         """Find tools with similar names to help LLM self-correct."""

@@ -629,8 +629,8 @@ export function columnCategories(properties) {
     DEVELOP_FILTER_CATEGORIES[0],
     ...keys.map((k) =>
       k === "columns"
-        ? { key: k, label: "Columns", icon: "mdi:table" }
-        : { key: k, label: k, icon: "mdi:code-braces" },
+        ? { key: k, label: "Columns", icon: "solar:table-linear" }
+        : { key: k, label: k, icon: "solar:braces-linear" },
     ),
     ...(hasEvals ? [DEVELOP_FILTER_CATEGORIES[2]] : []),
   ];

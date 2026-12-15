@@ -231,7 +231,7 @@ function PairwiseSummary({ s, datasetId, from }) {
           justifyContent="center"
         >
           <Iconify
-            icon="mdi:robot-outline"
+            icon="solar:bot-linear"
             width={15}
             sx={{ color: "text.secondary" }}
           />
@@ -252,7 +252,7 @@ function PairwiseSummary({ s, datasetId, from }) {
           aria-expanded={reveal}
           startIcon={
             <Iconify
-              icon={reveal ? "mdi:eye-off-outline" : "mdi:eye-outline"}
+              icon={reveal ? "solar:eye-closed-linear" : "solar:eye-linear"}
               width={16}
             />
           }
@@ -500,7 +500,7 @@ export default function ExperimentReviewSummary({ queueId, datasetId, from }) {
           color="primary"
           size="small"
           onClick={() => navigate(gridUrl)}
-          startIcon={<Iconify icon="mdi:table-eye" width={16} />}
+          startIcon={<Iconify icon="solar:eye-scan-linear" width={16} />}
           sx={{ alignSelf: "center" }}
         >
           See results in grid

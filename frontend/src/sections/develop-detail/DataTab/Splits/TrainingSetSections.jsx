@@ -108,7 +108,7 @@ function Check({ text, detail, action, applied, onToggle, testId }) {
       }}
     >
       <Iconify
-        icon={applied ? "mdi:check-circle-outline" : "mdi:alert-outline"}
+        icon={applied ? "solar:check-circle-linear" : "solar:danger-triangle-linear"}
         width={18}
         sx={{ color: applied ? "success.main" : "warning.main", flexShrink: 0 }}
       />
@@ -384,7 +384,7 @@ export function SavedFiles({ saved, testName, note, onLeave }) {
             data-testid={`training-set-saved-${f.key}`}
           >
             <Iconify
-              icon="mdi:file-document-outline"
+              icon="solar:document-text-linear"
               width={18}
               sx={{ color: "text.secondary" }}
             />
@@ -404,7 +404,7 @@ export function SavedFiles({ saved, testName, note, onLeave }) {
               aria-label={`Save ${f.name} again`}
               onClick={() => saveFile(f)}
             >
-              <Iconify icon="mdi:download" width={18} />
+              <Iconify icon="solar:download-minimalistic-linear" width={18} />
             </IconButton>
           </Stack>
         ))}

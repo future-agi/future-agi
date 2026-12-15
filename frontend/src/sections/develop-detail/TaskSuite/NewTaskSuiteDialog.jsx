@@ -44,19 +44,19 @@ const START_FROM = [
     id: "empty",
     label: "Empty",
     help: "Add tasks by hand",
-    icon: "mdi:file-outline",
+    icon: "solar:document-linear",
   },
   {
     id: "sessions",
     label: "Production sessions (as tasks)",
     help: "Pick sessions in Observe; each becomes a task with drafted checks",
-    icon: "mdi:forum-outline",
+    icon: "solar:chat-round-line-linear",
   },
   {
     id: "file",
     label: "A file",
     help: "CSV or JSONL with the standard columns",
-    icon: "mdi:file-delimited-outline",
+    icon: "solar:document-text-linear",
   },
 ];
 
@@ -267,7 +267,7 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
               </MenuItem>
             ))}
             <MenuItem value="__new" dense>
-              <Iconify icon="mdi:plus" width={14} sx={{ mr: 0.75 }} />
+              <Iconify icon="solar:add-linear" width={14} sx={{ mr: 0.75 }} />
               New environment…
             </MenuItem>
           </Select>
@@ -379,7 +379,7 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
             gap={0.5}
             sx={{ alignSelf: "flex-start", color: "text.secondary" }}
           >
-            <Iconify icon="mdi:table-column" width={14} />
+            <Iconify icon="solar:columns-2-linear" width={14} />
             <Typography typography="s3">
               {STANDARD_COLUMNS.length} standard columns
             </Typography>

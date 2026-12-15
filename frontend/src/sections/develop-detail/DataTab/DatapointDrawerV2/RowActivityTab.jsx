@@ -119,7 +119,7 @@ function HistoryNotice({ title, reason, actionLabel, onAction, testId }) {
       sx={{ mt: 1, flexWrap: "wrap" }}
     >
       <Iconify
-        icon="mdi:alert-circle-outline"
+        icon="solar:danger-circle-linear"
         width={16}
         sx={{ color: "error.main", flexShrink: 0 }}
       />
@@ -380,14 +380,14 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
       ) : events.length === 0 ? (
         <EmptyState
           compact
-          icon="mdi:history"
+          icon="solar:history-linear"
           title="No activity on this row yet"
           body="Cell edits, deletes and restores are listed here, newest first. Changes made before this history started aren't included."
         />
       ) : groups.length === 0 ? (
         <EmptyState
           compact
-          icon="mdi:filter-remove-outline"
+          icon="solar:filter-outline"
           title={
             more
               ? "None in the activity loaded so far"
@@ -452,7 +452,7 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion }) => {
             aria-disabled={loadingOlder || undefined}
             aria-busy={loadingOlder}
             data-testid="activity-load-more"
-            startIcon={<Iconify icon="mdi:history" width={16} />}
+            startIcon={<Iconify icon="solar:history-linear" width={16} />}
             sx={{ mt: 1 }}
           >
             {loadingOlder ? "Loading older activity…" : "Show older activity"}

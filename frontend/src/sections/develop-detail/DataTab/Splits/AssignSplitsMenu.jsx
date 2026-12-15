@@ -178,7 +178,7 @@ const AssignSplitsMenu = ({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="mdi:magnify"
+                  icon="solar:magnifer-linear"
                   width={16}
                   sx={{ color: "text.disabled" }}
                 />
@@ -264,7 +264,7 @@ const AssignSplitsMenu = ({
               borderRadius: 0.5,
             }}
           >
-            <Iconify icon="mdi:plus" width={16} />
+            <Iconify icon="solar:add-linear" width={16} />
             <Typography typography="s2" color="inherit">
               Create split “{q}”
             </Typography>
@@ -294,7 +294,7 @@ const AssignSplitsMenu = ({
           borderRadius: 0.5,
         }}
       >
-        <Iconify icon="mdi:cog-outline" width={16} />
+        <Iconify icon="solar:settings-linear" width={16} />
         <Typography typography="s2" color="inherit">
           Manage splits…
         </Typography>

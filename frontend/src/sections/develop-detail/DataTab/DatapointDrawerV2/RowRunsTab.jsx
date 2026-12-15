@@ -18,6 +18,8 @@ import { useRowRuns } from "src/api/develop/row-view";
 import { useDatasetRuns, useExperimentDetail } from "src/api/develop/runs";
 import { surfaceOffered } from "src/sections/common/Collab/collabOffer";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { endpoints } from "src/utils/axios";
+import { resolveDevelopDatasetAccess } from "../dataAccessGate";
 import { useExternalRunHandoff } from "src/sections/common/Runs/useExternalRunHandoff";
 import EmptyState from "src/sections/common/ux/EmptyState";
 import ErrorState from "src/sections/common/ux/ErrorState";
@@ -78,7 +80,7 @@ const MenuSelect = ({ prefix, value, options, onChange }) => {
         size="small"
         color="inherit"
         onClick={(e) => setAnchor(e.currentTarget)}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         sx={{ typography: "s2", color: "text.secondary", px: 1 }}
       >
         {prefix}:&nbsp;
@@ -277,7 +279,10 @@ const RowRunsTab = ({
   const verdict = ["pass", "fail"].includes(view.rshow) ? view.rshow : "all";
   const sort = SORT.some((s) => s.value === view.rsort) ? view.rsort : "newest";
   const [selected, setSelected] = useState([]);
-  const access = useDatasetAccess(datasetId);
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
   const externalHandoffDisabled =
     access.can.run === false || access.can.download === false;
   const externalHandoff = useExternalRunHandoff({
@@ -580,7 +585,7 @@ const RowRunsTab = ({
                   }
                   onClick={() => openSideBySide(picks)}
                   startIcon={
-                    <Iconify icon="mdi:compare-horizontal" width={16} />
+                    <Iconify icon="solar:transfer-horizontal-linear" width={16} />
                   }
                   data-testid="row-runs-side-by-side"
                   sx={{ whiteSpace: "nowrap" }}

@@ -422,7 +422,7 @@ const EditImageZoom = ({
                     Drop an image or click to upload
                   </Typography>
                   <Typography typography="s2" color="text.secondary">
-                    PNG, JPEG, GIF, WebP or BMP. No size limit.
+                    Supported formats: PNG, JPEG, GIF, WebP or BMP. No size limit.
                   </Typography>
                 </Box>
               </ShowComponent>

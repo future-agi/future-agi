@@ -71,7 +71,7 @@ export const RowHeaderActions = ({
             variant="outlined"
             color="inherit"
             disabled
-            startIcon={<Iconify icon="mdi:pencil-outline" width={15} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={15} />}
             sx={{ ...HEADER_BTN_SX, borderColor: "divider" }}
             data-testid="row-edit-denied"
           >
@@ -88,7 +88,7 @@ export const RowHeaderActions = ({
             variant="outlined"
             color="inherit"
             onClick={onEdit}
-            startIcon={<Iconify icon="mdi:pencil-outline" width={15} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={15} />}
             sx={{ ...HEADER_BTN_SX, borderColor: "divider" }}
             data-testid="row-edit-button"
           >
@@ -101,7 +101,7 @@ export const RowHeaderActions = ({
           hintTitle="Edit the first expected field"
           action="edit"
           label="Edit"
-          icon="mdi:pencil-outline"
+          icon="solar:pen-linear"
           onClick={onEdit}
         />
       ))}
@@ -116,7 +116,7 @@ export const RowHeaderActions = ({
             variant="outlined"
             color="inherit"
             onClick={onAnnotate}
-            startIcon={<Iconify icon="mdi:account-check-outline" width={15} />}
+            startIcon={<Iconify icon="solar:user-check-linear" width={15} />}
             sx={{ ...HEADER_BTN_SX, borderColor: "divider", mr: 0.5 }}
             data-testid="row-annotate-button"
           >
@@ -129,7 +129,7 @@ export const RowHeaderActions = ({
           hintTitle="Add this row to an annotation queue"
           action="addToQueue"
           label="Annotate"
-          icon="mdi:account-check-outline"
+          icon="solar:user-check-linear"
           onClick={onAnnotate}
         />
       ))}
@@ -138,7 +138,7 @@ export const RowHeaderActions = ({
       hintTitle="Copy link to this row"
       action="copyLink"
       label="Copy link"
-      icon="mdi:link-variant"
+      icon="solar:link-linear"
       onClick={actions.copyLink}
     />
     <PanelIconButton
@@ -146,7 +146,7 @@ export const RowHeaderActions = ({
       hintTitle="Keyboard shortcuts"
       action="help"
       label="Keyboard shortcuts"
-      icon="mdi:keyboard-outline"
+      icon="solar:keyboard-linear"
       onClick={onHelp}
     />
   </Box>
@@ -281,7 +281,7 @@ RowHeaderMenu.propTypes = {
  */
 const SessionSourcePill = ({ source, onOpen }) => (
   <Pill
-    icon="mdi:forum-outline"
+    icon="solar:chat-round-line-linear"
     onClick={onOpen}
     tooltip={`Open the conversation${
       isExpiredSource(source)
@@ -339,8 +339,8 @@ export const RowHeaderLine2 = ({
         <Pill
           icon={
             kind === "task"
-              ? "mdi:clipboard-check-outline"
-              : "mdi:forum-outline"
+              ? "solar:clipboard-check-linear"
+              : "solar:chat-round-line-linear"
           }
           tooltip={
             kind === "task"
@@ -391,7 +391,7 @@ export const RowHeaderLine2 = ({
       )}
       {isSurfaceShown("dataset.versions") && versionText && (
         <Pill
-          icon="mdi:history"
+          icon="solar:history-linear"
           onClick={onOpenHistory}
           tooltip={versionPillTooltip(meta, versions)}
           testId="row-version-pill"
@@ -401,7 +401,7 @@ export const RowHeaderLine2 = ({
       )}
       {expectedSource && (
         <Pill
-          icon="mdi:source-branch"
+          icon="solar:git-branch-linear"
           tooltip={expectedSourceTooltip(expectedSource)}
           testId="row-expected-source"
         >

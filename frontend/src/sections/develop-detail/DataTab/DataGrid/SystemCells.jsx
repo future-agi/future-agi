@@ -74,7 +74,7 @@ export const RowKindBadge = ({ kind }) => {
         {kind === "task" ? (
           label
         ) : (
-          <Iconify icon="mdi:forum-outline" width={12} />
+          <Iconify icon="solar:chat-round-line-linear" width={12} />
         )}
       </Box>
     </CustomTooltip>
@@ -85,10 +85,10 @@ RowKindBadge.propTypes = { kind: PropTypes.string };
 /** G1: `order+1`, `New` for a pending row, struck through + restore for a pending delete. */
 // W3-3: a row that is not plain Approved shows its status (pending first).
 const STATUS_ICON = {
-  needs_review: { icon: "mdi:account-clock-outline", color: "warning.main" },
-  draft: { icon: "mdi:pencil-circle-outline", color: "text.secondary" },
-  archived: { icon: "mdi:archive-outline", color: "text.disabled" },
-  approved: { icon: "mdi:check-decagram-outline", color: "success.main" },
+  needs_review: { icon: "solar:user-id-linear", color: "warning.main" },
+  draft: { icon: "solar:pen-new-square-linear", color: "text.secondary" },
+  archived: { icon: "solar:archive-linear", color: "text.disabled" },
+  approved: { icon: "solar:shield-check-linear", color: "success.main" },
 };
 export const RowStatusGlyph = ({ status, reason, pending }) => {
   if (!status || (status === "approved" && !pending)) return null;
@@ -174,7 +174,7 @@ export const RowNumberCell = (props) => {
             sx={{ p: 0.25, ml: "auto" }}
           >
             <Iconify
-              icon="mdi:restore"
+              icon="solar:restart-linear"
               width={14}
               sx={{ color: "warning.main" }}
             />
@@ -330,7 +330,7 @@ export const SourceCell = (props) => {
           }}
           sx={{ p: 0.25, opacity: 0, flexShrink: 0, ml: "auto" }}
         >
-          <Iconify icon="mdi:content-copy" width={12} />
+          <Iconify icon="solar:copy-linear" width={12} />
         </IconButton>
       )}
     </Box>

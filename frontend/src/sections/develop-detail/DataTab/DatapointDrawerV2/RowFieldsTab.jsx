@@ -509,7 +509,7 @@ const RowFieldsTab = ({
               InputProps={{
                 startAdornment: (
                   <InputAdornment position="start">
-                    <Iconify icon="eva:search-fill" width={16} />
+                    <Iconify icon="solar:magnifer-linear" width={16} />
                   </InputAdornment>
                 ),
               }}

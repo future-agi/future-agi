@@ -60,7 +60,7 @@ const ErrorBody = ({ reason, onRerun, rerunning, canEdit, rerunOff }) => (
   >
     <Stack direction="row" gap={1} alignItems="flex-start">
       <Iconify
-        icon="mdi:alert-circle-outline"
+        icon="solar:danger-circle-linear"
         width={18}
         sx={{ color: "error.main", mt: 0.125, flexShrink: 0 }}
       />
@@ -87,7 +87,7 @@ const ErrorBody = ({ reason, onRerun, rerunning, canEdit, rerunOff }) => (
           color="error"
           disabled={rerunning}
           onClick={onRerun}
-          startIcon={<Iconify icon="mdi:refresh" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
           sx={{ flexShrink: 0 }}
         >
           {rerunning ? "Re-running…" : "Re-run this cell"}
@@ -320,7 +320,7 @@ const OutputCard = ({
                   variant="text"
                   onClick={() => setTraceOpen(true)}
                   startIcon={
-                    <Iconify icon="mdi:timeline-text-outline" width={16} />
+                    <Iconify icon="solar:notes-linear" width={16} />
                   }
                   aria-label={`View trace of ${column.name}`}
                   sx={{ typography: "s2", py: 0 }}

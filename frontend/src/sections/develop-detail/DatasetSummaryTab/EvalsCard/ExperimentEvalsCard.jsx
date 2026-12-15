@@ -110,7 +110,7 @@ export default function ExperimentEvalsCard({
             variant="contained"
             color="primary"
             onClick={onAddEvals}
-            startIcon={<Iconify icon="mdi:plus" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={16} />}
             data-testid="add-eval-to-dataset"
           >
             Add eval to dataset
@@ -141,7 +141,7 @@ export default function ExperimentEvalsCard({
             data-testid="borrowed-evals-toggle"
             startIcon={
               <Iconify
-                icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
+                icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
                 width={16}
               />
             }

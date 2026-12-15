@@ -95,7 +95,7 @@ const ChangeChip = ({ count, label, active, dashed, tooltip, onClick }) => (
         })}
       >
         {count} {label}
-        {active && <Iconify icon="mingcute:close-line" width={14} />}
+        {active && <Iconify icon="solar:close-linear" width={14} />}
       </Box>
     </span>
   </CustomTooltip>
@@ -232,7 +232,7 @@ const AsOfBanner = () => {
         <GridMarks />
         <Stack direction="row" alignItems="center" gap={1} sx={frameSx}>
           <Iconify
-            icon="mdi:filter-variant"
+            icon="solar:sort-from-top-to-bottom-linear"
             width={18}
             sx={{ color: "info.main" }}
           />
@@ -257,7 +257,7 @@ const AsOfBanner = () => {
               onClick={() => setView(datasetId, { addedSince: null })}
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="mingcute:close-line" width={14} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Box>
           <Typography typography="s2" color="text.secondary">
@@ -351,7 +351,7 @@ const AsOfLine = ({
         id: "version.restore",
         label: `Restore v${version.number} as v${next}…`,
         keywords: ["restore this version", "roll back"],
-        icon: "mdi:restore",
+        icon: "solar:restart-linear",
         run: () => openRestore(version),
         when: () => !viewer,
       },
@@ -359,13 +359,13 @@ const AsOfLine = ({
         id: "version.changes",
         label: `Show changes since v${version.number}`,
         keywords: ["changes since this version", "diff"],
-        icon: "mdi:file-compare",
+        icon: "solar:documents-linear",
         run: () => setAnchor(document.querySelector("[data-asof-changes]")),
       },
       {
         id: "version.latest",
         label: `Back to latest (v${latest?.number})`,
-        icon: "mdi:history",
+        icon: "solar:history-linear",
         run: onBack,
       },
     ],
@@ -383,7 +383,7 @@ const AsOfLine = ({
       sx={{ ...frameSx, py: 0, height: 40, minWidth: 0 }}
     >
       <Iconify
-        icon="mdi:history"
+        icon="solar:history-linear"
         width={18}
         sx={{ color: "info.main", flexShrink: 0 }}
       />
@@ -431,7 +431,7 @@ const AsOfLine = ({
             fontWeight: 600,
           }}
         >
-          <Iconify icon="mdi:lock-outline" width={13} />
+          <Iconify icon="solar:lock-linear" width={13} />
           Read-only
         </Stack>
       </CustomTooltip>
@@ -443,7 +443,7 @@ const AsOfLine = ({
           data-asof-changes
           data-testid="as-of-changes"
           onClick={(e) => setAnchor(e.currentTarget)}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           sx={{
             typography: "s2",
             color: active ? "info.dark" : "text.secondary",
@@ -466,7 +466,7 @@ const AsOfLine = ({
               aria-label="Clear the change filter"
               onClick={() => setView(datasetId, { change: null })}
             >
-              <Iconify icon="mingcute:close-line" width={14} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </CustomTooltip>
         )}
@@ -595,7 +595,7 @@ const AsOfLine = ({
         />
         <Stack direction="row" alignItems="flex-start" gap={0.5} sx={{ mt: 1 }}>
           <Iconify
-            icon="mdi:information-outline"
+            icon="solar:info-circle-linear"
             width={14}
             sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
           />
@@ -625,7 +625,7 @@ const AsOfLine = ({
             color="inherit"
             disabled={viewer}
             onClick={() => openRestore(version)}
-            startIcon={<Iconify icon="mdi:restore" width={16} />}
+            startIcon={<Iconify icon="solar:restart-linear" width={16} />}
             sx={{
               flexShrink: 0,
               whiteSpace: "nowrap",

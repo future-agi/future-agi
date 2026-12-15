@@ -7,6 +7,33 @@ import { isSurfaceShown } from "src/launch/launchSwitch";
  * prompt / Evaluate also need Run. While the access view loads `can` is open
  * (the server's guard still refuses), so nothing flickers off. Pure.
  */
+const LEGACY_ROLE_OPEN = Object.freeze({
+  view: true,
+  download: true,
+  edit: true,
+  run: true,
+  manage: true,
+});
+
+/**
+ * Resolve per-dataset access for develop-detail surfaces: when this build does
+ * not ship the per-dataset ACL route (`!endpoints?.develop?.datasetAccess`, as
+ * on `dev` prior to `#10285`) and an unmocked `useDatasetAccess` reported
+ * `unavailable: true`, fall back to open ACL gates so legacy workspace roles
+ * govern access instead of locking owners/editors into Viewer mode.
+ *
+ * When `hasEndpoint` is true or a unit test mocks `useDatasetAccess` without
+ * `unavailable: true`, `access` is returned unchanged.
+ */
+export function resolveDevelopDatasetAccess(access, hasEndpoint = true) {
+  if (!access || hasEndpoint || !access.unavailable) return access;
+  return {
+    ...access,
+    can: LEGACY_ROLE_OPEN,
+    reason: () => null,
+  };
+}
+
 export const gridViewOnly = ({ roleViewer = false, can } = {}) =>
   Boolean(roleViewer) || can?.edit === false;
 

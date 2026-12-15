@@ -29,7 +29,7 @@ const EditButton = ({ label, onClick }) => (
       onClick={onClick}
       sx={{ p: 0.5, color: "text.secondary" }}
     >
-      <Iconify icon="mdi:pencil-outline" width={15} />
+      <Iconify icon="solar:pen-linear" width={15} />
     </IconButton>
   </CustomTooltip>
 );
@@ -168,8 +168,8 @@ const MetadataSection = ({
             <Iconify
               icon={
                 jsonOpen || editingJson
-                  ? "eva:chevron-down-fill"
-                  : "eva:chevron-right-fill"
+                  ? "solar:alt-arrow-down-bold"
+                  : "solar:alt-arrow-right-bold"
               }
               width={16}
               sx={{ color: "text.disabled" }}

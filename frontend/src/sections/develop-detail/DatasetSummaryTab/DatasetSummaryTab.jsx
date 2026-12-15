@@ -226,7 +226,7 @@ const EnhancedDatasetSummaryTab = ({
                   variant="outlined"
                   color="inherit"
                   disabled
-                  startIcon={<Iconify icon="mdi:filter-outline" width={16} />}
+                  startIcon={<Iconify icon="solar:filter-linear" width={16} />}
                 >
                   Filter
                 </Button>

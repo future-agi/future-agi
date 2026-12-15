@@ -254,7 +254,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
               data-testid="field-editor-json"
               sx={{ color: "status.success.fg", flexShrink: 0 }}
             >
-              <Iconify icon="mdi:check-circle-outline" width={14} />
+              <Iconify icon="solar:check-circle-linear" width={14} />
               <Typography typography="s2" color="inherit">
                 Valid JSON
               </Typography>

@@ -1,7 +1,7 @@
 // v2.1 g8 (access:gates, proof walk #9): a member whose dataset access is View
 // is blocked at the control (grid edit, Add rows / Add column, Run prompt).
 import { describe, expect, it } from "vitest";
-import { gridViewOnly, toolbarAccessGate } from "../dataAccessGate";
+import { gridViewOnly, resolveDevelopDatasetAccess, toolbarAccessGate } from "../dataAccessGate";
 
 const VIEW = {
   view: true,
@@ -60,5 +60,31 @@ describe("Data tab access gates", () => {
       editReason: "",
       runReason: "",
     });
+  });
+
+  it("falls back to workspace-role open gates when datasetAccess endpoint is absent and access is unavailable", () => {
+    const unavailableAccess = {
+      status: "unavailable",
+      unavailable: true,
+      can: { view: false, download: false, edit: false, run: false, manage: false },
+      reason: () => "Dataset permissions couldn't be confirmed",
+      view: null,
+    };
+    const devResolved = resolveDevelopDatasetAccess(unavailableAccess, false);
+    expect(devResolved.can).toEqual({
+      view: true,
+      download: true,
+      edit: true,
+      run: true,
+      manage: true,
+    });
+    expect(devResolved.reason("edit")).toBeNull();
+    expect(gridViewOnly({ roleViewer: false, can: devResolved.can })).toBe(false);
+    expect(gridViewOnly({ roleViewer: true, can: devResolved.can })).toBe(true);
+    // Once datasetAccess endpoint exists, unavailable stays fail-closed.
+    expect(resolveDevelopDatasetAccess(unavailableAccess, true)).toBe(unavailableAccess);
+    // Mocked tests without unavailable stay untouched.
+    const mockedDenied = { can: VIEW, reason: () => "View only" };
+    expect(resolveDevelopDatasetAccess(mockedDenied, false)).toBe(mockedDenied);
   });
 });

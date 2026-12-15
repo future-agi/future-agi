@@ -1576,7 +1576,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     {
                         "type": "error",
                         "data": {
-                            "error": f"Agent error: {str(e)}",
+                            "error": (
+                                "An internal error occurred while processing your request. "
+                                "Please try again."
+                            ),
                             "conversation_id": conversation_id,
                         },
                     }
@@ -1932,7 +1935,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         filters = self._conversation_filters(conversation_id)
         try:
             with transaction.atomic():
-                conversation = Conversation.no_workspace_objects.get(**filters)
+                # Locked so a rename cannot land between this read and the save.
+                locked = Conversation.no_workspace_objects.select_for_update()
+                conversation = locked.get(**filters)
                 # Held until the answer commits: a change to the user's access
                 # either committed before the read below or waits for it.
                 self._lock_run_access_rows()
@@ -1952,6 +1957,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
                 message.save()
                 updates = dict(pending_updates or {})
+                if "title" in updates and conversation.title != "New conversation":
+                    # A rename made during the reply wins; the caller reads
+                    # pending_updates to announce the title, so drop it there too.
+                    updates.pop("title")
+                    pending_updates.pop("title", None)
                 if mode:
                     updates["mode"] = mode
                 if updates:

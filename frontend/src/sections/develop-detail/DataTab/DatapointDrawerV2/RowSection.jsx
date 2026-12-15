@@ -39,7 +39,7 @@ const RowSection = ({
           }}
         >
           <Iconify
-            icon={open ? "eva:chevron-down-fill" : "eva:chevron-right-fill"}
+            icon={open ? "solar:alt-arrow-down-bold" : "solar:alt-arrow-right-bold"}
             width={16}
             sx={{ color: "text.disabled" }}
           />

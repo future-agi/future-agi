@@ -287,7 +287,7 @@ CreateEditLabelChild.propTypes = {
 const CreateEditLabel = ({ open, onClose, projectId, onSuccess, editData }) => {
   const theme = useTheme();
   return (
-    <ClosableDialog closeLabel="close-edit"
+    <ClosableDialog closeLabel="Close edit label"
       open={open}
       onClose={onClose}
       maxWidth={false}

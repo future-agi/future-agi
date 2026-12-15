@@ -95,7 +95,7 @@ const ItemTabStrip = ({
             enqueueSnackbar("JSON copied", { variant: "success" });
           }}
         >
-          <Iconify icon="mdi:code-json" width={16} />
+          <Iconify icon="solar:code-square-linear" width={16} />
         </IconButton>
       </CustomTooltip>
     )}

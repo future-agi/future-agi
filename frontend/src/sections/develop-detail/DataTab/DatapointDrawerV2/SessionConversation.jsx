@@ -77,7 +77,7 @@ const SessionConversation = ({ datasetId, row, source }) => {
             }}
           >
             <Iconify
-              icon="mdi:history"
+              icon="solar:history-linear"
               width={16}
               sx={{ color: "amber.700", flexShrink: 0 }}
             />

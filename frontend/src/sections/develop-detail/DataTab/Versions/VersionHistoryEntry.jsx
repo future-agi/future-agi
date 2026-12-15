@@ -31,20 +31,20 @@ import {
 } from "./versionText";
 
 const MENU = [
-  { key: "view", label: "View this version", icon: "mdi:eye-outline" },
+  { key: "view", label: "View this version", icon: "solar:eye-linear" },
   {
     key: "changes",
     label: "Show changes in this version",
-    icon: "mdi:file-compare",
+    icon: "solar:documents-linear",
   },
-  { key: "tag", label: "Tag version…", icon: "mdi:tag-outline" },
+  { key: "tag", label: "Tag version…", icon: "solar:tag-linear" },
   {
     key: "experiment",
     label: "New experiment on this version…",
-    icon: "mdi:flask-outline",
+    icon: "solar:test-tube-linear",
   },
-  { key: "restore", label: "Restore as new version…", icon: "mdi:restore" },
-  { key: "copy", label: "Copy version id", icon: "mdi:content-copy" },
+  { key: "restore", label: "Restore as new version…", icon: "solar:restart-linear" },
+  { key: "copy", label: "Copy version id", icon: "solar:copy-linear" },
 ];
 
 const DELTA_COLOR = {
@@ -201,7 +201,7 @@ const VersionHistoryEntry = ({
           }}
           sx={{ p: 0.25, color: "text.secondary" }}
         >
-          <Iconify icon="mdi:dots-horizontal" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={18} />
         </IconButton>
       </Stack>
 

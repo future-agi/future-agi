@@ -138,7 +138,7 @@ export const SourcePill = ({ source, createdAt, onOpenTrace, onOpenRun }) => {
     const what = source.type === "span" ? "span" : "trace";
     return (
       <Pill
-        icon="mdi:transit-connection-variant"
+        icon="solar:routing-2-linear"
         onClick={source.trace_id ? onOpenTrace : undefined}
         tooltip={
           source.expired
@@ -168,7 +168,7 @@ export const SourcePill = ({ source, createdAt, onOpenTrace, onOpenRun }) => {
   if (source.type === "upload") {
     return (
       <Pill
-        icon="mdi:file-delimited-outline"
+        icon="solar:document-text-linear"
         tooltip={`Imported from ${source.file_name ?? source.label ?? "a file"}${
           createdAt ? ` · ${fmtTimeAbsolute(createdAt)}` : ""
         }`}
@@ -180,7 +180,7 @@ export const SourcePill = ({ source, createdAt, onOpenTrace, onOpenRun }) => {
   }
   return (
     <Pill
-      icon="mdi:account-edit-outline"
+      icon="solar:user-rounded-linear"
       tooltip={createdAt ? `Added ${fmtTimeAbsolute(createdAt)}` : undefined}
       testId="row-source-pill"
     >
@@ -235,7 +235,7 @@ export const AddSplitChip = forwardRef(function AddSplitChip(
           "&.Mui-disabled": { opacity: 0.5 },
         }}
       >
-        <Iconify icon="mdi:plus" width={12} />
+        <Iconify icon="solar:add-linear" width={12} />
         <Typography component="span" typography="s3" fontWeight={500}>
           Split
         </Typography>
@@ -279,7 +279,7 @@ export const DraftRowChip = ({ version, onSave, canSave = true }) => (
   >
     <Pill
       tone="amber"
-      icon="mdi:file-document-edit-outline"
+      icon="solar:pen-new-square-linear"
       tooltip={`Imported into draft v${version}. It is read-only here and gets a row number when you save v${version}.`}
     >
       {`Unsaved · in draft v${version}`}

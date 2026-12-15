@@ -54,14 +54,14 @@ export function versionChipMenuItems({
     {
       id: "history",
       label: historyOpen ? "Hide version history" : "Version history",
-      icon: "mdi:history",
+      icon: "solar:history-linear",
       shortcut: "history",
       run: onHistory,
     },
     {
       id: "compare",
       label: "Compare two versions…",
-      icon: "mdi:compare-horizontal",
+      icon: "solar:transfer-horizontal-linear",
       disabled: !canCompare,
       reason: canCompare ? undefined : "Compare needs at least two versions",
       run: onCompare,

@@ -43,7 +43,7 @@ const DatasetVersionChipInner = () => {
         label: historyOpen ? "Hide version history" : "Version history",
         keywords: ["versions", "history", "changes", "restore"],
         shortcut: "history",
-        icon: "mdi:history",
+        icon: "solar:history-linear",
         run: () => toggleHistory(),
         when: () => Boolean(version),
       },
@@ -51,7 +51,7 @@ const DatasetVersionChipInner = () => {
         id: "versions.compare",
         label: "Compare two versions…",
         keywords: ["versions", "diff", "compare"],
-        icon: "mdi:compare-horizontal",
+        icon: "solar:transfer-horizontal-linear",
         run: () => openCompare(),
         when: () => (versions?.length ?? 0) >= 2,
       },
@@ -158,7 +158,7 @@ const DatasetVersionChipInner = () => {
             )}
           </Stack>
           <Iconify
-            icon="mdi:chevron-down"
+            icon="solar:alt-arrow-down-linear"
             width={16}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />

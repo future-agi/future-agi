@@ -119,8 +119,8 @@ const SplitFilterButtonInner = ({ datasetId, disabled }) => {
             variant="outlined"
             disabled={disabled}
             onClick={(e) => setAnchor(e.currentTarget)}
-            startIcon={<Iconify icon="mdi:tag-multiple-outline" width={16} />}
-            endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+            startIcon={<Iconify icon="solar:tag-horizontal-linear" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
             sx={{
               px: 1.25,
               typography: "s2",
@@ -172,7 +172,7 @@ const SplitFilterButtonInner = ({ datasetId, disabled }) => {
               startAdornment: (
                 <InputAdornment position="start">
                   <Iconify
-                    icon="mdi:magnify"
+                    icon="solar:magnifer-linear"
                     width={16}
                     sx={{ color: "text.disabled" }}
                   />
@@ -231,7 +231,7 @@ const SplitFilterButtonInner = ({ datasetId, disabled }) => {
         >
           <Button
             size="small"
-            startIcon={<Iconify icon="mdi:cog-outline" width={16} />}
+            startIcon={<Iconify icon="solar:settings-linear" width={16} />}
             onClick={() => {
               setAnchor(null);
               openManage(true);

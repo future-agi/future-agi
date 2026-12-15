@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { render } from "src/utils/test-utils";
 import { MOD_KEY_LABEL } from "src/utils/keymap";
-import { registerPaletteHost } from "src/sections/common/CommandPalette/shortcutOwner";
+import { registerFalconCommandKOwner, registerPaletteHost } from "src/sections/common/CommandPalette/shortcutOwner";
 import ShortcutSheet from "../ShortcutSheet";
 
 const ON_MAC = MOD_KEY_LABEL === "⌘";
@@ -80,5 +80,25 @@ describe("the ? sheet's Global keys", () => {
     expect(within(palette).getByText(PALETTE_ROW)).toBeInTheDocument();
     expect(capsOf(palette)).toEqual([]);
     expect(capsOf(row("paletteK"))).toEqual([COMMAND_K_CAP]);
+  });
+
+  it("names Falcon AI for Cmd/Ctrl+K when Falcon AI owns the shortcut on the page", () => {
+    mountPalette();
+    const unmountFalcon = registerFalconCommandKOwner("falcon-ai-fab");
+    try {
+      render(
+        <ShortcutSheet
+          open
+          onClose={() => {}}
+          surface="global"
+          query="falcon ai"
+        />,
+      );
+      const commandKey = row("paletteK");
+      expect(within(commandKey).getByText("Falcon AI")).toBeInTheDocument();
+      expect(capsOf(commandKey)).toEqual([COMMAND_K_CAP]);
+    } finally {
+      unmountFalcon();
+    }
   });
 });

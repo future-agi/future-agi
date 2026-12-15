@@ -77,6 +77,7 @@ import RowIdChip from "./RowIdChip";
 import { ROW_STATUS_LABEL } from "../Versions/changeSetStore";
 import useRowActions from "./useRowActions";
 import { activityBadge, rowViewGate } from "./rowAccessGate";
+import { resolveDevelopDatasetAccess } from "../dataAccessGate";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import { useRowComments } from "src/api/develop/row-collab";
 import useRowNavigation from "./useRowNavigation";
@@ -236,7 +237,10 @@ const RowView = ({ grid, suppressed = false }) => {
     rowId && changeSet.deletedRowIds?.includes(rowId),
   );
   // the interface contract §9 (M6): edit also needs edit access on the dataset.
-  const access = useDatasetAccess(datasetId);
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
   // the interface contract: as of an older version the Row view is read-only everywhere
   // (no edit, no annotate / queue / comment / new experiment).
   const gate = rowViewGate({
@@ -718,7 +722,7 @@ const RowView = ({ grid, suppressed = false }) => {
             id: "row.next",
             label: "Go to next row",
             shortcut: "next",
-            icon: "mdi:chevron-down",
+            icon: "solar:alt-arrow-down-linear",
             run: nav.goNext,
             when: () => !nav.nextDisabled,
           },
@@ -726,7 +730,7 @@ const RowView = ({ grid, suppressed = false }) => {
             id: "row.prev",
             label: "Go to previous row",
             shortcut: "prev",
-            icon: "mdi:chevron-up",
+            icon: "solar:alt-arrow-up-linear",
             run: nav.goPrev,
             when: () => !nav.prevDisabled,
           },
@@ -734,7 +738,7 @@ const RowView = ({ grid, suppressed = false }) => {
             id: "row.edit",
             label: "Edit this row",
             shortcut: "edit",
-            icon: "mdi:pencil-outline",
+            icon: "solar:pen-linear",
             run: startEdit,
             when: () => canEdit,
           },
@@ -742,7 +746,7 @@ const RowView = ({ grid, suppressed = false }) => {
             id: "row.copyId",
             label: "Copy row id",
             shortcut: "copyRowId",
-            icon: "mdi:identifier",
+            icon: "solar:hashtag-square-linear",
             run: copyRowId,
             when: () => !isNew,
           },
@@ -750,7 +754,7 @@ const RowView = ({ grid, suppressed = false }) => {
             id: "row.copyLink",
             label: "Copy link to this row",
             shortcut: "copyLink",
-            icon: "mdi:link-variant",
+            icon: "solar:link-linear",
             run: actions.copyLink,
             when: () => !isNew,
           },
@@ -761,13 +765,13 @@ const RowView = ({ grid, suppressed = false }) => {
                 ? "Show formatted fields"
                 : "Show this row as raw JSON",
             shortcut: "raw",
-            icon: "mdi:code-json",
+            icon: "solar:code-square-linear",
             run: toggleRaw,
           },
           {
             id: "row.copyJson",
             label: "Copy row as JSON",
-            icon: "mdi:content-copy",
+            icon: "solar:copy-linear",
             run: async () => {
               if (await copyText(rowJson()))
                 notify(`Copied ${rowLabel} as JSON`, { key: "row-json-copy" });
@@ -777,7 +781,7 @@ const RowView = ({ grid, suppressed = false }) => {
             id: "row.splits",
             label: "Change splits of this row",
             shortcut: "splits",
-            icon: "mdi:tag-multiple-outline",
+            icon: "solar:tag-horizontal-linear",
             run: openSplits,
             when: () => canEdit,
           },
@@ -785,14 +789,14 @@ const RowView = ({ grid, suppressed = false }) => {
             id: "row.queue",
             label: "Add this row to an annotation queue",
             shortcut: "addToQueue",
-            icon: "mdi:account-check-outline",
+            icon: "solar:user-check-linear",
             run: () => openQueue(),
             when: () => gate.annotate,
           },
           {
             id: "row.restore",
             label: `Restore ${rowLabel}…`,
-            icon: "mdi:restore",
+            icon: "solar:restart-linear",
             run: openRestore,
             when: () => Boolean(deletedRow?.canRestore),
           },
@@ -802,20 +806,20 @@ const RowView = ({ grid, suppressed = false }) => {
               ? "Show the grid beside the row"
               : "Expand the row view",
             shortcut: "full",
-            icon: "mdi:arrow-expand",
+            icon: "solar:maximize-square-linear",
             run: () => url.setFull(!url.full),
           },
           {
             id: "row.duplicate",
             label: "Duplicate this row",
-            icon: "mdi:content-duplicate",
+            icon: "solar:documents-linear",
             run: actions.duplicate,
             when: () => canEdit,
           },
           {
             id: "row.delete",
             label: isNew ? "Discard this new row" : `Delete ${rowLabel}…`,
-            icon: "mdi:delete-outline",
+            icon: "solar:trash-bin-trash-linear",
             run: askDelete,
             when: () => canEdit,
           },
@@ -823,14 +827,14 @@ const RowView = ({ grid, suppressed = false }) => {
             id: "row.saveVersion",
             label: "Save a new version…",
             shortcut: "saveVersion",
-            icon: "mdi:content-save-outline",
+            icon: "solar:diskette-linear",
             run: saveVersion,
             when: () => changeSet.hasPending,
           },
           {
             id: "row.history",
             label: "Open version history",
-            icon: "mdi:history",
+            icon: "solar:history-linear",
             run: () => openHistory(),
             when: () => isSurfaceShown("dataset.versions"),
           },
@@ -838,7 +842,7 @@ const RowView = ({ grid, suppressed = false }) => {
             id: "row.help",
             label: "Row view keyboard shortcuts",
             shortcut: "help",
-            icon: "mdi:keyboard-outline",
+            icon: "solar:keyboard-linear",
             run: () => setHelpOpen(true),
           },
         ]
@@ -975,7 +979,7 @@ const RowView = ({ grid, suppressed = false }) => {
               <Hint
                 id={ROW_KEYS_HINT}
                 variant="footer"
-                icon="mdi:keyboard-outline"
+                icon="solar:keyboard-linear"
                 doneWhen={jk >= JK_DONE}
                 sx={{ borderTop: 0, px: 0, py: 0, minHeight: 26 }}
               >
@@ -1106,7 +1110,7 @@ const RowView = ({ grid, suppressed = false }) => {
           {open && !KindBody && rowTab === "raw" && row && (
             <>
               {asOf && (
-                <RowBanner icon="mdi:lock-outline" testId="row-banner-asof">
+                <RowBanner icon="solar:lock-linear" testId="row-banner-asof">
                   {deletedRow ? deletedRowText(deletedRow) : "Read-only"}
                 </RowBanner>
               )}

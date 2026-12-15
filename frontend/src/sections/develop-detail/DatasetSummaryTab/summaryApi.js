@@ -109,11 +109,12 @@ export function useAnnotationSummary(
  * told apart from one still loading (or failed).
  */
 export function useSummarySplits(datasetId) {
+  const url = endpoints.develop?.splits?.list?.(datasetId);
   const query = useQuery({
     queryKey: ["dataset-splits", datasetId],
-    queryFn: () => axios.get(endpoints.develop.splits.list(datasetId)),
+    queryFn: () => axios.get(url),
     select: (res) => res?.data?.result?.splits ?? [],
-    enabled: Boolean(datasetId),
+    enabled: Boolean(datasetId && url),
     staleTime: 30 * 1000,
   });
   return { splits: query.data ?? [], isLoaded: query.isSuccess };

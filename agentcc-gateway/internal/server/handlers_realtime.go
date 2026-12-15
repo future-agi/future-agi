@@ -166,7 +166,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		http.Error(w, fmt.Sprintf(`{"error":{"message":"No provider for model %q","type":"not_found_error"}}`, model), http.StatusNotFound)
 		return
 	}
-	if apiKey != nil && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(provider.ID()) {
+	if apiKey != nil && !apiKey.CanAccessProvider(provider.ID()) {
 		rh.tracker.Release(orgID)
 		models.WriteError(w, errKeyProviderDenied(provider.ID()))
 		return

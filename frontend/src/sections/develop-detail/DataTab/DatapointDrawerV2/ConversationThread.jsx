@@ -54,12 +54,12 @@ const ToolCallChip = ({ call, messages }) => {
         }}
       >
         <Iconify
-          icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
+          icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
           width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Iconify
-          icon="mdi:wrench-outline"
+          icon="solar:tuning-2-linear"
           width={12}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
@@ -240,7 +240,7 @@ const EvalBadge = ({ verdict }) => {
         color: pass ? "status.success.fg" : "status.danger.fg",
       }}
     >
-      <Iconify icon={pass ? "mdi:check" : "mdi:close"} width={12} />
+      <Iconify icon={pass ? "solar:check-linear" : "solar:close-linear"} width={12} />
       Helpfulness
     </Box>
   );
@@ -386,7 +386,7 @@ const ConversationThread = ({
                         });
                       }}
                     >
-                      <Iconify icon="mdi:content-copy" width={12} />
+                      <Iconify icon="solar:copy-linear" width={12} />
                     </IconButton>
                   </CustomTooltip>
                 </Stack>
