@@ -570,6 +570,8 @@ ADDED_PRIVATE_PREFIXES = (
     "environment-source-snapshots/",
     "harness-design-documents/",
     "harness-trial-media/",
+    "rl-logs/",
+    "environment-contracts/",
     # Knowledge base files, read through short-lived signed URLs.
     "knowledge-base/",
     "rl-logs/",

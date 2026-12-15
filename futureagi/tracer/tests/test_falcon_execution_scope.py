@@ -465,6 +465,7 @@ def test_socket_constructs_unassigned_foreground_context(
         {"user_id": str(ctx.user_id), "id": str(token_id)}
     )
     query = urlencode({"workspace_id": str(ctx.workspace_id)})
+    subprotocols = ["fi.auth.v1", f"bearer.{quote(token, safe='')}"]
     conversation = Conversation.objects.create(
         organization=ctx.organization, workspace=ctx.workspace, user=ctx.user
     )
@@ -492,7 +493,7 @@ def test_socket_constructs_unassigned_foreground_context(
         socket = WebsocketCommunicator(
             JWTAuthMiddleware(observe_authenticated_socket),
             f"/ws/falcon-ai/?{query}",
-            subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
+            subprotocols=subprotocols,
         )
         try:
             connected, _ = await socket.connect(timeout=5)

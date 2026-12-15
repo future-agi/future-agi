@@ -1429,12 +1429,14 @@ def _composite_failure_reason(error: BaseException) -> str:
     return _failure_reason(error, "composite_evaluation_failed")
 
 
-def _load_span_eval_config(
+def _load_scoped_custom_eval_config(
     custom_eval_config_id,
     scoped_project_id,
     *,
     eval_task_id=None,
-) -> CustomEvalConfig:
+):
+    """Load a CustomEvalConfig scoped to ``scoped_project_id`` (or a same-org config
+    explicitly linked to ``eval_task_id`` on ``scoped_project_id``)."""
     if scoped_project_id is None or scoped_project_id == "":
         raise CustomEvalConfig.DoesNotExist()
     try:
@@ -1444,27 +1446,18 @@ def _load_span_eval_config(
             deleted=False,
         )
     except CustomEvalConfig.DoesNotExist:
-        parsed_task_id = _parse_eval_config_uuid(eval_task_id)
-        if parsed_task_id is None:
+        if not eval_task_id:
             raise
-    task_org_id = (
-        EvalTask.objects.using("default")
-        .filter(
-            id=parsed_task_id,
-            project_id=scoped_project_id,
-            evals__id=custom_eval_config_id,
+        from django.db.models import F
+
+        return CustomEvalConfig.objects.using("default").get(
+            id=custom_eval_config_id,
             deleted=False,
+            eval_tasks__id=eval_task_id,
+            eval_tasks__project_id=scoped_project_id,
+            eval_tasks__deleted=False,
+            project__organization_id=F("eval_tasks__project__organization_id"),
         )
-        .values_list("project__organization_id", flat=True)
-        .first()
-    )
-    if task_org_id is None:
-        raise CustomEvalConfig.DoesNotExist()
-    return CustomEvalConfig.objects.using("default").get(
-        id=custom_eval_config_id,
-        project__organization_id=task_org_id,
-        deleted=False,
-    )
 
 
 def _execute_composite_on_span(
@@ -1512,7 +1505,7 @@ def _execute_composite_on_span(
         # Primary: the config may have been created or edited a moment ago,
         # and an eval-task run stamps the primary config's hash.
         scoped_project_id = getattr(observation_span, "project_id", None) or project_id
-        custom_eval_config = _load_span_eval_config(
+        custom_eval_config = _load_scoped_custom_eval_config(
             custom_eval_config_id,
             scoped_project_id,
             eval_task_id=eval_task_id,
@@ -1910,7 +1903,7 @@ def _execute_evaluation(
         # Primary: the config may have been created or edited a moment ago,
         # and an eval-task run stamps the primary config's hash.
         scoped_project_id = getattr(observation_span, "project_id", None) or project_id
-        custom_eval_config = _load_span_eval_config(
+        custom_eval_config = _load_scoped_custom_eval_config(
             custom_eval_config_id,
             scoped_project_id,
             eval_task_id=eval_task_id,
