@@ -34,6 +34,7 @@ from simulate.services.hosted_sandbox import (
     sandbox_supports_public_ingress,
     validate_sandbox_requirements,
 )
+from simulate.services.hosted_sandbox import boxd as boxd_module
 
 DIGEST = "sha256:" + "ab" * 32
 OTHER_DIGEST = "sha256:" + "cd" * 32
@@ -477,10 +478,25 @@ def test_boxd_refuses_a_machine_that_is_not_closed_as_asked(boxd, change, reason
 def test_boxd_deletes_a_machine_that_never_gets_ready(boxd):
     boxd.ready_error = TimeoutError("machine machine-1 did not reach 'running'")
 
-    with pytest.raises(TimeoutError):
+    with pytest.raises(SandboxProviderError) as raised:
         BoxdSandboxRuntimeProvider().create(_spec(), timeout=300)
 
+    # A provider error callers handle, not the SDK's bare TimeoutError.
+    assert raised.value.status_code == 504
+    assert "did not reach" in str(raised.value)
     assert ("delete", "machine-1") in boxd.calls
+
+
+def test_boxd_get_of_a_stopped_machine_that_never_gets_ready_is_a_provider_error(
+    boxd,
+):
+    boxd.status = "stopped"
+    boxd.ready_error = TimeoutError("machine machine-1 did not reach 'running'")
+
+    with pytest.raises(SandboxProviderError) as raised:
+        BoxdSandboxRuntimeProvider().get("machine-1", request_timeout=10)
+
+    assert raised.value.status_code == 504
 
 
 def test_boxd_renew_ttl_rearms_the_delete_after_timer(boxd):
@@ -902,3 +918,70 @@ def test_boxd_status_probe_reads_exit_files_and_live_processes(boxd, command_dir
     assert (running.status, running.exit_code) == ("running", None)
     with pytest.raises(SandboxProviderError, match="disappeared"):
         process.get_session_command("s", f"{alive.pid}:cc33")
+
+
+def test_boxd_session_log_reads_are_capped(boxd, command_dir, monkeypatch):
+    process = _sandbox(boxd).process
+    (command_dir / "aa11.log").write_text("line one\nline two\n")
+    (command_dir / "bb22.log").write_bytes(b"x" * 4096)
+    monkeypatch.setattr(boxd_module, "COMMAND_LOG_CEILING_BYTES", 1024)
+
+    small = process.get_session_command_logs("s", "4242:aa11")
+    large = process.get_session_command_logs("s", "4242:bb22")
+    missing = process.get_session_command_logs("s", "4242:cc33")
+
+    assert small.output == "line one\nline two\n"
+    # Nothing of an oversized log: a cut could end inside a secret redaction.
+    assert large.output == boxd_module.COMMAND_LOG_OVER_CEILING
+    assert missing.output == ""
+    # The log never came out whole: one byte past the cap at most.
+    assert all("cat " not in stream.command for stream in boxd.streams)
+
+
+def test_boxd_an_oversized_exit_marker_is_refused(boxd, command_dir):
+    process = _sandbox(boxd).process
+    (command_dir / "aa11.exit").write_text("7" * 4096)
+
+    with pytest.raises(ValueError, match="exit marker is too long"):
+        process.get_session_command("s", "4242:aa11")
+
+    (exit_probe,) = [s for s in boxd.streams if "aa11.exit" in s.command]
+    assert "head -c 33 " in exit_probe.command
+
+
+def test_boxd_every_machine_command_has_a_time_limit(boxd, monkeypatch, tmp_path):
+    limits = []
+    real_run = boxd_module._run
+
+    def recording_run(client, machine_id, command, **kwargs):
+        limits.append((command.split()[0], kwargs.get("timeout")))
+        return real_run(client, machine_id, command, **kwargs)
+
+    monkeypatch.setattr(boxd_module, "_run", recording_run)
+    provider = BoxdSandboxRuntimeProvider()
+    sandbox = provider.create(_spec(), timeout=300)
+    target = tmp_path / "work" / "job.json"
+
+    sandbox.fs.upload_file(b"body", str(target))
+    sandbox.fs.download_file(str(target))
+    sandbox.process.exec("true")
+    sandbox.fs._discard(str(tmp_path / "gone"))
+
+    assert limits
+    assert [command for command, limit in limits if limit is None] == []
+
+
+def test_boxd_an_upload_whose_target_never_takes_the_data_stops(
+    boxd, monkeypatch, tmp_path
+):
+    # A guest can put a FIFO where the platform will write: the write must not wait forever.
+    fifo = tmp_path / "work" / "fifo"
+    fifo.parent.mkdir()
+    os.mkfifo(fifo)
+    monkeypatch.setattr(boxd_module, "_FILE_COPY_TIMEOUT_SECONDS", 1)
+    sandbox = _sandbox(boxd)
+
+    with pytest.raises(SandboxProviderError, match="writing"):
+        sandbox.fs.upload_file(b"secret", str(fifo))
+
+    assert not list((boxd.home / ".futureagi-staging").iterdir())

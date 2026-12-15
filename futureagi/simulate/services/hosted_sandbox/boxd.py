@@ -6,6 +6,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
+from types import SimpleNamespace
 from typing import Any
 
 import structlog
@@ -29,7 +30,12 @@ from .base import (
     SandboxRuntimeProvider,
 )
 from .command_env import hosted_command_env
+from .guest_files import capped_file_head
 from .session_commands import (
+    COMMAND_LOG_CEILING_BYTES,
+    COMMAND_LOG_OVER_CEILING,
+    COMMAND_LOG_READ_TIMEOUT_SECONDS,
+    EXIT_FILE_CAP_BYTES,
     ISOLATION_MARKER,
     command_paths,
     isolated_session_command,
@@ -58,6 +64,10 @@ _TIMEOUT_EXIT = 124
 _DAEMON_ERROR = "Error response from daemon"
 # How long one SDK call may take. Uploads are one call, and a source archive can be 256 MiB.
 _CLIENT_TIMEOUT_SECONDS = 600.0
+# How long moving one file between the staging directory and the container may take, and
+# how long a small housekeeping command on the machine may take.
+_FILE_COPY_TIMEOUT_SECONDS = 600
+_MACHINE_COMMAND_TIMEOUT_SECONDS = 60
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DOWNLOAD_CHUNK = 1 << 20
 
@@ -87,6 +97,9 @@ def _translate_error(exc: Exception) -> SandboxProviderError | None:
         return SandboxProviderError(
             str(exc), status_code=getattr(exc, "http_status", None)
         )
+    if isinstance(exc, TimeoutError):
+        # A wait the SDK gave up on, such as a machine that did not get ready in time.
+        return SandboxProviderError(str(exc) or "boxd call timed out", status_code=504)
     return None
 
 
@@ -233,7 +246,10 @@ class BoxdFilesystem:
         """The staging directory in the machine user's home. The home is read once."""
         if self._staging is None:
             result = _run(
-                self._client, self._machine_id, 'printf "%s" "$HOME"', timeout=60
+                self._client,
+                self._machine_id,
+                'printf "%s" "$HOME"',
+                timeout=_MACHINE_COMMAND_TIMEOUT_SECONDS,
             )
             home = result.text
             if (
@@ -265,7 +281,7 @@ class BoxdFilesystem:
             self._client,
             self._machine_id,
             _private_dir_command(self._staging_dir()),
-            timeout=60,
+            timeout=_MACHINE_COMMAND_TIMEOUT_SECONDS,
         )
         if made.exit_code != 0:
             raise SandboxProviderError(
@@ -279,6 +295,11 @@ class BoxdFilesystem:
             self._os_user,
             stdin=True,
             argv=[
+                # Stopped in the container too, if the target never takes the data.
+                "timeout",
+                "-k",
+                "5",
+                str(_FILE_COPY_TIMEOUT_SECONDS),
                 "/bin/sh",
                 "-c",
                 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"',
@@ -291,6 +312,7 @@ class BoxdFilesystem:
             self._client,
             self._machine_id,
             f"{write} < {quoted}; code=$?; rm -f -- {quoted}; exit $code",
+            timeout=_FILE_COPY_TIMEOUT_SECONDS + 30,
         )
         if result.exit_code != 0:
             raise SandboxProviderError(
@@ -318,7 +340,7 @@ class BoxdFilesystem:
             f"{_private_dir_command(self._staging_dir())} && "
             f"{read} > {quoted}; code=$?; "
             f'[ "$code" -eq 0 ] || rm -f -- {quoted}; exit $code',
-            timeout=timeout,
+            timeout=timeout or _FILE_COPY_TIMEOUT_SECONDS,
         )
         if result.exit_code == _FILE_MISSING:
             raise SandboxFileNotFoundError(f"{path} does not exist in the boxd sandbox")
@@ -334,7 +356,12 @@ class BoxdFilesystem:
 
     def _discard(self, staged: str) -> None:
         try:
-            _run(self._client, self._machine_id, f"rm -f -- {shlex.quote(staged)}")
+            _run(
+                self._client,
+                self._machine_id,
+                f"rm -f -- {shlex.quote(staged)}",
+                timeout=_MACHINE_COMMAND_TIMEOUT_SECONDS,
+            )
         except Exception:  # noqa: BLE001 - the staged copy is the machine user's own
             logger.warning("boxd_staged_file_not_removed", machine_id=self._machine_id)
 
@@ -479,19 +506,25 @@ class BoxdProcess:
     ) -> SandboxCommand:
         pid, token = self._command_parts(command_id)
         _, exit_path = command_paths(token)
+        # The guest can write the exit file: no more than one byte past its cap is read.
+        read_exit = f"head -c {EXIT_FILE_CAP_BYTES + 1} {exit_path}"
         probe = (
-            f"if [ -f {exit_path} ]; then printf 'exit:'; cat {exit_path}; "
+            f"if [ -f {exit_path} ]; then printf 'exit:'; {read_exit}; "
             f'elif s=$(ps -o stat= -p {pid}) && [ "${{s#Z}}" = "$s" ]; then '
             "printf running; "
             # The command can end between the two checks above.
-            f"elif [ -f {exit_path} ]; then printf 'exit:'; cat {exit_path}; "
+            f"elif [ -f {exit_path} ]; then printf 'exit:'; {read_exit}; "
             "else printf gone; fi"
         )
         state = self.exec(probe, timeout=request_timeout or 60).stdout.strip()
         if state.startswith("exit:"):
+            body = state.removeprefix("exit:").strip()
+            if len(body) > EXIT_FILE_CAP_BYTES:
+                # No exit status is this long: it fails as a malformed marker does.
+                raise ValueError(f"boxd command {command_id!r} exit marker is too long")
             return SandboxCommand(
                 cmd_id=command_id,
-                exit_code=int(state.removeprefix("exit:").strip()),
+                exit_code=int(body),
                 status="finished",
             )
         if state == "running":
@@ -508,10 +541,20 @@ class BoxdProcess:
     ) -> SandboxCommandLogs:
         _, token = self._command_parts(command_id)
         log_path, _ = command_paths(token)
-        read = self.exec(
-            f"cat {log_path} 2>/dev/null || true", timeout=request_timeout or 60
-        )
-        return SandboxCommandLogs(output=read.stdout)
+        try:
+            # Capped, as the guest sizes it, and read as the sandbox user.
+            body = capped_file_head(
+                SimpleNamespace(process=self),
+                log_path,
+                max(request_timeout or 0, COMMAND_LOG_READ_TIMEOUT_SECONDS),
+                COMMAND_LOG_CEILING_BYTES,
+            )
+        except SandboxFileNotFoundError:
+            body = b""
+        if body is None:
+            # Nothing of it: a cut could end inside a secret redaction then misses.
+            return SandboxCommandLogs(output=COMMAND_LOG_OVER_CEILING)
+        return SandboxCommandLogs(output=body.decode("utf-8", errors="replace"))
 
 
 class BoxdSandbox:

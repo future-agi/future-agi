@@ -39,6 +39,10 @@ from .command_env import hosted_command_env
 from .guest_files import capped_file_head
 from .session_commands import (
     COMMAND_DIR,
+    COMMAND_LOG_CEILING_BYTES,
+    COMMAND_LOG_OVER_CEILING,
+    COMMAND_LOG_READ_TIMEOUT_SECONDS,
+    EXIT_FILE_CAP_BYTES,
     ISOLATION_MARKER,
     command_paths,
     isolated_session_command,
@@ -47,16 +51,12 @@ from .session_commands import (
 
 logger = structlog.get_logger(__name__)
 
-# The guest sizes this log. Stay above hosted_harness_diagnostics' 2 MiB and
-# 512 KiB cuts.
-_COMMAND_LOG_CEILING_BYTES = 16 * 1024 * 1024
-# Time to move a whole ceiling's base64 out of the guest; a caller may allow more.
-_COMMAND_LOG_READ_TIMEOUT_SECONDS = 60
-_COMMAND_LOG_OVER_CEILING = (
-    f"[command log exceeded the {_COMMAND_LOG_CEILING_BYTES >> 20} MiB read ceiling]"
-)
-# An exit status is a few digits.
-_EXIT_FILE_CAP_BYTES = 32
+# The session log and exit-file caps, shared with the other providers that run
+# the same guest commands (session_commands.py).
+_COMMAND_LOG_CEILING_BYTES = COMMAND_LOG_CEILING_BYTES
+_COMMAND_LOG_READ_TIMEOUT_SECONDS = COMMAND_LOG_READ_TIMEOUT_SECONDS
+_COMMAND_LOG_OVER_CEILING = COMMAND_LOG_OVER_CEILING
+_EXIT_FILE_CAP_BYTES = EXIT_FILE_CAP_BYTES
 
 _E2B_STATUS_PREFIX_RE = re.compile(r"^(\d{3}):")
 _PLATFORM_SLOT_KEY = "alk:hosted_sandbox:e2b:slots"

@@ -10,6 +10,16 @@ from .base import SandboxCommandStep
 # detached process: its output goes to a log file and its exit code to an exit file, which the
 # poller reads back.
 COMMAND_DIR = "/run/futureagi/provider-commands"
+# The guest sizes a command's log. Stay above hosted_harness_diagnostics' 2 MiB and
+# 512 KiB cuts.
+COMMAND_LOG_CEILING_BYTES = 16 * 1024 * 1024
+# Time to move a whole ceiling's base64 out of the guest; a caller may allow more.
+COMMAND_LOG_READ_TIMEOUT_SECONDS = 60
+COMMAND_LOG_OVER_CEILING = (
+    f"[command log exceeded the {COMMAND_LOG_CEILING_BYTES >> 20} MiB read ceiling]"
+)
+# An exit status is a few digits.
+EXIT_FILE_CAP_BYTES = 32
 # An ALK image whose harness can run each customer process as its own OS user has this.
 ISOLATION_MARKER = "/opt/alk/process-isolation"
 # What that harness holds: start a declared user, then stop and remove what it owns.
