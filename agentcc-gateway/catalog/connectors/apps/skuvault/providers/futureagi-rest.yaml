@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "skuvault"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/skuvault/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "SkuVault API key"
+      help: "API credential from your SkuVault developer settings."
+      helpUrl: "https://dev.skuvault.com/"
+  verify:
+    tool: "list_sv_products"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://dev.skuvault.com/"
+    format: "openapi-3"
+    sha256: "1cc17042e93e11e20f0dce611312b0c1a34684308f06a0b32b0153cd37e2064b"
+    licence: "Vendor API specification at skuvault.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://dev.skuvault.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

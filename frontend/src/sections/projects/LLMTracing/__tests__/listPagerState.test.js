@@ -20,7 +20,13 @@ describe("getListPagerState", () => {
         startRow: 0,
         rowCount: 25,
       }),
-    ).toEqual({ hasMore: true, seen: 25, provenNext: true, exactTotal: null });
+    ).toEqual({
+      hasMore: true,
+      seen: 25,
+      provenNext: true,
+      exactTotal: null,
+      totalAtLeast: 26,
+    });
   });
 
   it("does not prove a next page when the total equals rows seen", () => {
@@ -35,7 +41,13 @@ describe("getListPagerState", () => {
         startRow: 0,
         rowCount: 25,
       }),
-    ).toEqual({ hasMore: true, seen: 25, provenNext: false, exactTotal: null });
+    ).toEqual({
+      hasMore: true,
+      seen: 25,
+      provenNext: false,
+      exactTotal: null,
+      totalAtLeast: 25,
+    });
   });
 
   it("does not prove a next page for an empty page that still has more", () => {
@@ -46,7 +58,13 @@ describe("getListPagerState", () => {
         startRow: 0,
         rowCount: 0,
       }),
-    ).toEqual({ hasMore: true, seen: 0, provenNext: false, exactTotal: null });
+    ).toEqual({
+      hasMore: true,
+      seen: 0,
+      provenNext: false,
+      exactTotal: null,
+      totalAtLeast: 0,
+    });
   });
 
   it("reports an exact total on a terminal page", () => {
@@ -60,7 +78,13 @@ describe("getListPagerState", () => {
         startRow: 50,
         rowCount: 9,
       }),
-    ).toEqual({ hasMore: false, seen: 59, provenNext: false, exactTotal: 59 });
+    ).toEqual({
+      hasMore: false,
+      seen: 59,
+      provenNext: false,
+      exactTotal: 59,
+      totalAtLeast: null,
+    });
   });
 
   it("distinguishes an exact zero total from absent metadata", () => {
@@ -74,7 +98,13 @@ describe("getListPagerState", () => {
         startRow: 0,
         rowCount: 0,
       }),
-    ).toEqual({ hasMore: false, seen: 0, provenNext: false, exactTotal: 0 });
+    ).toEqual({
+      hasMore: false,
+      seen: 0,
+      provenNext: false,
+      exactTotal: 0,
+      totalAtLeast: null,
+    });
   });
 
   it("counts pages from an exact total when the list is not cursor-backed", () => {
@@ -86,7 +116,13 @@ describe("getListPagerState", () => {
         startRow: 0,
         rowCount: 25,
       }),
-    ).toEqual({ hasMore: true, seen: 25, provenNext: true, exactTotal: 137 });
+    ).toEqual({
+      hasMore: true,
+      seen: 25,
+      provenNext: true,
+      exactTotal: 137,
+      totalAtLeast: null,
+    });
   });
 
   it("ends a non-cursor list on the page its exact total runs out", () => {
@@ -96,7 +132,13 @@ describe("getListPagerState", () => {
         startRow: 25,
         rowCount: 5,
       }),
-    ).toEqual({ hasMore: false, seen: 30, provenNext: false, exactTotal: 30 });
+    ).toEqual({
+      hasMore: false,
+      seen: 30,
+      provenNext: false,
+      exactTotal: 30,
+      totalAtLeast: null,
+    });
   });
 
   it("treats the users lower-bound flag as a lower bound", () => {
@@ -121,6 +163,7 @@ describe("getListPagerState", () => {
       seen: 0,
       provenNext: false,
       exactTotal: null,
+      totalAtLeast: 0,
     });
   });
 });

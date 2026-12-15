@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "capacities"
+version: "1.0.0"
+name: "Capacities"
+description: "Object-based personal studio linking typed notes, media, weblinks, and daily logs."
+vendor:
+  name: "Capacities"
+  domains:
+    - "capacities.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "pkm"
+  - "notes"
+  - "object-notes"
+tags:
+  - "capacities"
+  - "object-notes"
+  - "spaces"
+  - "daily-notes"
+docsUrl: "https://api.capacities.io/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.capacities.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

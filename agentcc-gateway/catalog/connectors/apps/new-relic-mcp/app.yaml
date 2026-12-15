@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "new-relic-mcp"
+version: "1.0.0"
+name: "New Relic NRQL MCP"
+description: "Remote MCP server for executing NRQL queries, checking golden signals, and inspecting APM entities."
+vendor:
+  name: "New Relic"
+  domains:
+    - "newrelic.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "apm"
+  - "observability"
+  - "mcp"
+tags:
+  - "new-relic"
+  - "nrql"
+  - "alerts"
+  - "mcp"
+docsUrl: "https://docs.newrelic.com/docs/apis/nerdgraph/get-started/introduction-new-relic-nerdgraph/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.newrelic.com/docs/apis/nerdgraph/get-started/introduction-new-relic-nerdgraph/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

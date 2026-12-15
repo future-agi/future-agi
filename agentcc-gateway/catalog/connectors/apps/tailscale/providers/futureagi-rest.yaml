@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "tailscale"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tailscale/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Tailscale API credential"
+      help: "Credential from your Tailscale developer dashboard."
+      helpUrl: "https://tailscale.com/api"
+  verify:
+    tool: "list_devices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://tailscale.com/api"
+    format: "openapi-3"
+    sha256: "32e717d2bde5125ca50aeebf614893771f99adc8cb1812304b8b383add1a7803"
+    licence: "Vendor API specification at tailscale.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://tailscale.com/api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

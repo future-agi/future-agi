@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "prismic"
+version: "1.0.0"
+name: "Prismic"
+description: "Headless page builder CMS powered by reusable Slices, Custom Types, and migration releases."
+vendor:
+  name: "Prismic"
+  domains:
+    - "prismic.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "headless-cms"
+  - "page-builder"
+  - "cms"
+tags:
+  - "slices"
+  - "headless-cms"
+  - "custom-types"
+  - "releases"
+docsUrl: "https://prismic.io/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://prismic.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

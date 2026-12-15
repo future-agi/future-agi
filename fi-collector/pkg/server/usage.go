@@ -121,6 +121,28 @@ func (s *Server) checkUsage(ctx context.Context) (auth.CheckResult, bool) {
 	return check, check.Allowed
 }
 
+// checkIngestBytes enforces the Developer 1 GB/month byte-based admission cap
+// once the decoded OTLP trace byte size is known, before traces are enqueued.
+func (s *Server) checkIngestBytes(ctx context.Context, traces ptrace.Traces) (auth.CheckResult, bool) {
+	if s.metering == nil || traces.SpanCount() == 0 {
+		return auth.CheckResult{Allowed: true}, true
+	}
+	bm, ok := s.metering.(IngestBytesMeter)
+	if !ok {
+		return auth.CheckResult{Allowed: true}, true
+	}
+	result := auth.FromContext(ctx)
+	if result == nil {
+		return auth.CheckResult{Allowed: true}, true
+	}
+	payloadBytes := int64((&ptrace.ProtoMarshaler{}).TracesSize(traces))
+	if payloadBytes <= 0 {
+		return auth.CheckResult{Allowed: true}, true
+	}
+	check := bm.CheckIngestBytes(ctx, result.OrgID, payloadBytes)
+	return check, check.Allowed
+}
+
 func countDistinctTraces(traces ptrace.Traces) int {
 	return len(distinctTraceIDs(traces))
 }

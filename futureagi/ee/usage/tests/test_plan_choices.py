@@ -5,8 +5,6 @@ Tests that all new billing enums exist with correct values and
 that old enums are preserved for backward compatibility.
 """
 
-import pytest
-
 from ee.usage.models.usage import (
     BillingIntervalChoices,
     BillingMethodChoices,
@@ -22,8 +20,8 @@ from ee.usage.models.usage import (
 
 
 class TestPlanChoices:
-    def test_has_six_values(self):
-        assert len(PlanChoices) == 6
+    def test_has_seven_values(self):
+        assert len(PlanChoices) == 7
 
     def test_values_are_strings(self):
         for choice in PlanChoices:
@@ -41,6 +39,9 @@ class TestPlanChoices:
     def test_scale_value(self):
         assert PlanChoices.SCALE.value == "scale"
 
+    def test_startup_value(self):
+        assert PlanChoices.STARTUP.value == "startup"
+
     def test_enterprise_value(self):
         assert PlanChoices.ENTERPRISE.value == "enterprise"
 
@@ -52,6 +53,7 @@ class TestPlanChoices:
         assert PlanChoices.PAYG.label == "Pay-as-you-go"
         assert PlanChoices.BOOST.label == "Boost"
         assert PlanChoices.SCALE.label == "Scale"
+        assert PlanChoices.STARTUP.label == "Startup"
         assert PlanChoices.ENTERPRISE.label == "Enterprise"
         assert PlanChoices.CUSTOM.label == "Custom"
 
@@ -67,9 +69,10 @@ class TestPlanChoices:
 
     def test_choices_returns_tuples(self):
         choices = PlanChoices.choices
-        assert len(choices) == 6
+        assert len(choices) == 7
         assert ("free", "Free") in choices
         assert ("payg", "Pay-as-you-go") in choices
+        assert ("startup", "Startup") in choices
         assert ("custom", "Custom") in choices
 
 
@@ -79,8 +82,8 @@ class TestPlanChoices:
 
 
 class TestBillingMethodChoices:
-    def test_has_six_values(self):
-        assert len(BillingMethodChoices) == 6
+    def test_has_seven_values(self):
+        assert len(BillingMethodChoices) == 7
 
     def test_default_is_card(self):
         assert BillingMethodChoices.CARD.value == "card"
@@ -92,6 +95,7 @@ class TestBillingMethodChoices:
             "invoice_30",
             "invoice_60",
             "wire",
+            "mercury_bank_transfer",
             "aws_marketplace",
             "gcp_marketplace",
         }
@@ -119,14 +123,23 @@ class TestTracingBillingModeChoices:
 
 
 class TestBillingIntervalChoices:
-    def test_has_two_values(self):
-        assert len(BillingIntervalChoices) == 2
+    def test_has_five_values(self):
+        assert len(BillingIntervalChoices) == 5
 
     def test_monthly_value(self):
         assert BillingIntervalChoices.MONTHLY.value == "monthly"
 
+    def test_quarterly_value(self):
+        assert BillingIntervalChoices.QUARTERLY.value == "quarterly"
+
+    def test_semi_annual_value(self):
+        assert BillingIntervalChoices.SEMI_ANNUAL.value == "semi_annual"
+
     def test_annual_value(self):
         assert BillingIntervalChoices.ANNUAL.value == "annual"
+
+    def test_custom_value(self):
+        assert BillingIntervalChoices.CUSTOM.value == "custom"
 
 
 # ---------------------------------------------------------------------------

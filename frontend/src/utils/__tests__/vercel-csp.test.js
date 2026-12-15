@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 
 // Cloud serves the UI from Vercel with frontend/vercel.json; Standalone and
 // Helm serve it with nginx and frontend/security-headers.conf. Every HTML
-// response carries the same Content-Security-Policy-Report-Only (OME-1712).
+// response carries the same Content-Security-Policy header.
 // Vitest runs in frontend/.
 const read = (name) => readFileSync(name, "utf8");
 
-const CSP = "Content-Security-Policy-Report-Only";
+const CSP = "Content-Security-Policy";
 
 const nginxPolicy = () => {
   const match = read("security-headers.conf").match(
@@ -31,7 +31,7 @@ describe("vercel.json security headers", () => {
   });
 
   it.each(htmlRules.map((rule) => [rule.source, rule]))(
-    "%s sends the nginx report-only policy",
+    "%s sends the nginx CSP policy",
     (_source, rule) => {
       const values = rule.headers
         .filter((header) => header.key === CSP)

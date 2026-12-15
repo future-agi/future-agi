@@ -1,15 +1,32 @@
-from urllib.parse import parse_qs, unquote
+from datetime import timedelta
+from typing import cast
+from urllib.parse import parse_qs, unquote, urlencode
 
 import structlog
 from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
+from django.utils import timezone
 
 from accounts.authentication import (
     INFRASTRUCTURE_ERRORS,
     bearer_is_support_session,
     decode_token,
     decrypt_message,
+)
+from accounts.models.auth_token import (
+    AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    SOS_ORIGIN,
+    AuthToken,
+    AuthTokenOrigin,
+    AuthTokenType,
+)
+from accounts.saml_credential import validate_saml_credential
+from accounts.services.handoff_exchange import (
+    KIND_WS,
+    HandoffRefused,
+    WebSocketPayload,
+    redeem,
 )
 from sockets.exceptions import (
     WebsocketSendAfterClose,
@@ -161,6 +178,38 @@ class JWTAuthMiddleware:
         protocols = scope.get("subprotocols", [])
         remainder = scope["path"].removeprefix(scope.get("root_path", ""))
         path = "/" + remainder.lstrip("/")
+        raw_query = scope.get("query_string", b"").decode("utf-8", errors="replace")
+        query_params = parse_qs(raw_query, keep_blank_values=True, max_num_fields=16)
+        ticket_values = query_params.get("ticket")
+        if ticket_values is not None:
+            if len(ticket_values) != 1 or not ticket_values[0]:
+                await self.close_connection(
+                    send, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                )
+                return
+            ticket_result = await self.get_user_from_ticket(ticket_values[0], path)
+            if ticket_result is _AUTH_UNAVAILABLE:
+                await self.close_connection(
+                    send,
+                    AUTH_UNAVAILABLE_CLOSE_CODE,
+                    "Authentication temporarily unavailable",
+                )
+                return
+            if ticket_result is None:
+                await self.close_connection(
+                    send, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                )
+                return
+            user, auth_scope, session_id, parameters, support_session = ticket_result
+            scope["user"] = user
+            scope["auth_scope"] = auth_scope
+            scope["auth_token_id"] = session_id
+            scope["support_session"] = support_session
+            # Consumers keep their existing workspace/test query contract, but these
+            # parameters came from the authenticated ticket POST, not the socket URL.
+            scope["query_string"] = urlencode(parameters).encode("utf-8")
+            return await self.inner(scope, receive, send)
+
         reply = send
         offered_user_id = None
         if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
@@ -281,4 +330,79 @@ class JWTAuthMiddleware:
             return _AUTH_UNAVAILABLE
         finally:
             # Always ensure connections are closed
+            close_old_connections()
+
+    @database_sync_to_async
+    def get_user_from_ticket(self, ticket, path):
+        """Redeem a one-time WebSocket handoff ticket bound to ``path``."""
+        try:
+            close_old_connections()
+            payload = cast(WebSocketPayload, redeem(ticket, KIND_WS))
+            if payload.get("path") != path:
+                raise HandoffRefused()
+            session_id = payload["session_id"]
+            user_id = str(payload["user_id"])
+            # Authoritative rows, not a token-cache hit: a ticket cannot revive a
+            # revoked session or a deactivated user during its 60-second lifetime.
+            row = (
+                AuthToken.objects.filter(id=session_id)
+                .values(
+                    "id",
+                    "user_id",
+                    "auth_type",
+                    "is_active",
+                    "last_used_at",
+                    "auth_origin",
+                    "scoped_organization_id",
+                    "origin_idp_id",
+                    "origin_idp_generation",
+                )
+                .first()
+            )
+            now = timezone.now()
+            threshold = now - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES)
+            if (
+                row is None
+                or str(row["user_id"]) != user_id
+                or row["auth_type"] != AuthTokenType.ACCESS.value
+                or not row["is_active"]
+                or row["last_used_at"] is None
+                or row["last_used_at"] < threshold
+            ):
+                raise HandoffRefused()
+            auth_scope = None
+            if row["auth_origin"] == AuthTokenOrigin.SAML:
+                auth_scope = validate_saml_credential(
+                    dict(row), user_id, now=now, transport="websocket"
+                )
+            user = User.objects.select_related("organization").get(
+                id=user_id, is_active=True
+            )
+            if (
+                AuthToken.objects.filter(
+                    id=session_id,
+                    user_id=user_id,
+                    user__is_active=True,
+                    is_active=True,
+                    auth_type=AuthTokenType.ACCESS.value,
+                    last_used_at__gte=threshold,
+                ).update(last_used_at=now)
+                != 1
+            ):
+                raise HandoffRefused()
+            support_session = row["auth_origin"] == SOS_ORIGIN
+            return (
+                user,
+                auth_scope,
+                session_id,
+                payload.get("query") or {},
+                support_session,
+            )
+        except INFRASTRUCTURE_ERRORS as exc:
+            logger.error("websocket_auth_unavailable", error_type=type(exc).__name__)
+            return _AUTH_UNAVAILABLE
+        except Exception as exc:  # noqa: BLE001 - websocket auth boundary fails closed
+            logger.warning("websocket_auth_failed", error_type=type(exc).__name__)
+            return None
+        finally:
             close_old_connections()

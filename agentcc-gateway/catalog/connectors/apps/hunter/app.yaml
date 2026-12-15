@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: hunter
+version: 1.0.0
+name: Hunter
+description: "Find and verify email addresses, search companies and manage leads and sequences in Hunter."
+vendor:
+  name: Hunter
+  domains: [hunter.io]
+eeCategory: data
+group: other
+categories: [sales, email-outreach]
+tags: [email-finder, leads]
+docsUrl: https://hunter.io/mcp
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://hunter.io/mcp
+    fetchedAt: 2026-11-20

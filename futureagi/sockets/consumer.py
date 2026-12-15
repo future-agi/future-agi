@@ -46,6 +46,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         self.organization_id = None
         self.workspace_id: str | None = None
         self.user_group_name = None
+        self.room_group_name = None
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
         self._pending_subscription_frames: list[dict] = []

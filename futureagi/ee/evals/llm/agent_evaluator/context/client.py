@@ -33,9 +33,6 @@ import json
 from contextlib import aclosing
 from typing import TypeGuard
 
-from ee.falcon_ai.context_manager import ContextManager
-from ee.falcon_ai.llm_client import FalconLLMClient
-
 from ee.evals.llm.agent_evaluator.context.budget import (
     COMPACTION_INPUT_CAP_CHARS,
     PER_MESSAGE_CHARS_CAP,
@@ -50,6 +47,8 @@ from ee.evals.llm.agent_evaluator.context.prompts import (
     COMPACTION_PROMPT,
     output_format_instruction,
 )
+from ee.falcon_ai.context_manager import ContextManager
+from ee.falcon_ai.llm_client import FalconLLMClient
 
 
 def content_would_be_cut(content: object) -> TypeGuard[str]:

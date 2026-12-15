@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "breakcold"
+version: "1.0.0"
+name: "Breakcold"
+description: "Social selling CRM aggregating LinkedIn and X engagement into sales lead feeds."
+vendor:
+  name: "Breakcold"
+  domains:
+    - "breakcold.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "social-selling"
+  - "b2b"
+tags:
+  - "crm"
+  - "social-selling"
+  - "outbound"
+  - "leads"
+docsUrl: "https://developer.breakcold.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.breakcold.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
