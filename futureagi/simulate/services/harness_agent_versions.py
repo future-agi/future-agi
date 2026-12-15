@@ -6096,7 +6096,7 @@ def ensure_environment_agent(
     if raw_id:
         found, reason = _requested_definition(job, raw_id, connector)
         if found is not None:
-            if not environment_owned(found.id):
+            if connected_agent(found.id):
                 # The version admission read, when it read this agent's.
                 version_id = (
                     admitted.version_id
@@ -6107,7 +6107,7 @@ def ensure_environment_agent(
                 return _bind_connected_agent(
                     job, found, metadata, version_id=version_id
                 )
-            if metadata.get("agent_version_id"):
+            if environment_owned(found.id) and metadata.get("agent_version_id"):
                 return _bind_environment_agent(job, found, metadata)
             elif key is not None and key == _definition_key(found):
                 definition = found
@@ -6138,7 +6138,7 @@ def ensure_environment_agent(
             requested_id = str(raw_id)
     if definition is None and key is not None:
         definition = _shared_definition(job, key)
-        if definition is not None and not environment_owned(definition.id):
+        if definition is not None and connected_agent(definition.id):
             return _bind_connected_agent(job, definition, metadata, reused=True)
     if definition is None and requested_id is None:
         bound = _bind_source_agent(
