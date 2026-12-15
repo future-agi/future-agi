@@ -34,7 +34,7 @@ def _vertex_service_account(*, location: str | None = None) -> dict:
 
 def test_payload_builder_defaults_vertex_location_for_gemini4_without_saved_location():
     payload = {"model": "vertex_ai/gemini-4-hydrogen", "messages": []}
-    PayloadBuilder._add_api_key_to_payload(
+    PayloadBuilder._add_api_key(
         payload,
         api_key=_vertex_service_account(location=None),
         provider="vertex_ai",
@@ -47,7 +47,7 @@ def test_payload_builder_defaults_vertex_location_for_gemini4_without_saved_loca
 
 def test_payload_builder_preserves_explicit_vertex_location_on_saved_credential():
     payload = {"model": "vertex_ai/gemini-4-hydrogen", "messages": []}
-    PayloadBuilder._add_api_key_to_payload(
+    PayloadBuilder._add_api_key(
         payload,
         api_key=_vertex_service_account(location="us-east4"),
         provider="vertex_ai",
@@ -57,7 +57,7 @@ def test_payload_builder_preserves_explicit_vertex_location_on_saved_credential(
 
 def test_payload_builder_omits_vertex_location_for_regional_model_without_saved_location():
     payload = {"model": "vertex_ai/gemini-3-pro-preview", "messages": []}
-    PayloadBuilder._add_api_key_to_payload(
+    PayloadBuilder._add_api_key(
         payload,
         api_key=_vertex_service_account(location=None),
         provider="vertex_ai",
