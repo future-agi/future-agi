@@ -1,0 +1,873 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.uipath.com",
+    "sha256": "7d29adde387d0703b75f37c46610d8f30ca25d7bf4c9f93a663ba07561d45ea8"
+  },
+  "tools": [
+    {
+      "name": "list_rpa_releases",
+      "title": "List UiPath rpa releases",
+      "description": "Retrieve a paginated list of rpa releases from UiPath.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rpa releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rpa_release",
+      "title": "Get UiPath rpa release",
+      "description": "Fetch full details for one UiPath rpa release by rpa_release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Releases/{rpa_release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "rpa_release_id": {
+            "type": "string",
+            "description": "UiPath rpa release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "rpa_release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rpa_release",
+      "title": "Create UiPath rpa release",
+      "description": "Create a new rpa release record in UiPath.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Process release name"
+          },
+          "process_key": {
+            "type": "string",
+            "description": "NuGet package ID"
+          },
+          "process_version": {
+            "type": "string",
+            "description": "Package version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "name",
+          "process_key",
+          "process_version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rpa_release",
+      "title": "Update UiPath rpa release",
+      "description": "Update fields on an existing UiPath rpa release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Releases/{rpa_release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "rpa_release_id": {
+            "type": "string",
+            "description": "UiPath rpa release identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Process release name"
+          },
+          "process_key": {
+            "type": "string",
+            "description": "NuGet package ID"
+          },
+          "process_version": {
+            "type": "string",
+            "description": "Package version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "rpa_release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rpa_release",
+      "title": "Delete UiPath rpa release",
+      "description": "Permanently delete a rpa release from UiPath.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Releases/{rpa_release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "rpa_release_id": {
+            "type": "string",
+            "description": "UiPath rpa release identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "rpa_release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_queue_definitions",
+      "title": "List UiPath queue definitions",
+      "description": "Retrieve a paginated list of queue definitions from UiPath.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{org}/{tenant}/orchestrator_/odata/QueueDefinitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum queue definitions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_queue_definition",
+      "title": "Get UiPath queue definition",
+      "description": "Fetch full details for one UiPath queue definition by queue_definition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{org}/{tenant}/orchestrator_/odata/QueueDefinitions/{queue_definition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "queue_definition_id": {
+            "type": "string",
+            "description": "UiPath queue definition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "queue_definition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_queue_definition",
+      "title": "Create UiPath queue definition",
+      "description": "Create a new queue definition record in UiPath.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{org}/{tenant}/orchestrator_/odata/QueueDefinitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Work queue name"
+          },
+          "max_number_of_retries": {
+            "type": "integer",
+            "description": "Retry limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_queue_definition",
+      "title": "Update UiPath queue definition",
+      "description": "Update fields on an existing UiPath queue definition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{org}/{tenant}/orchestrator_/odata/QueueDefinitions/{queue_definition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "queue_definition_id": {
+            "type": "string",
+            "description": "UiPath queue definition identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Work queue name"
+          },
+          "max_number_of_retries": {
+            "type": "integer",
+            "description": "Retry limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "queue_definition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_orchestrator_assets",
+      "title": "List UiPath orchestrator assets",
+      "description": "Retrieve a paginated list of orchestrator assets from UiPath.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum orchestrator assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_orchestrator_asset",
+      "title": "Get UiPath orchestrator asset",
+      "description": "Fetch full details for one UiPath orchestrator asset by orchestrator_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Assets/{orchestrator_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "orchestrator_asset_id": {
+            "type": "string",
+            "description": "UiPath orchestrator asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "orchestrator_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_orchestrator_asset",
+      "title": "Create UiPath orchestrator asset",
+      "description": "Create a new orchestrator asset record in UiPath.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Asset name"
+          },
+          "value_type": {
+            "type": "string",
+            "description": "Text, Integer, or Credential"
+          },
+          "value": {
+            "type": "string",
+            "description": "Asset value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "name",
+          "value_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_orchestrator_asset",
+      "title": "Update UiPath orchestrator asset",
+      "description": "Update fields on an existing UiPath orchestrator asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Assets/{orchestrator_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "orchestrator_asset_id": {
+            "type": "string",
+            "description": "UiPath orchestrator asset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Asset name"
+          },
+          "value_type": {
+            "type": "string",
+            "description": "Text, Integer, or Credential"
+          },
+          "value": {
+            "type": "string",
+            "description": "Asset value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "orchestrator_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rpa_jobs",
+      "title": "List UiPath rpa jobs",
+      "description": "Retrieve a paginated list of rpa jobs from UiPath.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "state": {
+            "type": "string",
+            "description": "Pending, Running, or Successful"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rpa jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rpa_job",
+      "title": "Get UiPath rpa job",
+      "description": "Fetch full details for one UiPath rpa job by rpa_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Jobs/{rpa_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "state": {
+            "type": "string",
+            "description": "Pending, Running, or Successful"
+          },
+          "rpa_job_id": {
+            "type": "string",
+            "description": "UiPath rpa job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "rpa_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rpa_jobs",
+      "title": "Search UiPath rpa jobs",
+      "description": "Search and filter UiPath rpa jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Jobs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "state": {
+            "type": "string",
+            "description": "Pending, Running, or Successful"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rpa jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_uipath_jobs",
+      "title": "Start UiPath RPA robot job",
+      "description": "Dispatch an unattended RPA process job to available robots.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Jobs/UiPath.Server.Configuration.OData.StartJobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "release_key": {
+            "type": "string",
+            "description": "Release UUID"
+          },
+          "strategy": {
+            "type": "string",
+            "description": "ModernJobsCount or Specific"
+          },
+          "jobs_count": {
+            "type": "integer",
+            "description": "Job count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "release_key",
+          "strategy",
+          "jobs_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_uipath_queue_item",
+      "title": "Add UiPath queue work item",
+      "description": "Enqueue a structured transaction item for RPA robot processing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/{org}/{tenant}/orchestrator_/odata/Queues/UiPathODataSvc.AddQueueItem"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "UiPath org slug"
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Tenant slug"
+          },
+          "queue_name": {
+            "type": "string",
+            "description": "Target queue name"
+          },
+          "specific_content": {
+            "type": "object",
+            "description": "Transaction JSON fields"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Low, Normal, or High"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.uipath.com",
+        "required": [
+          "org",
+          "tenant",
+          "queue_name",
+          "specific_content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

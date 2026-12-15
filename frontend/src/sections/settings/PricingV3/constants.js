@@ -5,6 +5,22 @@
  * Labels are user-facing display names.
  */
 
+// ── Plan Alias Map ──────────────────────────────────────────────────────
+
+export const PLAN_ALIAS_MAP = Object.freeze({
+  free: "developer",
+  developer: "developer",
+  payg: "team",
+  startup: "team",
+  team: "team",
+  boost: "business",
+  scale: "business",
+  business: "business",
+  business_security: "business",
+  enterprise: "enterprise",
+  custom: "enterprise",
+});
+
 // ── Feature Labels (camelCase key → display label) ──────────────────────
 
 export const FEATURE_LABELS = {
@@ -18,7 +34,6 @@ export const FEATURE_LABELS = {
   has_synthetic_data: "Synthetic Data Generation",
   has_agentic_eval: "Agentic Evaluation",
   has_optimization: "Optimization",
-  has_scim: "SCIM Provisioning",
   has_project_rbac: "Project RBAC",
   has_custom_roles: "Custom Roles",
   has_data_masking: "Data Masking",
@@ -44,6 +59,47 @@ export const ADDON_ICONS = {
   enterprise: "solar:buildings-linear",
 };
 
+// ── Add-on purchase availability ────────────────────────────────────────
+
+// Every key the billing API and the Plans page use for the Dedicated Warm Pool.
+export const WARM_POOL_ADDON_KEYS = Object.freeze([
+  "sandbox_burst",
+  "dedicated_warm_pool",
+  "concurrency_burst_pack",
+  "warm_pools",
+]);
+
+export const WARM_POOL_UNAVAILABLE_REASON =
+  "Dedicated Warm Pool reservations are temporarily unavailable. Elastic burst concurrency is included on your plan ($0 slot fee).";
+
+export const ADDON_UNAVAILABLE_REASON =
+  "This add-on is temporarily unavailable.";
+
+export function isWarmPoolAddonKey(key) {
+  return WARM_POOL_ADDON_KEYS.includes(key);
+}
+
+/**
+ * Whether the billing API currently sells this add-on.
+ *
+ * The Dedicated Warm Pool fails closed: buying it must reserve warm capacity
+ * for the org, so it can be bought only when the API sends
+ * features.purchase_enabled === true. Other add-ons stay purchasable unless
+ * the API sends purchase_enabled: false.
+ */
+export function isAddonPurchaseEnabled(addon) {
+  const features = addon?.features || {};
+  const flag = features.purchase_enabled ?? features.purchaseEnabled;
+  if (isWarmPoolAddonKey(addon?.key)) return flag === true;
+  return flag !== false;
+}
+
+export function addonUnavailableReason(key) {
+  return isWarmPoolAddonKey(key)
+    ? WARM_POOL_UNAVAILABLE_REASON
+    : ADDON_UNAVAILABLE_REASON;
+}
+
 // ── Add-on Descriptions (incremental value over previous tier) ──────────
 
 export const ADDON_DESCRIPTIONS = {
@@ -56,7 +112,6 @@ export const ADDON_DESCRIPTIONS = {
   scale: [
     "Everything in Boost",
     "Unlimited resources",
-    "SCIM provisioning",
     "Custom roles",
     "Optimization",
     "1-year data retention",
@@ -123,7 +178,6 @@ export function getFeatureGroups(formatCompact) {
         { label: "Required Labels", key: "has_required_labels", type: "bool" },
         { label: "Project RBAC", key: "has_project_rbac", type: "bool" },
         { label: "Custom Roles", key: "has_custom_roles", type: "bool" },
-        { label: "SCIM Provisioning", key: "has_scim", type: "bool" },
         { label: "Audit Logs", key: "has_audit_logs", type: "bool" },
         { label: "Data Masking", key: "has_data_masking", type: "bool" },
         { label: "Optimization", key: "has_optimization", type: "bool" },
@@ -194,3 +248,82 @@ export function getFeatureGroups(formatCompact) {
 
 // Keys to skip when building the dialog feature list
 export const SKIP_FEATURE_PREFIXES = ["free", "retention", "api", "ingestion"];
+
+// Canonical in-app rate card rows (Pricing V2)
+export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
+  Object.freeze({
+    key: "sandboxes_deployments",
+    surface: "Sandboxes & Deployments (CPU / RAM)",
+    rate: "$0.048/vCPU-hr + $0.015/GiB-hr",
+    allowance: "10 vCPU-hr + 20 GiB-hr / mo free",
+    rule: "Active per-second compute only · paused, hibernated & approval-wait = $0",
+  }),
+  Object.freeze({
+    key: "ai_gateway_direct",
+    surface: "AI Gateway (Direct Model Usage)",
+    rate: "0.0% markup (1.0×)",
+    allowance: "$0 / req unlogged proxy",
+    rule: "Provider direct rate on BYOK & Managed AI Gateway calls · outside monthly minimum",
+  }),
+  Object.freeze({
+    key: "rl_environments",
+    surface: "RL Environments & Simulate",
+    rate: "Active sandbox compute + model credits + Evals",
+    allowance: "Active sandbox compute rates",
+    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits ($0 model fee on BYOK) + Evals",
+  }),
+  Object.freeze({
+    key: "voice_simulation",
+    surface: "Voice Simulation",
+    rate: "$0.25/min Dev & Team · $0.20/min Business",
+    allowance: "Billed per second (10s min)",
+    rule: "All AI tokens included · real-call scoring $0.02/min",
+  }),
+  Object.freeze({
+    key: "evals",
+    surface: "Hosted Evals (Checks & Judges)",
+    rate: "$0.50 / 1K code checks · $1.00 / 1K judge runs",
+    allowance: "Local OSS SDK evals $0",
+    rule: "Judge runs drop to $0.75 / 1K above 1M/mo · deterministic code checks counted per run",
+  }),
+]);
+
+// Canonical deployment production tier limits aligned 1:1 with EE PRODUCTION_TIER_LIMITS (OME-1607)
+export const DEPLOYMENT_TIER_LIMITS = Object.freeze({
+  developer: Object.freeze({
+    tier: "developer",
+    label: "Developer",
+    maxConcurrentRuns: 20,
+    maxRunDurationHours: 1,
+    minReplicas: 0,
+    maxReplicas: 2,
+    haMultiAz: false,
+  }),
+  team: Object.freeze({
+    tier: "team",
+    label: "Team",
+    maxConcurrentRuns: 100,
+    maxRunDurationHours: 8,
+    minReplicas: 0,
+    maxReplicas: 10,
+    haMultiAz: false,
+  }),
+  business: Object.freeze({
+    tier: "business",
+    label: "Business",
+    maxConcurrentRuns: 1000,
+    maxRunDurationHours: 24,
+    minReplicas: 1,
+    maxReplicas: 50,
+    haMultiAz: true,
+  }),
+  enterprise: Object.freeze({
+    tier: "enterprise",
+    label: "Enterprise",
+    maxConcurrentRuns: 10000,
+    maxRunDurationHours: "unlimited",
+    minReplicas: 2,
+    maxReplicas: "unlimited",
+    haMultiAz: true,
+  }),
+});

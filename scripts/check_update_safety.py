@@ -764,11 +764,28 @@ def operation_risks(operation, app, state, registry, fresh=None):
         if (new.db_index and not old.db_index) or (new.unique and not old.unique):
             add(table, "index")
         if ((getattr(new, "db_constraint", False) and not getattr(old, "db_constraint", False)) or
+                (getattr(old, "db_constraint", False) and not getattr(new, "db_constraint", False)) or
                 (new.primary_key and not old.primary_key) or
                 getattr(new.remote_field, "model", None) != getattr(old.remote_field, "model", None) or
                 getattr(new, "to_fields", None) != getattr(old, "to_fields", None) or
                 getattr(new, "from_fields", None) != getattr(old, "from_fields", None)):
             add(table, "constraint")
+        owner = after.models[(app, model.lower())].options
+        if owner.get("managed", True) and not owner.get("proxy", False):
+            old_parents = fk_parents(state, app, model, table, operation.name, old)
+            new_parents = fk_parents(after, app, model, table, operation.name, new)
+            old_set = set(old_parents)
+            new_set = set(new_parents)
+            retargeted_fields = (
+                getattr(new, "to_fields", None) != getattr(old, "to_fields", None)
+                or getattr(new, "from_fields", None) != getattr(old, "from_fields", None)
+            )
+            for parent, via in new_parents:
+                if (parent, via) not in old_set or retargeted_fields:
+                    add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
+            for parent, via in old_parents:
+                if (parent, via) not in new_set:
+                    add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
         if getattr(new, "generated", False) and old.deconstruct() != new.deconstruct():
             add(table, "table_rewrite")
     elif isinstance(operation, migrations.AddField):

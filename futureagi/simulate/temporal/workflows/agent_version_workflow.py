@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 
 from temporalio import workflow
@@ -61,34 +62,54 @@ class AgentVersionWorkflow:
             return await self._gave_up(
                 input, "supersede_agent_versions", exc, "Starting this version"
             )
+        capacity_wait_patched = workflow.patched("agent-reading-capacity-wait-v1")
         for name, timeout in (
             ("snapshot_agent_version", timedelta(minutes=15)),
             ("read_agent_version", _READ_TIMEOUT),
         ):
-            if self.cancel_requested:
-                return AgentVersionOutput(
-                    version_id=input.version_id, status="cancelled"
+            while True:
+                if self.cancel_requested:
+                    return AgentVersionOutput(
+                        version_id=input.version_id, status="cancelled"
+                    )
+                step_input = (
+                    replace(input, supports_capacity_wait=True)
+                    if capacity_wait_patched and name == "read_agent_version"
+                    else input
                 )
-            try:
-                step: AgentVersionStep = await self._activity(
-                    name,
-                    input,
-                    start_to_close_timeout=timeout,
-                    heartbeat_timeout=timedelta(minutes=2),
-                    retry_policy=_STEP_RETRY,
-                    result_type=AgentVersionStep,
-                )
-            except ActivityError as exc:
-                return await self._gave_up(input, name, exc, "Reading the agent")
-            if step.status == "failed":
-                await self._fail(
-                    input, step.code, step.message, retryable=step.retryable
-                )
-                return AgentVersionOutput(version_id=input.version_id, status="failed")
-            if step.status == "skipped" and step.code == "not_pending":
-                return AgentVersionOutput(
-                    version_id=input.version_id, status="not_pending"
-                )
+                try:
+                    step: AgentVersionStep = await self._activity(
+                        name,
+                        step_input,
+                        start_to_close_timeout=timeout,
+                        heartbeat_timeout=timedelta(minutes=2),
+                        retry_policy=_STEP_RETRY,
+                        result_type=AgentVersionStep,
+                    )
+                except ActivityError as exc:
+                    return await self._gave_up(input, name, exc, "Reading the agent")
+                if step.status == "waiting_for_capacity" and capacity_wait_patched:
+                    delay = max(1.0, float(step.retry_after_seconds or 10.0))
+                    try:
+                        await workflow.wait_condition(
+                            lambda: self.cancel_requested,
+                            timeout=timedelta(seconds=delay),
+                        )
+                    except TimeoutError:
+                        pass
+                    continue
+                if step.status == "failed":
+                    await self._fail(
+                        input, step.code, step.message, retryable=step.retryable
+                    )
+                    return AgentVersionOutput(
+                        version_id=input.version_id, status="failed"
+                    )
+                if step.status == "skipped" and step.code == "not_pending":
+                    return AgentVersionOutput(
+                        version_id=input.version_id, status="not_pending"
+                    )
+                break
         if self.cancel_requested:
             return AgentVersionOutput(version_id=input.version_id, status="cancelled")
         try:

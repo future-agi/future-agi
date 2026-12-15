@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "blackboard-learn"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/blackboard-learn/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Blackboard Learn API key"
+      help: "API credential from your Blackboard Learn developer settings."
+      helpUrl: "https://developer.anthology.com/portal/displayApi"
+  verify:
+    tool: "list_bb_courses"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.anthology.com/portal/displayApi"
+    format: "openapi-3"
+    sha256: "437e9b05929f61fa587c995ed1cff5a912f6bd43518d578beff4c3265d60ed43"
+    licence: "Vendor API specification at anthology.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.anthology.com/portal/displayApi"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

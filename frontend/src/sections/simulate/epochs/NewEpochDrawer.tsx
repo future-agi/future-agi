@@ -30,6 +30,7 @@ import {
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import useConnectAgentPath from "src/sections/agent-playground/useConnectAgentPath";
 import BuildEnvironmentDialog from "src/sections/agent-playground/connected/detail/BuildEnvironmentDialog";
+import { pickerReasonFor } from "src/sections/agent-playground/connected/detail/agentEpochsHelpers";
 import {
   modalityLabel,
   sourceLabel,
@@ -205,6 +206,12 @@ const agentLine = (agent: AgentChoice) =>
       : "No environment yet",
   ].join(" · ");
 
+// A picker row's second line: one Epoch can't change says why instead.
+const optionLine = (agent: AgentChoice) => {
+  const reason = pickerReasonFor(agent);
+  return reason ? [...agentFacts(agent), reason].join(" · ") : agentLine(agent);
+};
+
 // The type's icon as My environments shows it (voice, chat).
 function AgentIcon({ agent }: { agent: AgentChoice }) {
   const icon = agent.modality
@@ -255,6 +262,8 @@ function AgentPicker({
       // The server already matched the search.
       filterOptions={(list) => list}
       isOptionEqualToValue={(a, b) => a.id === b.id}
+      // Shown but not pickable: an epoch can't change an agent outside Future AGI.
+      getOptionDisabled={(agent) => !!pickerReasonFor(agent)}
       getOptionLabel={(agent) => agent.name}
       onChange={(_e, agent) => onChange(agent)}
       onInputChange={(_e, text, reason) => {
@@ -273,7 +282,7 @@ function AgentPicker({
             <Box minWidth={0}>
               <Typography sx={{ typography: "s1" }}>{agent.name}</Typography>
               <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                {agentLine(agent)}
+                {optionLine(agent)}
               </Typography>
             </Box>
           </Stack>

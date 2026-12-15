@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "matillion"
+version: "1.0.0"
+name: "Matillion"
+description: "Cloud-native data productivity cloud for visual ELT orchestration and transforms."
+vendor:
+  name: "Matillion"
+  domains:
+    - "matillion.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "elt"
+  - "data-transformation"
+  - "data-pipelines"
+tags:
+  - "matillion"
+  - "elt"
+  - "cloud-dw"
+  - "pipelines"
+docsUrl: "https://docs.matillion.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.matillion.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

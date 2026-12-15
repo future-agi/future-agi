@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stax-payments"
+version: "1.0.0"
+name: "Stax Payments"
+description: "Integrated payment platform for SaaS ISVs with merchant enrollment, ACH, and terminals."
+vendor:
+  name: "Stax"
+  domains:
+    - "staxpayments.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "isv"
+  - "merchant"
+tags:
+  - "stax"
+  - "fattmerchant"
+  - "ach"
+  - "invoicing"
+docsUrl: "https://staxpayments.com/developers/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://staxpayments.com/developers/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "listmonk"
+version: "1.0.0"
+name: "listmonk"
+description: "High-performance self-hosted newsletter and mailing list manager for marketing broadcasts."
+vendor:
+  name: "Kailash Nadh"
+  domains:
+    - "listmonk.app"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "newsletters"
+  - "open-source-marketing"
+  - "email-marketing"
+tags:
+  - "listmonk"
+  - "mailing-lists"
+  - "campaigns"
+  - "self-hosted"
+docsUrl: "https://listmonk.app/docs/apis/apis/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://listmonk.app/docs/apis/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

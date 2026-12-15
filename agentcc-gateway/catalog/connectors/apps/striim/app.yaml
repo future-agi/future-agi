@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "striim"
+version: "1.0.0"
+name: "Striim"
+description: "Enterprise real-time change data capture and streaming data integration."
+vendor:
+  name: "Striim"
+  domains:
+    - "striim.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "cdc"
+  - "stream-processing"
+  - "data-integration"
+tags:
+  - "striim"
+  - "cdc"
+  - "real-time"
+  - "enterprise"
+docsUrl: "https://www.striim.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.striim.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

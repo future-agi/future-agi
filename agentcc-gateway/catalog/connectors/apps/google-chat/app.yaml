@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "google-chat"
+version: "1.0.0"
+name: "Google Chat"
+description: "List spaces, read threads, post messages, and inspect members via the Google Chat REST API v1."
+vendor:
+  name: "Google Chat"
+  domains:
+    - "googleapis.com"
+    - "google.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "communication"
+  - "productivity"
+tags:
+  - "communication"
+  - "productivity"
+docsUrl: "https://developers.google.com/workspace/chat/api/reference/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.google.com/workspace/chat/api/reference/rest"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developers.google.com/workspace/chat/api/reference/rest"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
