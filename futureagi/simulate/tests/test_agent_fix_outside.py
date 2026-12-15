@@ -3266,11 +3266,13 @@ class TestHeldBackOnlyInASession:
         seen_what = "Opens with a warm welcome"
         _key_holds_back(both_failing.environment, [HELD])
         both_failing.environment.refresh_from_db()
-        attempt = _attempt(both_failing, 1, held=())
+        attempt = _attempt(both_failing, 1, state=State.RUNNING, held=())
         self._name_scenarios_and_checks(
             attempt, held_name, seen_name, held_what, seen_what
         )
-        candidate = _candidate(attempt)
+        submitted_tree = _tree(FIXED)
+        with patch.object(engine, "submitted_archive", return_value=submitted_tree):
+            candidate = _candidate(attempt, tree=submitted_tree)
         AgentFixRun.no_workspace_objects.filter(id=attempt.id).update(
             state=State.NO_IMPROVEMENT,
             request={

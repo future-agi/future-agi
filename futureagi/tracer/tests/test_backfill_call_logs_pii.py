@@ -79,7 +79,7 @@ def _make_conversation_span(project: Project, *, call_id: str) -> ObservationSpa
 def _sample_call_log_entries(*, extra: str = "") -> list[dict]:
     """Four normalized Vapi call-log entries exercising email, split-body cut,
     DTMF keypad event, and keypad-entry text redaction."""
-    split_payload_body = "x" * 1010 + EMAIL + " tail"
+    split_payload_body = "x" * 1009 + " " + EMAIL + " tail"
     return [
         VapiRecordingService._normalise_call_log_entry(
             {
@@ -155,7 +155,7 @@ def test_backfill_call_logs_scrubs_redacting_project_and_preserves_non_redacting
     assert len(scrubbed_logs) == 4
     assert scrubbed_logs[0]["body"] == f"caller email is {TOKEN}"
     assert scrubbed_logs[0]["attributes"]["note"] == f"reach {TOKEN}"
-    expected_split_body = ("x" * 1010 + TOKEN + " tail")[:1024]
+    expected_split_body = ("x" * 1009 + " " + TOKEN + " tail")[:1024]
     assert scrubbed_logs[1]["body"] == expected_split_body
     assert scrubbed_logs[2]["body"] == "<DTMF>"
     assert scrubbed_logs[2]["attributes"] == {}
