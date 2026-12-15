@@ -8,8 +8,12 @@ import pytest
 import requests
 
 from accounts.models import OrgApiKey
+from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset, Row
+
+# A catalog chat row priced per 1k characters on both sides.
+CHARACTER_MODEL = "gemini/gemini-2.5-pro"
 
 
 @pytest.fixture
@@ -39,7 +43,7 @@ def character_usage_provider():
                 "object": "chat.completion",
                 "created": 1,
                 # Exercise the catalog unit contract, not an actual Gemini invoice.
-                "model": "gemini-1.5-pro",
+                "model": CHARACTER_MODEL,
                 "choices": [
                     {
                         "index": 0,
@@ -165,11 +169,16 @@ def test_preview_api_preserves_character_usage_or_labels_estimate(
         assert result["token_usage"]["input_characters"] == 50000
         assert result["token_usage"]["output_characters"] == 10000
         assert result["cost"]["pricing_source"] == "available_models", result
-        # Catalog gemini-1.5-pro rates: $0.007 per 1k characters, both sides.
-        # 50 * $0.007 input + 10 * $0.007 output = $0.42.
-        assert result["cost"]["prompt_cost"] == 0.35, result
-        assert result["cost"]["completion_cost"] == 0.07, result
-        assert result["cost"]["total_cost"] == 0.42, result
+        # Catalog per-1k-character rates, each side billed from its own count.
+        pricing = get_model_pricing(CHARACTER_MODEL)
+        prompt_cost = round(50 * pricing["input_per_1k_characters"], 6)
+        completion_cost = round(10 * pricing["output_per_1k_characters"], 6)
+        assert prompt_cost > 0 and completion_cost > 0
+        assert result["cost"]["prompt_cost"] == prompt_cost, result
+        assert result["cost"]["completion_cost"] == completion_cost, result
+        assert result["cost"]["total_cost"] == round(
+            prompt_cost + completion_cost, 6
+        ), result
     else:
         assert "input_characters" not in observed_usage[0]
         assert "output_characters" not in observed_usage[0]

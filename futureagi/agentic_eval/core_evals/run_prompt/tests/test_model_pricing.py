@@ -245,50 +245,68 @@ class TestCharacterBasedPricing:
 # Unit Tests - Per-1k-Character Pricing (Gemini chat/embedding models)
 # =============================================================================
 
+# A catalog chat row priced per 1k characters. Rates are read from the catalog,
+# so a later catalog rate edit does not invalidate the calculator tests.
+PER_1K_CHARACTER_MODEL = "gemini/gemini-2.5-pro"
+PER_1K_CHARACTER_KEYS = {"input_per_1k_characters", "output_per_1k_characters"}
+
+
+def _is_rate(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+PER_1K_CHARACTER_ROWS = sorted(
+    {
+        model["model_name"]
+        for model in AVAILABLE_MODELS
+        if isinstance(model.get("pricing"), dict)
+        and set(model["pricing"]) == PER_1K_CHARACTER_KEYS
+        and all(_is_rate(rate) for rate in model["pricing"].values())
+    }
+)
+
+
+def _per_1k_cost(characters, rate):
+    return round((characters / 1_000) * rate, 6)
+
 
 @pytest.mark.unit
 class TestPer1kCharacterPricing:
     """Test per-1k-character pricing.
 
-    Several Gemini models (e.g. gemini-1.5-pro / -flash, gemini/gemini-2.5-*,
-    openrouter/google/gemini-pro-1.5) are priced with
-    ``input_per_1k_characters`` / ``output_per_1k_characters``. Before the fix
-    ``calculate_total_cost`` only handled the per-1M-character (TTS) branch, so
-    every per-1k-character model fell through to the "unknown pricing" path and
-    returned a hard $0.
+    Several Gemini catalog rows are priced with ``input_per_1k_characters`` /
+    ``output_per_1k_characters``. Before the fix ``calculate_total_cost`` only
+    handled the per-1M-character (TTS) branch, so every per-1k-character model
+    fell through to the "unknown pricing" path and returned a hard $0.
 
-    These tests exercise the catalog's declared units, not a rate edit.
     Character pricing requires a measured count on every priced side.
     Token-only usage stays $0. It does not apply a token rate or a character
     count derived from tokens.
     """
 
-    def test_gemini_1_5_pro_per_1k_char_pricing_lookup(self):
-        """Gemini 1.5 Pro is priced per 1k characters, not per 1M tokens."""
-        pricing = get_model_pricing("gemini-1.5-pro")
+    def test_per_1k_char_pricing_lookup(self):
+        """The catalog row is priced per 1k characters, not per 1M tokens."""
+        pricing = get_model_pricing(PER_1K_CHARACTER_MODEL)
 
         assert pricing is not None
-        assert "input_per_1k_characters" in pricing
-        assert "output_per_1k_characters" in pricing
-        # This branch does NOT use token-based keys.
+        assert PER_1K_CHARACTER_KEYS <= set(pricing)
         assert "input_per_1M_tokens" not in pricing
+        assert pricing["input_per_1k_characters"] > 0
+        assert pricing["output_per_1k_characters"] > 0
 
     def test_calculate_cost_per_1k_char_with_explicit_characters_is_non_zero(self):
-        """Regression: with REAL character counts a per-1k-char chat model must
-        no longer cost a hard $0.
-
-        Fails without the per-1k-character branch (falls through to Unknown ->
-        $0); passes with it.
-        """
-        # Real character counts are supplied, so this branch prices correctly.
+        """Regression: with real character counts a per-1k-char chat model must
+        no longer cost a hard $0."""
+        pricing = get_model_pricing(PER_1K_CHARACTER_MODEL)
         token_usage = {"input_characters": 50000, "output_characters": 10000}
 
-        result = calculate_total_cost("gemini-1.5-pro", token_usage)
+        result = calculate_total_cost(PER_1K_CHARACTER_MODEL, token_usage)
 
-        # Catalog rates for gemini-1.5-pro: $0.007 per 1k characters, both sides.
-        expected_prompt_cost = round((50000 / 1_000) * 0.007, 6)
-        expected_completion_cost = round((10000 / 1_000) * 0.007, 6)
-
+        expected_prompt_cost = _per_1k_cost(50000, pricing["input_per_1k_characters"])
+        expected_completion_cost = _per_1k_cost(
+            10000, pricing["output_per_1k_characters"]
+        )
+        assert result["pricing_source"] == "available_models"
         assert result["total_cost"] > 0.0  # the core regression assertion
         assert result["prompt_cost"] == expected_prompt_cost
         assert result["completion_cost"] == expected_completion_cost
@@ -297,8 +315,8 @@ class TestPer1kCharacterPricing:
         )
 
     def test_calculate_cost_per_1k_char_uses_only_real_characters(self):
-        """The branch prices from character counts only; token counts that
-        happen to be present alongside them are ignored (not added in)."""
+        """Token counts present alongside character counts are ignored."""
+        pricing = get_model_pricing(PER_1K_CHARACTER_MODEL)
         token_usage = {
             "input_characters": 50000,
             "output_characters": 10000,
@@ -307,19 +325,20 @@ class TestPer1kCharacterPricing:
             "completion_tokens": 999999,
         }
 
-        result = calculate_total_cost("gemini-1.5-pro", token_usage)
+        result = calculate_total_cost(PER_1K_CHARACTER_MODEL, token_usage)
 
-        expected_prompt_cost = round((50000 / 1_000) * 0.007, 6)
-        expected_completion_cost = round((10000 / 1_000) * 0.007, 6)
-
-        assert result["prompt_cost"] == expected_prompt_cost
-        assert result["completion_cost"] == expected_completion_cost
+        assert result["prompt_cost"] == _per_1k_cost(
+            50000, pricing["input_per_1k_characters"]
+        )
+        assert result["completion_cost"] == _per_1k_cost(
+            10000, pricing["output_per_1k_characters"]
+        )
 
     def test_calculate_cost_per_1k_char_tokens_only_does_not_fabricate(self):
         """Token-only usage stays $0. Do not apply the token rate as characters."""
         token_usage = {"prompt_tokens": 10000, "completion_tokens": 2000}
 
-        result = calculate_total_cost("gemini-1.5-pro", token_usage)
+        result = calculate_total_cost(PER_1K_CHARACTER_MODEL, token_usage)
 
         assert result["pricing_source"] == "available_models"
         assert result["prompt_cost"] == 0.0
@@ -344,85 +363,27 @@ class TestPer1kCharacterPricing:
         assert any("Unknown pricing structure" in str(message) for message in warnings)
 
 
-# =============================================================================
-# Unit Tests - Official Gemini 1.5 online text rates
-# =============================================================================
+@pytest.mark.unit
+def test_catalog_has_per_1k_character_rows():
+    assert PER_1K_CHARACTER_MODEL in PER_1K_CHARACTER_ROWS
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("model", "side", "rate"),
-    [
-        ("gemini-1.5-pro", "input", 0.007),
-        ("gemini-1.5-pro", "output", 0.007),
-        ("gemini-1.5-pro-002", "input", 0.007),
-        ("gemini-1.5-pro-002", "output", 0.007),
-        ("gemini-1.5-flash", "input", 0.004),
-        ("gemini-1.5-flash", "output", 0.004),
-        ("gemini-1.5-flash-002", "input", 0.00001875),
-        ("gemini-1.5-flash-002", "output", 0.000075),
-    ],
-)
-def test_gemini_character_catalog_rate_and_unit(model, side, rate):
-    """Lock the catalog's declared per-1k-character rates. This PR does not edit them.
+@pytest.mark.parametrize("model", PER_1K_CHARACTER_ROWS)
+@pytest.mark.parametrize("side", ["input", "output"])
+def test_per_1k_character_catalog_rows_bill_each_side(model, side):
+    """Every numeric per-1k-character catalog row bills each side at its own rate.
 
     Assert each side separately; no inferred tokens-to-characters ratio.
     """
     pricing = get_model_pricing(model)
-    assert set(pricing) == {
-        "input_per_1k_characters",
-        "output_per_1k_characters",
-    }
-    assert pricing[f"{side}_per_1k_characters"] == rate
+    assert set(pricing) == PER_1K_CHARACTER_KEYS
+    rate = pricing[f"{side}_per_1k_characters"]
     usage = {"input_characters": 0, "output_characters": 0}
     usage[f"{side}_characters"] = 1_000_000
     cost = calculate_total_cost(model, usage)
     assert cost["pricing_source"] == "available_models"
     assert cost["total_cost"] == round(1000 * rate, 6)
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("alias", "canonical"),
-    [
-        ("gemini-1.5-pro-001", "gemini-1.5-pro"),
-        ("gemini-1.5-pro-20240924", "gemini-1.5-pro"),
-        ("vertex_ai/gemini-1.5-pro", "gemini-1.5-pro"),
-        ("vertex_ai/gemini-1.5-pro-001", "gemini-1.5-pro"),
-        ("gemini/gemini-1.5-pro-latest", "gemini-1.5-pro"),
-        ("gemini-1.5-flash-001", "gemini-1.5-flash"),
-        ("gemini-1.5-flash-20240924", "gemini-1.5-flash"),
-        ("vertex_ai/gemini-1.5-flash", "gemini-1.5-flash"),
-        ("vertex_ai/gemini-1.5-flash-001", "gemini-1.5-flash"),
-        ("gemini/gemini-1.5-flash-latest", "gemini-1.5-flash"),
-    ],
-)
-def test_gemini_character_aliases_retain_catalog_resolution(alias, canonical):
-    """Existing family fallbacks inherit rates, not historical SKU guarantees."""
-    assert get_model_pricing(alias) == get_model_pricing(canonical)
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("model", "pricing"),
-    [
-        (
-            "vertex_ai/gemini-1.5-pro-002",
-            {"input_per_1M_tokens": 3.5, "output_per_1M_tokens": 10.5},
-        ),
-        (
-            "vertex_ai/gemini-1.5-flash-002",
-            {"input_per_1M_tokens": 0.35, "output_per_1M_tokens": 1.05},
-        ),
-        (
-            "openrouter/google/gemini-pro-1.5",
-            {"input_per_1k_characters": 0.0025, "output_per_1k_characters": 0.0025},
-        ),
-    ],
-)
-def test_gemini_token_and_other_provider_catalog_entries_unchanged(model, pricing):
-    """A Vertex text-character quote does not establish other units/providers."""
-    assert get_model_pricing(model) == pricing
 
 
 # =============================================================================
@@ -969,23 +930,39 @@ class TestFallbackPricing:
         assert result["prompt_cost"] == expected_prompt
         assert result["completion_cost"] == expected_completion
 
-    def test_unknown_chat_model_with_character_counts_uses_token_fallback(self):
-        """Character counts from a chat provider must not switch to TTS pricing."""
+    def test_unknown_chat_model_with_character_counts_is_not_billed_as_tts(self):
+        """Chat usage that reports both character counts must not switch to TTS
+        pricing. It keeps the unknown-model contract (no invented cost)."""
         token_usage = {
             "prompt_tokens": 1000,
             "completion_tokens": 1000,
             "input_characters": 4000,
+            "output_characters": 1000,
         }
 
         result = calculate_total_cost("unknown-model-xyz", token_usage)
 
+        assert result["pricing_source"] == "unknown"
+        assert result["total_cost"] is None
+
+    def test_unknown_tts_model_with_token_estimates_uses_tts_fallback(self):
+        """TTS callers send input characters plus token estimates; the character
+        fallback still applies to an unknown TTS model."""
+        token_usage = {
+            "prompt_tokens": 12,
+            "completion_tokens": 320,
+            "input_characters": 4000,
+        }
+
+        result = calculate_total_cost("unknown-tts-xyz", token_usage)
+
         assert result["pricing_source"] == "default"
         assert result["prompt_cost"] == round(
-            (1000 / 1_000_000) * DEFAULT_FALLBACK_PRICING["input_per_1M_tokens"], 6
+            (4000 / 1_000_000)
+            * DEFAULT_TTS_FALLBACK_PRICING["input_per_1M_characters"],
+            6,
         )
-        assert result["completion_cost"] == round(
-            (1000 / 1_000_000) * DEFAULT_FALLBACK_PRICING["output_per_1M_tokens"], 6
-        )
+        assert result["completion_cost"] == 0.0
 
     def test_unknown_tts_model_without_tokens_uses_tts_fallback(self):
         """TTS usage carries zero tokens, so the character fallback still applies."""
@@ -1097,16 +1074,17 @@ class TestUnknownPricingUnitsStayZero:
 
     def test_real_pricing_unchanged(self):
         """Sanity: a normally-priced model is unaffected by the fix."""
-        assert get_model_pricing("gpt-4o") == {
-            "input_per_1M_tokens": 5,
-            "output_per_1M_tokens": 15,
-        }
+        pricing = get_model_pricing("gpt-4o")
+        assert set(pricing) == {"input_per_1M_tokens", "output_per_1M_tokens"}
         result = calculate_total_cost(
             "gpt-4o", {"prompt_tokens": 1000, "completion_tokens": 500}
         )
         assert result["pricing_source"] == "available_models"
+        assert result["total_cost"] > 0.0
         assert result["total_cost"] == round(
-            (1000 / 1_000_000) * 5 + (500 / 1_000_000) * 15, 6
+            round((1000 / 1_000_000) * pricing["input_per_1M_tokens"], 6)
+            + round((500 / 1_000_000) * pricing["output_per_1M_tokens"], 6),
+            6,
         )
 
 

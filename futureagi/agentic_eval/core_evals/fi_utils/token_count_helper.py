@@ -250,7 +250,7 @@ def calculate_total_cost(
       ``per_minute_audio`` is billed only from ``audio_seconds``.
 
     Unknown units stay $0 and log the existing unknown-pricing warning.
-    A model that is missing from the catalog still uses fallback pricing.
+    A model that is missing from the catalog uses the fallback chain below.
 
     Args:
         model_name: The model identifier (e.g., "gpt-4o", "tts-1", "whisper-1")
@@ -297,11 +297,12 @@ def calculate_total_cost(
             # Image generation model
             pricing = DEFAULT_IMAGE_FALLBACK_PRICING
             fallback_type = "default_image"
-        elif "input_characters" in token_usage and not (
-            token_usage.get("prompt_tokens") or token_usage.get("completion_tokens")
+        elif (
+            "input_characters" in token_usage and "output_characters" not in token_usage
         ):
-            # TTS model. Chat providers may also report character counts, so
-            # token usage keeps an unknown model on default token pricing.
+            # TTS model. TTS callers send input characters plus token estimates
+            # and never output characters. A chat provider that reports both
+            # character counts is not billed as TTS.
             pricing = DEFAULT_TTS_FALLBACK_PRICING
             fallback_type = "default_tts"
         elif "audio_seconds" in token_usage:

@@ -5,11 +5,14 @@ from types import SimpleNamespace
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.response_formatter import (
     ResponseFormatter,
 )
 
 PRICING_LOOKUP = "agentic_eval.core_evals.run_prompt.model_pricing.get_model_pricing"
+# A catalog chat row priced per 1k characters on both sides.
+CHARACTER_MODEL = "gemini/gemini-2.5-pro"
 
 
 def _capture_unknown_warnings(monkeypatch):
@@ -26,7 +29,7 @@ def _capture_unknown_warnings(monkeypatch):
 )
 def test_partial_character_usage_is_not_billed(counts):
     """A priced side without a measured count stays $0, not a token rate."""
-    result = calculate_total_cost("gemini-1.5-pro", counts)
+    result = calculate_total_cost(CHARACTER_MODEL, counts)
     assert result["pricing_source"] == "available_models"
     assert result["total_cost"] == 0.0
 
@@ -89,7 +92,7 @@ def test_unusable_custom_fallback_stays_zero(monkeypatch):
 )
 def test_response_formatter_preserves_real_character_counts(characters):
     response = SimpleNamespace(
-        model="gemini-1.5-pro",
+        model=CHARACTER_MODEL,
         usage=SimpleNamespace(
             prompt_tokens=123, completion_tokens=45, total_tokens=168, **characters
         ),
@@ -103,16 +106,25 @@ def test_response_formatter_preserves_real_character_counts(characters):
     assert metadata["usage"]["input_characters"] == characters["input_characters"]
     assert metadata["usage"]["output_characters"] == characters["output_characters"]
     assert metadata["cost"]["pricing_source"] == "available_models"
+    pricing = get_model_pricing(CHARACTER_MODEL)
     assert metadata["cost"]["total_cost"] == round(
-        characters["input_characters"] / 1000 * 0.007
-        + characters["output_characters"] / 1000 * 0.007,
+        round(
+            characters["input_characters"] / 1000 * pricing["input_per_1k_characters"],
+            6,
+        )
+        + round(
+            characters["output_characters"]
+            / 1000
+            * pricing["output_per_1k_characters"],
+            6,
+        ),
         6,
     )
 
 
 def test_response_formatter_token_only_usage_stays_zero():
     response = SimpleNamespace(
-        model="gemini-1.5-pro",
+        model=CHARACTER_MODEL,
         usage=SimpleNamespace(
             prompt_tokens=10000, completion_tokens=2000, total_tokens=12000
         ),
