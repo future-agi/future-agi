@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jobvite"
+version: "1.0.0"
+name: "Jobvite"
+description: "Enterprise talent acquisition suite for requisitions, candidates, and referrals."
+vendor:
+  name: "Employ"
+  domains:
+    - "jobvite.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ats"
+  - "recruiting"
+  - "referrals"
+tags:
+  - "jobvite"
+  - "ats"
+  - "requisitions"
+  - "candidates"
+docsUrl: "https://help.jobvite.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.jobvite.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

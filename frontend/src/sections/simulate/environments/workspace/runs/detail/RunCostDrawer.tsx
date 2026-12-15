@@ -157,7 +157,7 @@ export default function RunCostDrawer({
       }`,
     );
   }
-  metaParts.push("at standard rates");
+  metaParts.push("standard rates");
 
   return (
     <SideDrawer open={open} onClose={onClose} width={560}>

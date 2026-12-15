@@ -68,9 +68,9 @@ describe("RunCostDrawer", () => {
       "965 credits",
     );
     expect(screen.getByTestId("run-cost-drawer-meta")).toHaveTextContent(
-      "Final · Run limit 1,000 credits · reached · at standard rates",
+      "Final · Run limit 1,000 credits · reached · standard rates",
     );
-    // OME-1982: RL run cost copy must not promise list rates or a monthly free tier.
+    // Run cost copy must not promise list rates or a monthly free tier.
     expect(document.body).not.toHaveTextContent(/list rates/i);
     expect(document.body).not.toHaveTextContent(/monthly free tier/i);
 

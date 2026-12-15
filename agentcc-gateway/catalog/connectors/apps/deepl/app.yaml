@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "deepl"
+version: "1.0.0"
+name: "DeepL"
+description: "Neural machine translation for text, office documents, and custom glossaries."
+vendor:
+  name: "DeepL"
+  domains:
+    - "deepl.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "translation"
+  - "nlp"
+  - "localization"
+tags:
+  - "deepl"
+  - "translation"
+  - "glossaries"
+  - "documents"
+docsUrl: "https://developers.deepl.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.deepl.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

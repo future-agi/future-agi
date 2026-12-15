@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "agora"
+version: "1.0.0"
+name: "Agora"
+description: "Real-time engagement RTC API for ultra-low-latency video calls, audio rooms, and cloud recording."
+vendor:
+  name: "Agora Inc."
+  domains:
+    - "agora.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "realtime-rtc"
+  - "video-sdk"
+  - "voice-sdk"
+tags:
+  - "webrtc"
+  - "rtc"
+  - "cloud-recording"
+  - "livestream"
+docsUrl: "https://docs.agora.io/en/video-calling/reference/restful-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.agora.io/en/video-calling/reference/restful-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

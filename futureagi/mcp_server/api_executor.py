@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any, cast
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import quote, urlencode
 from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
@@ -326,18 +326,36 @@ class DjangoAPIExecutor:
                 request_path,
                 **request_kwargs,
             )
+        if context.organization is not None:
+            try:
+                from ee.usage.middleware.rate_limit import check_org_api_rate_limit
+            except ImportError:
+                denied = None
+            else:
+                denied = check_org_api_rate_limit(request, context.organization)
+            if denied is not None:
+                raise APIExecutionError(
+                    denied.reason or "Rate limit exceeded",
+                    status_code=429,
+                    data={
+                        "code": "RATE_LIMITED",
+                        "retry_after": denied.retry_after,
+                    },
+                )
+        resolved_path = request.path_info
+        # Resolve the decoded path the request gate inspects, while rejecting
+        # any parameter value that decodes into extra path segments.
+        if resolved_path.count("/") != path.count("/"):
+            raise APIExecutionError(
+                f"Invalid path parameter for route: {method} {tool.request['path']}",
+                status_code=400,
+            )
         try:
-            match = resolve(path)
+            match = resolve(resolved_path)
         except Resolver404 as exc:
             raise APIExecutionError(
-                f"Generated API route no longer resolves: {method} {path}"
+                f"Generated API route no longer resolves: {method} {resolved_path}"
             ) from exc
-        # Match encoded segments first, then give the view their original text.
-        # A slash in a value is data, not a separator selecting another route.
-        match.kwargs = {
-            name: unquote(value) if isinstance(value, str) else value
-            for name, value in match.kwargs.items()
-        }
         request.resolver_match = match
         request.mcp_response = True
         # The tool groups an OAuth token was granted (None for any other credential):
@@ -384,6 +402,20 @@ class DjangoAPIExecutor:
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
+            ) from exc
+
+        from accounts.middleware.require_2fa import enforce_org_2fa_for_request
+
+        try:
+            enforce_org_2fa_for_request(
+                context.user,
+                request.organization,
+                request=request,
+                api_key=context.api_key,
+            )
+        except APIException as exc:
+            raise APIExecutionError(
+                "2FA required", status_code=exc.status_code, data=exc.detail
             ) from exc
         force_authenticate(request, user=context.user)
 

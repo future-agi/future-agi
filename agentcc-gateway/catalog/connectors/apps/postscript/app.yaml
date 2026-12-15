@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "postscript"
+version: "1.0.0"
+name: "Postscript"
+description: "SMS marketing platform built for DTC ecommerce stores with keywords, segments, and flows."
+vendor:
+  name: "Postscript"
+  domains:
+    - "postscript.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sms-marketing"
+  - "ecommerce-marketing"
+  - "shopify"
+tags:
+  - "sms"
+  - "keywords"
+  - "shopify"
+  - "dtc"
+docsUrl: "https://developers.postscript.io/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.postscript.io/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

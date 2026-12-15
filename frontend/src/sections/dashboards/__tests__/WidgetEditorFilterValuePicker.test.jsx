@@ -647,6 +647,22 @@ describe("WidgetEditor catalog source labels", () => {
     ).toHaveTextContent("string");
   });
 
+  it("labels environment run metrics Environments, not the retired Simulate name", () => {
+    const option = {
+      id: "call_count",
+      name: "Call count",
+      type: "system_metric",
+      source: "simulation",
+    };
+    render(<WidgetCatalogOption option={option} onSelect={vi.fn()} />);
+    const row = screen.getByRole("button", {
+      name: "Call count (Environments)",
+      exact: true,
+    });
+    expect(row).toHaveTextContent("Environments");
+    expect(row).not.toHaveTextContent("Simulate");
+  });
+
   it("shows the shared source without displaying category tokens", () => {
     const option = {
       id: "quality",

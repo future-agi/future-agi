@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "adobe-firefly"
+version: "1.0.0"
+name: "Adobe Firefly Services"
+description: "Automate generative image creation, fill, expand, and Photoshop actions via Adobe Firefly."
+vendor:
+  name: "Adobe"
+  domains:
+    - "adobe.com"
+    - "adobe.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ai-media"
+  - "design"
+  - "imaging"
+tags:
+  - "adobe"
+  - "firefly"
+  - "generative-fill"
+  - "imaging"
+docsUrl: "https://developer.adobe.com/firefly-services/docs/firefly-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.adobe.com/firefly-services/docs/firefly-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

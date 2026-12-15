@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "vidyard"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/vidyard/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Vidyard API key"
+      help: "API credential from your Vidyard developer settings."
+      helpUrl: "https://knowledge.vidyard.com/hc/en-us/articles/360019034753"
+  verify:
+    tool: "list_vidyard_players"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://knowledge.vidyard.com/hc/en-us/articles/360019034753"
+    format: "openapi-3"
+    sha256: "0556c2a5f61f45755d5182e3f31d2368065dc0b6cf57c8db2e5e4c0403ca9db6"
+    licence: "Vendor API specification at vidyard.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://knowledge.vidyard.com/hc/en-us/articles/360019034753"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

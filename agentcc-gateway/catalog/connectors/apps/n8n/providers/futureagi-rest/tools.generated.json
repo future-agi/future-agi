@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.n8n.io",
+    "sha256": "bf90804e1c720526cfaec263411fa3b3ee99a1da2f0a34f4e165fcbb0cf658c1"
+  },
+  "tools": [
+    {
+      "name": "list_n8n_workflows",
+      "title": "List n8n n8n workflows",
+      "description": "Retrieve a paginated list of n8n workflows from n8n.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum n8n workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_n8n_workflow",
+      "title": "Get n8n n8n workflow",
+      "description": "Fetch full details for one n8n n8n workflow by n8n_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{n8n_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n8n_workflow_id": {
+            "type": "string",
+            "description": "n8n n8n workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "n8n_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_n8n_workflow",
+      "title": "Create n8n n8n workflow",
+      "description": "Create a new n8n workflow record in n8n.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "nodes": {
+            "type": "array",
+            "description": "Node definition list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "connections": {
+            "type": "object",
+            "description": "Node edge mapping"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "name",
+          "nodes",
+          "connections"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_n8n_workflow",
+      "title": "Update n8n n8n workflow",
+      "description": "Update fields on an existing n8n n8n workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workflows/{n8n_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n8n_workflow_id": {
+            "type": "string",
+            "description": "n8n n8n workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "nodes": {
+            "type": "array",
+            "description": "Node definition list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "connections": {
+            "type": "object",
+            "description": "Node edge mapping"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "n8n_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_n8n_workflow",
+      "title": "Delete n8n n8n workflow",
+      "description": "Permanently delete a n8n workflow from n8n.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/workflows/{n8n_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n8n_workflow_id": {
+            "type": "string",
+            "description": "n8n n8n workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "n8n_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_n8n_executions",
+      "title": "List n8n n8n executions",
+      "description": "Retrieve a paginated list of n8n executions from n8n.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum n8n executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_n8n_execution",
+      "title": "Get n8n n8n execution",
+      "description": "Fetch full details for one n8n n8n execution by n8n_execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/executions/{n8n_execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n8n_execution_id": {
+            "type": "string",
+            "description": "n8n n8n execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "n8n_execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_n8n_execution",
+      "title": "Create n8n n8n execution",
+      "description": "Create a new n8n execution record in n8n.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_n8n_execution",
+      "title": "Delete n8n n8n execution",
+      "description": "Permanently delete a n8n execution from n8n.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/executions/{n8n_execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n8n_execution_id": {
+            "type": "string",
+            "description": "n8n n8n execution identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "n8n_execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_n8n_credentials",
+      "title": "List n8n n8n credentials",
+      "description": "Retrieve a paginated list of n8n credentials from n8n.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum n8n credentials per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_n8n_credential",
+      "title": "Get n8n n8n credential",
+      "description": "Fetch full details for one n8n n8n credential by n8n_credential_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/credentials/{n8n_credential_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n8n_credential_id": {
+            "type": "string",
+            "description": "n8n n8n credential identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "n8n_credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_n8n_credential",
+      "title": "Create n8n n8n credential",
+      "description": "Create a new n8n credential record in n8n.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Credential name"
+          },
+          "type": {
+            "type": "string",
+            "description": "Credential type slug"
+          },
+          "data": {
+            "type": "object",
+            "description": "Encrypted fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "name",
+          "type",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_n8n_credential",
+      "title": "Delete n8n n8n credential",
+      "description": "Permanently delete a n8n credential from n8n.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/credentials/{n8n_credential_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n8n_credential_id": {
+            "type": "string",
+            "description": "n8n n8n credential identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "n8n_credential_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_n8n_tags",
+      "title": "List n8n n8n tags",
+      "description": "Retrieve a paginated list of n8n tags from n8n.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum n8n tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_n8n_tag",
+      "title": "Get n8n n8n tag",
+      "description": "Fetch full details for one n8n n8n tag by n8n_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tags/{n8n_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n8n_tag_id": {
+            "type": "string",
+            "description": "n8n n8n tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "n8n_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_n8n_tag",
+      "title": "Create n8n n8n tag",
+      "description": "Create a new n8n tag record in n8n.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_n8n_tag",
+      "title": "Update n8n n8n tag",
+      "description": "Update fields on an existing n8n n8n tag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tags/{n8n_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "n8n_tag_id": {
+            "type": "string",
+            "description": "n8n n8n tag identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workflow tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "n8n_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_n8n_workflow",
+      "title": "Activate n8n workflow",
+      "description": "Turn on trigger listeners for an n8n automation workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows/{workflow_id}/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deactivate_n8n_workflow",
+      "title": "Deactivate n8n workflow",
+      "description": "Pause scheduled and webhook triggers for an n8n workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows/{workflow_id}/deactivate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.n8n.cloud",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

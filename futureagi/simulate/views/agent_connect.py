@@ -7,8 +7,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from simulate.credential_validation import user_agent_env_names
+from simulate.credential_validation import user_agent_env_names, user_env_choices
 from simulate.models import AgentDefinition, AgentScan
+from simulate.serializers.agent_reading import clean_entry_options
 from simulate.serializers.requests.agent_connect import (
     AgentConnectRequestSerializer,
     AgentSourceRequestSerializer,
@@ -29,8 +30,12 @@ from simulate.serializers.response.agent_definition import (
     ProductionProjectConflictResponseSerializer,
 )
 from simulate.services import agent_connect
-from simulate.services.agent_reading_sandbox import expire_stale_scan
+from simulate.services.agent_reading_sandbox import expire_stale_scan, stop_scan
 from simulate.services.agent_version_steps import reading_enabled
+from simulate.services.harness_provider import (
+    request_organization,
+    request_workspace,
+)
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.production_project import (
     ProductionProjectConflict,
@@ -38,6 +43,7 @@ from simulate.services.production_project import (
     conflict_body,
     extract_project_selection,
 )
+from simulate.views.scoping import request_read_scope
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope, error_details
 from tfc.utils.api_serializers import (
@@ -70,13 +76,13 @@ class _ConnectView(APIView):
 
     @staticmethod
     def _scope(request):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
-        workspace = getattr(request, "workspace", None) or getattr(
-            request.user, "workspace", None
-        )
-        return organization, workspace
+        """The caller's organization and the workspace resolved for the request."""
+        organization = request_organization(request)
+        if organization is None:
+            raise HostedHarnessError(
+                "organization_not_found", "Organization not found", status_code=404
+            )
+        return organization, request_workspace(request)
 
 
 def _with_connected(scan: AgentScan, agents: list) -> list:
@@ -97,6 +103,11 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
                 **found,
                 "env_names": env_names,
                 "required_env_names": required_env_names,
+                "required_env_choices": user_env_choices(
+                    found.get("required_env_choices") or (), required_env_names
+                ),
+                "instrumentation": found.get("instrumentation") or "none",
+                "entry_options": clean_entry_options(found.get("entry_options")),
                 "connected_agent_id": (
                     connected[0].id if connected is not None else None
                 ),
@@ -168,16 +179,48 @@ class AgentScanDetailView(_ConnectView):
         },
     )
     def get(self, request, scan_id, *args, **kwargs):
-        organization, workspace = self._scope(request)
-        scan = AgentScan.no_workspace_objects.filter(
-            id=scan_id, organization=organization, workspace=workspace
-        ).first()
+        scope = request_read_scope(request)
+        scan = None
+        if scope is not None:
+            organization, in_workspace = scope
+            scan = AgentScan.no_workspace_objects.filter(
+                in_workspace, id=scan_id, organization=organization
+            ).first()
         if scan is None:
             raise HostedHarnessError(
                 "scan_not_found", "Scan not found", status_code=404
             )
         scan = expire_stale_scan(scan)
         return Response(AgentScanResponseSerializer(_scan_body(scan)).data)
+
+
+class AgentScanStopView(_ConnectView):
+    """POST /agents/scan/{id}/stop/: stop a scan its starter no longer needs."""
+
+    @viewer_denied("stop a scan")
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={
+            200: AgentScanStartedResponseSerializer,
+            404: ApiErrorWithDetailsResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    def post(self, request, scan_id, *args, **kwargs):
+        organization, workspace = self._scope(request)
+        scan = AgentScan.no_workspace_objects.filter(
+            id=scan_id,
+            organization=organization,
+            workspace=workspace,
+            created_by=request.user,
+        ).first()
+        if scan is None:
+            raise HostedHarnessError(
+                "scan_not_found", "Scan not found", status_code=404
+            )
+        stop_scan(scan)
+        scan.refresh_from_db(fields=["status"])
+        return Response(AgentScanStartedResponseSerializer(scan).data)
 
 
 class AgentConnectView(_ConnectView):
@@ -203,6 +246,8 @@ class AgentConnectView(_ConnectView):
         data = dict(request.validated_data)
         name = data.pop("name")
         env_values = data.pop("env_values", None)
+        required_names = data.pop("required_env_names", None)
+        required_choices = data.pop("required_env_choices", None)
         staged = data.pop("files", None)
         secret_files = None
         if staged:
@@ -222,6 +267,8 @@ class AgentConnectView(_ConnectView):
             env_values=env_values,
             secret_files=secret_files,
             project_selection=project_selection,
+            required_names=required_names,
+            required_choices=required_choices,
         )
         body = {
             "agent_id": connected.definition.id,
@@ -296,9 +343,18 @@ class AgentConnectAvailabilityView(_ConnectView):
         responses={200: AgentConnectAvailabilityResponseSerializer},
     )
     def get(self, request, *args, **kwargs):
+        from simulate.services.hosted_harness_ingress import (
+            hosted_runner_preflight_blockers,
+        )
+
+        blockers = hosted_runner_preflight_blockers()
         return Response(
             AgentConnectAvailabilityResponseSerializer(
-                {"reading_enabled": reading_enabled()}
+                {
+                    "reading_enabled": reading_enabled(),
+                    "hosted_runner_ready": len(blockers) == 0,
+                    "hosted_runner_blockers": blockers,
+                }
             ).data
         )
 
