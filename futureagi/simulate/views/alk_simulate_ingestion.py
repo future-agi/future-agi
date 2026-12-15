@@ -68,6 +68,7 @@ from simulate.services.alk_simulate_ingestion import (
 from simulate.views.alk_recording_upload_asgi import recording_upload_limit_bytes
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
@@ -279,7 +280,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
             )
         except ALKSimulateIdempotencyConflictError as e:
             return Response(
-                {"status": False, "message": str(e)},
+                build_error_envelope(str(e), status_code=status.HTTP_409_CONFLICT),
                 status=status.HTTP_409_CONFLICT,
             )
         except ALKSimulateIngestionError as e:
@@ -351,7 +352,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
             )
         except ALKSimulateIdempotencyConflictError as e:
             return Response(
-                {"status": False, "message": str(e)},
+                build_error_envelope(str(e), status_code=status.HTTP_409_CONFLICT),
                 status=status.HTTP_409_CONFLICT,
             )
         except ALKSimulateIngestionError as e:

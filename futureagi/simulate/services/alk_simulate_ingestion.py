@@ -806,14 +806,17 @@ def provision_alk_sim_run_test(
                         "Idempotency-Key was already used with a different provision payload"
                     )
                 stored = record.response_payload or {}
+                stored_rt_id = stored.get("run_test_id")
                 existing = (
                     RunTest._base_manager.filter(
-                        id=stored.get("run_test_id"), organization=organization
+                        id=stored_rt_id, organization=organization
                     )
                     .select_related("agent_definition")
                     .first()
+                    if isinstance(stored_rt_id, str) and stored_rt_id
+                    else None
                 )
-                if existing is not None:
+                if existing is not None and existing.agent_definition is not None:
                     stored_ids = [
                         str(sid) for sid in (stored.get("scenario_ids") or [])
                     ]
@@ -1398,10 +1401,15 @@ def create_alk_sim_test_execution(
                     raise ALKSimulateIdempotencyConflictError(
                         "Idempotency-Key was already used with a different start payload"
                     )
-                existing = TestExecution._base_manager.filter(
-                    id=(record.response_payload or {}).get("test_execution_id"),
-                    run_test__organization_id=run_test.organization_id,
-                ).first()
+                stored_te_id = (record.response_payload or {}).get("test_execution_id")
+                existing = (
+                    TestExecution._base_manager.filter(
+                        id=stored_te_id,
+                        run_test__organization_id=run_test.organization_id,
+                    ).first()
+                    if isinstance(stored_te_id, str) and stored_te_id
+                    else None
+                )
                 if existing is not None:
                     return existing
 

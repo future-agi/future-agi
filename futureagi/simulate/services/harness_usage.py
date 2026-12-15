@@ -57,7 +57,9 @@ _TERMINAL_JOB_STATES = frozenset(
     }
 )
 _ACTIVE_JOB_STATES = tuple(
-    state for state in HostedHarnessJob.State.values if state not in _TERMINAL_JOB_STATES
+    state
+    for state in HostedHarnessJob.State.values
+    if state not in _TERMINAL_JOB_STATES
 )
 _SETTLED_EXECUTION_STATUSES = frozenset(
     {
@@ -882,7 +884,7 @@ def _active_in_flight_runs_for_action(
         qs = qs.exclude(id=exclude_job_id)
     count = 0
     for active in qs:
-        target = active.environment if active.environment_id else active
+        target = active.environment if active.environment is not None else active
         active_action = (
             "voice_call"
             if _resolve_scenario_modality(target, {}) == "voice"
