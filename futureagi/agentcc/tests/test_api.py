@@ -39,7 +39,7 @@ def gateway_id():
     return "default"
 
 
-AGENTCC_TEST_ADMIN_TOKEN = "agentcc-admin-secret"
+AGENTCC_TEST_ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
 
 @pytest.mark.integration

@@ -61,7 +61,11 @@ from accounts.services.invite_identity import (
     InviteAddressRefused,
     resolve_invite_account,
 )
-from accounts.services.member_role_service import _revocable_workspace_ids
+from accounts.services.member_role_service import (
+    _revocable_workspace_ids,
+    lock_member_role_rows,
+    locked_org_level,
+)
 from accounts.services.workspace_members import list_workspace_members
 from accounts.utils import (
     build_invite_links,
@@ -2370,14 +2374,6 @@ class WorkspaceMemberRemoveAPIView(APIView):
         except Workspace.DoesNotExist:
             return gm.bad_request(get_error_message("WORKSPACE_NOT_FOUND"))
 
-        # Permission: must be WS Admin or Org Admin+
-        org_membership = get_org_membership(request.user)
-        org_level = org_membership.level_or_legacy if org_membership else 0
-        if org_level < Level.ADMIN:
-            actor_ws_level = get_effective_workspace_level(request.user, workspace_id)
-            if actor_ws_level is None or actor_ws_level < Level.WORKSPACE_ADMIN:
-                return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
-
         user_id = request.validated_data["user_id"]
 
         # Cannot remove yourself
@@ -2386,31 +2382,63 @@ class WorkspaceMemberRemoveAPIView(APIView):
 
         target_user = User.objects.filter(pk=user_id).first()
         if target_user is None:
+            # Preserve 403 for unauthorized callers when target does not exist.
+            org_membership = get_org_membership(request.user)
+            org_level = org_membership.level_or_legacy if org_membership else 0
+            if org_level < Level.ADMIN:
+                actor_ws_level = get_effective_workspace_level(
+                    request.user, workspace_id
+                )
+                if actor_ws_level is None or actor_ws_level < Level.WORKSPACE_ADMIN:
+                    return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
             return gm.bad_request(get_error_message("WS_MEMBER_NOT_FOUND"))
 
         with transaction.atomic():
-            # The target's account row, then all of its workspace membership
-            # rows in this organization, so two removals of the same member in
-            # different workspaces wait on each other and the second counts
-            # what the first left.
-            target_org_membership = lock_account_and_membership(
-                organization, target_user
+            # Acquire locks in canonical order (accounts -> pending invites ->
+            # organization memberships -> workspace seats) before deciding
+            # caller authority or target rank, so a concurrent demotion or
+            # removal of either actor or target cannot race past the check.
+            locked = lock_member_role_rows(
+                organization=organization,
+                actor_id=request.user.pk,
+                target_user_id=target_user.pk,
+                lock_invites=True,
+                lock_seats=True,
             )
-            active_rows = list(
-                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
-                .filter(
-                    user_id=user_id,
-                    workspace__organization=organization,
-                    is_active=True,
-                )
-                .order_by("pk")
+            if not locked.active_by_id.get(request.user.pk):
+                return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
+
+            actor_org_level = locked_org_level(
+                request.user, organization, locked.org_memberships
             )
+            actor_ws_seat = next(
+                (
+                    seat
+                    for seat in locked.workspace_seats
+                    if seat.user_id == request.user.pk
+                    and seat.workspace_id == workspace.pk
+                    and seat.is_active
+                    and not seat.deleted
+                ),
+                None,
+            )
+            actor_ws_level = (
+                actor_ws_seat.level_or_legacy if actor_ws_seat is not None else 0
+            )
+            if actor_org_level < Level.ADMIN and actor_ws_level < Level.WORKSPACE_ADMIN:
+                return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
+
+            target_org_level = locked_org_level(
+                target_user, organization, locked.org_memberships
+            )
+            active_rows = [
+                row
+                for row in locked.workspace_seats
+                if row.user_id == target_user.pk and row.is_active and not row.deleted
+            ]
 
             # Cannot remove Org Admin+ (they auto-access all workspaces)
-            if (
-                target_org_membership is not None
-                and target_org_membership.level_or_legacy >= Level.ADMIN
-            ):
+            if target_org_level >= Level.ADMIN:
                 return gm.bad_request(
                     get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS")
                 )
@@ -2423,7 +2451,7 @@ class WorkspaceMemberRemoveAPIView(APIView):
 
             # Below org Admin, another Workspace Admin of this workspace stays.
             if (
-                org_level < Level.ADMIN
+                actor_org_level < Level.ADMIN
                 and ws_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
             ):
                 return gm.forbidden_response(
