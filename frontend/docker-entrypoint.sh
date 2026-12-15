@@ -343,14 +343,31 @@ EOF
     cat <<EOF
 location ^~ /omega/console/ {
 $(omega_proxy_pass omega_console_upstream "$omega_console_upstream")
-    # Comes after any set: break also stops set directives below it.
-    rewrite ^/omega/console/(.*)\$ /\$1 break;
+    # No URI on proxy_pass and no rewrite: the gateway's Console listener serves
+    # only /omega/console/..., so the prefix must reach it unchanged.
+    # A header of its own drops the server-level UI headers here
+    # (X-Frame-Options DENY, frame-ancestors 'none'), which would stop this UI
+    # from framing the Console: the Console sends its own CSP, whose
+    # frame-ancestors names the UI origin (OMEGA_CONSOLE_FRAME_ANCESTORS).
+    proxy_hide_header X-Content-Type-Options;
+    add_header X-Content-Type-Options "nosniff" always;
     proxy_http_version 1.1;
     proxy_buffering off;
     proxy_set_header Host \$http_host;
     proxy_set_header X-Real-IP \$remote_addr;
     proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto \$scheme;
+}
+EOF
+  else
+    # Unconfigured: an honest 404, so the frame shows its setup panel
+    # instead of this UI's own index.html.
+    cat <<'EOF'
+location ^~ /omega/console/ {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 404 '{"error":"omega_console_not_configured"}';
 }
 EOF
   fi

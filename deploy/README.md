@@ -769,13 +769,15 @@ starts an Omega gateway. With no upstream configured, nginx answers
 with HTTP 404 JSON.
 
 > **Not usable end to end on this release yet.** This release ships the nginx
-> routes, the Compose overlays and the runtime `VITE_OMEGA_CONSOLE` /
-> `VITE_OMEGA_CONSOLE_URL` injection only. It does not ship the Omega UI
-> (the **Agent infrastructure** sidebar group that reads `VITE_OMEGA_CONSOLE`),
-> the `/accounts/omega/session-exchange/` endpoint the gateway calls, a
-> published `omega-gateway` image, or Omega EE. Until those ship, the overlay
-> below only starts a gateway you built yourself, and the Omega pages stay
-> hidden.
+> routes, the Compose overlays, the gateway's Console listener and the runtime
+> `VITE_OMEGA_CONSOLE` / `VITE_OMEGA_CONSOLE_URL` injection only. It does not
+> ship the Omega UI (the **Agent infrastructure** sidebar group that reads
+> `VITE_OMEGA_CONSOLE`, and the Console page that frames
+> `/omega/console/?embed=1`), the `/accounts/omega/session-exchange/` endpoint
+> the gateway calls, a published `omega-gateway` image, a prebuilt Omega
+> Console, or Omega EE. Until those ship, the overlay below only starts a
+> gateway you built yourself and serves a Console you built yourself
+> ([Omega Console](#omega-console)), and the Omega pages stay hidden.
 
 To run an Omega gateway alongside a self-hosted install, layer the matching
 Compose overlay and enable the `omega` profile:
@@ -815,13 +817,61 @@ bind-mounted read-only into `/etc/omega-gateway/` and `/srv/omega-console`.
 Set `OMEGA_REMOTE_BASE_URL` to your Omega EE endpoint (default
 `http://host.docker.internal:8787`).
 
+### Omega Console
+
+The UI's Console page frames the Console at `/omega/console/?embed=1` on the
+UI's own origin unless `VITE_OMEGA_CONSOLE_URL` points elsewhere. With the
+overlay, the UI's nginx proxies `/omega/console/` to the gateway's Console
+listener (port 8089), which serves the Console build only under
+`/omega/console/`: nginx passes that prefix through unchanged, and leaves the
+UI's own `X-Frame-Options` and `frame-ancestors 'none'` off those responses,
+so the Console's own CSP decides who may frame it. Without `OMEGA_CONSOLE_UPSTREAM`, `/omega/console/` answers
+404 JSON, which the Console page reports as "not configured".
+
+1. Build the Console from Omega EE with its embed base: `apps/console`'s
+   `build:embed` script sets `OMEGA_CONSOLE_BASE=/omega/console/` and writes
+   `apps/console/dist-embed` (`console.html` is the entry, hashed files are
+   under `assets/`). The build can need more Node heap than the default
+   (`NODE_OPTIONS=--max-old-space-size=12288`). Then point
+   `OMEGA_CONSOLE_STATIC_DIR` in `.env` at that directory:
+
+   ```bash
+   # In an Omega EE checkout (a pnpm workspace):
+   pnpm install --frozen-lockfile
+   NODE_OPTIONS=--max-old-space-size=12288 pnpm --filter @omega/console build:embed
+   # .env: OMEGA_CONSOLE_STATIC_DIR=/absolute/path/to/omega-ee/apps/console/dist-embed
+   ```
+
+2. Leave `OMEGA_CONSOLE_FRAME_ANCESTORS` unset to allow the UI origin in
+   `OMEGA_ALLOWED_ORIGINS` (default `http://localhost:${FRONTEND_PORT:-3000}`),
+   or set it in `.env` (the gateway reads `.env`) to the exact origin users
+   open Future AGI on. The Console's CSP `frame-ancestors` names only that
+   origin.
+3. Start the stack with the overlay and check the Console through the UI
+   (port `3000` by default):
+
+   ```bash
+   curl -sS -o /dev/null -w '%{http_code}\n' 'http://localhost:3000/omega/console/?embed=1'   # 200
+   curl -sSI 'http://localhost:3000/omega/console/?embed=1' | grep -i frame-ancestors     # your UI origin
+   ```
+
+   Once the Omega UI ships, its Console page loads this URL in its frame.
+
+This same-origin route is for local installs. In production run the Console on
+its own origin (Helm: `omega.gateway.console.enabled` and
+`omega.gateway.console.host`) and point the UI at it with
+`VITE_OMEGA_CONSOLE_URL=https://<console host>/omega/console/?embed=1` (Helm:
+`frontend.extraEnv.VITE_OMEGA_CONSOLE_URL`).
+
 ### Runtime frontend toggle
 
 `VITE_OMEGA_CONSOLE` and `VITE_OMEGA_CONSOLE_URL` are written into
 `/config.js` at container start by `frontend/docker-entrypoint.sh`, so changing
 them needs a restart of `app` or `frontend`, not an image rebuild. Leave
 `VITE_OMEGA_CONSOLE` empty to follow `GET /omega/api/healthz`, or set `1`/`true`
-(on) or `0`/`false` (off). They take effect once the Omega UI ships.
+(on) or `0`/`false` (off). `VITE_OMEGA_CONSOLE_URL` moves the Console frame
+off the default `/omega/console/?embed=1` (see [Omega Console](#omega-console));
+both take effect once the Omega UI ships.
 
 ## Resource sizing
 
