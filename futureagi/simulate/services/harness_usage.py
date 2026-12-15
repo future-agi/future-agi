@@ -1093,11 +1093,24 @@ def is_billable_receipt(status: str, call: object, failure_domain: str | None) -
 
 
 def _expected_harness_call_action(job: HostedHarnessJob) -> str:
-    """Server-decided billing action for a hosted harness call."""
+    """Server-decided billing action for a hosted harness call.
+
+    The modality the job was submitted with (its stored request, the one its
+    usage admission checked) comes first, as at scenario provisioning; then
+    the modality its code was authored as; text otherwise.
+    """
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    metadata = payload.get("metadata") or {}
+    config = (payload.get("agent") or {}).get("config") or {}
+    declared = ""
+    if isinstance(metadata, dict) and isinstance(config, dict):
+        declared = str(metadata.get("modality") or config.get("modality") or "")
     return (
-        "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
+        "voice_call"
+        if _resolve_scenario_modality(job, {"modality": declared.lower()}) == "voice"
+        else "text_call"
     )
 
 
@@ -1123,7 +1136,7 @@ def _server_measured_call_usage(
         return None
 
     if expected_action == "voice_call":
-        seconds = billable_voice_sim_seconds(call_execution)
+        seconds = billable_voice_sim_seconds(call_execution.duration_seconds)
         if seconds <= 0:
             return None
         return float(voice_sim_seconds_to_minutes(seconds)), "minutes"
@@ -1328,15 +1341,18 @@ def emit_harness_usage(
                 },
             )
             measured = _server_measured_call_usage(receipt, expected_call_action)
-            if measured is None:
+            if measured is not None:
+                amount, unit = measured
+                event_type = expected_call_action
+                extra_props = {
+                    "unit": unit,
+                    "measured_by": "server_fallback",
+                    "reported_action": item["action"],
+                }
+            elif not amount:
                 continue
-            amount, unit = measured
-            event_type = expected_call_action
-            extra_props = {
-                "unit": unit,
-                "measured_by": "server_fallback",
-                "reported_action": item["action"],
-            }
+            # With no server record of the call, the reported call is billed
+            # as reported: a guest's action label never suppresses a charge.
         emit(
             UsageEvent(
                 event_id=str(event_id),

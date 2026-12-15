@@ -3092,7 +3092,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "array",
               items: {
                 type: "string",
-                enum: ["Active", "Pending", "Expired"],
+                enum: ["Active", "Pending", "Expired", "Deactivated"],
               },
               default: [],
             },
@@ -142909,6 +142909,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description: "``voice`` or ``chat``.",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
         },
       },
     },

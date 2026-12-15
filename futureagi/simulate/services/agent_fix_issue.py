@@ -674,13 +674,13 @@ def _run(
         added, keys = _launch_cases(
             environment, locked.evidence_import, case_ids, launch
         )
-        if blocked := tree_check.blocker(baseline_tree(environment)):
-            raise blocked
         organization_id = str(environment.organization_id)
         require_agent_fix_usage(organization_id)
         require_harness_call_usage(environment)
         # Writing the variations is a builder turn, billed as authoring.
         require_harness_authoring(organization_id)
+        if blocked := tree_check.blocker(baseline_tree(environment)):
+            raise blocked
         if blocked := org_epoch_admission_blocker(
             environment.organization_id,
             requested_budget_usd=Decimal(launch.budget_credits),

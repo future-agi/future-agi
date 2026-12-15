@@ -5952,11 +5952,15 @@ def record_cleanup(
             retryable=True,
         )
     with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt_id)
-        )
+        # Lock job before attempt (canonical job -> attempt order matching
+        # activate_attempt_capability) to prevent AB-BA deadlocks.
+        job_id = HostedHarnessAttempt.no_workspace_objects.values_list(
+            "job_id", flat=True
+        ).get(id=attempt_id)
+        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
+        attempt = HostedHarnessAttempt.no_workspace_objects.select_for_update(
+            of=("self",)
+        ).get(id=attempt_id, job_id=job.id)
         if attempt.provider_ref and attempt.provider_ref != provider_ref:
             raise HostedHarnessError(
                 "provider_ref_mismatch",
@@ -6001,12 +6005,10 @@ def record_cleanup(
         # Sealed after commit on the backend queue: the sandbox runner has no billing config.
         sealed_attempt_id = str(attempt.id)
         transaction.on_commit(lambda: schedule_usage_seal(sealed_attempt_id))
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
         if (
             attempt.attempt_number < job.current_attempt_number
             or attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+            or job.state == HostedHarnessJob.State.QUEUED
         ):
             return job
         # An adaptation, copy, benchmark worker, or parked build job is settled from its own result, not by its sandbox's end.
