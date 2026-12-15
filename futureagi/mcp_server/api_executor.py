@@ -387,6 +387,20 @@ class DjangoAPIExecutor:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
             ) from exc
+
+        from accounts.middleware.require_2fa import enforce_org_2fa_for_request
+
+        try:
+            enforce_org_2fa_for_request(
+                context.user,
+                request.organization,
+                request=request,
+                api_key=context.api_key,
+            )
+        except APIException as exc:
+            raise APIExecutionError(
+                "2FA required", status_code=exc.status_code, data=exc.detail
+            ) from exc
         force_authenticate(request, user=context.user)
 
         with workspace_context(
