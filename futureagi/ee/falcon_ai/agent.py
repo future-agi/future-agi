@@ -567,6 +567,7 @@ class AgentLoop:
                 workspace_name=workspace_name,
                 user_email=user_email,
                 memory_char_budget=memory_char_budget,
+                user_id=getattr(self.tool_context.user, "id", None),
             )
 
         # 3. Context compaction — multi-tier: light strip or full LLM summarization
