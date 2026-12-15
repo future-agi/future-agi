@@ -649,6 +649,10 @@ class APIKeyAuthentication(BaseAuthentication):
             )
             raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
 
+        from accounts.middleware.require_2fa import enforce_org_2fa_for_request
+
+        enforce_org_2fa_for_request(user, organization, request=request)
+
         # --- Step 2: Resolve workspace within that org ---
         workspace = self._get_requested_workspace(request, user, organization)
 
