@@ -3,21 +3,25 @@ import traceback
 from datetime import datetime, timedelta
 
 import structlog
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import Count, Exists, Max, Min, OuterRef, Q
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework import serializers as drf_serializers
 from rest_framework import status as drf_status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
+
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    no_workspace_q,
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -28,11 +32,15 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.models.project import Project
+from tracer.permissions.metrics import MonitorWritePermission
 from tracer.serializers.monitor import (
     UserAlertMonitorBulkMuteRequestSerializer,
+    UserAlertMonitorBulkSelectionFilterSerializer,
+    UserAlertMonitorCreateResponseSerializer,
     UserAlertMonitorDetailSerializer,
     UserAlertMonitorDuplicateResponseSerializer,
     UserAlertMonitorDuplicateSerializer,
+    UserAlertMonitorEntitlementResponseSerializer,
     UserAlertMonitorGraphResponseSerializer,
     UserAlertMonitorListQuerySerializer,
     UserAlertMonitorListResponseSerializer,
@@ -55,6 +63,7 @@ from tracer.utils.monitor_graphs import (
     monitor_graph_postgres_budget,
     start_monitor_graph_deadline,
 )
+from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
@@ -71,9 +80,51 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     return max(page_number, 0), max(page_size, 1)
 
 
+def _apply_monitor_list_filters(
+    queryset, *, search_text, project_ids, status_filters, metric_types
+):
+    """Filters shared by the alerts list and its ``select_all`` bulk actions."""
+    if search_text:
+        queryset = queryset.filter(Q(name__icontains=search_text))
+
+    if project_ids:
+        queryset = queryset.filter(project_id__in=project_ids)
+
+    if {"triggered", "healthy"} & set(status_filters):
+        # A monitor without a project is never evaluated, so it is neither
+        # healthy nor triggered; the list labels it ``needs_project``.
+        queryset = queryset.filter(project__isnull=False)
+        if "triggered" in status_filters and "healthy" not in status_filters:
+            queryset = queryset.filter(has_unresolved_logs=True)
+        elif "healthy" in status_filters and "triggered" not in status_filters:
+            queryset = queryset.filter(has_unresolved_logs=False)
+
+    if metric_types:
+        queryset = queryset.filter(metric_type__in=metric_types)
+
+    return queryset
+
+
+def _apply_bulk_selection_filters(queryset, data):
+    return _apply_monitor_list_filters(
+        queryset,
+        search_text=data.get("search_text"),
+        project_ids=data.get("project_id", []),
+        status_filters=data.get("status", []),
+        metric_types=data.get("metric_type", []),
+    )
+
+
+def _monitor_list_status(monitor) -> str:
+    """Alert-list status: a monitor without a project cannot run."""
+    if monitor.project_id is None:
+        return "needs_project"
+    return "triggered" if monitor.has_unresolved_logs else "healthy"
+
+
 class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, MonitorWritePermission]
     serializer_class = UserAlertMonitorSerializer
 
     def _current_organization(self):
@@ -91,7 +142,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(**{field_name: workspace})
@@ -151,24 +206,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             self.request, "validated_query_data", self.request.query_params
         )
         page_number, page_size = _parse_page_params(page_params)
-        project_ids = self.request.query_params.getlist("project_id")
-        status_filters = self.request.query_params.getlist("status")
-        metric_type_filters = self.request.query_params.getlist("metric_type")
-
-        if search_text:
-            query_Set = query_Set.filter(Q(name__icontains=search_text))
-
-        if project_ids:
-            query_Set = query_Set.filter(project_id__in=project_ids)
-
-        if status_filters:
-            if "triggered" in status_filters and "healthy" not in status_filters:
-                query_Set = query_Set.filter(has_unresolved_logs=True)
-            elif "healthy" in status_filters and "triggered" not in status_filters:
-                query_Set = query_Set.filter(has_unresolved_logs=False)
-
-        if metric_type_filters:
-            query_Set = query_Set.filter(metric_type__in=metric_type_filters)
+        query_Set = _apply_monitor_list_filters(
+            query_Set,
+            search_text=search_text,
+            project_ids=self.request.query_params.getlist("project_id"),
+            status_filters=self.request.query_params.getlist("status"),
+            metric_types=self.request.query_params.getlist("metric_type"),
+        )
 
         total_count = query_Set.count()
 
@@ -287,6 +331,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
+        except (ValidationError, ValueError):
+            return self._gm.bad_request("Invalid alert ID.")
         except Exception as e:
             # Server-side failure: 5xx, not a 400 that reads as a client bug.
             logger.error(f"Failed to get monitor details: {e}", exc_info=True)
@@ -296,7 +342,12 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
     def delete(self, request, *args, **kwargs):
         try:
-            select_all = request.data.get("select_all", False)
+            try:
+                select_all = drf_serializers.BooleanField().to_internal_value(
+                    request.data.get("select_all", False)
+                )
+            except drf_serializers.ValidationError:
+                return self._gm.bad_request("'select_all' must be a boolean.")
             exclude_ids = request.data.get("exclude_ids", [])
             ids = request.data.get("ids", [])
 
@@ -313,23 +364,39 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             user_alert_objects = self._base_monitor_queryset()
 
             if select_all:
+                filters = UserAlertMonitorBulkSelectionFilterSerializer(
+                    data=request.data
+                )
+                if not filters.is_valid():
+                    return self._gm.bad_request(filters.errors)
+                user_alert_objects = _apply_bulk_selection_filters(
+                    user_alert_objects, filters.validated_data
+                )
                 if exclude_ids:
                     user_alert_objects = user_alert_objects.exclude(id__in=exclude_ids)
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria"
                 )
 
-            deleted_count = user_alert_objects.update(
-                deleted=True, deleted_at=timezone.now()
+            # Update on the un-annotated queryset: _base_monitor_queryset()
+            # attaches Count/Max aggregates, which Django rejects in UPDATE.
+            deleted_count = (
+                super()
+                .get_queryset()
+                .filter(id__in=matching_ids)
+                .update(deleted=True, deleted_at=timezone.now())
             )
 
             return self._gm.success_response(
                 {"message": f"{deleted_count} User Alerts deleted successfully"}
             )
+        except (ValidationError, ValueError):
+            return self._gm.bad_request("Invalid alert ID.")
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Error occurred while deleting User Alerts: {str(e)}"
@@ -353,23 +420,67 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
     def _update_monitor(self, request, *, partial):
         try:
-            instance = self.get_object()
-            data = self._scope_safe_update_data(request, instance, partial=partial)
+            with transaction.atomic():
+                instance = self.get_object()
+                # Lock and re-read the row: the save below writes every
+                # column, so a recipient removed by an unsubscribe link while
+                # this request ran would otherwise be put back.
+                instance = (
+                    UserAlertMonitor.no_workspace_objects.select_for_update().get(
+                        pk=instance.pk
+                    )
+                )
+                data = self._scope_safe_update_data(request, instance, partial=partial)
+                allow_resubscribe = bool(data.pop("allow_resubscribe", False))
+                if (
+                    "notification_emails" in data
+                    and isinstance(data["notification_emails"], list)
+                    and not allow_resubscribe
+                ):
+                    current_lower = {
+                        e.strip().lower()
+                        for e in (instance.notification_emails or [])
+                        if isinstance(e, str)
+                    }
+                    unsubscribed_lower = {
+                        entry.get("email", "").strip().lower()
+                        for entry in (instance.logs or [])
+                        if isinstance(entry, dict)
+                        and entry.get("type") == "UNSUBSCRIBE"
+                        and isinstance(entry.get("email"), str)
+                    } - current_lower
+                    if unsubscribed_lower:
+                        data["notification_emails"] = [
+                            e
+                            for e in data["notification_emails"]
+                            if not (
+                                isinstance(e, str)
+                                and e.strip().lower() in unsubscribed_lower
+                            )
+                        ]
 
-            serializer = self.get_serializer(instance, data=data, partial=partial)
-            if serializer.is_valid():
+                serializer = self.get_serializer(instance, data=data, partial=partial)
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
                 updated_instance = serializer.save()
                 updated_instance.logs.append(
                     {
-                        "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                        "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                         "message": f"Monitor {updated_instance.name} has been updated",
                         "type": "INFO",
                     }
                 )
                 updated_instance.save(update_fields=["logs"])
                 return self._gm.success_response(serializer.data)
-            else:
-                return self._gm.bad_request(serializer.errors)
+        except (Http404, UserAlertMonitor.DoesNotExist):
+            return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
+        except ValidationError as exc:
+            detail = (
+                exc.message_dict
+                if hasattr(exc, "message_dict")
+                else {"slack_webhook_url": exc.messages}
+            )
+            return self._gm.bad_request(detail)
         except Exception as e:
             traceback.print_exc()
             logger.info(f"Error occurred while updating Alert Monitor: {str(e)}")
@@ -423,8 +534,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def bulk_mute(self, request, *args, **kwargs):
         try:
             ids = request.data.get("ids", [])
-            is_mute = request.data.get("is_mute", True)
-            select_all = request.data.get("select_all", False)
+            is_mute = request.validated_data.get("is_mute", True)
+            select_all = request.validated_data.get("select_all", False)
             exclude_ids = request.data.get("exclude_ids", [])
 
             if select_all and ids:
@@ -440,17 +551,51 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             user_alert_objects = self._base_monitor_queryset()
 
             if select_all:
+                user_alert_objects = _apply_bulk_selection_filters(
+                    user_alert_objects, request.validated_data
+                )
                 if exclude_ids:
                     user_alert_objects = user_alert_objects.exclude(id__in=exclude_ids)
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria."
                 )
 
-            updated_count = user_alert_objects.update(is_mute=is_mute)
+            # Update on the un-annotated queryset: _base_monitor_queryset()
+            # attaches Count/Max aggregates, which Django rejects in UPDATE.
+            if is_mute:
+                updated_count = (
+                    super()
+                    .get_queryset()
+                    .filter(id__in=matching_ids)
+                    .update(is_mute=True)
+                )
+            else:
+                # Bulk updates skip Model.save(). Check the same locked rows
+                # that will be enabled, before changing any of the selection.
+                unannotated = super().get_queryset().filter(id__in=matching_ids)
+                if hasattr(unannotated, "select_for_update"):
+                    selected = UserAlertMonitor.objects.filter(pk__in=matching_ids)
+                    with transaction.atomic():
+                        rows = (
+                            selected.select_for_update(of=("self",))
+                            .order_by("pk")
+                            .only("pk", "is_mute", "slack_webhook_url")
+                        )
+                        selected_ids = []
+                        for monitor in rows.iterator():
+                            if monitor.is_mute:
+                                validate_slack_webhook_url(monitor.slack_webhook_url)
+                            selected_ids.append(monitor.pk)
+                        updated_count = UserAlertMonitor.objects.filter(
+                            pk__in=selected_ids
+                        ).update(is_mute=False)
+                else:
+                    updated_count = unannotated.update(is_mute=False)
 
             action_str = "muted" if is_mute else "unmuted"
             return self._gm.success_response(
@@ -458,6 +603,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "message": f"{updated_count} User Alerts have been {action_str} successfully."
                 }
             )
+        except ValidationError as exc:
+            return self._gm.bad_request({"slack_webhook_url": exc.messages})
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Error occurred while updating User Alerts: {str(e)}"
@@ -507,9 +654,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "updated_at": monitor_dict["updated_at"],
                     "metric_type": monitor_dict["metric_name"],
                     "filters": monitor_dict.get("filters"),
-                    "status": (
-                        "triggered" if monitor_obj.has_unresolved_logs else "healthy"
-                    ),
+                    "status": _monitor_list_status(monitor_obj),
                     "no_of_alerts": monitor_obj.no_of_alerts,
                     "last_triggered": monitor_obj.last_triggered,
                     "is_mute": monitor_obj.is_mute,
@@ -537,6 +682,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,
         strict_request_validation=False,
+        responses={
+            200: UserAlertMonitorCreateResponseSerializer,
+            402: UserAlertMonitorEntitlementResponseSerializer,
+        },
     )
     def create(self, request, *args, **kwargs):
         from tfc.ee_gating import EEResource, check_ee_can_create
@@ -567,7 +716,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 user_alert = serializer.save(
                     logs=[
                         {
-                            "timestamp": datetime.now().strftime(
+                            "timestamp": timezone.now().strftime(
                                 "%Y-%m-%dT%H:%M:%S.%fZ"
                             ),
                             "message": f"Monitor {data.get('name')} has been created",
@@ -581,8 +730,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             else:
                 return self._gm.bad_request(serializer.errors)
-        except Exception as e:
-            return self._gm.internal_server_error_response(str(e))
+        except Exception:
+            logger.exception("user_alert_monitor_create_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to create alert. Please try again."
+            )
 
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,
@@ -633,6 +785,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 {"name": f"An alert with the name '{new_name}' already exists."}
             )
 
+        try:
+            validate_slack_webhook_url(monitor.slack_webhook_url)
+        except ValidationError as exc:
+            return self._gm.bad_request({"slack_webhook_url": exc.messages})
+
         threshold_metric_value = monitor.threshold_metric_value
         if (
             monitor.metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS.value
@@ -668,11 +825,12 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             notification_emails=monitor.notification_emails,
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
+            webhook_url=monitor.webhook_url,
             is_mute=False,
             filters=monitor.filters,
             logs=[
                 {
-                    "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                    "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                     "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
                     "type": "INFO",
                 }
@@ -712,7 +870,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "output_type": "system_metric",
                 }
                 for value, label in MonitorMetricTypeChoices.choices
-                if value != MonitorMetricTypeChoices.EVALUATION_METRICS.value
+                if value
+                not in {
+                    MonitorMetricTypeChoices.EVALUATION_METRICS.value,
+                    MonitorMetricTypeChoices.DERIVED_METRIC.value,
+                }
             ]
 
             eval_options = [
@@ -895,7 +1057,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
 class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, MonitorWritePermission]
     serializer_class = UserAlertMonitorLogSerializer
 
     def _current_organization(self):
@@ -907,7 +1069,11 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="alert__organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(alert__workspace=workspace)
@@ -922,7 +1088,11 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _alert_workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(workspace=workspace)
@@ -1072,7 +1242,7 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
                 )
 
             updated_count = log_entries.update(
-                resolved=True, resolved_at=datetime.now(), resolved_by=request.user
+                resolved=True, resolved_at=timezone.now(), resolved_by=request.user
             )
 
             return self._gm.success_response(
@@ -1080,3 +1250,6 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
             )
         except Exception as e:
             return self._gm.bad_request(f"Error resolving logs: {str(e)}")
+
+
+UserAlertMonitorView.preview_graph._read_query_post = True

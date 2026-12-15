@@ -112,3 +112,67 @@ func TestApplyEnvOverridesBurstSettings(t *testing.T) {
 		})
 	}
 }
+
+// FI_SHUTDOWN_DRAIN_TIMEOUT (a Go duration) reaches the server config; an
+// invalid value is ignored with a warning naming it.
+func TestApplyEnvOverridesShutdownDrainTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want time.Duration
+		warn bool
+	}{
+		{"", 0, false},
+		{"20s", 20 * time.Second, false},
+		{"1500ms", 1500 * time.Millisecond, false},
+		{"25", 0, true},
+		{"0s", 0, true},
+		{"-5s", 0, true},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			clearCollectorEnv(t)
+			t.Setenv("FI_SHUTDOWN_DRAIN_TIMEOUT", tc.env)
+			var logs bytes.Buffer
+			cfg := rootConfig{}
+			if err := applyEnvOverrides(slog.New(slog.NewTextHandler(&logs, nil)), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Server.ShutdownDrainTimeout != tc.want {
+				t.Errorf("ShutdownDrainTimeout = %v, want %v", cfg.Server.ShutdownDrainTimeout, tc.want)
+			}
+			if got := strings.Contains(logs.String(), "FI_SHUTDOWN_DRAIN_TIMEOUT"); got != tc.warn {
+				t.Errorf("warning logged = %v, want %v (%q)", got, tc.warn, logs.String())
+			}
+		})
+	}
+}
+
+func TestApplyEnvOverridesIngestBatchSize(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want int
+		warn bool
+	}{
+		{"", 0, false},
+		{"2000", 2000, false},
+		{"10000", 10000, false},
+		{"0", 0, true},
+		{"-100", 0, true},
+		{"big", 0, true},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			clearCollectorEnv(t)
+			t.Setenv("FI_INGEST_BATCH_SIZE", tc.env)
+			var logs bytes.Buffer
+			cfg := rootConfig{}
+			if err := applyEnvOverrides(slog.New(slog.NewTextHandler(&logs, nil)), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Server.BatchMaxRows != tc.want {
+				t.Errorf("BatchMaxRows = %d, want %d", cfg.Server.BatchMaxRows, tc.want)
+			}
+			if got := strings.Contains(logs.String(), "FI_INGEST_BATCH_SIZE"); got != tc.warn {
+				t.Errorf("warning logged = %v, want %v (%q)", got, tc.warn, logs.String())
+			}
+		})
+	}
+}

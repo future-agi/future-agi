@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "readwise"
+version: "1.0.0"
+name: "Readwise"
+description: "Personal knowledge hub syncing Reader articles, book highlights, and review notes."
+vendor:
+  name: "Readwise"
+  domains:
+    - "readwise.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "reading"
+  - "knowledge-management"
+  - "notes"
+tags:
+  - "readwise"
+  - "reader"
+  - "highlights"
+  - "bookmarks"
+docsUrl: "https://readwise.io/api_deets"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://readwise.io/api_deets"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

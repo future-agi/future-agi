@@ -1,21 +1,23 @@
 import { Box, Button, Checkbox, Typography, useTheme } from "@mui/material";
+import { chartAxisColors } from "src/theme/data-colors";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactApexChart from "react-apexcharts";
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import { generateAllColors } from "src/sections/projects/ChartsView/common";
 import { palette } from "src/theme/palette";
 import CompareDatasetSummaryIcon from "../CompareDatasetSummaryIcon";
 import TotalRowCount from "./TotalRowCount";
 import { cleanChoiceLabel } from "src/sections/develop-detail/DataTab/common";
 
-const getDefaultOptions = (isDark) => ({
+const getDefaultOptions = (isDark, axis) => ({
   chart: {
     type: "donut",
     background: "transparent",
     toolbar: {
       show: false,
     },
-    foreColor: isDark ? "#a1a1aa" : undefined,
+    foreColor: axis.foreColor,
   },
   theme: { mode: isDark ? "dark" : "light" },
   tooltip: { theme: isDark ? "dark" : "light" },
@@ -37,7 +39,7 @@ const getDefaultOptions = (isDark) => ({
       const color = opts.w.globals.colors[opts.seriesIndex];
       const value = opts.w.globals.seriesPercent[opts.seriesIndex];
       const percentage = value?.[0]?.toFixed(0);
-      return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;"><span style="width: 16px; height: 16px; background-color: ${color}"></span> <span>${seriesName}</span><span>${percentage}%</span></span>`;
+      return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;"><span style="width: 16px; height: 16px; background-color: ${escapeHtml(color)}"></span> <span>${escapeHtml(seriesName)}</span><span>${escapeHtml(percentage)}%</span></span>`;
     },
   },
 });
@@ -54,7 +56,10 @@ const DonutChart = ({
 }) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
-  const defaultOptions = useMemo(() => getDefaultOptions(isDark), [isDark]);
+  const defaultOptions = useMemo(
+    () => getDefaultOptions(isDark, chartAxisColors(theme)),
+    [isDark, theme],
+  );
   const chartRef = useRef(null);
   const [visibleSeries, setVisibleSeries] = useState([]);
 
@@ -100,7 +105,6 @@ const DonutChart = ({
               variant={"outlined"}
               {...(item.active && { color: "primary" })}
               sx={{
-                borderRadius: "4px",
                 color: "text.secondary",
                 ...((currentIndex != null || currentIndex != undefined) && {
                   padding: "8px",
@@ -120,7 +124,7 @@ const DonutChart = ({
               />
               {item.name}
               <TotalRowCount
-                value={item.totalCells}
+                value={item.total_cells}
                 sx={{ marginTop: "4px" }}
               />
             </Button>
@@ -154,13 +158,13 @@ const DonutChart = ({
             <Typography
               typography={"s1"}
               fontWeight={"fontWeightMedium"}
-              color="green.500"
+              color="status.success.fg"
             >
               {headerValue.map(cleanChoiceLabel).join(", ")}
               {/* {headerValue.map((item) => `${item} ${(headerData?.average[item])?.toFixed(0)}%`).join(", ")} */}
             </Typography>
             {visibleSeries?.length === 1 && (
-              <TotalRowCount value={visibleSeries?.[0]?.totalCells} />
+              <TotalRowCount value={visibleSeries?.[0]?.total_cells} />
             )}
           </Box>
           <CustomLegend />

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -92,8 +93,8 @@ func TestPlugin_NameAndPriority(t *testing.T) {
 	if p.Name() != "otel" {
 		t.Fatalf("Name() = %q, want otel", p.Name())
 	}
-	if p.Priority() != 999 {
-		t.Fatalf("Priority() = %d, want 999", p.Priority())
+	if p.Priority() != 34 {
+		t.Fatalf("Priority() = %d, want 34", p.Priority())
 	}
 }
 
@@ -150,7 +151,10 @@ func TestPlugin_FullSpanLifecycle(t *testing.T) {
 	assertAttr(t, s, "gen_ai.usage.total_tokens", 200)
 	assertAttr(t, s, "gen_ai.request.max_tokens", 1000)
 	assertAttr(t, s, "gen_ai.cost.total", 0.005)
-	assertAttr(t, s, "gen_ai.server.time_to_first_token", 0.12)
+	assertAttr(t, s, "gen_ai.server.time_to_first_token", 120)
+	if _, ok := s.Attributes["traceai.timing.server_ttft.unit"]; ok {
+		t.Fatal("ttft unit marker set; the platform reads the value as milliseconds")
+	}
 	assertAttr(t, s, "session.id", "session-1")
 	assertAttr(t, s, "user.id", "user-1")
 	assertAttr(t, s, "agentcc.request_id", "req-123")
@@ -163,6 +167,61 @@ func TestPlugin_FullSpanLifecycle(t *testing.T) {
 		t.Fatal("span should be ended")
 	}
 }
+
+// The time to first token goes out in milliseconds with no unit marker: the
+// platform reads the attribute as milliseconds, as the tracing SDKs send it.
+// A request with no first token carries neither.
+func TestPlugin_TTFTMillisecondsNoUnitMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ttft *time.Duration
+		want float64
+	}{
+		{name: "set", ttft: durationPtr(120 * time.Millisecond), want: 120},
+		{name: "set_sub_millisecond", ttft: durationPtr(1500 * time.Microsecond), want: 1.5},
+		{name: "unset"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exp := &captureExporter{}
+			p := NewWithExporter(exp, 1.0, true)
+			ctx := context.Background()
+
+			rc := newTestRC()
+			if tc.ttft != nil {
+				rc.Timings["ttft"] = *tc.ttft
+			}
+			p.ProcessRequest(ctx, rc)
+			p.ProcessResponse(ctx, rc)
+
+			spans := exp.Spans()
+			if len(spans) != 1 {
+				t.Fatalf("expected 1 span, got %d", len(spans))
+			}
+			attrs := spans[0].Attributes
+			value, hasValue := attrs["gen_ai.server.time_to_first_token"]
+			if unit, hasUnit := attrs["traceai.timing.server_ttft.unit"]; hasUnit {
+				t.Fatalf("ttft unit marker %v set; the platform reads the value as milliseconds", unit)
+			}
+			if tc.ttft == nil {
+				if hasValue {
+					t.Fatalf("no ttft recorded, but the span carries %v", value)
+				}
+				return
+			}
+			if !hasValue {
+				t.Fatal("ttft recorded, but the span carries no gen_ai.server.time_to_first_token")
+			}
+			if got, ok := value.(float64); !ok || got != tc.want {
+				t.Fatalf("gen_ai.server.time_to_first_token = %v (%T), want %v ms", value, value, tc.want)
+			}
+			if _, ok := attrs["agentcc.ttft_ms"]; ok {
+				t.Fatal("superseded agentcc.ttft_ms emitted alongside the conventional attribute")
+			}
+		})
+	}
+}
+
+func durationPtr(d time.Duration) *time.Duration { return &d }
 
 func TestPlugin_ErrorSpan(t *testing.T) {
 	exp := &captureExporter{}
@@ -263,6 +322,139 @@ func TestPlugin_CacheHitMetrics(t *testing.T) {
 	}
 	if m.CacheMisses != 1 {
 		t.Fatalf("CacheMisses = %d, want 1", m.CacheMisses)
+	}
+}
+
+func TestPlugin_GuardrailRefusalOmitsBodies(t *testing.T) {
+	p, _ := bodyPlugin(t, true)
+	rc := rcWithBodies()
+	rc.Flags.GuardrailTriggered = true
+	rc.Flags.GuardrailRefused = true
+	rc.Flags.ShortCircuited = true
+	rc.AddError(models.ErrGuardrailBlocked("blocked", "request declined"))
+	attrs := runOnce(p, rc)
+	if attrs["agentcc.guardrail_triggered"] != true {
+		t.Fatal("expected a refusal span")
+	}
+	for key := range attrs {
+		if strings.HasPrefix(key, "input.") || strings.HasPrefix(key, "output.") || strings.Contains(key, ".message.") {
+			t.Errorf("refused span included body attribute %q", key)
+		}
+	}
+}
+
+func TestPlugin_GuardrailRefusalOmitsCallerAttributesAndEndpointInput(t *testing.T) {
+	for _, includeBodies := range []bool{false, true} {
+		t.Run(fmt.Sprintf("include_bodies=%v", includeBodies), func(t *testing.T) {
+			exp := &captureExporter{}
+			p := New(config.OTelConfig{
+				Enabled:        true,
+				SampleRate:     1.0,
+				IncludeBodies:  includeBodies,
+				CaptureHeaders: []string{"x-custom-*"},
+			})
+			p.exporter = exp
+
+			rc := rcWithBodies()
+			rc.EndpointType = "speech"
+			rc.SpeechRequest = &models.SpeechRequest{
+				Model: "tts-1",
+				Input: "spoken caller text",
+			}
+			rc.Metadata["tenant_note"] = "caller-dimension"
+			rc.CustomMetadataKeys = []string{"tenant_note"}
+			rc.CallerExtras = map[string]any{
+				"custom_prompt": "extra-body-value",
+			}
+			rc.RequestHeaders = http.Header{
+				"X-Custom-Note": []string{"header-value"},
+			}
+
+			// ProcessRequest runs at priority 34 before pre-stage guardrails (priority 50).
+			p.ProcessRequest(context.Background(), rc)
+
+			// Pre-stage guardrail refuses and short-circuits the request.
+			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
+			rc.Flags.ShortCircuited = true
+			rc.AddError(models.ErrGuardrailBlocked("blocked", "request declined"))
+
+			p.ProcessResponse(context.Background(), rc)
+
+			spans := exp.Spans()
+			if len(spans) != 1 {
+				t.Fatalf("got %d spans, want 1", len(spans))
+			}
+			attrs := spans[0].Attributes
+			if attrs["agentcc.guardrail_triggered"] != true {
+				t.Fatal("expected agentcc.guardrail_triggered=true on refusal span")
+			}
+			for key := range attrs {
+				if strings.HasPrefix(key, "input.") ||
+					strings.HasPrefix(key, "output.") ||
+					strings.Contains(key, ".message.") ||
+					strings.HasPrefix(key, "agentcc.body.") ||
+					key == "metadata" ||
+					strings.HasPrefix(key, "agentcc.metadata.") ||
+					strings.HasPrefix(key, "http.request.header.") ||
+					key == "gen_ai.audio.transcript" {
+					t.Errorf("refused span included disallowed attribute %q=%v", key, attrs[key])
+				}
+			}
+		})
+	}
+}
+
+func TestPlugin_CacheHitReportsExplicitZeroCost(t *testing.T) {
+	tests := []struct {
+		name        string
+		cacheStatus string
+		cacheFlag   bool
+		metaCost    string
+		wantSet     bool
+		wantCost    float64
+	}{
+		{name: "exact hit without cost metadata", cacheStatus: "hit_exact", cacheFlag: true, wantSet: true, wantCost: 0.0},
+		{name: "exact hit reports zero despite metadata", cacheStatus: "hit_exact", cacheFlag: true, metaCost: "0.0123", wantSet: true, wantCost: 0.0},
+		{name: "semantic hit preserves recorded cost", cacheStatus: "hit_semantic", cacheFlag: true, metaCost: "0.0123", wantSet: true, wantCost: 0.0123},
+		{name: "conditional hit reports zero cost", cacheStatus: "hit_conditional", cacheFlag: true, wantSet: true, wantCost: 0.0},
+		{name: "cache flag alone reports zero cost", cacheFlag: true, wantSet: true, wantCost: 0.0},
+		{name: "cache miss preserves computed cost", cacheStatus: "miss", metaCost: "0.0042", wantSet: true, wantCost: 0.0042},
+		{name: "cache miss without cost leaves attribute unset", cacheStatus: "miss", wantSet: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			exp := &captureExporter{}
+			p := NewWithExporter(exp, 1.0, true)
+			rc := newTestRC()
+			rc.Flags.CacheHit = tt.cacheFlag
+			if tt.cacheStatus != "" {
+				rc.Metadata["cache_status"] = tt.cacheStatus
+			}
+			if tt.metaCost != "" {
+				rc.Metadata["cost"] = tt.metaCost
+			}
+
+			p.ProcessRequest(context.Background(), rc)
+			p.ProcessResponse(context.Background(), rc)
+
+			spans := exp.Spans()
+			if len(spans) != 1 {
+				t.Fatalf("expected 1 span, got %d", len(spans))
+			}
+			got, ok := spans[0].Attributes["gen_ai.cost.total"]
+			if ok != tt.wantSet {
+				t.Fatalf("gen_ai.cost.total set = %v (val=%v), want %v", ok, got, tt.wantSet)
+			}
+			if !tt.wantSet {
+				return
+			}
+			val, isFloat := got.(float64)
+			if !isFloat || val != tt.wantCost {
+				t.Fatalf("gen_ai.cost.total = %#v (%T), want float64(%v)", got, got, tt.wantCost)
+			}
+		})
 	}
 }
 
@@ -567,6 +759,7 @@ func TestPlugin_SpanKindPerEndpoint(t *testing.T) {
 		{"translation", "llm"},
 		{"ocr", "llm"},
 		{"video", "llm"},
+		{"decision", "evaluator"},
 	}
 
 	for _, e := range endpoints {

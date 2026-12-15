@@ -13,10 +13,15 @@ import CustomPopover from "src/components/custom-popover";
 import SvgColor from "../../../../components/svg-color";
 
 const LabelBgColorMapper = {
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (annotation label type)
   numeric: "#007AFF26",
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (annotation label type)
   text: "#7857FC26",
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (annotation label type)
   categorical: "#4CAF5033",
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (annotation label type)
   thumbs_up_down: "#FF98004D",
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (annotation label type)
   star: "#CF6BE84D",
 };
 
@@ -46,7 +51,7 @@ const AnnotationFieldWrapper = ({
       label: "Delete",
       icon: "/assets/icons/ic_delete.svg",
       action: onDeleteLabelClick,
-      color: "red.500",
+      color: "text.primary",
     },
   ];
   const [open, setOpen] = useState(defaultOpen);
@@ -148,7 +153,7 @@ const AnnotationFieldWrapper = ({
         >
           <Typography
             variant="body2"
-            sx={{ color: "text.primary", fontWeight: "bold" }}
+            sx={{ color: "text.primary", fontWeight: "600" }}
           >
             {index + 1}
           </Typography>
@@ -197,21 +202,23 @@ const AnnotationFieldWrapper = ({
                     action.action?.();
                     setActionsButtonsOpen(null);
                   }}
-                  sx={{
-                    display: "flex",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 0.5,
-                    color: action.color,
-                  }}
                 >
-                  <SvgColor src={action.icon} sx={{ width: 16, height: 16 }} />
-                  <Typography
-                    typography={"s2_1"}
-                    fontWeight={"fontweightMedium"}
+                  <Box
+                    component="span"
+                    sx={{
+                      display: "inline-flex",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 0.5,
+                      color: action.color,
+                    }}
                   >
+                    <SvgColor
+                      src={action.icon}
+                      sx={{ width: 16, height: 16 }}
+                    />
                     {action?.label}
-                  </Typography>
+                  </Box>
                 </MenuItem>
               ))}
             </CustomPopover>
@@ -222,14 +229,15 @@ const AnnotationFieldWrapper = ({
               sx={{
                 display: "flex", // Use flex to align items horizontally
                 alignItems: "center", // Vertically center align the icon and text
-                boxShadow: 2,
+                border: "1px solid",
+                borderColor: "divider",
                 padding: "1px 5px",
-                borderRadius: "5px",
+                borderRadius: "6px",
                 marginRight: 1,
               }}
             >
               <Iconify
-                icon="mingcute:command-line"
+                icon="solar:code-linear"
                 color="text.primary"
                 width={16}
                 style={{ marginRight: "5px" }}
@@ -241,7 +249,7 @@ const AnnotationFieldWrapper = ({
             <Box>
               <IconButton onClick={() => setOpen(!open)}>
                 <Iconify
-                  icon="eva:arrow-ios-downward-fill"
+                  icon="solar:alt-arrow-down-linear"
                   color="text.primary"
                   width={20}
                   style={{

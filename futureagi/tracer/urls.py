@@ -12,15 +12,28 @@ from tracer.views.annotation import (
     GetAnnotationLabelsView,
     TraceAnnotationView,
 )
+from tracer.views.bulk_export import BulkExportCreateView, BulkExportDetailView
 from tracer.views.charts import ChartsView
 from tracer.views.custom_eval_config import CustomEvalConfigView
 from tracer.views.dashboard import DashboardViewSet, DashboardWidgetViewSet
 from tracer.views.dataset import DatasetView
+from tracer.views.derived_metric import DerivedMetricRunViewSet, DerivedMetricViewSet
+from tracer.views.embedding_projection import EmbeddingProjectionView
 from tracer.views.error_analysis import (
     TraceErrorAnalysisView,
     TraceErrorTaskView,
 )
 from tracer.views.eval_task import EvalTaskView
+from tracer.views.eval_task_dataset_source import (
+    EvalTaskDatasetProgressView,
+    EvalTaskDatasetRunView,
+    EvalTaskDatasetSourceCreateView,
+)
+from tracer.views.export_schedule import (
+    ExportScheduleConnectionTestView,
+    ExportScheduleDetailView,
+    ExportScheduleListView,
+)
 from tracer.views.feed import (
     CreateLinearIssueView,
     FeedDeepAnalysisView,
@@ -35,14 +48,55 @@ from tracer.views.feed import (
     FeedTrendsView,
     LinearTeamsView,
 )
+from tracer.views.feed.escalation_settings import FeedEscalationSettingsView
 from tracer.views.imagine_analysis import ImagineAnalysisView
+from tracer.views.insights import (
+    InsightConfigDetailView,
+    InsightConfigListView,
+    InsightDraftView,
+    InsightEstimateView,
+    InsightPreviewView,
+    InsightRunAskView,
+    InsightRunCreateView,
+    InsightRunDetailView,
+    InsightRunMediaView,
+    InsightRunStopView,
+    InsightRunUnitsView,
+)
+from tracer.views.insights_evidence import InsightEvidenceView
+from tracer.views.instant_eval import InstantEvalRunsView
+from tracer.views.instant_eval_scale import (
+    InstantEvalControlView,
+    InstantEvalEstimateView,
+    InstantEvalExportView,
+    InstantEvalRowsView,
+    InstantEvalStartView,
+    InstantEvalSummaryView,
+)
 from tracer.views.monitor import UserAlertMonitorLogView, UserAlertMonitorView
 from tracer.views.observability_provider import ObservabilityProviderViewSet
 from tracer.views.observation_span import ObservationSpanView
+from tracer.views.observe_comment import (
+    ObserveCommentCountsView,
+    ObserveCommentDetailView,
+    ObserveCommentListView,
+)
+from tracer.views.observe_media import ObserveMediaCollectorView, ObserveMediaUrlView
+from tracer.views.omega_deployments import (
+    urlpatterns as omega_deployment_urlpatterns,
+)
 from tracer.views.otlp import OTLPHealthView
+from tracer.views.otlp_forwarding import (
+    ProjectOtlpForwardingTestView,
+    ProjectOtlpForwardingView,
+)
 from tracer.views.project import ProjectView
 from tracer.views.project_version import ProjectVersionView
 from tracer.views.replay_session import ReplaySessionView
+from tracer.views.run_summary import (
+    ProjectRunSummaryBatchView,
+    ProjectRunSummaryView,
+)
 from tracer.views.saved_view import SavedViewViewSet
 from tracer.views.shared_link import (
     SharedIssueSidebarView,
@@ -50,6 +104,7 @@ from tracer.views.shared_link import (
     resolve_shared_issue_trace,
     resolve_shared_link,
 )
+from tracer.views.sql_query import SavedSQLQueryViewSet, SQLQueryViewSet
 from tracer.views.trace import GetUserCodeExampleView, TraceView, UsersView
 from tracer.views.trace_grouping import (
     AcknowledgeGroupingOutboxView,
@@ -80,8 +135,18 @@ from tracer.views.trace_severity import (
     ReserveSeverityView,
     SettleSeverityView,
 )
+from tracer.views.trace_skills import TraceSkillsView
+from tracer.views.why import (
+    WhyChangePointsView,
+    WhyCompareView,
+    WhyEventsView,
+    WhySeriesView,
+)
 
 router = DefaultRouter()
+
+router.register(r"sql-query", SQLQueryViewSet, basename="sql-query")
+router.register(r"saved-sql-query", SavedSQLQueryViewSet, basename="saved-sql-query")
 
 router.register(r"project", ProjectView, basename="project")
 router.register(r"project-version", ProjectVersionView, basename="project-version")
@@ -106,8 +171,103 @@ router.register(r"replay-session", ReplaySessionView, basename="replay-session")
 router.register(r"saved-views", SavedViewViewSet, basename="saved-view")
 router.register(r"shared-links", SharedLinkViewSet, basename="shared-link")
 router.register(r"dashboard", DashboardViewSet, basename="dashboard")
+router.register(r"derived-metrics", DerivedMetricViewSet, basename="derived-metric")
+router.register(
+    r"derived-metric-runs", DerivedMetricRunViewSet, basename="derived-metric-run"
+)
 
 urlpatterns = [
+    path(
+        "trace/skill-projection/",
+        TraceSkillsView.as_view(),
+        name="trace-skill-projection",
+    ),
+    path(
+        "observe-comments/",
+        ObserveCommentListView.as_view(),
+        name="observe-comment-list",
+    ),
+    path(
+        "observe-comments/counts/",
+        ObserveCommentCountsView.as_view(),
+        name="observe-comment-counts",
+    ),
+    path(
+        "observe-comments/<uuid:comment_id>/",
+        ObserveCommentDetailView.as_view(),
+        name="observe-comment-detail",
+    ),
+    path(
+        "observe-media/<uuid:media_id>/url/",
+        ObserveMediaUrlView.as_view(),
+        name="observe-media-url",
+    ),
+    path(
+        "project/<uuid:project_id>/otlp-forwarding/",
+        ProjectOtlpForwardingView.as_view(),
+        name="project-otlp-forwarding",
+    ),
+    path(
+        "project/<uuid:project_id>/otlp-forwarding/test/",
+        ProjectOtlpForwardingTestView.as_view(),
+        name="project-otlp-forwarding-test",
+    ),
+    path(
+        "project/run-summary/",
+        ProjectRunSummaryBatchView.as_view(),
+        name="project-run-summary-batch",
+    ),
+    path(
+        "project/<uuid:project_id>/run-summary/",
+        ProjectRunSummaryView.as_view(),
+        name="project-run-summary",
+    ),
+    path(
+        "internal/observe-media/",
+        ObserveMediaCollectorView.as_view(),
+        name="observe-media-collector",
+    ),
+    path(
+        "export-schedules/",
+        ExportScheduleListView.as_view(),
+        name="export-schedule-list",
+    ),
+    path(
+        "export-schedules/test-connection/",
+        ExportScheduleConnectionTestView.as_view(),
+        name="export-schedule-test-connection",
+    ),
+    path(
+        "export-schedules/<uuid:schedule_id>/",
+        ExportScheduleDetailView.as_view(),
+        name="export-schedule-detail",
+    ),
+    path("bulk-exports/", BulkExportCreateView.as_view(), name="bulk-export-create"),
+    path(
+        "bulk-exports/<uuid:job_id>/",
+        BulkExportDetailView.as_view(),
+        name="bulk-export-detail",
+    ),
+    path(
+        "embedding-projection/",
+        EmbeddingProjectionView.as_view(),
+        name="embedding-projection",
+    ),
+    path(
+        "eval-task/dataset-source/",
+        EvalTaskDatasetSourceCreateView.as_view(),
+        name="eval-task-dataset-source",
+    ),
+    path(
+        "eval-task/<uuid:task_id>/dataset-run/",
+        EvalTaskDatasetRunView.as_view(),
+        name="eval-task-dataset-run",
+    ),
+    path(
+        "eval-task/<uuid:task_id>/dataset-progress/",
+        EvalTaskDatasetProgressView.as_view(),
+        name="eval-task-dataset-progress",
+    ),
     path("alerts/", AlertView.as_view(), name="alerts"),
     path("alerts/options/", AlertOptionsView.as_view(), name="alert-options"),
     path(
@@ -232,6 +392,90 @@ urlpatterns = [
     ),
     # Imagine analysis — trigger + poll for dynamic analysis results
     path("imagine-analysis/", ImagineAnalysisView.as_view(), name="imagine-analysis"),
+    path(
+        "insights/configs/",
+        InsightConfigListView.as_view(),
+        name="insight-configs",
+    ),
+    path(
+        "insights/configs/<uuid:config_id>/",
+        InsightConfigDetailView.as_view(),
+        name="insight-config-detail",
+    ),
+    path("insights/draft/", InsightDraftView.as_view(), name="insight-draft"),
+    path("insights/preview/", InsightPreviewView.as_view(), name="insight-preview"),
+    path("insights/estimate/", InsightEstimateView.as_view(), name="insight-estimate"),
+    path("insights/runs/", InsightRunCreateView.as_view(), name="insight-runs"),
+    path(
+        "insights/runs/<uuid:run_id>/",
+        InsightRunDetailView.as_view(),
+        name="insight-run-detail",
+    ),
+    path(
+        "insights/runs/<uuid:run_id>/stop/",
+        InsightRunStopView.as_view(),
+        name="insight-run-stop",
+    ),
+    path(
+        "insights/runs/<uuid:run_id>/units/",
+        InsightRunUnitsView.as_view(),
+        name="insight-run-units",
+    ),
+    path(
+        "insights/runs/<uuid:run_id>/media/",
+        InsightRunMediaView.as_view(),
+        name="insight-run-media",
+    ),
+    path(
+        "insights/runs/<uuid:run_id>/ask/",
+        InsightRunAskView.as_view(),
+        name="insight-run-ask",
+    ),
+    # The Insights agent's evidence broker (PROTOCOL_V2): no trailing slash,
+    # the agent posts to <base>/<op>.
+    *(
+        path(
+            f"internal/insights/evidence/{op}",
+            InsightEvidenceView.as_view(op=op),
+            name=f"insight-evidence-{op}",
+        )
+        for op in ("manifest", "fields", "media")
+    ),
+    path(
+        "instant-eval/runs/",
+        InstantEvalRunsView.as_view(),
+        name="instant-eval-runs",
+    ),
+    path(
+        "instant-eval/estimate/",
+        InstantEvalEstimateView.as_view(),
+        name="instant-eval-estimate",
+    ),
+    path(
+        "instant-eval/start/",
+        InstantEvalStartView.as_view(),
+        name="instant-eval-start",
+    ),
+    path(
+        "instant-eval/summary/",
+        InstantEvalSummaryView.as_view(),
+        name="instant-eval-summary",
+    ),
+    path(
+        "instant-eval/rows/",
+        InstantEvalRowsView.as_view(),
+        name="instant-eval-rows",
+    ),
+    path(
+        "instant-eval/export/",
+        InstantEvalExportView.as_view(),
+        name="instant-eval-export",
+    ),
+    path(
+        "instant-eval/control/",
+        InstantEvalControlView.as_view(),
+        name="instant-eval-control",
+    ),
     # Agent graph — explicit path because @action doesn't register reliably with Granian reload
     path(
         "trace/agent_graph/",
@@ -285,6 +529,11 @@ urlpatterns = [
         name="trace-error-task",
     ),
     # Error Feed API
+    path(
+        "feed/escalation-settings/",
+        FeedEscalationSettingsView.as_view(),
+        name="feed-escalation-settings",
+    ),
     path("feed/issues/", FeedListView.as_view(), name="feed-issues-list"),
     path("feed/issues/stats/", FeedStatsView.as_view(), name="feed-issues-stats"),
     path(
@@ -376,5 +625,16 @@ urlpatterns = [
         DashboardWidgetViewSet.as_view({"post": "duplicate_widget"}),
         name="dashboard-widget-duplicate",
     ),
+    path("why/events/", WhyEventsView.as_view(), name="why-events"),
+    path("why/series/", WhySeriesView.as_view(), name="why-series"),
+    path(
+        "why/change-points/",
+        WhyChangePointsView.as_view(),
+        name="why-change-points",
+    ),
+    path("why/compare/", WhyCompareView.as_view(), name="why-compare"),
+    # Omega deployment Observe link and run-event intake. The view module owns
+    # the paths and the role/ownership checks; mounting them here makes them live.
+    *omega_deployment_urlpatterns,
     *router.urls,
 ]

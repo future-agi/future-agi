@@ -14,8 +14,8 @@ count on their own), or of a module-level template, that matches
 ``READS_A_TABLE`` or builds the hourly rollup source. A file is never filed as
 a whole: one file mixes readers of several kinds.
 
-The scan only reads source files. The one case that counts Postgres rows is the
-only one that opens a connection, and it replaces the exporter boundary.
+The scan only reads source files. The row-inventory cases use real Postgres;
+the simulated-run scenario replaces only the exporter boundary.
 """
 
 from __future__ import annotations
@@ -148,7 +148,11 @@ _NEVER_WALKED = {"node_modules", "__pycache__", "site-packages", "venv"}
 
 
 def reads_a_table(text):
-    return bool(READS_A_TABLE.search(text)) or HOURLY_ROLLUP_SOURCE in text
+    return (
+        bool(READS_A_TABLE.search(text))
+        or HOURLY_ROLLUP_SOURCE in text
+        or ("_dedup_sql(" in text and "include_heavy=" in text)
+    )
 
 
 def is_test_file(relative):
@@ -695,6 +699,10 @@ _SESSION_OR_USER = filed(
         "in"
     ),
 )
+_SESSION_RECORDING_EVIDENCE = filed(
+    PROJECT_SET,
+    why="session list recording evidence, for the project ids the list view passes in",
+)
 _SESSION_USER_SURVIVOR_MAP = filed(
     NO_SPAN_TABLE,
     why="survivor map of renamed session and user ids",
@@ -748,6 +756,15 @@ _TRACE_PROJECT_SCOPE = filed(
 # Every entry is decided: a reader is filed under the category whose claim holds,
 # with a reason, and a reader nobody filed fails the case that reads this table.
 _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
+    "accounts.user_onboard": {
+        "_write_demo_trace_to_clickhouse": filed(
+            BY_ID_ALONE,
+            why=(
+                "demo publication reads the span ids of the one demo trace it is "
+                "given before inserting, so a retried publication cannot double them"
+            ),
+        ),
+    },
     "agentic_eval.core.database.ch_vector": {
         "ClickHouseVectorDB.fetch_all_vectors": _EMBEDDING_STORE,
         "ClickHouseVectorDB.fetch_vector_by_id": _EMBEDDING_STORE,
@@ -755,6 +772,25 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ClickHouseVectorDB.get_random_examples": _EMBEDDING_STORE,
         "ClickHouseVectorDB.vector_similarity_search": _EMBEDDING_STORE,
         "ClickHouseVectorDB.vector_similarity_search_with_threshold": _EMBEDDING_STORE,
+    },
+    "ee.agenthub.insights.evidence": {
+        **{
+            f"EvidenceQueryBuilder.{name}": filed(
+                BY_ID_ALONE,
+                why=(
+                    "reads the spans of the sessions, users or traces a report run "
+                    "sampled, for the evidence broker, pinned to the run's project; "
+                    "a run is only created for a project its view took from a "
+                    "project manager"
+                ),
+            )
+            for name in (
+                "content_query",
+                "identity_query",
+                "roster_query",
+                "trace_stats_query",
+            )
+        },
     },
     "ee.agenthub.traceerroragent.error_cluster": {
         (
@@ -837,15 +873,51 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "model_hub.selectors.eval_usage": {
         "_latest_usage_slice": filed(
             NO_SPAN_TABLE,
-            ROW_DRIVEN,
+            PROJECT_SET,
             why=(
-                "the eval usage page reads the API call log through the project scope "
-                "of each run's trace, for the projects of the eval configs of the "
-                "template (a join through the config's project, which uses no "
-                "manager)"
+                "the eval usage page reads the API call log and lists a run's trace "
+                "log by the project the log recorded; an older log, which recorded "
+                "none, by the projects holding a config of the template. Both stay "
+                "within the project ids its view passes in (the caller's readable "
+                "projects, from the project manager in readable_source_projects)"
             ),
             table="usage_apicalllog",
-            row="tracer.CustomEvalConfig",
+        ),
+    },
+    "model_hub.utils.optimization_feedback": {
+        "_FEEDBACK_VECTOR_IDS_QUERY": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "looks up the feedback vector ids of an explicit set of feedback "
+                "rows, for one eval, before a similarity search limited to them"
+            ),
+            table="feedbacks",
+        ),
+    },
+    "model_hub.services.skills_hub.v11.adoption": {
+        "adoption_summary": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "Skills adoption summary: its FROM templates are the quoted "
+                "Postgres tables of the skill, workspace, label, label event, "
+                "daily usage and version models, scoped to the caller's "
+                "organization and workspace"
+            ),
+            table=(
+                "HubSkill, Workspace, HubSkillLabel, HubSkillLabelEvent, "
+                "HubSkillUsageDaily and HubSkillVersion"
+            ),
+        ),
+    },
+    "model_hub.services.skills_hub.v12.trace_source": {
+        "read_trace_source": filed(
+            PROJECT_SET,
+            why=(
+                "context capture reads one span by project, trace, span id and "
+                "start hour; authorize_trace_source first resolves the project "
+                "through Project.no_workspace_objects in the caller's organization "
+                "and workspace, a manager that never returns a simulation project"
+            ),
         ),
     },
     "model_hub.utils.clickhouse": {
@@ -869,6 +941,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="usage_apicalllog",
         ),
     },
+    "simulate.services.harness_releases": {
+        "_world_tables": filed(
+            NO_SPAN_TABLE,
+            why="lists the tables of a release's own SQLite world file",
+            table="world.sqlite",
+        ),
+    },
     "simulate.services.preview_pagination": {
         "_read_revision_state": filed(
             NO_SPAN_TABLE,
@@ -876,6 +955,23 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table=(
                 "simulate_run_test, simulate_test_execution and simulate_call_execution"
             ),
+        ),
+    },
+    "simulate.services.production_project": {
+        "project_has_traces": filed(
+            PROJECT_SET,
+            why=(
+                "AgentDefinitionDetailView's bounded boolean trace-presence check, "
+                "read from trace_count_rollup with spans fallback for an agent's "
+                "non-simulation production_project filtered via Project.no_workspace_objects"
+            ),
+        ),
+    },
+    "simulate.services.eval_analytics": {
+        "eval_keys": filed(
+            NO_SPAN_TABLE,
+            why="lists the eval keys of a run's call execution rows",
+            table="CallExecution and SimulateEvalConfig",
         ),
     },
     "simulate.services.run_results_v3_queries": {
@@ -891,6 +987,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="run results scan reads call execution and scenario rows",
             table="CallExecution and Scenarios",
         ),
+        "_VERDICTS_SCAN_SQL": filed(
+            NO_SPAN_TABLE,
+            why="run verdicts scan reads call execution and hosted harness rows",
+            table="CallExecution, HostedHarnessScenario, HostedHarnessExecution, HostedHarnessJob",
+        ),
     },
     "simulate.services.run_traces_v3": {
         "run_traces_sql": filed(
@@ -900,17 +1001,57 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "caller who can read the run (see the callers map)"
             ),
         ),
+        "run_trace_roots_sql": filed(
+            HIDDEN_ON_PURPOSE,
+            why=(
+                "root spans of a call's traces in the hidden project of a run's "
+                "agent, for trace ids already proven owned by that call (see the "
+                "callers map)"
+            ),
+        ),
+        "run_usage_sql": filed(
+            HIDDEN_ON_PURPOSE,
+            why=(
+                "each call's model calls in the hidden project of a run's agent, "
+                "for a fix that checks its own runs (see the callers map)"
+            ),
+        ),
     },
     "tfc.deployment_telemetry.ch_counts": {
         "count_spans": _TELEMETRY_COUNTS,
         "count_traces": _TELEMETRY_COUNTS,
         "ingesting_project_ids": _TELEMETRY_COUNTS,
     },
+    "tfc.management.commands.reconcile_oss_upgrade_data": {
+        "reconcile_monitor_delivery_credentials": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "upgrade reconciliation checks slack_webhook_url and webhook_url "
+                "for plaintext"
+            ),
+            table="UserAlertMonitor",
+        ),
+    },
+    "tracer.benchmarks.skills_cohort_summary_benchmark": {
+        "seed": filed(
+            NOT_A_USER_READ,
+            why=(
+                "offline benchmark: counts the rows it just seeded into its own "
+                "test database"
+            ),
+        ),
+    },
     "tracer.management.commands.backfill_eval_score": {
         "_AFFECTED_COUNT": filed(
             NO_SPAN_TABLE,
             why="operator backfill of an eval score column",
             table="usage_apicalllog",
+        ),
+    },
+    "tracer.management.commands.eval_sampling_overflow_audit": {
+        "residency_statement": filed(
+            NOT_A_USER_READ,
+            why="operator-only sampling audit: counts attribute residency in one explicitly scoped project and time slice",
         ),
     },
     "tracer.management.commands.recreate_clickhouse_mv": {
@@ -921,6 +1062,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "source table"
             ),
             table="tracer_eval_logger",
+        ),
+    },
+    "tracer.models.monitor": {
+        "backfill_encrypted_monitor_webhooks": filed(
+            NO_SPAN_TABLE,
+            why="encryption backfill reads slack_webhook_url and webhook_url",
+            table="UserAlertMonitor",
         ),
     },
     "tracer.queries.error_analysis": {
@@ -1027,7 +1175,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="health check compares Postgres with the change-data-capture tables",
             table="tracer_trace, trace_session and tracer_eval_logger",
         ),
-        "ConsistencyChecker.get_cdc_lag": _CDC_LAG_CHECK,
+        "ConsistencyChecker._latest_sync": _CDC_LAG_CHECK,
+        "ConsistencyChecker._sample_source": _CDC_LAG_CHECK,
     },
     "tracer.services.clickhouse.eval_logger_table": {
         "latest_completed_eval_rows": filed(
@@ -1054,6 +1203,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_finite_survivor_map_ctes": _SESSION_OR_USER,
         "_latest_session_rows_sql": _SESSION_OR_USER,
         "_session_aggregate_source_sql": _SESSION_OR_USER,
+        "_session_member_usage_sql": _SESSION_OR_USER,
         "_session_numeric_absence_probe_sql": _SESSION_OR_USER,
         "_user_aggregate_source_sql": filed(
             NO_SPAN_TABLE,
@@ -1074,6 +1224,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.graph_dispatch": {
+        "_fetch_direct_raw_system_metric_graph": filed(
+            PROJECT_SET,
+            why="trace traffic counts live roots for the requested project and time window",
+        ),
         "_finite_eval_rows": filed(
             NO_SPAN_TABLE,
             why="dead code: reached only from _finite_eval_graph, which nothing calls",
@@ -1191,6 +1345,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="tracer_eval_logger and traces",
         ),
+        "DashboardQueryBuilder._eval_root_rows": _DASHBOARD_SOURCE,
+        "DashboardQueryBuilder._eval_root_witnesses": _DASHBOARD_SOURCE,
         "DashboardQueryBuilder._spans_source": _DASHBOARD_SOURCE,
         "_resolved_spans_source": _DASHBOARD_SOURCE,
         "_touched_survivor_map_subquery": _SURVIVOR_MAP,
@@ -1201,12 +1357,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ErrorAnalysisQueryBuilder._build_time_series": _NO_LIVE_CALLER_ERROR_ANALYSIS,
     },
     "tracer.services.clickhouse.query_builders.eval_metrics": {
-        "EvalMetricsQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_pass_fail_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_score_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
-        "EvalMetricsQueryBuilder._filter_fragment": filed(
+        "EvalMetricsRawQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._filter_fragment": filed(
             PROJECT_SET,
             why=(
                 "superseded: the eval chart builds only EvalMetricsQueryBuilderV2 "
@@ -1228,12 +1384,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             "ClickHouseFilterBuilder._build_eval_condition.<locals>.eval_value_subquery"
         ): _EVAL_FILTER_LEAF,
         "ClickHouseFilterBuilder._build_has_eval_condition": _EVAL_FILTER_LEAF,
+        "ClickHouseFilterBuilder._has_eval_root_window_clauses": filed(
+            PROJECT_SET,
+            why=(
+                "has-eval seed bound: root spans of the builder's project ids inside "
+                "the seed's own root window, never a filter"
+            ),
+        ),
         "ClickHouseFilterBuilder._build_native_trace_tags_condition": filed(
             NO_SPAN_TABLE,
             why="trace tag filter leaf",
             table="tracer_trace",
         ),
         "ClickHouseFilterBuilder._build_system_metric_condition": _FILTER_LEAF,
+        "ClickHouseFilterBuilder._build_skill_conditions": _FILTER_LEAF,
+        "ClickHouseFilterBuilder._skill_candidate_filter": _FILTER_LEAF,
+        "ClickHouseFilterBuilder._skill_replay_sql": _FILTER_LEAF,
+        "ClickHouseFilterBuilder._skill_key_page_sql": _FILTER_LEAF,
+        "ClickHouseFilterBuilder.skill_live_rows_sql": _FILTER_LEAF,
         "ClickHouseFilterBuilder._candidate_trace_filter": _FILTER_LEAF,
         "ClickHouseFilterBuilder._enduser_dimension_id_subquery": filed(
             NO_SPAN_TABLE,
@@ -1253,6 +1421,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "physical row and carry no attribute"
             ),
         ),
+        "trace_count_state_source": filed(
+            PROJECT_SET,
+            why=(
+                "hourly trace-count states of the dashboard's project ids: the "
+                "rollup for whole hours, root spans for the partial edge hours"
+            ),
+        ),
     },
     "tracer.services.clickhouse.query_builders.latest_filter_predicates": {
         "latest_span_membership_source_sql": filed(
@@ -1260,6 +1435,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "membership source the graph compiler's trace clause reads, for the "
                 "chart's project ids"
+            ),
+        ),
+        "with_simulation_filter": filed(
+            PROJECT_SET,
+            why=(
+                "trace-level simulation-mark exclusion/isolation subquery appended to "
+                "legacy trace-list/count queries for the request's project scope"
             ),
         ),
     },
@@ -1304,9 +1486,46 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             "SessionListQueryBuilder._build_session_user_membership_clause"
         ): _SESSION_OR_USER,
         "SessionListQueryBuilder._build_user_presence_clause": _SESSION_OR_USER,
+        "SessionListQueryBuilder._candidate_member_identities_ctes": _SESSION_OR_USER,
+        "SessionListQueryBuilder._candidate_root_identities_cte": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_session_ctes": _SESSION_OR_USER,
         "SessionListQueryBuilder._seed_witness_identity_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_from_where": _SESSION_OR_USER,
+        "SessionListQueryBuilder._session_member_ctes": filed(
+            PROJECT_SET,
+            why=(
+                "latest live member replay and child-inclusive usage for sessions "
+                "scoped by the list view's project ids; shared by filtering and hydration"
+            ),
+        ),
+        "SessionListQueryBuilder._member_trace_usage_select": filed(
+            PROJECT_SET,
+            why=(
+                "per-trace usage reducer over the latest live member rows a caller "
+                "supplies (the list's physical replay or the sampling snapshot); "
+                "adds no read, and groups every row by its project"
+            ),
+        ),
+        "SessionListQueryBuilder._session_usage_rollup_select": filed(
+            PROJECT_SET,
+            why=(
+                "session roll-up over per-trace usage rows a caller supplies; "
+                "adds no read, and groups every row by its project"
+            ),
+        ),
+        "SessionListQueryBuilder._snapshot_session_usage_select": filed(
+            PROJECT_SET,
+            ROW_DRIVEN,
+            why=(
+                "child-aware session usage over the sampling snapshot; only "
+                "SamplingQuery._source reaches it, through the session builder it "
+                "creates for the previewed or stored EvalTask's project. Task "
+                "creation resolves Project.objects, which excludes hidden projects, "
+                "and simulation creates no EvalTask. The read is fenced by the "
+                "builder's project_where like every list read"
+            ),
+            row="tracer.EvalTask",
+        ),
         "SessionListQueryBuilder.build_filter_anchor_probe": _SESSION_OR_USER,
         "SessionListQueryBuilder.build_filter_seed_page": _SESSION_OR_USER,
         "SessionListQueryBuilder.build_page_hydration_query": _SESSION_OR_USER,
@@ -1333,6 +1552,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "SpanListQueryBuilder.build_filter_seed_page": _SEED_PAGE,
         "SpanListQueryBuilder.build_id_query": _LEGACY_PAGE_STATEMENT,
     },
+    "tracer.services.clickhouse.query_builders.graph_monetary_usage": {
+        "graph_monetary_rows_sql": filed(
+            PROJECT_SET,
+            why="reduces only the latest-live source fenced by each graph caller's authorized project; parent evidence is grouped by project and trace",
+        ),
+    },
     "tracer.services.clickhouse.query_builders.time_series": {
         "TimeSeriesQueryBuilder._build_agg_query": _PROJECT_CHART_STATEMENT,
         "TimeSeriesQueryBuilder._build_exact_raw_query": _EXACT_CHART_STATEMENT,
@@ -1340,12 +1565,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "TimeSeriesQueryBuilder._exact_latest_scalar_source": _EXACT_CHART_STATEMENT,
         "TimeSeriesQueryBuilder._raw_scalar_source": _EXACT_CHART_STATEMENT,
         "TimeSeriesQueryBuilder.build_exact_span_partition": _EXACT_CHART_STATEMENT,
+        "TimeSeriesQueryBuilder.build_skill_cohort_query": _EXACT_CHART_STATEMENT,
         (
             "TimeSeriesQueryBuilder.build_exact_trace_contribution_batch"
         ): _EXACT_CHART_STATEMENT,
     },
     "tracer.services.clickhouse.query_builders.trace_list": {
         "TraceListQueryBuilder._build_global_typed_map_witness_probe": _CANDIDATE_PROBE,
+        "TraceListQueryBuilder._latest_physical_root_fragment": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_annotation_query": _ANNOTATION_CELLS,
         "TraceListQueryBuilder.build_content_query": _STATEMENT_BY_IDS,
@@ -1502,6 +1729,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.trace_project_scope": {
         "latest_live_project_traces_sql": _TRACE_PROJECT_SCOPE,
         "latest_live_trace_projects_sql": _TRACE_PROJECT_SCOPE,
+        "live_trace_project_sets_sql": _TRACE_PROJECT_SCOPE,
     },
     "tracer.services.clickhouse.v2.backfill": {
         "_process_window": filed(
@@ -1541,6 +1769,43 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="observed_attribute_keys and observed_attribute_values",
         ),
+        "_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of the URL values of one catalog page, read for the "
+                "project ids the view passes in"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.skill_runtime": {
+        "SkillRuntimeQueryBuilder.build_cohort_metrics": filed(
+            PROJECT_SET,
+            why="runtime metrics replay cohort spans only for the workspace-authorized projects from projects_in_scope, which uses Project.no_workspace_objects",
+        ),
+        "SkillRuntimeQueryBuilder.build_context_members": filed(
+            PROJECT_SET,
+            why="context runtime membership uses the authorized non-simulation project set from projects_in_scope and the selected context version",
+        ),
+        "SkillRuntimeQueryBuilder.build_latest_load": filed(
+            PROJECT_SET,
+            why="Check tracing reads loads only within the workspace-authorized non-simulation projects selected by projects_in_scope",
+        ),
+        "SkillRuntimeQueryBuilder.build_usage_evals": _EVAL_ROWS_OF_A_CONFIG,
+        "SkillRuntimeQueryBuilder.build_usage_spans": filed(
+            PROJECT_SET,
+            why="usage replays finite cohort trace identities within the authorized non-simulation project set selected by projects_in_scope",
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.trace_skills": {
+        "TraceSkillsQueryBuilder.build_spans": filed(
+            PROJECT_SET,
+            why="trace skill detail replays requested trace spans after trace_skills_projection authorizes the project through projects_in_scope and Project.no_workspace_objects",
+        ),
+        "TraceSkillsQueryBuilder.build_summary": filed(
+            PROJECT_SET,
+            why="Observe cohort summary reads the project authorized by trace_skills_projection through projects_in_scope, which excludes simulation projects",
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.columns": {
         "json_path": filed(
@@ -1554,6 +1819,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.v2.query_builders.dashboard": {
         "DashboardQueryBuilderV2._build_custom_attr_query": _DASHBOARD_V2_SOURCE,
+        "DashboardQueryBuilderV2._eval_root_rows": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._exact_filter_replay_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._spans_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2.build_raw_metric_group_query": filed(
@@ -1567,6 +1833,41 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "eval chart membership and the scan over the eval rows of the chart's "
                 "project ids"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_events": {
+        "model_ramp_query": filed(
+            PROJECT_SET,
+            why=(
+                "model ramp of a change explanation reads the LLM spans of the one "
+                "project the view took from project_queryset_for_request, which "
+                "uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_linked_query": filed(
+            PROJECT_SET,
+            why=(
+                "linked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_unlinked_query": filed(
+            PROJECT_SET,
+            why=(
+                "unlinked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.run_summary": {
+        "RunSummaryQueryBuilderV2.build_run_summary": filed(
+            PROJECT_SET,
+            why=(
+                "run summary aggregates root spans and additive cost across the "
+                "visible projects the view took from project_queryset_for_request"
             ),
         ),
     },
@@ -1591,6 +1892,28 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.EndUser",
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.why_compare": {
+        "_eval_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of an eval metric: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the eval config was checked to belong "
+                "to that project and only picks the eval rows"
+            ),
+        ),
+        "_span_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of the error rate: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.filters": {
+        "ClickHouseFilterBuilderV2._build_system_metric_condition": _FILTER_LEAF,
+    },
     "tracer.services.clickhouse.v2.query_builders.observe_usage": {
         "ObserveUsageFilterBuilderV2._build_system_metric_condition": filed(
             BY_ID_ALONE,
@@ -1609,13 +1932,55 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.collector_tombstones": {
+        "_live_keys": filed(
+            PROJECT_SET,
+            why=(
+                "collector tombstone reader pages live span identities of the one "
+                "project the caller took from Project.no_workspace_objects"
+            ),
+        ),
+        "_rows_for_keys": filed(
+            PROJECT_SET,
+            why=(
+                "collector tombstone reader fetches physical rows only for keys "
+                "in the one project taken from Project.no_workspace_objects"
+            ),
+        ),
+        "live_span_counts": filed(
+            PROJECT_SET,
+            why=(
+                "counts collector spans of trace ids in the one project taken "
+                "from Project.no_workspace_objects"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.observe_runtime": {
+        "RuntimeLatencyQueryBuilderV2.build_runtime_latency_page": filed(
+            PROJECT_SET,
+            why=(
+                "runtime latency replay reads the finite cohort for the authorized "
+                "Observe project selected by the view; bounded cohort and page "
+                "parameters keep the physical-version read fail-closed"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.session_detail": {
-        "_LIVE_SESSION_SPANS": filed(BY_ID_ALONE, why="session detail by session id"),
+        "_LIVE_SESSION_SPANS_TEMPLATE": filed(
+            BY_ID_ALONE, why="session detail by session id"
+        ),
+        "_PAGE_TRACE_SPANS_TEMPLATE": filed(
+            BY_ID_ALONE, why="session detail hydration by project and page trace IDs"
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.session_list": {
         (
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
+    },
+    "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
+        "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
+        "SessionTraceEvidenceQuery.probe": _SESSION_RECORDING_EVIDENCE,
     },
     "tracer.services.clickhouse.v2.query_builders.span_list": {
         "SpanListQueryBuilderV2._latest_state_source_sql": _SPAN_LIST_SOURCE,
@@ -1653,6 +2018,27 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_TraceRootReplayV2._root_replay_query": _STATEMENT_BY_IDS,
         "_TraceRootReplayV2._trace_rollup_join_sql": _STATEMENT_BY_IDS,
     },
+    "tracer.services.clickhouse.v2.query_builders.why_series": {
+        "eval_series_query": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "eval series of the metric explainer: eval rows of one eval config, "
+                "which the series view first checks belongs to the one project it "
+                "took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
+            table="tracer_eval_logger",
+        ),
+        "system_series_query": filed(
+            PROJECT_SET,
+            why=(
+                "system series of the metric explainer: hourly aggregate states of "
+                "the one project the series view took from "
+                "project_queryset_for_request, which uses Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.user_time_series": {
         "UserDetailTimeSeriesQueryBuilderV2.build": _SESSION_OR_USER,
         "_latest_spans_argmax_cte": _SESSION_OR_USER,
@@ -1660,6 +2046,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "latest_physical_span_rows_sql": _SESSION_OR_USER,
     },
     "tracer.services.clickhouse.v2.span_reader": {
+        "CHSpanReader._roots_resolved": filed(
+            BY_ID_ALONE,
+            why=(
+                "root spans of the session or end-user ids it is given (Instant "
+                "eval and Insights, through roots_by_session_ids and "
+                "roots_by_end_user_ids); the project only narrows the read"
+            ),
+        ),
         "CHSpanReader._session_filter_remap": filed(
             NO_SPAN_TABLE,
             why=(
@@ -1692,6 +2086,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "manager; the third, the session comparison, passes only a session "
                 "id, after a trace session manager check of the organization when "
                 "one is passed, and a hidden project has no session row to pass it"
+            ),
+        ),
+        "CHSpanReader.source_arrivals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.activity_by_trace_ids": filed(
+            BY_ID_ALONE,
+            why=(
+                "the tool calls, failed steps and media steps of the traces it is "
+                "given (the built-in Insights engine, after roots_by_trace_ids or "
+                "roots_by_session_ids picked them); the project only narrows it"
             ),
         ),
         "CHSpanReader.distinct_end_users_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
@@ -1744,7 +2147,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.roots_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.scope_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
-        "CHSpanReader.session_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.sole_live_trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
         "CHSpanReader.totals_by_trace_ids": filed(
@@ -1758,7 +2162,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.trace_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_aggregate_with_stddev": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.trace_units": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_session_ids_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.trace_spans_query": _READS_THE_IDS_IT_IS_GIVEN,
         "_dedup_sql": filed(
             BY_ID_ALONE,
             why=(
@@ -1782,6 +2188,31 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "TraceDetailReadBuilder.build_identity_query": _TRACE_DETAIL_BY_ID,
         "TraceDetailReadBuilder.build_span_anchor_query": _TRACE_DETAIL_BY_ID,
     },
+    "tracer.services.clickhouse.v2.trace_root_reads": {
+        "build_root_content_query": filed(
+            PROJECT_SET,
+            why=(
+                "reads chosen root span content for the caller's authorized "
+                "project and trace scope"
+            ),
+        ),
+        "build_summary_query": filed(
+            PROJECT_SET,
+            why=(
+                "reads root summary per (project, trace) for the caller's "
+                "authorized project_ids and trace_ids"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.trace_run_reads": {
+        "build_root_spans_query": filed(
+            PROJECT_SET,
+            why=(
+                "reads root spans of one visible Observe project for the caller's "
+                "authorized project_id"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.trace_session_dict_reader": {
         "session_exists": filed(
             NO_SPAN_TABLE,
@@ -1798,23 +2229,880 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "layer_a_counts": _MIGRATION_PARITY_CHECK,
         "layer_b_deep_equal": _MIGRATION_PARITY_CHECK,
     },
+    "tracer.services.dashboard_group_by": {
+        "bind_dashboard_group_by": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "resolves the dashboard group-by attribute type in the observed "
+                "attribute catalog for authorized project_ids"
+            ),
+            table="observed_attribute_keys",
+        ),
+        "grouped_span_sql": filed(
+            PROJECT_SET,
+            why=(
+                "groups dashboard metric rows using the caller's project-scoped "
+                "span source and predicates"
+            ),
+        ),
+    },
+    "tracer.services.dataset_sources": {
+        "preview_sources": filed(
+            PROJECT_SET,
+            why=(
+                "previews candidate trace, session or span sources for one "
+                "visible project from project_queryset_for_request"
+            ),
+        ),
+    },
+    "tracer.services.derived_metrics.backfill": {
+        "_older_history_end": filed(
+            ROW_DRIVEN,
+            why=(
+                "backfill dates the refresh-row project's oldest retained source "
+                "and committed anchor to bound its history sweep; not "
+                "authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_committed_keyset_start": filed(
+            NO_SPAN_TABLE,
+            why="repair cursor dating reads committed dependency or field anchors",
+            table=(
+                "metric_source_dependencies, metric_field_values and "
+                "metric_field_values_checkpoint"
+            ),
+        ),
+        "day_page": filed(
+            ROW_DRIVEN,
+            why=(
+                "BackfillRunner nominates retained source keys for its refresh row's "
+                "project. Lease fencing is not visibility: hidden-row admission in "
+                "admission.eligible_projects remains a separate required repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "history_window_spans": filed(
+            ROW_DRIVEN,
+            why=(
+                "enter_backfill counts the refresh row's project spans, capped at "
+                "the size limit, to choose history or forward-only. The count is "
+                "not authorization; it shares the admission repair dependency"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "version_coverage_page": filed(
+            ROW_DRIVEN,
+            why=(
+                "BackfillRunner catches up a saved version through its refresh row; "
+                "source dates nominate keys, not authorization. Depends on the "
+                "separate hidden-project admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.base_list_current_clickhouse": {
+        "source_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "freeze_changes supplies its writer's refresh-row project and finite "
+                "physical keys. That writer helper is not enrolled in production "
+                "at this pin; neither its explicit scope nor its lease proves "
+                "visibility. Enrollment requires the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.base_list_current_pg_state": {
+        "read_pg_response_vector": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "primary PG revision-vector read, not a telemetry read; it neither "
+                "initializes revision rows nor authorizes projects. Hidden revision "
+                "creation is guarded separately by the enabled-hook regressions"
+            ),
+            table="MetricPgResponseRevision and MetricPgIdentityRevision",
+        ),
+    },
+    "tracer.services.derived_metrics.bounded_reads": {
+        "committed_branches": filed(
+            ROW_DRIVEN,
+            why=(
+                "exact manifest attempts for a refresh-row project, including "
+                "current-list copies of physical span facts; not a no-span exemption. "
+                "Manifest/project agreement does not replace the pending visibility "
+                "admission repair or the caller's request authorization"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "windowed_rows_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "wraps committed_branches and a writer-frozen overlay for the "
+                "refresh-row project, then applies the window after collapse. "
+                "Inherits the same separate visibility-admission dependency"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.changes": {
+        "_committed_page": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "reconciliation_page enumerates attempt-qualified dependency or "
+                "lifecycle keys; source span rereads are filed separately"
+            ),
+            table="metric_source_dependencies and metric_unit_state",
+        ),
+        "_latest_membership": filed(
+            ROW_DRIVEN,
+            why=(
+                "change batches reread finite source identities for the refresh "
+                "row's project and organization; immutable collapse is not "
+                "visibility admission. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_physical_units": filed(
+            ROW_DRIVEN,
+            why=(
+                "burst repair recovers old session owners for the page's (trace, span) "
+                "keys. Like _latest_membership, it binds the refresh row's project and "
+                "organization (or legacy NULL org); normal repair requires visible "
+                "project admission before the worker runs"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_relation_refs": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "on exhaustive windows the probe checks for a live legacy eval row "
+                "with an epoch sync time among the requested configs; a match "
+                "requires paged repair. Separate helpers expand refs to spans"
+            ),
+            table="tracer_eval_logger",
+        ),
+        "_source_days": filed(
+            ROW_DRIVEN,
+            why=(
+                "reconciliation_page discovers source dates for the refresh-row "
+                "project; the project predicate alone is not authorization. "
+                "Depends on the hidden-project admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_source_page": filed(
+            ROW_DRIVEN,
+            why=(
+                "reconciliation_page nominates source identities by day for the "
+                "refresh-row project; depends on the hidden-project admission "
+                "repair before the scheduler can safely reach it"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "arrival_window": filed(
+            ROW_DRIVEN,
+            why=(
+                "a forward-only overflow dates its refresh-row project's span "
+                "arrivals (one min(start_time) aggregate) to bound its burst "
+                "sweep; not authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.compaction_ranges": {
+        "destination_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "verifies the refresh attempt's bounded checkpoint range, including "
+                "current-list span facts. Its generation/lease fences do not "
+                "authorize a hidden project; admission is a separate dependency"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.frozen_relations": {
+        "SessionCapture._measure": filed(
+            NO_SPAN_TABLE,
+            why="measures the rows of its own session temporary capture table",
+            table="metric_capture_",
+        ),
+        "SessionCapture.select": filed(
+            NO_SPAN_TABLE,
+            why="selects the rows of its own session temporary capture table",
+            table="metric_capture_",
+        ),
+        "FrozenRelations._measure": filed(
+            NO_SPAN_TABLE,
+            why="hashes connection-local anonymous bucket-part captures",
+            table="metric_frozen_",
+        ),
+        "FrozenRelations.materialize": filed(
+            ROW_DRIVEN,
+            why=(
+                "the refresh row's span_values_select flows through live_parts_select "
+                "into the executed INSERT SELECT; aggregate output does not remove "
+                "the raw span input. Depends on the continuous-admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "FrozenRelations.select": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "returns only a registry-owned anonymous bucket-part capture after "
+                "checking its connection, scope and content digest"
+            ),
+            table="metric_frozen_",
+        ),
+    },
+    "tracer.services.derived_metrics.list_values": {
+        "page_lifecycle_select": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "hydrate_metric_list_values reads lifecycle arrivals for explicit "
+                "page units through its pinned manifest; caller authorization is "
+                "required separately from the manifest/project consistency check"
+            ),
+            table="metric_unit_state",
+        ),
+    },
+    "tracer.services.derived_metrics.predicates": {
+        "MetricFilterCandidates.condition": filed(
+            PROJECT_SET,
+            why=(
+                "native-list candidate relation fragment, not a physical-table "
+                "choice. build_metric_membership is called by the list filter "
+                "builder, which requires its single project to match the pin. "
+                "Current production callers supply no candidate planner and fail "
+                "closed; a future planner must preserve the list's manager scope"
+            ),
+        ),
+        "MetricFilterCandidates.expired_unit_ids": filed(
+            PROJECT_SET,
+            why=(
+                "retention branch over the same native-list canonical candidates; "
+                "a pin and project-id comparison are not authorization. Current "
+                "list calls have no candidate planner and reject metric filters; "
+                "enrollment must retain the enclosing list's manager scope"
+            ),
+        ),
+    },
+    "tracer.services.derived_metrics.publication": {
+        "ClickHousePublicationStore.verify": filed(
+            ROW_DRIVEN,
+            why=(
+                "RefreshWriter verifies frozen attempt bytes for its refresh-row "
+                "project, including current-list span facts. The attempt fence is "
+                "not a hidden-project gate; depends on visibility admission"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "committed_rows_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "collapses exact committed_branches for a refresh-row manifest; "
+                "TABLES includes current-list span facts, not only aggregates. "
+                "Callers must authorize requests and scheduler admission must "
+                "exclude hidden projects independently of attempt visibility"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.refresh": {
+        "RefreshWriter._head_holds_expired_rows": filed(
+            NO_SPAN_TABLE,
+            why="probes the head's metric stores for a row past the retention cutoff",
+            table=(
+                "metric_field_values, metric_field_values_checkpoint, "
+                "metric_source_dependencies, list_current_root_facts, "
+                "list_current_members and list_current_user_activity"
+            ),
+        ),
+        "RefreshWriter.collect_unreachable_rows": filed(
+            NO_SPAN_TABLE,
+            why="deletes rows of closed attempts no reader can reach from the metric stores",
+            table=(
+                "metric_field_values, metric_field_values_checkpoint, "
+                "metric_bucket_totals, metric_bucket_totals_checkpoint, "
+                "metric_unit_state, metric_source_dependencies, "
+                "metric_bucket_retired_parts, list_current_root_facts, "
+                "list_current_members and list_current_user_activity"
+            ),
+        ),
+        "RefreshWriter.scrub_orphans": filed(
+            NO_SPAN_TABLE,
+            why="reaps rows of uncollected attempts from the metric stores",
+            table=(
+                "metric_field_values, metric_field_values_checkpoint, "
+                "metric_bucket_totals, metric_bucket_totals_checkpoint, "
+                "metric_unit_state, metric_source_dependencies, "
+                "metric_bucket_retired_parts, list_current_root_facts, "
+                "list_current_members and list_current_user_activity"
+            ),
+        ),
+        "RefreshWriter._span_dirty_keys": filed(
+            ROW_DRIVEN,
+            why=(
+                "refresh nominates old/new bucket starts from finite physical "
+                "identities for its refresh-row project; hidden-project admission "
+                "is a separate pending repair, not supplied by the lease"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "RefreshWriter.recover_dependencies": filed(
+            ROW_DRIVEN,
+            why=(
+                "refresh reconstructs frozen preimages for the refresh-row project "
+                "with a source ceiling and tenant predicate. Recovery fencing "
+                "does not replace the required visibility-admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "payload_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "decodes writer-frozen RowBinary, or returns an empty typed table "
+                "source, for a refresh attempt. Payloads can include current-list "
+                "span facts; their freezing depends on separate project admission"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.retention": {
+        "_expired_physical_payload": filed(
+            ROW_DRIVEN,
+            why=(
+                "probes unreachable attempt namespaces of the refresh-row project, "
+                "including current-list facts, to trigger privacy cleanup; the "
+                "scheduler's hidden-project admission remains a separate dependency"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_field_expiry": filed(
+            ROW_DRIVEN,
+            why=(
+                "compares the winning source revision only for (trace, span) keys "
+                "whose field anchors straddle the cutoff, in the leased project and "
+                "organization (or legacy NULL org). Privacy-only expiry can reach "
+                "this source read for a previously visible project's hidden head"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_freeze_retained_buckets": filed(
+            NO_SPAN_TABLE,
+            ROW_DRIVEN,
+            why=(
+                "copies totals or rebuilds quarters from the refresh row's committed "
+                "org/project fields and frozen proposal. The retired-parts template "
+                "is WHERE 0; source-backed repairs are frozen before this fold"
+            ),
+            table=(
+                "metric_field_values, metric_field_values_checkpoint, "
+                "metric_bucket_totals, metric_bucket_totals_checkpoint "
+                "and metric_bucket_retired_parts"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_verified_delete": filed(
+            ROW_DRIVEN,
+            why=(
+                "counts rows left after a privacy delete in one metric store, "
+                "including current-list span copies, under the caller's org, "
+                "project and generation predicate. Scheduled expiry, unpublished "
+                "replans and erasure scrubs call it; it never reads source spans "
+                "or admits the project for calculation"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.service": {
+        "_preview_evaluated": filed(
+            PROJECT_SET,
+            why=(
+                "preview materializes scoped reduced evidence in a leased temporary "
+                "table; both HTTP preview actions resolve their project through "
+                "project_queryset_for_request and MetricWorkspacePermission"
+            ),
+        ),
+        "preview": filed(
+            PROJECT_SET,
+            why=(
+                "saved and draft preview actions use the visible, organization/"
+                "workspace-scoped project queryset before building Scope; the "
+                "service's concurrency admission and explicit project id do not "
+                "authorize access themselves"
+            ),
+        ),
+    },
+    "tracer.services.derived_metrics.span_evidence": {
+        "captured_span_fields": filed(
+            ROW_DRIVEN,
+            why=(
+                "span evidence captures the refresh-row project's dirty span "
+                "buckets into a bounded session table; not authorization. "
+                "Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_created_after_purge": filed(
+            ROW_DRIVEN,
+            why=(
+                "span evidence dates the creation of the refresh-row project's "
+                "unproven captured spans to admit spans created after a retention "
+                "purge; not authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_span_page_through": filed(
+            ROW_DRIVEN,
+            why=(
+                "span evidence pages the refresh-row project's dirty span "
+                "identities into bounded captures; reads span keys only, not "
+                "authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.span_sampling": {
+        "SpanSamplingContext.__enter__": filed(
+            ROW_DRIVEN,
+            why=(
+                "freezes collision keys for dirty quarters: the floor probe uses the "
+                "writer's project, and span_sampling_select applies its project/org "
+                "scope to the span population. Like _span_source_select this runs "
+                "in ordinary refresh and source-backed expiry repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "SpanSamplingContext._read_rows": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "reads frozen collision keys from the attempt's connection-local "
+                "temporary table for retry verification, not from the span source"
+            ),
+            table="metric_span_sampling_",
+        ),
+        "SpanSamplingContext.select": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "selects one saved filter population by context_id from the same "
+                "attempt-local collision table, after checking its native session"
+            ),
+            table="metric_span_sampling_",
+        ),
+    },
+    "tracer.services.derived_metrics.span_two_step": {
+        "diagnostic_span_closure": filed(
+            NOT_A_USER_READ,
+            why=(
+                "no live caller: an uninstalled diagnostic SQL alternative; no "
+                "production module imports or calls diagnostic_span_closure"
+            ),
+        ),
+    },
+    "tracer.services.derived_metrics.unit_reads": {
+        "_authority_ctes": filed(
+            ROW_DRIVEN,
+            why=(
+                "unit_values_select compiles live conversation facts for the "
+                "refresh-row project after source nomination; authority means "
+                "membership, not authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_committed_rows_sql": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "reads exact committed field attempts for a scope and unit set; "
+                "pinned readers and refresh supply separate visibility admission"
+            ),
+            table="metric_field_values and metric_field_values_checkpoint",
+        ),
+        "_field_projection": filed(
+            ROW_DRIVEN,
+            why=(
+                "wraps the source_join built by unit_values_select or "
+                "span_values_select, which can read spans for the refresh row's "
+                "project. This template is not a no-span false positive; its "
+                "source path depends on the separate admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_source_plan": filed(
+            ROW_DRIVEN,
+            why=(
+                "unit_values_select nominates raw and committed-preimage identities "
+                "for requested units of the refresh-row project. Neither unit ids "
+                "nor the scope parameter replace the pending admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "unit_source_floor_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "refresh dates the requested units' own spans (min start_time) "
+                "for the refresh-row project to bound its capture; not "
+                "authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "unit_first_created_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "refresh dates the creation of the requested units' spans for the "
+                "refresh-row project to admit units created after a retention "
+                "purge; not authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "unit_source_version_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "refresh reads the requested units' oldest span _version for the "
+                "refresh-row project to bound its capture guard; not "
+                "authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "unit_source_guard_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "refresh dates newer backdated revisions of the requested units' "
+                "spans for the refresh-row project to bound its capture; not "
+                "authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "_span_source_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "span values and sampler collisions share this source: both key "
+                "nomination and winner selection bind the refresh row's project "
+                "and org (or legacy NULL org); snapshot_select receives the same "
+                "scope. This scopes the repair but cannot exclude a hidden head "
+                "admitted for privacy-only expiry"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "span_window_version_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "span evidence reads a dirty window's oldest span _version for "
+                "the refresh-row project to bound its capture guard; not "
+                "authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+        "span_window_floor_select": filed(
+            ROW_DRIVEN,
+            why=(
+                "span evidence dates newer backdated revisions of a dirty "
+                "window's spans for the refresh-row project to bound its "
+                "capture; not authorization. Depends on the admission repair"
+            ),
+            row="tracer.MetricProjectRefresh",
+        ),
+    },
+    "tracer.services.derived_metrics.erasure": {
+        "_frozen_subjects": filed(
+            NO_SPAN_TABLE,
+            why="erasure expands its subjects through the identity remap tables",
+            table="trace_session_id_remap and end_user_id_remap",
+        ),
+    },
+    "tracer.services.derived_metrics.snapshot_sketches": {
+        "aggregate_select": filed(
+            NO_SPAN_TABLE,
+            why="aggregates a snapshot's frozen input or bucket rows",
+            table="derived_metric_inputs and derived_metric_snapshot_buckets",
+        ),
+        "assert_complete_capture": filed(
+            NO_SPAN_TABLE,
+            why="compares a snapshot's frozen unit and bucket counts",
+            table=(
+                "derived_metric_inputs, derived_metric_snapshot_units "
+                "and derived_metric_snapshot_buckets"
+            ),
+        ),
+        "rebuild_buckets": filed(
+            NO_SPAN_TABLE,
+            why="rebuilds a snapshot's buckets from its frozen unit rows",
+            table="derived_metric_snapshot_units",
+        ),
+    },
+    "tracer.services.derived_metrics.snapshots": {
+        "_rollup_ranges": filed(
+            NO_SPAN_TABLE,
+            why="pages a snapshot's frozen result rows by group",
+            table="derived_metric_inputs and derived_metric_snapshot_buckets",
+        ),
+        "delete_rows": filed(
+            NO_SPAN_TABLE,
+            why="deletes and verifies a snapshot's frozen rows",
+            table=(
+                "derived_metric_results, derived_metric_commits, "
+                "derived_metric_inputs, derived_metric_snapshot_buckets "
+                "and derived_metric_snapshot_units"
+            ),
+        ),
+        "fenced_delete_rows": filed(
+            NO_SPAN_TABLE,
+            why="deletes and verifies a snapshot attempt's frozen rows",
+            table=(
+                "derived_metric_results, derived_metric_commits, "
+                "derived_metric_inputs, derived_metric_snapshot_buckets "
+                "and derived_metric_snapshot_units"
+            ),
+        ),
+    },
+    "tracer.services.derived_metrics.queries": {
+        "snapshot_select": filed(
+            PROJECT_SET,
+            ROW_DRIVEN,
+            why=(
+                "metric preview takes its project from the scoped visible project "
+                "queryset; queued computation uses the saved DerivedMetric's project "
+                "and rechecks the visible project manager before reading. Simulation "
+                "creates no metric. The snapshot binds project and organization on "
+                "spans, and restricts eval rows to project-owned configurations and "
+                "those spans or their canonical session aliases"
+            ),
+            row="tracer.DerivedMetric",
+        ),
+    },
+    "tracer.services.embedding_projection": {
+        "fetch_embedding_sample": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "reads root trace input vectors from trace_input_embeddings for "
+                "the visible project from project_queryset_for_request"
+            ),
+            table="trace_input_embeddings",
+        ),
+    },
+    "tracer.services.eval_quality": {
+        "ch_eval_not_assessed_expr": filed(
+            PROJECT_SET,
+            why=(
+                "late-span lookup for eval quality requires an explicit "
+                "project_param or project_ids_param from the authorized caller"
+            ),
+        ),
+        "ch_eval_rows_source": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "synthesizes lifecycle columns over an eval logger table passed "
+                "by the caller; reads no span table"
+            ),
+            table="eval logger table passed by the caller",
+        ),
+    },
     "tracer.services.eval_tasks.backfill": {
         "_backfill_hashes": _EVAL_LOG_BACKFILL,
         "_backfill_status": _EVAL_LOG_BACKFILL,
         "backfill_blank_completed_status": _EVAL_LOG_BACKFILL,
+    },
+    "tracer.services.eval_tasks.sampling.query": {
+        "SamplingQuery._source": filed(
+            PROJECT_SET,
+            ROW_DRIVEN,
+            CHILDREN_SPAN_EVAL_TASKS,
+            why=(
+                "shared sampling source: preview builds an unsaved EvalTask from "
+                "Project.objects through the scoped project queryset; reconciliation, "
+                "pending proofs and frozen audit populations use the stored EvalTask's "
+                "project. Task creation resolves Project.objects, which excludes "
+                "hidden projects, and simulation creates no EvalTask. The audit also "
+                "rechecks the visible project manager before reading. Span tasks "
+                "include children; query parameters always bind that task's project"
+            ),
+            row="tracer.EvalTask",
+        ),
+        "live_scan_statement": filed(
+            ROW_DRIVEN,
+            why=(
+                "arrival-day discovery runs for a stored EvalTask; simulation never "
+                "creates that task row. Operator audit compiles it only for size"
+            ),
+            row="tracer.EvalTask",
+        ),
+    },
+    "tracer.services.eval_tasks.sampling.unit_scope": {
+        "physical_unit_scope": filed(
+            ROW_DRIVEN,
+            why=(
+                "member expansion and first-admission proof fragments of "
+                "SamplingQuery._source, used only with persisted cohort members or "
+                "live candidates of an EvalTask. The caller binds sp_project from "
+                "that task, never from a unit id; simulation makes no EvalTask"
+            ),
+            row="tracer.EvalTask",
+        ),
     },
     "tracer.services.grouping.feature_store": {
         "GroupingFeatureStore.read_vectors": _GROUPING_STORE,
         "GroupingFeatureStore.write_and_verify": _GROUPING_STORE,
         "nearest_sql": _GROUPING_STORE,
     },
+    "tracer.services.grouping.lsh_narrowing": {
+        "lsh_bucket_sql": _GROUPING_STORE,
+    },
+    "tracer.services.instant_eval_rows": {
+        "_FACET_SQL": filed(
+            BY_ID_ALONE,
+            why=(
+                "Instant eval facets of the trace, session or user ids a run reads; "
+                "the run's project only narrows the read"
+            ),
+        ),
+        "_extent_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "first and last span start of the trace, session or user ids an "
+                "Instant eval run reads; the run's project only narrows the read"
+            ),
+        ),
+    },
+    "tracer.services.omega_agents.curves.runs": {
+        "AGENT_RUNS_SQL": filed(
+            PROJECT_SET,
+            why=(
+                "reads one Observe project's agent runs; the curves view resolves "
+                "the project through Project.no_workspace_objects"
+            ),
+        ),
+    },
+    "tracer.services.public_query.builder": {
+        "PublicObserveQueryBuilder._TRACE_ROOTS_FROM_SQL": filed(
+            PROJECT_SET,
+            why="public Observe query builder always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder._span_page": filed(
+            PROJECT_SET,
+            why="public Observe runs/traces page always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_content": filed(
+            PROJECT_SET,
+            why="public Observe content hydration always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_daily_traces": filed(
+            PROJECT_SET,
+            why="public Observe daily traces metrics always scope to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_daily_usage": filed(
+            PROJECT_SET,
+            why="public Observe daily usage metrics always scope to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_metrics": filed(
+            PROJECT_SET,
+            why="public Observe grouped metrics always scope to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_run": filed(
+            PROJECT_SET,
+            why="public Observe run detail always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_thread": filed(
+            PROJECT_SET,
+            why="public Observe thread detail always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_threads_page": filed(
+            PROJECT_SET,
+            why="public Observe threads page always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_trace": filed(
+            PROJECT_SET,
+            why="public Observe trace detail always scopes to one visible project",
+        ),
+    },
+    "tracer.services.public_query.session_traces": {
+        "_SESSION_TRACES_SQL": filed(
+            PROJECT_SET,
+            why=(
+                "lists live trace ids of a session in one visible project "
+                "resolved by the public session delete view"
+            ),
+        ),
+    },
+    "tracer.services.simulation_recordings": {
+        "_KEY_FILTER": filed(
+            BY_ID_ALONE,
+            why=(
+                "recording evidence of the (project, trace) keys of a page its "
+                "caller already read; the project only narrows the read"
+            ),
+        ),
+        "_trim_json_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL string-trim expression helper (trim(BOTH ... FROM {expression})) "
+                "inside recording evidence statements for caller-provided trace keys"
+            ),
+        ),
+    },
     "tracer.services.users_list_manager": {
         "_users_attr_enrichment_query": _SESSION_OR_USER,
+    },
+    "tracer.sql_workbench.catalog": {
+        "sources": filed(
+            PROJECT_SET,
+            why=(
+                "SQL workbench source templates, built for the one scope a caller "
+                "passes in. Every caller takes that project from access.authorize or "
+                "from the operator command, and both resolve it through "
+                "Project.no_workspace_objects, a project manager that leaves out "
+                "simulation projects, so the id of a hidden project is refused "
+                "before a source is built"
+            ),
+        ),
+    },
+    "tracer.sql_workbench.examples": {
+        "EXAMPLES": filed(
+            PROJECT_SET,
+            why=(
+                "editor examples are virtual-catalog SQL, not directly executed "
+                "physical reads; Run goes through service.submit and "
+                "access.authorize's simulation-excluding Project.no_workspace_objects "
+                "before the compiler builds scoped sources"
+            ),
+        ),
+    },
+    "scripts.sql_workbench.capability_check": {
+        "QUERIES": filed(
+            PROJECT_SET,
+            why=(
+                "fixed test corpus executed by the isolated ClickHouse capability "
+                "test through service.submit and the real worker; project ids "
+                "are authorized using the same simulation-excluding project "
+                "manager as a normal workbench run"
+            ),
+        ),
+    },
+    "tracer.sql_workbench.runner": {
+        "derived_metrics_availability": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "schema and grant probe: a LIMIT 0 select over the derived metrics "
+                "view returns no row at all, and that view holds metric results, "
+                "not spans"
+            ),
+            table="derived_metrics",
+        ),
     },
     "tracer.views.dashboard": {
         "_read_dashboard_rollup_fast_path": filed(
             PROJECT_SET,
             why="dashboard fast path over the rollup, for the dashboard's project ids",
+        ),
+    },
+    "tracer.views.observe_comment": {
+        "_trace_exists": filed(
+            PROJECT_SET,
+            why=(
+                "checks trace existence in the one visible project resolved "
+                "through project_queryset_for_request"
+            ),
         ),
     },
     "tracer.views.project": {
@@ -1825,6 +3113,22 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "trace_count_rollup for the projects the list view passes in"
             ),
         ),
+        "_project_trace_counts": filed(
+            PROJECT_SET,
+            why=(
+                "ProjectView.list's 30-day trace_count, read from "
+                "trace_count_rollup for the page of projects that view took from "
+                "Project.no_workspace_objects"
+            ),
+        ),
+        "_project_has_traces": filed(
+            PROJECT_SET,
+            why=(
+                "ProjectView.retrieve's bounded boolean trace-presence check, "
+                "read from trace_count_rollup with spans fallback for the "
+                "project taken from Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.views.trace": {
         "_has_voice_conversation_roots": filed(
@@ -1833,6 +3137,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "reads spans only to choose the voice CSV shape, a yes or no bit with "
                 "no call content, for the project being exported"
             ),
+        ),
+    },
+    "integrations.services.reencrypt": {
+        "_count_delivery_columns": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "integrations_reencrypt key-rotation service reading Postgres "
+                "EncryptedDeliveryField columns on alert monitors"
+            ),
+            table="the Postgres model tables it is given",
+        ),
+        "_raw_delivery_rows": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "integrations_reencrypt key-rotation service reading Postgres "
+                "EncryptedDeliveryField columns on alert monitors"
+            ),
+            table="the Postgres model tables it is given",
         ),
     },
     "tracer.views.trace_session": {
@@ -1867,7 +3189,13 @@ TOKENS = re.compile(r"\bwith_simulation\b|\bsimulation_agent(?:__\w+)?\b")
 TOKEN_FILES = {
     "tracer/models/project.py": "declares the column and the manager",
     "tracer/migrations/0115_project_simulation_agent.py": "adds the column",
+    "tracer/services/falcon_analysis_scope.py": "excludes simulation projects when resolving a project by id for analysis",
     "tracer/services/simulation_project.py": "creates the project, opens it for a run",
+    "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
+    "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
+    "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "tracer/views/observe_media.py": "collector media offload endpoint checks settings for any live project, simulation ones included",
+    "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -1901,6 +3229,14 @@ HIDDEN_READERS = {
         None,
         frozenset({"simulate/services/run_traces_v3.py"}),
     ),
+    "simulate.services.run_traces_v3:run_trace_roots_sql": (
+        None,
+        frozenset({"simulate/services/run_traces_v3.py"}),
+    ),
+    "simulate.services.run_traces_v3:run_usage_sql": (
+        None,
+        frozenset({"simulate/services/run_traces_v3.py"}),
+    ),
 }
 _RUN_SCOPE_CALLERS = frozenset(
     {
@@ -1910,16 +3246,30 @@ _RUN_SCOPE_CALLERS = frozenset(
     }
 )
 _RUN_TRACES_CALLERS = frozenset(
-    {"simulate/services/run_traces_v3.py", "simulate/views/run_results_v3.py"}
+    {
+        "simulate/services/run_traces_v3.py",
+        "simulate/views/run_results_v3.py",
+        # The worker record reads the traces of the one call it records, at most MAX_TRACES of them.
+        "simulate/services/harness_workers.py",
+    }
+)
+# A fix reads its own check runs' and its source run's model calls.
+_RUN_USAGE_CALLERS = frozenset(
+    {"simulate/services/run_traces_v3.py", "simulate/selectors/agent_fix.py"}
 )
 # The entry points that hand those readers their project ids, pinned the same
 # way so that a new route to a builder fails here too.
 ENTRY_POINTS = {
+    # Evaluation Logs source navigation reads one project from
+    # tracer.utils.request_authority.project_queryset_for_request, a manager
+    # that leaves out simulation projects, and takes no run scope, so it never
+    # opens a hidden project.
     "read_trace_detail": (
         None,
         frozenset(
             {
                 _DETAIL_FILE,
+                "model_hub/services/eval_log_source_navigation.py",
                 "tracer/services/clickhouse/v2/query_builders/trace_detail.py",
                 "tracer/views/trace.py",
             }
@@ -1932,6 +3282,7 @@ ENTRY_POINTS = {
     "simulation_scope_for_run": (None, _RUN_SCOPE_CALLERS),
     "run_scope_project_ids": (None, _RUN_SCOPE_CALLERS),
     "list_run_traces": (None, _RUN_TRACES_CALLERS),
+    "run_usage": (None, _RUN_USAGE_CALLERS),
     "simulation_project_of": (None, frozenset({"simulate/services/run_traces_v3.py"})),
     # The launcher makes or reads the hidden project of the agent one run is bound
     # to, in that run's organisation, so it can send the project's name and find the
@@ -1956,6 +3307,17 @@ BY_ID_WITHOUT_AN_ID = {
     "tracer.services.clickhouse.v2.span_reader:_dedup_sql": (
         "wraps reads that name their ids in the where clause the caller passes"
     ),
+    "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
+        "reads the physical span identities (trace, span and version) that "
+        "identity_query returned for the trace ids it was given"
+    ),
+    "accounts.user_onboard:_write_demo_trace_to_clickhouse": (
+        "takes the one demo Trace object it publishes and reads by that trace's id"
+    ),
+    "tracer.services.simulation_recordings:_trim_json_sql": (
+        "formats a SQL trim(BOTH ... FROM {expression}) helper inside recording "
+        "evidence statements whose caller passes the trace keys"
+    ),
 }
 
 TELEMETRY_MODULE_PREFIX = "tfc.deployment_telemetry."
@@ -1979,6 +3341,8 @@ def operator_tooling(module):
         or module.startswith("ee.cloud.internal.scripts.")
         # The scheduled retention job: deletes rows soft-deleted months ago.
         or module == "ee.cloud.tasks.retention"
+        # Benchmarks, run by hand against a disposable test database.
+        or module.startswith("tracer.benchmarks.")
     )
 
 
@@ -2206,7 +3570,8 @@ def _filing_problems(readers):
                     )
                 ]
                 if not any(
-                    name.endswith(("_id", "_ids")) and name not in SCOPE_IDS
+                    (name == "ids" or name.endswith(("_id", "_ids")))
+                    and name not in SCOPE_IDS
                     for name in names
                 ):
                     problems.append(
@@ -2303,6 +3668,7 @@ def test_reader_inventory_only_exempts_absent_private_cloud(
     ("name", "files"),
     [
         ("list_run_traces", _RUN_TRACES_CALLERS),
+        ("run_usage", _RUN_USAGE_CALLERS),
         ("simulation_project_of", frozenset({"simulate/services/run_traces_v3.py"})),
     ],
 )
@@ -2341,6 +3707,7 @@ TABLE_FROM_THE_CALLER = frozenset(
     {
         "agentic_eval.core.database.ch_vector",
         "ee.usage.migrations.0015_backfill_plan_and_wallet_credits",
+        "integrations.services.reencrypt",
         "model_hub.management.commands.migrate_ch_vector_tables",
         "model_hub.management.commands.migrate_m2m_to_fk",
         "model_hub.utils.clickhouse",
@@ -2349,6 +3716,7 @@ TABLE_FROM_THE_CALLER = frozenset(
         "tracer.services.clickhouse.oss_outbox_cdc",
         "tracer.services.clickhouse.schema",
         "tracer.services.clickhouse.v2.id_remap_sql",
+        "tracer.services.eval_quality",
     }
 )
 TEMPLATE_TABLE = re.compile(r"FROM\s+\{([^}]*)\}")
@@ -2663,6 +4031,11 @@ CREATORS = {
         "returns an error for a name that carries an agent id before it builds the "
         "project",
     ),
+    "simulate/services/production_project.py:reserve_production_project": (
+        REFUSES_RESERVED_NAMES,
+        "refuses a name that carries an agent id before it creates a reserved tracing "
+        "project",
+    ),
     "tfc/management/commands/seed_dummy_data.py:Command._seed_tracing": (
         OPERATOR_TOOLING,
         "a seeding command; the names come from a literal list of '[Seed] ' names",
@@ -2856,7 +4229,7 @@ def creator_problems(found, pinned, present):
                     f"{key} (line {creator.call.lineno}) is pinned as {claim!r} and "
                     "the code does not show it"
                 )
-    for key, (claim, _why) in sorted(pinned.items()):
+    for key, (_claim, _why) in sorted(pinned.items()):
         if key in found:
             continue
         relative = key.split(":", 1)[0]
@@ -2989,18 +4362,35 @@ TRACE_STORE_ROW = "trace store row: none on this deployment"
 USER_MADE = "needs a user-made object the pickers cannot offer"
 JOB_THROUGH_MANAGERS = "job that visits projects through the managers"
 OTHER_PROJECTS_ROW = "the agent's observability row, which belongs to the other project"
-ROW_REASONS = (TRACE_STORE_ROW, USER_MADE, JOB_THROUGH_MANAGERS, OTHER_PROJECTS_ROW)
+METRIC_LIFECYCLE_ROW = (
+    "explicit metric lifecycle; requires separate visibility admission"
+)
+ROW_REASONS = (
+    TRACE_STORE_ROW,
+    USER_MADE,
+    JOB_THROUGH_MANAGERS,
+    OTHER_PROJECTS_ROW,
+    METRIC_LIFECYCLE_ROW,
+)
 
-# Every reverse relation of a project, as ``app.Model.field``, and why a
-# simulated run cannot leave a row behind it. A new model with a foreign key to a
-# project fails the case below before any row is looked at: its author has to
-# decide whether a simulated run can create one.
+# Every VISIBLE reverse relation, as ``app.Model.field``, and its writer family.
+# Classification is not an exemption: every listed field is counted below.
+# In particular, metric fencing is NOT project-visibility admission. The stored
+# hidden-project scheduler regression in test_derived_metric_simulation_scope.py
+# must pass independently; a complete name inventory cannot establish isolation.
 ROW_TYPES = {
     "integrations.IntegrationConnection.project": USER_MADE,
     "model_hub.AnnotationQueue.project": USER_MADE,
     "model_hub.AnnotationsLabels.project": USER_MADE,
     "prism.AgentccProject.tracer_project": USER_MADE,
+    "simulate.AgentDefinition.production_project": USER_MADE,
+    "tracer.BackgroundTraceAnalysisState.project": JOB_THROUGH_MANAGERS,
+    "tracer.BulkExportJob.project": USER_MADE,
     "tracer.CustomEvalConfig.project": USER_MADE,
+    "tracer.DatasetImportReceipt.project": USER_MADE,
+    # Definitions are created through the visible project queryset. Versions,
+    # runs and deliveries point to the metric, not directly to a project.
+    "tracer.DerivedMetric.project": USER_MADE,
     "tracer.EndUser.project": TRACE_STORE_ROW,
     "tracer.ErrorFeedAlertRule.project": USER_MADE,
     # Made from an error cluster, so only for a project the clustering job visits.
@@ -3009,13 +4399,40 @@ ROW_TYPES = {
     "tracer.ErrorPattern.project": JOB_THROUGH_MANAGERS,
     "tracer.EvalTask.project": USER_MADE,
     "tracer.EvaluationRun.project": USER_MADE,
+    "tracer.ExportSchedule.project": USER_MADE,
     "tracer.ImagineAnalysis.project": USER_MADE,
+    # Insights reports and Instant eval runs are started from the Insights and
+    # Ask pages, whose views resolve the project through Project.objects, which
+    # leaves the hidden project out.
+    "tracer.InsightConfig.project": USER_MADE,
+    "tracer.InsightRun.project": USER_MADE,
+    "tracer.InstantEvalRun.project": USER_MADE,
+    # capture_pin requires a committed head/active definition, not a visible
+    # Project manager. Its caller must supply authorized project scope.
+    "tracer.MetricGenerationPin.project": METRIC_LIFECYCLE_ROW,
+    # save_definition seeds pending_backfill after HTTP project authorization;
+    # for_project/take_lease also accept an explicit ID. Continuous admission
+    # therefore needs its own hidden-project check, unlike legacy execute_run.
+    "tracer.MetricProjectRefresh.project": METRIC_LIFECYCLE_ROW,
+    # publish copies the verified attempt's project under its lease fence.
+    "tracer.MetricReadManifest.project": METRIC_LIFECYCLE_ROW,
+    # prepare allocates from the fenced refresh row, not Project.objects.
+    "tracer.MetricRefreshAttempt.project": METRIC_LIFECYCLE_ROW,
     "tracer.ObservabilityProvider.project": OTHER_PROJECTS_ROW,
     "tracer.ObservationSpan.project": TRACE_STORE_ROW,
+    "tracer.ObserveComment.project": USER_MADE,
+    "tracer.ObserveMedia.project": TRACE_STORE_ROW,
+    "tracer.OmegaDeploymentObserveLink.project": USER_MADE,
     "tracer.ProjectCapability.project": JOB_THROUGH_MANAGERS,
+    "tracer.ProjectOtlpForwarding.project": USER_MADE,
     "tracer.ProjectVersion.project": USER_MADE,
     "tracer.ProjectVersionWinner.project": USER_MADE,
     "tracer.ReplaySession.project": USER_MADE,
+    # Both are made only by the SQL workbench's submit and save paths, which take
+    # the project from access.authorize, a project manager that refuses a
+    # simulation project; a simulated run has no path to them.
+    "tracer.SQLExecution.project": USER_MADE,
+    "tracer.SavedSQLQuery.project": USER_MADE,
     "tracer.SavedView.project": USER_MADE,
     "tracer.Trace.project": TRACE_STORE_ROW,
     "tracer.TraceErrorAnalysis.project": JOB_THROUGH_MANAGERS,
@@ -3040,13 +4457,33 @@ ROW_TYPES = {
 #
 # The scan reaches only that name rule. A soft project id under another name (a
 # field called ``project`` or ``tracer_project``, an array field called
-# ``project_ids``) or kept inside a JSON field is not found. Every model checked
-# today has the two below and nothing else of the kind: ``applied_projects`` of a
-# guardrail policy holds ids of the gateway's own projects, and ``project_key``
-# and ``external_project_name`` are not ids.
+# ``project_ids``) or kept inside a JSON field is not found. This is not an
+# exhaustive identity scanner. In particular MetricErasureRequest.project_key
+# IS a durable UUID project ID; it is covered explicitly below, together with
+# its hidden related_name='+' navigation FK. The guardrail applied_projects
+# array instead names gateway projects, not tracer.Project identities.
 SOFT_PROJECT_COLUMNS = {
     "model_hub.Score.tracer_project_id": (
         "the project of a trace or span a user scores; written by the score views"
+    ),
+    "tracer.MetricPgResponseRevision.project_id": (
+        "pg_response_save/queryset hooks bump old/new project scopes when enabled; "
+        "the enabled no-hidden-row case must prove simulation exclusion"
+    ),
+    "tracer.MetricSourceScope.project_id": (
+        "begin_source_intent accepts explicit producer scope; no production "
+        "simulation caller is enrolled at this pin, not proof of producer coverage"
+    ),
+    "tracer.DatasetImportRequest.project_id": (
+        "dataset import request dedupe record written only by dataset import "
+        "views/tasks, never a simulated run"
+    ),
+    "tracer.SharedLink.trace_project_id": (
+        "project ID pinned when creating a trace/session/feed share link; "
+        "never written by a simulated run"
+    ),
+    "tracer.TraceOverlay.project_id": (
+        "the project of a trace a user bookmarks or renames; written by the trace view"
     ),
     "tracer.TraceSessionOverlay.project_id": (
         "the project of a session a user bookmarks or renames; written by the "
@@ -3062,6 +4499,94 @@ def _soft_project_columns(apps):
         for field in model._meta.get_fields()
         if not field.is_relation and field.name.endswith("project_id")
     }
+
+
+# _intent writes project_key without navigation FKs so cleanup survives parent
+# deletion. Neither field is found by the two scanners above. Count BOTH; a
+# null navigation FK must never make durable hidden-project work invisible.
+EXPLICIT_PROJECT_COLUMNS = {
+    "tracer.MetricErasureRequest.project": "hidden nullable cleanup navigation FK",
+    "tracer.MetricErasureRequest.project_key": "durable cleanup project UUID",
+}
+
+
+def _assert_project_row_inventory(apps, Project):
+    declared = {
+        f"{relation.related_model._meta.label}.{relation.field.name}"
+        for relation in Project._meta.related_objects
+    }
+    changed = sorted(declared ^ set(ROW_TYPES))
+    assert declared == set(ROW_TYPES), (
+        "the models that point at a project changed; decide whether a simulated "
+        f"run can leave a row in each and pin it in ROW_TYPES: {changed}"
+    )
+    assert set(ROW_TYPES.values()) <= set(ROW_REASONS)
+    soft = _soft_project_columns(apps)
+    assert soft == set(SOFT_PROJECT_COLUMNS), (
+        "the models that name a project by a plain id changed; decide whether a "
+        "simulated run can leave a row in each and pin it in "
+        f"SOFT_PROJECT_COLUMNS: {sorted(soft ^ set(SOFT_PROJECT_COLUMNS))}"
+    )
+    assert all(reason.strip() for reason in SOFT_PROJECT_COLUMNS.values())
+    erasure = apps.get_model("tracer.MetricErasureRequest")
+    navigation = erasure._meta.get_field("project")
+    assert navigation.remote_field.model is Project
+    assert navigation.remote_field.hidden
+    assert erasure._meta.get_field("project_key").get_internal_type() == "UUIDField"
+    assert not set(EXPLICIT_PROJECT_COLUMNS) & (declared | soft)
+
+
+def _assert_no_hidden_project_rows(apps, hidden):
+    named = {}
+    for label in [*ROW_TYPES, *SOFT_PROJECT_COLUMNS, *EXPLICIT_PROJECT_COLUMNS]:
+        model_label, field = label.rsplit(".", 1)
+        model = apps.get_model(model_label)
+        count = model._base_manager.filter(**{field: hidden.pk}).count()
+        if count:
+            named[label] = count
+    assert not named, f"rows name the hidden project after a simulated run: {named}"
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_project_row_inventory_rejects_an_omitted_relation(monkeypatch):
+    from django.apps import apps
+
+    from tracer.models.project import Project
+
+    _assert_project_row_inventory(apps, Project)
+    with monkeypatch.context() as omission:
+        omission.delitem(ROW_TYPES, "tracer.MetricProjectRefresh.project")
+        with pytest.raises(AssertionError, match="MetricProjectRefresh.project"):
+            _assert_project_row_inventory(apps, Project)
+    _assert_project_row_inventory(apps, Project)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_hidden_project_counter_catches_durable_erasure_without_navigation_fk(
+    organization, workspace
+):
+    from django.apps import apps
+
+    from tracer.services.derived_metrics.deletion_protocol import _intent
+    from tracer.services.simulation_project import ensure_simulation_project
+
+    agent = _agent_without_context(organization, workspace, "Erasure control")
+    hidden = ensure_simulation_project(agent)
+    _assert_no_hidden_project_rows(apps, hidden)
+    # Deliberately inject forbidden durable work through the real outbox writer.
+    # This is a negative control of the oracle, NOT an allowed simulation path.
+    request = _intent(
+        organization_id=organization.pk,
+        project_id=hidden.pk,
+        scope="project",
+    )
+    request.refresh_from_db()
+    assert request.project_id is None
+    assert request.project_key == hidden.pk
+    with pytest.raises(AssertionError, match="MetricErasureRequest.project_key"):
+        _assert_no_hidden_project_rows(apps, hidden)
 
 
 class _Recorder:
@@ -3235,8 +4760,16 @@ SIMULATED_RUN_PATHS = [
 
 @pytest.mark.integration
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "pg_revisions_enabled", [False, True], ids=["hooks-off", "hooks-on"]
+)
 def test_no_postgres_row_names_a_hidden_project_after_a_simulated_run(
-    organization, workspace, monkeypatch
+    organization,
+    workspace,
+    monkeypatch,
+    settings,
+    pg_revisions_enabled,
+    record_property,
 ):
     from django.apps import apps
 
@@ -3245,24 +4778,8 @@ def test_no_postgres_row_names_a_hidden_project_after_a_simulated_run(
     from tracer.models.project import Project
     from tracer.services.simulation_project import ensure_simulation_project
 
-    declared = {
-        f"{relation.related_model._meta.label}.{relation.field.name}"
-        for relation in Project._meta.related_objects
-    }
-    changed = sorted(declared ^ set(ROW_TYPES))
-    assert declared == set(ROW_TYPES), (
-        "the models that point at a project changed; decide whether a simulated "
-        f"run can leave a row in each and pin it in ROW_TYPES: {changed}"
-    )
-    assert set(ROW_TYPES.values()) <= set(ROW_REASONS)
-    soft = _soft_project_columns(apps)
-    assert soft == set(SOFT_PROJECT_COLUMNS), (
-        "the models that name a project by a plain id changed; decide whether a "
-        "simulated run can leave a row in each and pin it in "
-        f"SOFT_PROJECT_COLUMNS: {sorted(soft ^ set(SOFT_PROJECT_COLUMNS))}"
-    )
-    assert all(reason.strip() for reason in SOFT_PROJECT_COLUMNS.values())
-
+    _assert_project_row_inventory(apps, Project)
+    settings.FI_SESSIONS_PG_REVISIONS_ENABLED = pg_revisions_enabled
     recorder = _install_recorder(monkeypatch)
     agent = _agent_without_context(organization, workspace, "Inventory agent")
     hidden = ensure_simulation_project(agent)
@@ -3290,11 +4807,9 @@ def test_no_postgres_row_names_a_hidden_project_after_a_simulated_run(
     assert CallExecution.objects.filter(pk=call.pk).exists()
     assert Project.with_simulation.filter(pk=hidden.pk).exists()
 
-    named = {}
-    for label in [*ROW_TYPES, *SOFT_PROJECT_COLUMNS]:
-        model_label, field = label.rsplit(".", 1)
-        model = apps.get_model(model_label)
-        count = model._base_manager.filter(**{field: hidden.pk}).count()
-        if count:
-            named[label] = count
-    assert not named, f"rows name the hidden project after a simulated run: {named}"
+    record_property("completed_simulated_paths", len(SIMULATED_RUN_PATHS))
+    record_property("visible_relation_count", len(ROW_TYPES))
+    record_property("soft_column_count", len(SOFT_PROJECT_COLUMNS))
+    record_property("explicit_column_count", len(EXPLICIT_PROJECT_COLUMNS))
+    record_property("hooks_enabled", pg_revisions_enabled)
+    _assert_no_hidden_project_rows(apps, hidden)

@@ -32,14 +32,14 @@ const (
 	priceRows    = 16 << 10 // the pending batch's share of slices and sidecars
 
 	// handler part, per element (measured worst case in brackets)
-	priceResourceSpans = 160 // [107]
-	priceScopeSpans    = 192 // [123]
-	priceSpan          = 320 // [235]
-	priceEvent         = 128 // [84]
-	priceLink          = 128 // [91]
-	priceKeyValue      = 112 // [84, a string value]
-	priceArrayValue    = 48  // [34]
-	priceContainer     = 48  // [18]
+	priceResourceSpans = 160  // [107]
+	priceScopeSpans    = 192  // [123]
+	priceSpan          = 2048 // pdata [235] + bounded normalization attributes before final-shape leasing
+	priceEvent         = 128  // [84]
+	priceLink          = 1024 // native pdata [91] + bounded materialized link map before final-shape leasing
+	priceKeyValue      = 112  // [84, a string value]
+	priceArrayValue    = 48   // [34]
+	priceContainer     = 48   // [18]
 
 	// rows part, per element
 	priceRow         = 5376 // [4227] the row map and its four attribute maps, ids, times, sidecars
@@ -76,6 +76,11 @@ func (s otlpShape) price() ingestPrice {
 	rows := int64(priceRows) + s.catalogSortScratch() +
 		s.spans*priceRow +
 		s.keyValues*priceRowKeyValue +
+		// Typed metadata entries conversion derives (derivedMetadataBound):
+		// a typed-map entry each, priced as an attribute's, and a new
+		// "metadata.<key>" string each.
+		s.derivedEntries*priceRowKeyValue +
+		sizeClassBound(s.derivedKeyBytes, s.derivedEntries) +
 		(s.arrayValues+s.containers)*priceRowNested +
 		s.resourceSpansWithSpans*priceRowResource +
 		s.rootSpans*priceRowRoot +
@@ -98,16 +103,19 @@ func (s otlpShape) price() ingestPrice {
 // 2KiB covers their fixed JSON, row copies and metadata. 128x source string/byte
 // length covers folding, both JSON escaping layers, allocator rounding and the
 // marshaler's growth buffer; 64KiB/span covers authenticated scope/time/model
-// fields and fixed sort overhead. Coalescing sums these prepaid shares. Large
-// requests retain the full 1MiB ceiling, but tiny requests do not become
-// permanently oversize under a valid small admission budget.
+// fields and fixed sort overhead. Typed metadata entries conversion derives
+// (derivedMetadataBound) are members of the canonical maps too, so they and
+// their key bytes count as members and source bytes. Coalescing sums these
+// prepaid shares. Large requests retain the full 1MiB ceiling, but tiny
+// requests do not become permanently oversize under a valid small admission
+// budget.
 func (s otlpShape) catalogSortScratch() int64 {
 	if s.spans == 0 {
 		return 0
 	}
 	return min(int64(observedcatalog.MergeSortScratchBytes),
-		s.spans*(64<<10)+(s.keyValues+s.arrayValues+s.containers)*2048+
-			128*(s.stringBytes+s.bytesValues))
+		s.spans*(64<<10)+(s.keyValues+s.arrayValues+s.containers+s.derivedEntries)*2048+
+			128*(s.stringBytes+s.bytesValues+s.derivedKeyBytes))
 }
 
 // stackPrice is the goroutine stack a request nested depth levels deep

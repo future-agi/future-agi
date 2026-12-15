@@ -1,17 +1,11 @@
 /* eslint-disable react/prop-types */
-import {
-  Box,
-  Button,
-  Drawer,
-  IconButton,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Box, Button, IconButton, Typography, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
 import EvalPickerProvider from "./context/EvalPickerProvider";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
@@ -193,14 +187,13 @@ const EvalPickerContent = ({
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="mingcute:add-line" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={16} />}
               onClick={() => setStep("create")}
-              sx={{ textTransform: "none", fontSize: "12px" }}
             >
               Create New Eval
             </Button>
             <IconButton onClick={onClose} size="small" sx={{ p: 0.5 }}>
-              <Iconify icon="mingcute:close-line" width={20} />
+              <Iconify icon="solar:close-linear" width={20} />
             </IconButton>
           </Box>
         </Box>
@@ -222,7 +215,7 @@ const EvalPickerContent = ({
               }}
             >
               <Iconify
-                icon="mdi:alert-circle-outline"
+                icon="solar:danger-circle-linear"
                 width={40}
                 sx={{ color: "error.main" }}
               />
@@ -240,7 +233,6 @@ const EvalPickerContent = ({
                   handleBackToList();
                   resetErrorBoundary();
                 }}
-                sx={{ textTransform: "none" }}
               >
                 Back to list
               </Button>
@@ -310,7 +302,7 @@ const EvalPickerDrawer = ({
   onEvalAdded,
   existingEvals = [],
   drawerType = "temporary",
-  width = 900,
+  width = 960,
   // When editing an existing eval, pass its template info here to skip the
   // list step and open directly at the config step.
   initialEval = null,
@@ -365,30 +357,36 @@ const EvalPickerDrawer = ({
   // Opt-in: for hosts that can't grade a composite eval, "Create new" drops
   // its Composite mode.
   hideCompositeCreate = false,
+  // Opt-in: the context options a new eval starts with, ticked and untickable.
+  defaultContextOptions = null,
 }) => {
   const [currentStep, setCurrentStep] = useState("list");
+  const drawerSize =
+    currentStep === "config" || currentStep === "create"
+      ? "lg"
+      : typeof width === "number" && width <= 480
+        ? "sm"
+        : typeof width === "number" && width >= 900
+          ? "lg"
+          : "md";
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size={drawerSize}
       open={open}
       variant={drawerType}
       onClose={onClose}
       PaperProps={{
         sx: (theme) => ({
-          width:
-            currentStep === "config" || currentStep === "create"
-              ? "90vw"
-              : typeof width === "number"
-                ? `${width}px`
-                : width,
-          maxWidth: "95vw",
+          // The config and create steps need more room than the DS "lg" width.
+          ...(currentStep === "config" || currentStep === "create"
+            ? { width: "min(1120px, 90vw)", maxWidth: "min(1120px, 95vw)" }
+            : {}),
           height: "100vh",
           position: "fixed",
           zIndex: 10,
           boxShadow: theme.customShadows?.drawer || theme.shadows[16],
           borderRadius: "0px !important",
-          backgroundColor: "background.paper",
           ...paperSx,
         }),
       }}
@@ -429,6 +427,7 @@ const EvalPickerDrawer = ({
         addedEvalAction={addedEvalAction}
         requireInputs={requireInputs}
         hideCompositeCreate={hideCompositeCreate}
+        defaultContextOptions={defaultContextOptions}
       >
         <EvalPickerContent
           onStepChange={setCurrentStep}
@@ -438,7 +437,7 @@ const EvalPickerDrawer = ({
           showClose={showClose}
         />
       </EvalPickerProvider>
-    </Drawer>
+    </SideDrawer>
   );
 };
 
@@ -487,6 +486,7 @@ EvalPickerDrawer.propTypes = {
   }),
   requireInputs: PropTypes.bool,
   hideCompositeCreate: PropTypes.bool,
+  defaultContextOptions: PropTypes.arrayOf(PropTypes.string),
 };
 
 export default EvalPickerDrawer;

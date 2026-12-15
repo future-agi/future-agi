@@ -51,7 +51,7 @@ vi.mock("src/sections/develop-detail/AccordianElements", async () => {
   };
 });
 vi.mock("src/components/ComplexFilter/FilterErrorBoundary", () => ({ default: ({ children }) => children }));
-vi.mock("../NewTaskDrawer/NewTaskFilterBox", async () => {
+vi.mock("src/sections/tasks/components/TaskFilterBar", async () => {
   const { useWatch } = await import("react-hook-form");
   return { default: function MockTaskFilterBox({ setValue, control }) {
     const rows = useWatch({ control, name: "filters" });
@@ -141,7 +141,9 @@ describe.each([
     expect(await screen.findByRole("button", { name: "Use fixture filters (" + rows.length + ")" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Update Task" }));
     fireEvent.click(await screen.findByText("Edit & Re-run Existing Evals"));
-    fireEvent.click(screen.getByRole("button", { name: "Run task" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /^(Run task|Update and run task)$/i }),
+    );
     await waitFor(() => expect(state.patch).toHaveBeenCalledTimes(1));
     expect(state.patch).toHaveBeenCalledWith("/task/update", {
       eval_task_id: state.task, evals: [state.eval], project_id: state.project,

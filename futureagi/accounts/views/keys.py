@@ -1,20 +1,26 @@
-import hashlib
 import traceback
 from math import ceil
 
-import redis
 import structlog
-from django.conf import settings
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import APIException
+from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
-from accounts.models import OrgApiKey
-from accounts.permissions import RequiresIndependentAuth
+from accounts.key_cache import publish_key_revocation as _publish_key_revocation
+from accounts.models import OrgApiKey, User
+from accounts.models.audit_log import AuditAction, AuditScope
+from accounts.permissions import (
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
+    RequiresIndependentAuth,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsStringResultResponseSerializer,
@@ -27,6 +33,10 @@ from accounts.serializers.org_api_key import (
     OrgApiKeySerializer,
     UserSecretKeySerializer,
 )
+from accounts.services.organization_access import (
+    can_switch_key,
+    is_organization_admin,
+)
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
@@ -34,31 +44,82 @@ from analytics.utils import (
 )
 from model_hub.models.api_key import mask_key
 from tfc.constants.roles import RolePermissions
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.audit import log_audit
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
-FI_AUTH_REVOKE_CHANNEL = "fi:auth:revoke"
 
 
-def _publish_key_revocation(api_key: str, secret_key: str) -> None:
-    """
-    Publish a cache-bust to fi-collector so revoked keys are evicted immediately.
-    """
-    try:
-        cache_key = hashlib.sha256(f"{api_key}:{secret_key}".encode()).hexdigest()
-        r = redis.Redis.from_url(
-            getattr(settings, "REDIS_URL", "redis://localhost:6379/0"),
-            decode_responses=True,
+def _managed_keys(organization):
+    """The keys a member manages from any workspace: those the workspace sees, and
+    every coding agent key of the organization, which is bound to its environment's
+    workspace but must stay revocable from anywhere."""
+    keys = OrgApiKey.objects.filter(
+        organization=organization
+    ) | OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="coding_agent"
+    )
+    # The platform's own per-workspace export key is not the member's to manage.
+    return keys.exclude(type="platform_emit")
+
+
+KEY_SWITCH_DENIED = (
+    "Only organization admins or the key's creator can turn this key on or off."
+)
+
+
+def _is_organization_admin(request: Request) -> bool:
+    user = request.user
+    if not isinstance(user, User):
+        return False
+    organization = getattr(request, "organization", None) or user.organization
+    if organization is None:
+        return False
+    return is_organization_admin(user, organization)
+
+
+def _switch_denied(request: Request, apikey: OrgApiKey) -> Response:
+    logger.info(
+        "access_denied",
+        reason="key_switch_not_allowed",
+        user_id=str(request.user.id),
+        key_id=str(apikey.id),
+        key_type=apikey.type,
+    )
+    denied: Response = GeneralMethods().forbidden_response(KEY_SWITCH_DENIED)
+    return denied
+
+
+class CanReadOrganizationKey(BasePermission):
+    message = (
+        "Only organization admins can see the organization key. "
+        "Ask an admin for an API key."
+    )
+
+    def has_permission(self, request: Request, view) -> bool:
+        if _is_organization_admin(request):
+            return True
+        logger.info(
+            "access_denied",
+            reason="organization_key_admin_only",
+            user_id=str(request.user.id),
         )
-        r.publish(FI_AUTH_REVOKE_CHANNEL, cache_key)
-    except Exception:
-        logger.warning("fi_auth_revoke_publish_failed", exc_info=True)
+        return False
 
 
 class GetKeysView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [
+        IsAuthenticated,
+        IsNotViewer,
+        CanReadOrganizationKey,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+        RequiresIndependentAuth,
+    ]
+    viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
 
     @swagger_auto_schema(
@@ -73,15 +134,23 @@ class GetKeysView(APIView):
             track_mixpanel_event(MixpanelEvents.SDK_INIT.value, properties)
 
         try:
-            apiKeys = OrgApiKey.no_workspace_objects.filter(
-                organization=user_organization, type="system", enabled=True
-            )
-            if not apiKeys.exists():
-                org_api_key = OrgApiKey.no_workspace_objects.create(
-                    organization=user_organization, type="system"
-                )
-            else:
-                org_api_key = apiKeys.first()
+            org_api_key = OrgApiKey.no_workspace_objects.filter(
+                organization=user_organization, type="system", deleted=False
+            ).first()
+            if org_api_key is None:
+                try:
+                    with transaction.atomic():
+                        org_api_key = OrgApiKey.no_workspace_objects.create(
+                            organization=user_organization, type="system"
+                        )
+                except IntegrityError:
+                    org_api_key = OrgApiKey.no_workspace_objects.filter(
+                        organization=user_organization, type="system", deleted=False
+                    ).first()
+                    if org_api_key is None:
+                        raise
+            if not org_api_key.enabled:
+                return self._gm.forbidden_response("System API key is disabled.")
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
             return Response({"status": "success", "data": serialized_keys.data})
@@ -93,14 +162,22 @@ class GetKeysView(APIView):
             )
 
 
+# A session support started for the user may not switch or delete the
+# organization's keys. Every other sign-in, SSO included, keeps its access.
+SUPPORT_REFUSED_ACTIONS = ("enable_key", "disable_key", "delete_secret_key")
+
+
 class SecretKeyAPIViewSet(ViewSet):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotViewer]
+    viewer_denied_action = "see API keys"
 
     def get_permissions(self):
         permission_classes = list(self.permission_classes)
         if self.action == "generate_secret_key":
             permission_classes.append(RequiresIndependentAuth)
+        elif self.action in SUPPORT_REFUSED_ACTIONS:
+            permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
     # Map frontend field names (camelCase) to database field names
@@ -113,6 +190,8 @@ class SecretKeyAPIViewSet(ViewSet):
         "created_by": "user__name",
         "enabled": "enabled",
         "type": "type",
+        "expiresAt": "expires_at",
+        "expires_at": "expires_at",
     }
 
     @swagger_auto_schema(
@@ -127,11 +206,21 @@ class SecretKeyAPIViewSet(ViewSet):
         try:
             search = request.query_params.get("search", None)
             # Support both 'current_page_index' (frontend) and 'page_number' (legacy)
-            page_number = int(
-                request.query_params.get("current_page_index")
-                or request.query_params.get("page_number", 0)
-            )
-            page_size = int(request.query_params.get("page_size", 20))
+            raw_page_number = request.query_params.get("current_page_index")
+            if raw_page_number is None or raw_page_number == "":
+                raw_page_number = request.query_params.get("page_number", 0)
+            raw_page_size = request.query_params.get("page_size", 20)
+            try:
+                page_number = int(raw_page_number)
+                page_size = int(raw_page_size)
+            except (TypeError, ValueError):
+                return self._gm.bad_request(
+                    "page_number and page_size must be valid integers."
+                )
+            if page_number < 0 or page_size < 1:
+                return self._gm.bad_request(
+                    "page_number must be >= 0 and page_size must be >= 1."
+                )
 
             # Sorting parameters from frontend
             sort_field = request.query_params.get("sort_field", "created_at")
@@ -143,12 +232,14 @@ class SecretKeyAPIViewSet(ViewSet):
             order_by = f"{order_prefix}{db_sort_field}"
 
             # Build base queryset with select_related to avoid N+1 queries
-            # Sandbox ingest keys belong to the platform, not to the user.
+            # Sandbox ingest keys and the platform's own emit keys belong to
+            # the platform, not to the user.
             apiKeys = (
-                OrgApiKey.objects.filter(organization=user_organization, deleted=False)
-                .exclude(type="ingest")
-                .select_related("user")
-                .order_by(order_by)
+                _managed_keys(user_organization)
+                .filter(deleted=False)
+                .exclude(type__in=("ingest", "platform_emit"))
+                .select_related("user", "minted_by")
+                .order_by(order_by, "id")
             )
 
             if search:
@@ -174,16 +265,20 @@ class SecretKeyAPIViewSet(ViewSet):
             start = page_number * page_size
             paginated_keys = apiKeys[start : start + page_size]
 
+            is_admin = _is_organization_admin(request)
             table = [
                 {
                     "id": key.id,
                     "key_name": key.name,
                     "api_key": mask_key(key.api_key),
                     "secret_key": mask_key(key.secret_key),
-                    "created_by": key.user.name if key.user else None,
+                    "created_by": getattr(key.user or key.minted_by, "name", None),
                     "created_at": key.created_at,
                     "enabled": key.enabled,
                     "type": key.type,
+                    "can_switch": can_switch_key(request.user, key, is_admin),
+                    "expires_at": key.expires_at,
+                    "is_expired": key.is_expired,
                 }
                 for key in paginated_keys
             ]
@@ -219,15 +314,42 @@ class SecretKeyAPIViewSet(ViewSet):
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
 
             try:
-                apikey = OrgApiKey.objects.get(
-                    id=key_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                )
+                apikey = _managed_keys(
+                    getattr(request, "organization", None) or request.user.organization
+                ).get(id=key_id)
+                if not can_switch_key(
+                    request.user, apikey, _is_organization_admin(request)
+                ):
+                    return _switch_denied(request, apikey)
                 if apikey.enabled:
                     return self._gm.bad_request(get_error_message("API_KEY_ENABLED"))
+                if apikey.is_expired:
+                    # Auth would disable it again on its next use.
+                    return self._gm.bad_request(
+                        get_error_message("API_KEY_EXPIRED_CANNOT_ENABLE")
+                    )
                 apikey.enabled = True
                 apikey.save(update_fields=["enabled"])
+                log_audit(
+                    organization=apikey.organization,
+                    action=AuditAction.API_KEY_ENABLED,
+                    scope=(
+                        AuditScope.WORKSPACE
+                        if apikey.workspace_id
+                        else AuditScope.ORGANIZATION
+                    ),
+                    target_id=apikey.id,
+                    changes={
+                        "name": apikey.name,
+                        "type": apikey.type,
+                        **(
+                            {"workspace_id": str(apikey.workspace_id)}
+                            if apikey.workspace_id
+                            else {}
+                        ),
+                    },
+                    actor=request.user,
+                )
 
                 return self._gm.success_response(f"{apikey.name} has been enabled")
             except OrgApiKey.DoesNotExist:
@@ -253,16 +375,38 @@ class SecretKeyAPIViewSet(ViewSet):
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
 
             try:
-                apikey = OrgApiKey.objects.get(
-                    id=key_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                )
+                apikey = _managed_keys(
+                    getattr(request, "organization", None) or request.user.organization
+                ).get(id=key_id)
+                if not can_switch_key(
+                    request.user, apikey, _is_organization_admin(request)
+                ):
+                    return _switch_denied(request, apikey)
                 if not apikey.enabled:
                     return self._gm.bad_request(get_error_message("API_KEY_DISABLED"))
                 apikey.enabled = False
                 apikey.save(update_fields=["enabled"])
                 _publish_key_revocation(apikey.api_key, apikey.secret_key)
+                log_audit(
+                    organization=apikey.organization,
+                    action=AuditAction.API_KEY_DISABLED,
+                    scope=(
+                        AuditScope.WORKSPACE
+                        if apikey.workspace_id
+                        else AuditScope.ORGANIZATION
+                    ),
+                    target_id=apikey.id,
+                    changes={
+                        "name": apikey.name,
+                        "type": apikey.type,
+                        **(
+                            {"workspace_id": str(apikey.workspace_id)}
+                            if apikey.workspace_id
+                            else {}
+                        ),
+                    },
+                    actor=request.user,
+                )
 
                 return self._gm.success_response(f"{apikey.name} has been disabled")
             except OrgApiKey.DoesNotExist:
@@ -290,12 +434,94 @@ class SecretKeyAPIViewSet(ViewSet):
             ).exists():
                 return self._gm.bad_request(get_error_message("KEY_NAME_EXISTS"))
 
-            org_key = OrgApiKey.objects.create(
+            key_type = request.validated_data["type"]
+            environment_id = request.validated_data.get("simulation_environment_id")
+            workspace = None
+            if key_type == "coding_agent":
+                # Imported here: accounts cannot depend on simulate at load.
+                from simulate.authentication import bindable_environment
+
+                environment = bindable_environment(request, environment_id)
+                if environment is None:
+                    return self._gm.not_found("Environment not found")
+                # The key's workspace outranks any header, so its calls always
+                # see the environment's workspace.
+                workspace = environment.workspace
+            elif key_type == "rl_trainer" and environment_id:
+                # Bound to one environment: refused on every other one's RL routes.
+                from simulate.models import HostedHarnessJob
+                from simulate.services.harness_provider import (
+                    request_organization,
+                    scope_jobs,
+                )
+
+                environment = scope_jobs(
+                    HostedHarnessJob.no_workspace_objects.filter(
+                        id=environment_id,
+                        organization=request_organization(request),
+                        environment__isnull=True,
+                    ),
+                    request,
+                ).first()
+                if environment is None:
+                    return self._gm.not_found("Environment not found")
+                workspace = environment.workspace
+
+            # A key minted with a workspace-bound API key belongs to that key's
+            # workspace, so it acts only there too.
+            caller_key = getattr(request, "org_api_key", None)
+            if (
+                workspace is None
+                and caller_key is not None
+                and caller_key.workspace_id is not None
+                and caller_key.type != "system"
+            ):
+                workspace = caller_key.workspace
+            # A user key minted from a signed-in session belongs to the session's
+            # workspace, so it is listed and managed there.
+            if workspace is None and key_type == "user" and caller_key is None:
+                workspace = getattr(request, "workspace", None)
+
+            # A coding agent or RL trainer key acts as its minter but names no user, so
+            # builds that predate it refuse it instead of acting as that person.
+            owner = (
+                {"minted_by": request.user}
+                if key_type in ("coding_agent", "rl_trainer")
+                else {"user": request.user}
+            )
+            org_key = OrgApiKey(
                 name=key_name,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
-                type="user",
-                user=request.user,
+                type=key_type,
+                workspace=workspace,
+                simulation_environment_id=environment_id,
+                **owner,
+                expires_at=request.validated_data.get("expires_at"),
+            )
+            # A user key minted with an unbound or system API key stays unbound.
+            if key_type == "user" and workspace is None and caller_key is not None:
+                org_key.disable_auto_workspace_assignment = True
+            org_key.save(force_insert=True)
+            log_audit(
+                organization=org_key.organization,
+                action=AuditAction.API_KEY_CREATED,
+                scope=(
+                    AuditScope.WORKSPACE
+                    if org_key.workspace_id
+                    else AuditScope.ORGANIZATION
+                ),
+                target_id=org_key.id,
+                changes={
+                    "name": org_key.name,
+                    "type": org_key.type,
+                    **(
+                        {"workspace_id": str(org_key.workspace_id)}
+                        if org_key.workspace_id
+                        else {}
+                    ),
+                },
+                actor=request.user,
             )
             try:
                 from tfc.deployment_telemetry.events import record_event
@@ -316,8 +542,13 @@ class SecretKeyAPIViewSet(ViewSet):
                 "masked_api_key": mask_key(org_key.api_key),
                 "secret_key": org_key.secret_key,
                 "masked_secret_key": mask_key(org_key.secret_key),
+                "expires_at": org_key.expires_at,
             }
             return self._gm.success_response(response)
+        except APIException:
+            # A refusal with its own status and code, such as an environment a coding
+            # agent key cannot be bound to.
+            raise
         except Exception:
             traceback.print_exc()
             return self._gm.bad_request(get_error_message("UNABLE_TO_GENERATE_KEY"))
@@ -353,15 +584,33 @@ class SecretKeyAPIViewSet(ViewSet):
             key_id = request.validated_data.get("key_id")
             if not key_id:
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
-            org_key = OrgApiKey.objects.get(
-                id=key_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-            )
+            org_key = _managed_keys(
+                getattr(request, "organization", None) or request.user.organization
+            ).get(id=key_id)
             org_key.deleted = True
             org_key.deleted_at = timezone.now()
             org_key.save(update_fields=["deleted", "deleted_at"])
             _publish_key_revocation(org_key.api_key, org_key.secret_key)
+            log_audit(
+                organization=org_key.organization,
+                action=AuditAction.API_KEY_REVOKED,
+                scope=(
+                    AuditScope.WORKSPACE
+                    if org_key.workspace_id
+                    else AuditScope.ORGANIZATION
+                ),
+                target_id=org_key.id,
+                changes={
+                    "name": org_key.name,
+                    "type": org_key.type,
+                    **(
+                        {"workspace_id": str(org_key.workspace_id)}
+                        if org_key.workspace_id
+                        else {}
+                    ),
+                },
+                actor=request.user,
+            )
 
             return self._gm.success_response(f"Successfully deleted {org_key.name}")
         except OrgApiKey.DoesNotExist:

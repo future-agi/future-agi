@@ -1,16 +1,18 @@
 import time
 from abc import abstractmethod
 
+from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
 from agentic_eval.core_evals.fi_metrics.metric_type import MetricType
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult, EvalResultMetric
 from agentic_eval.core_evals.fi_utils.logging import logger
 from agentic_eval.core_evals.llm_services.abstract_llm import AbstractLlmService
 from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
-from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
 from ee.evals.llm.example import FewShotExample
 
 
 class LlmEvaluator(BaseEvaluator):
+    paid_call_started = False
+
     llm_service: AbstractLlmService
     _model: str
     _system_message_template: str | None = None
@@ -49,7 +51,7 @@ class LlmEvaluator(BaseEvaluator):
     def __init__(
         self,
         model: str | None = None,
-        api_key : str | None = None,
+        api_key: str | None = None,
         system_message_template: str | None = None,
         user_message_template: str | None = None,
         llm_service: AbstractLlmService | None = None,
@@ -77,7 +79,6 @@ class LlmEvaluator(BaseEvaluator):
         else:
             self._user_message_template = user_message_template
 
-
     @property
     @abstractmethod
     def default_model(self):
@@ -88,10 +89,8 @@ class LlmEvaluator(BaseEvaluator):
         formatted_args = [str(value) for value in self.required_args]
         return f"Docstring: {self.__doc__}\nRequired Arguments: {formatted_args}"
 
-
     def _system_message(self) -> str:
         return self._system_message_template or self.DEFAULT_SYSTEM_MESSAGE_TEMPLATE
-
 
     @abstractmethod
     def _user_message(self, **kwargs) -> str:
@@ -122,6 +121,7 @@ class LlmEvaluator(BaseEvaluator):
         messages = self._prompt_messages(**kwargs)
         # Run the LLM Completion
 
+        self.paid_call_started = True
         chat_completion_response_json: dict = self.llm_service.json_completion(
             model=self._model,
             messages=messages,
@@ -134,7 +134,9 @@ class LlmEvaluator(BaseEvaluator):
             explanation = chat_completion_response_json["explanation"]
             failure = self.is_failure(result)
             passed_value = 1.0 - (1.0 if failure else 0.0)
-            metrics.append(EvalResultMetric(id=MetricType.PASSED.value, value=passed_value))
+            metrics.append(
+                EvalResultMetric(id=MetricType.PASSED.value, value=passed_value)
+            )
 
         except Exception as e:
             logger.error(f"Error occurred during eval: {e}")
@@ -148,7 +150,7 @@ class LlmEvaluator(BaseEvaluator):
             "data": kwargs,
             "failure": failure,
             "reason": explanation,
-            "metadata": chat_completion_response_json.get('metadata'),
+            "metadata": chat_completion_response_json.get("metadata"),
             "runtime": eval_runtime_ms,
             "model": self._model,
             "metrics": metrics,
@@ -156,7 +158,9 @@ class LlmEvaluator(BaseEvaluator):
         }
         return llm_eval_result
 
-    def _get_completion_content(self, messages, model=None, temperature=None, response_format=None):
+    def _get_completion_content(
+        self, messages, model=None, temperature=None, response_format=None
+    ):
         """
         Get the raw content from a completion response instead of JSON.
         Useful for audio and other multimodal inputs.
@@ -179,7 +183,7 @@ class LlmEvaluator(BaseEvaluator):
             params = {
                 "model": model_to_use,
                 "messages": messages,
-                "temperature": temp_to_use
+                "temperature": temp_to_use,
             }
 
             # Add response_format if provided
@@ -187,6 +191,7 @@ class LlmEvaluator(BaseEvaluator):
                 params["response_format"] = response_format
 
             # Get the completion - use chat_completion instead of completion
+            self.paid_call_started = True
             chat_completion_response = self.llm_service.chat_completion(**params)
 
             # Return just the content string
@@ -195,4 +200,3 @@ class LlmEvaluator(BaseEvaluator):
         except Exception as e:
             logger.error(f"Error getting completion content: {e}")
             raise e
-

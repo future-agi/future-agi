@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "azure-cosmos-db"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/azure-cosmos-db/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Azure Cosmos DB API key"
+      help: "API credential from your Azure Cosmos DB developer settings."
+      helpUrl: "https://learn.microsoft.com/en-us/rest/api/cosmos-db-resource-provider/"
+  verify:
+    tool: "list_cosmos_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/rest/api/cosmos-db-resource-provider/"
+    format: "openapi-3"
+    sha256: "4c46782e6e045675df455b3f5f380c6f7f689e69b5be6181fe9a694dd18e7c11"
+    licence: "Vendor API specification at azure.microsoft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/rest/api/cosmos-db-resource-provider/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

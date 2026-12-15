@@ -10,6 +10,7 @@ import json
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 import structlog
 from django.db import connection
@@ -26,6 +27,7 @@ from agentcc.services.gateway_client import (
     GatewayClientError,
     _note_missing_admin_token,
     get_gateway_client,
+    resolve_gateway_admin_url,
     resolve_gateway_internal_url,
 )
 from agentcc.services.log_ingestion import ingest_request_logs
@@ -102,6 +104,63 @@ class TestGatewayClient:
 
         assert resolve_gateway_internal_url() == "http://localhost:8090"
 
+    def test_admin_url_prefers_dedicated_env_and_falls_back(self, monkeypatch):
+        monkeypatch.setenv(
+            "AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway:8080"
+        )
+        monkeypatch.setenv("AGENTCC_ADMIN_URL", "http://agentcc-gateway:8081")
+        assert resolve_gateway_admin_url() == "http://agentcc-gateway:8081"
+
+        monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+        assert resolve_gateway_admin_url() == "http://agentcc-gateway:8080"
+
+    @patch("agentcc.services.gateway_client.httpx.Client")
+    def test_admin_paths_route_to_admin_base_url(self, mock_client_cls):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b'{"status":"ok"}'
+        mock_resp.json.return_value = {"status": "ok"}
+        mock_client_instance = MagicMock()
+        mock_client_instance.__enter__ = MagicMock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = MagicMock(return_value=False)
+        mock_client_instance.request.return_value = mock_resp
+        mock_client_cls.return_value = mock_client_instance
+
+        client = GatewayClient(
+            "http://agentcc-gateway:8080",
+            "token",
+            admin_base_url="http://agentcc-gateway:8081/",
+        )
+        client.get_config()
+        assert mock_client_instance.request.call_args[0] == (
+            "GET",
+            "http://agentcc-gateway:8081/-/config",
+        )
+
+        client.health_check()
+        assert mock_client_instance.request.call_args[0] == (
+            "GET",
+            "http://agentcc-gateway:8080/healthz",
+        )
+
+    def test_get_gateway_client_respects_patched_internal_url_when_admin_url_unset(
+        self, monkeypatch
+    ):
+        monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+        with (
+            patch(
+                "agentcc.services.gateway_client.AGENTCC_ADMIN_URL",
+                "",
+            ),
+            patch(
+                "agentcc.services.gateway_client.AGENTCC_GATEWAY_INTERNAL_URL",
+                "http://patched-gateway:8080",
+            ),
+        ):
+            client = get_gateway_client()
+            assert client.base_url == "http://patched-gateway:8080"
+            assert client.admin_base_url == "http://patched-gateway:8080"
+
     @patch("agentcc.services.gateway_client.httpx.Client")
     def test_health_check(self, mock_client_cls):
         mock_resp = MagicMock()
@@ -163,6 +222,43 @@ class TestGatewayClient:
             "attempt": "2",
             "labels": '["alpha","beta"]',
         }
+
+    @patch("agentcc.services.gateway_client.httpx.Client")
+    def test_create_key_sends_expires_at_only_when_given(self, mock_client_cls):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b'{"id":"key_1"}'
+        mock_resp.json.return_value = {"id": "key_1"}
+        mock_client_instance = MagicMock()
+        mock_client_instance.__enter__ = MagicMock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = MagicMock(return_value=False)
+        mock_client_instance.request.return_value = mock_resp
+        mock_client_cls.return_value = mock_client_instance
+        client = GatewayClient("http://localhost:8080", "token")
+
+        def sent():
+            return mock_client_instance.request.call_args.kwargs["json"]
+
+        # A timezone-aware datetime is sent as its ISO form, offset included.
+        expires = timezone.now() + timedelta(hours=1)
+        client.create_key("expiring", expires_at=expires)
+        assert sent()["expires_at"] == expires.isoformat()
+        assert expires.isoformat().endswith("+00:00")
+
+        # A string is sent as given; the gateway checks it.
+        client.create_key("expiring", expires_at="2099-01-02T03:04:05Z")
+        assert sent()["expires_at"] == "2099-01-02T03:04:05Z"
+
+        # A key with no expiry sends no expires_at field at all.
+        client.create_key("plain")
+        assert sent()["name"] == "plain"
+        assert "expires_at" not in sent()
+
+        # A naive datetime names no instant: refused before anything is sent.
+        mock_client_instance.request.reset_mock()
+        with pytest.raises(ValueError):
+            client.create_key("naive", expires_at=expires.replace(tzinfo=None))
+        mock_client_instance.request.assert_not_called()
 
     @patch("agentcc.services.gateway_client.httpx.Client")
     def test_import_keys_sends_the_contract_shape(self, mock_client_cls):
@@ -228,14 +324,30 @@ class TestGatewayClient:
         "agentcc.services.gateway_client.AGENTCC_GATEWAY_INTERNAL_URL",
         "http://localhost:8080",
     )
-    @patch(
-        "agentcc.services.gateway_client.AGENTCC_ADMIN_TOKEN",
-        "env-token",
+    @patch("agentcc.services.gateway_client.AGENTCC_ADMIN_TOKEN_PREVIOUS", "old-token")
+    @pytest.mark.parametrize(
+        ("current", "authorization"), [("env-token", "Bearer env-token"), ("", None)]
     )
-    def test_get_gateway_client_factory(self):
-        client = get_gateway_client()
-        assert isinstance(client, GatewayClient)
-        assert client.base_url == "http://localhost:8080"
+    def test_get_gateway_client_factory(self, current, authorization):
+        sent = []
+
+        def record(request):
+            sent.append(request.headers.get("Authorization"))
+            return httpx.Response(200, json={})
+
+        transport = httpx.MockTransport(record)
+        with (
+            patch("agentcc.services.gateway_client.AGENTCC_ADMIN_TOKEN", current),
+            patch(
+                "agentcc.services.gateway_client.httpx.Client",
+                return_value=httpx.Client(transport=transport),
+            ),
+        ):
+            client = get_gateway_client()
+            assert isinstance(client, GatewayClient)
+            assert client.base_url == "http://localhost:8080"
+            client.get_config()
+        assert sent == [authorization]
 
 
 @pytest.mark.integration
@@ -563,6 +675,43 @@ class TestAuthBridgeKeyIdsAndSync:
         mock_client.import_keys.assert_not_called()
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_never_stores_a_deleted_key_again(
+        self, mock_get_client, organization, workspace
+    ):
+        deleted = AgentccAPIKey.objects.create(
+            gateway_key_id="key_deleted",
+            name="deleted-key",
+            organization=organization,
+            workspace=workspace,
+            key_hash="3" * 64,
+            key_prefix="sk-agentcc-3...",
+        )
+        deleted.delete()
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_deleted",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": "active",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        assert not AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id="key_deleted"
+        ).exists()
+        assert (
+            AgentccAPIKey._base_manager.filter(gateway_key_id="key_deleted").count()
+            == 1
+        )
+        mock_client.revoke_key.assert_called_once_with("key_deleted")
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_sync_leaves_a_row_alone_when_its_id_was_reissued(
         self, mock_get_client, organization, workspace
     ):
@@ -594,6 +743,46 @@ class TestAuthBridgeKeyIdsAndSync:
         assert row.organization_id == other_org.id
         assert row.name == "other-orgs-key"
 
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_stores_the_expiry_of_a_key_only_the_gateway_had(
+        self, mock_get_client, organization, workspace
+    ):
+        org_metadata = {"org_id": str(organization.id)}
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_gateway_expiring",
+                    "name": "expiring",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": "active",
+                    "metadata": org_metadata,
+                    # The gateway writes a key's expiry in RFC 3339, with up
+                    # to nine fractional digits.
+                    "expires_at": "2099-01-02T03:04:05.123456789Z",
+                },
+                {
+                    "id": "key_gateway_plain",
+                    "name": "plain",
+                    "key_prefix": "sk-agentcc-4...",
+                    "status": "active",
+                    "metadata": org_metadata,
+                },
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        expiring = AgentccAPIKey.no_workspace_objects.get(
+            gateway_key_id="key_gateway_expiring"
+        )
+        assert expiring.expires_at.isoformat() == "2099-01-02T03:04:05.123456+00:00"
+        plain = AgentccAPIKey.no_workspace_objects.get(
+            gateway_key_id="key_gateway_plain"
+        )
+        assert plain.expires_at is None
+
 
 @pytest.mark.integration
 class TestLogIngestion:
@@ -618,6 +807,7 @@ class TestLogIngestion:
                 "cost": 0.001,
                 "status_code": 200,
                 "auth_key_id": "test-key-for-ingest",
+                "metadata": {"org_id": str(organization.id)},
             },
             {
                 "request_id": "ingest-2",
@@ -627,6 +817,7 @@ class TestLogIngestion:
                 "status_code": 200,
                 "is_stream": True,
                 "auth_key_id": "test-key-for-ingest",
+                "metadata": {"org_id": str(organization.id)},
             },
         ]
         count = ingest_request_logs(logs)
@@ -635,6 +826,43 @@ class TestLogIngestion:
     def test_ingest_empty_logs(self):
         count = ingest_request_logs([])
         assert count == 0
+
+    def test_ingest_keeps_an_unrounded_tiny_provider_reported_cost(self, organization):
+        """A vendor cost below the cost column's six places is stored without error,
+        rounded in the column, and kept unrounded in the row's metadata."""
+        from agentcc.models import AgentccRequestLog
+
+        AgentccAPIKey.objects.create(
+            gateway_key_id="test-key-tiny-cost",
+            name="tiny-cost-key",
+            organization=organization,
+        )
+        count = ingest_request_logs(
+            [
+                {
+                    "request_id": "ingest-tiny-cost",
+                    "model": "openai/gpt-4o-mini",
+                    "provider": "openrouter",
+                    "input_tokens": 10,
+                    "output_tokens": 1,
+                    "total_tokens": 11,
+                    "cost": 4e-07,
+                    "status_code": 200,
+                    "auth_key_id": "test-key-tiny-cost",
+                    "metadata": {
+                        "org_id": str(organization.id),
+                        "cost": "0.0000004",
+                        "cost_source": "provider_reported",
+                    },
+                }
+            ]
+        )
+        assert count == 1
+        row = AgentccRequestLog.no_workspace_objects.get(request_id="ingest-tiny-cost")
+        assert row.cost == 0
+        assert row.metadata["cost"] == "0.0000004"
+        assert row.metadata["cost_source"] == "provider_reported"
+        assert "cost_reported_zero" not in row.metadata
 
     @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
     def test_ingest_creates_request_completed_webhook_events(
@@ -660,6 +888,7 @@ class TestLogIngestion:
                 "provider": "openai",
                 "status_code": 200,
                 "auth_key_id": "test-key-for-webhooks",
+                "metadata": {"org_id": str(organization.id)},
             }
         ]
 
@@ -705,6 +934,7 @@ class TestLogIngestion:
                 "is_error": True,
                 "guardrail_triggered": True,
                 "auth_key_id": "test-key-for-event-map",
+                "metadata": {"org_id": str(organization.id)},
             }
         ]
 
@@ -749,6 +979,7 @@ class TestLogIngestion:
                 "status_code": 200,
                 "cost": 0.01,
                 "auth_key_id": "test-key-for-resend",
+                "metadata": {"org_id": str(organization.id)},
             }
             for i in range(2)
         ]
@@ -781,6 +1012,7 @@ class TestLogIngestion:
             "model": "gpt-4",
             "status_code": 200,
             "auth_key_id": "test-key-for-blank-id",
+            "metadata": {"org_id": str(organization.id)},
         }
 
         assert ingest_request_logs([entry, entry]) == 2
@@ -811,6 +1043,7 @@ class TestLogIngestion:
             "model": "gpt-5.5",
             "status_code": 429,
             "auth_key_id": "test-key-for-budget-event",
+            "metadata": {"org_id": str(organization.id)},
         }
 
         ingest_request_logs(
@@ -851,7 +1084,11 @@ class TestLogIngestion:
             provider="sendgrid",
             cooldown_minutes=5,
         )
-        entry = {"model": "gpt-5.5", "auth_key_id": "test-key-for-email-alert"}
+        entry = {
+            "model": "gpt-5.5",
+            "auth_key_id": "test-key-for-email-alert",
+            "metadata": {"org_id": str(organization.id)},
+        }
         failed = {**entry, "status_code": 500, "error_message": "upstream failed"}
 
         ingest_request_logs([{**entry, "request_id": "email-ok", "status_code": 200}])

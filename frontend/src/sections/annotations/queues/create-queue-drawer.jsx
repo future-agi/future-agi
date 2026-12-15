@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Chip,
   Collapse,
   Drawer,
   FormControl,
@@ -17,6 +16,7 @@ import {
   Stack,
   TextField,
   Typography,
+  ButtonBase,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { Controller, useForm } from "react-hook-form";
@@ -34,6 +34,7 @@ import {
   isQueueAnnotatorRole,
   queueRoleList,
 } from "./constants";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const STATUS_OPTIONS = [
   { value: "draft", label: "Draft" },
@@ -50,6 +51,7 @@ const RESERVATION_TIMEOUT_OPTIONS = [
 ];
 
 const DEFAULT_VALUES = {
+  mode: "standard",
   name: "",
   description: "",
   instructions: "",
@@ -78,7 +80,7 @@ function Section({ title, subtitle, children }) {
       sx={{
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 0.5,
+        borderRadius: "4px",
         overflow: "hidden",
       }}
     >
@@ -147,6 +149,7 @@ export default function CreateQueueDrawer({
     defaultValues: DEFAULT_VALUES,
   });
 
+  const mode = watch("mode");
   const annotators = watch("annotators");
   const autoAssign = watch("autoAssign");
   const annotatorCount = annotators.filter(isQueueAnnotatorRole).length;
@@ -170,6 +173,7 @@ export default function CreateQueueDrawer({
           roles: queueRoleList(a),
         })) || [];
       reset({
+        mode: editQueue.mode || "standard",
         name: editQueue.name || "",
         description: editQueue.description || "",
         instructions: editQueue.instructions || "",
@@ -217,7 +221,8 @@ export default function CreateQueueDrawer({
       reservation_timeout_minutes: formData.reservation_timeout_minutes,
       requires_review: formData.requires_review,
       auto_assign: formData.autoAssign,
-      label_ids: formData.label_ids,
+      ...(!isEdit ? { mode: formData.mode } : {}),
+      ...(formData.mode === "pairwise" ? {} : { label_ids: formData.label_ids }),
       annotator_ids: formData.annotators.map((a) => a.userId),
       annotator_roles: Object.fromEntries(
         formData.annotators.map((a) => [a.userId, a.roles || [a.role]]),
@@ -260,15 +265,18 @@ export default function CreateQueueDrawer({
     }
   };
 
+  const covered = useDrawerCovered(open);
+
   return (
     <Drawer
+      sx={coveredDrawerSx(covered)}
       anchor="right"
       open={open}
       onClose={onClose}
       PaperProps={{
         sx: {
           width: { xs: "100%", sm: "45vw" },
-          minWidth: 520,
+          minWidth: 640,
           borderRadius: "0 !important",
         },
       }}
@@ -302,7 +310,7 @@ export default function CreateQueueDrawer({
               </Typography>
             </Box>
             <IconButton onClick={onClose} size="small" sx={{ mt: 0.5 }}>
-              <Iconify icon="mingcute:close-line" />
+              <Iconify icon="solar:close-linear" />
             </IconButton>
           </Stack>
         </Box>
@@ -332,9 +340,11 @@ export default function CreateQueueDrawer({
                       }
                       inputProps={{ maxLength: 255 }}
                       FormHelperTextProps={{
-                        sx: { ml: 0, color: "text.disabled" },
+                        sx: { ml: 0, color: "text.secondary" },
                       }}
-                      sx={{ "& .MuiOutlinedInput-root": { borderRadius: 0.5 } }}
+                      sx={{
+                        "& .MuiOutlinedInput-root": { borderRadius: "4px" },
+                      }}
                     />
                   )}
                 />
@@ -351,8 +361,29 @@ export default function CreateQueueDrawer({
                       multiline
                       rows={2}
                       placeholder="Brief description of this queue's purpose"
-                      sx={{ "& .MuiOutlinedInput-root": { borderRadius: 0.5 } }}
+                      sx={{
+                        "& .MuiOutlinedInput-root": { borderRadius: "4px" },
+                      }}
                     />
+                  )}
+                />
+
+                <Controller
+                  name="mode"
+                  control={control}
+                  render={({ field }) => (
+                    <TextField
+                      {...field}
+                      select
+                      label="Queue mode"
+                      size="small"
+                      fullWidth
+                      disabled={!!isEdit}
+                      helperText="Mode cannot be changed after creation. Pairwise compares two sources without labels."
+                    >
+                      <MenuItem value="standard">Standard</MenuItem>
+                      <MenuItem value="pairwise">Pairwise</MenuItem>
+                    </TextField>
                   )}
                 />
 
@@ -368,7 +399,7 @@ export default function CreateQueueDrawer({
                         size="small"
                         fullWidth
                         sx={{
-                          "& .MuiOutlinedInput-root": { borderRadius: 0.5 },
+                          "& .MuiOutlinedInput-root": { borderRadius: "4px" },
                         }}
                       >
                         {statusOptions.map((opt) => (
@@ -384,38 +415,41 @@ export default function CreateQueueDrawer({
             </Section>
 
             {/* ── Section: Annotation Labels ───────────────── */}
-            <Section
-              title="Annotation Labels"
-              subtitle="Choose labels that annotators will assign to items in this queue."
-            >
-              <Controller
-                name="label_ids"
-                control={control}
-                rules={{
-                  validate: (value) =>
-                    (Array.isArray(value) && value.length > 0) ||
-                    "At least one label is required",
-                }}
-                render={({ field, fieldState }) => (
-                  <>
-                    <LabelPicker
-                      selectedIds={field.value}
-                      onChange={(ids) => field.onChange(ids)}
-                      lockLastSelected={isEdit}
-                    />
-                    {fieldState.error && (
-                      <Typography
-                        variant="caption"
-                        color="error.main"
-                        sx={{ mt: 0.75, display: "block" }}
-                      >
-                        {fieldState.error.message}
-                      </Typography>
-                    )}
-                  </>
-                )}
-              />
-            </Section>
+            {mode !== "pairwise" && (
+              <Section
+                title="Annotation Labels"
+                subtitle="Choose labels that annotators will assign to items in this queue."
+              >
+                <Controller
+                  name="label_ids"
+                  control={control}
+                  rules={{
+                    validate: (value) =>
+                      mode === "pairwise" ||
+                      (Array.isArray(value) && value.length > 0) ||
+                      "At least one label is required",
+                  }}
+                  render={({ field, fieldState }) => (
+                    <>
+                      <LabelPicker
+                        selectedIds={field.value}
+                        onChange={(ids) => field.onChange(ids)}
+                        lockLastSelected={isEdit}
+                      />
+                      {fieldState.error && (
+                        <Typography
+                          variant="caption"
+                          color="error.main"
+                          sx={{ mt: 0.75, display: "block" }}
+                        >
+                          {fieldState.error.message}
+                        </Typography>
+                      )}
+                    </>
+                  )}
+                />
+              </Section>
+            )}
 
             {/* ── Section: Annotators ──────────────────────── */}
             <Section
@@ -497,9 +531,11 @@ export default function CreateQueueDrawer({
                         "How many annotators must label each item — at most the number you've added"
                       }
                       FormHelperTextProps={{
-                        sx: { ml: 0, color: "text.disabled" },
+                        sx: { ml: 0, color: "text.secondary" },
                       }}
-                      sx={{ "& .MuiOutlinedInput-root": { borderRadius: 0.5 } }}
+                      sx={{
+                        "& .MuiOutlinedInput-root": { borderRadius: "4px" },
+                      }}
                     />
                   )}
                 />
@@ -522,9 +558,9 @@ export default function CreateQueueDrawer({
                     placeholder="If the response is unclear or incomplete, choose the closest matching label"
                     helperText="Supports markdown formatting"
                     FormHelperTextProps={{
-                      sx: { ml: 0, color: "text.disabled" },
+                      sx: { ml: 0, color: "text.secondary" },
                     }}
-                    sx={{ "& .MuiOutlinedInput-root": { borderRadius: 0.5 } }}
+                    sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
                   />
                 )}
               />
@@ -532,9 +568,12 @@ export default function CreateQueueDrawer({
 
             {/* ── Advanced Settings (collapsible) ──────────── */}
             <Box>
-              <Box
+              <ButtonBase
+                component="div"
                 onClick={() => setAdvancedOpen((v) => !v)}
                 sx={{
+                  justifyContent: "flex-start",
+                  textAlign: "left",
                   display: "flex",
                   alignItems: "center",
                   gap: 0.5,
@@ -546,8 +585,8 @@ export default function CreateQueueDrawer({
                 <Iconify
                   icon={
                     advancedOpen
-                      ? "eva:chevron-down-fill"
-                      : "eva:chevron-right-fill"
+                      ? "solar:alt-arrow-down-linear"
+                      : "solar:alt-arrow-right-linear"
                   }
                   width={20}
                   sx={{ color: "text.secondary" }}
@@ -555,7 +594,7 @@ export default function CreateQueueDrawer({
                 <Typography
                   variant="subtitle2"
                   color="text.secondary"
-                  sx={{ fontSize: 13 }}
+                  sx={{ fontSize: 12 }}
                 >
                   Advanced settings
                 </Typography>
@@ -568,7 +607,7 @@ export default function CreateQueueDrawer({
                     Assignment strategy, reservation timeout, review
                   </Typography>
                 )}
-              </Box>
+              </ButtonBase>
 
               <Collapse in={advancedOpen}>
                 <Box
@@ -576,7 +615,7 @@ export default function CreateQueueDrawer({
                     mt: 1,
                     border: "1px solid",
                     borderColor: "divider",
-                    borderRadius: 0.5,
+                    borderRadius: "4px",
                     p: 1.5,
                   }}
                 >
@@ -585,7 +624,7 @@ export default function CreateQueueDrawer({
                     <FormControl>
                       <FormLabel
                         sx={{
-                          fontSize: 13,
+                          fontSize: 12,
                           mb: 0.5,
                           color: "text.secondary",
                           fontWeight: "fontWeightMedium",
@@ -603,56 +642,6 @@ export default function CreateQueueDrawer({
                               control={<Radio size="small" />}
                               label={
                                 <Typography variant="body2">Manual</Typography>
-                              }
-                            />
-                            <FormControlLabel
-                              value="round_robin"
-                              disabled
-                              control={<Radio size="small" />}
-                              label={
-                                <Stack
-                                  direction="row"
-                                  alignItems="center"
-                                  spacing={1}
-                                >
-                                  <Typography
-                                    variant="body2"
-                                    color="text.disabled"
-                                  >
-                                    Round Robin
-                                  </Typography>
-                                  <Chip
-                                    label="Coming soon"
-                                    size="small"
-                                    variant="outlined"
-                                    color="primary"
-                                  />
-                                </Stack>
-                              }
-                            />
-                            <FormControlLabel
-                              value="load_balanced"
-                              disabled
-                              control={<Radio size="small" />}
-                              label={
-                                <Stack
-                                  direction="row"
-                                  alignItems="center"
-                                  spacing={1}
-                                >
-                                  <Typography
-                                    variant="body2"
-                                    color="text.disabled"
-                                  >
-                                    Load Balanced
-                                  </Typography>
-                                  <Chip
-                                    label="Coming soon"
-                                    size="small"
-                                    variant="outlined"
-                                    color="primary"
-                                  />
-                                </Stack>
                               }
                             />
                           </RadioGroup>
@@ -673,10 +662,10 @@ export default function CreateQueueDrawer({
                           fullWidth
                           helperText="How long an item stays reserved for an annotator"
                           FormHelperTextProps={{
-                            sx: { ml: 0, color: "text.disabled" },
+                            sx: { ml: 0, color: "text.secondary" },
                           }}
                           sx={{
-                            "& .MuiOutlinedInput-root": { borderRadius: 0.5 },
+                            "& .MuiOutlinedInput-root": { borderRadius: "4px" },
                           }}
                         >
                           {RESERVATION_TIMEOUT_OPTIONS.map((opt) => (

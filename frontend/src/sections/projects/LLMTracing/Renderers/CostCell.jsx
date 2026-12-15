@@ -1,21 +1,23 @@
+import {
+  formatExactMoney,
+  isMoneyValue,
+} from "src/sections/common/format/money";
 import React from "react";
+import ObservedUsageValue from "./ObservedUsageValue";
 import PropTypes from "prop-types";
 import { Box, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { formatCost } from "../formatters";
+import { withoutFloatNoise } from "../formatters";
 
+// A summed float cost (0.1 + 0.2 + 0.3) drops binary noise by the drawer's
+// rule (formatCost); other digits and the cell's padding are unchanged.
 function fmt(v) {
-  if (v == null || Math.abs(v) < 0.0001) return formatCost(v);
-  const abs = Math.abs(v);
-  if (abs >= 1) return `$${v.toFixed(2)}`;
-  if (abs >= 0.01) return `$${v.toFixed(4)}`;
-  if (abs >= 0.001) return `$${v.toFixed(5)}`;
-  return `$${v.toFixed(7).replace(/0+$/, "0")}`;
+  return formatExactMoney(withoutFloatNoise(v));
 }
 
 const BreakdownTooltip = ({ inputCost, outputCost, totalCost }) => (
   <Box sx={{ p: 0.5, minWidth: 180 }}>
-    <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 1 }}>
+    <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1 }}>
       Cost breakdown
     </Typography>
     <BRow label="Input cost" value={fmt(inputCost)} bold />
@@ -72,19 +74,24 @@ BreakdownTooltip.propTypes = {
 
 const CostCell = ({ value, data }) => {
   const totalCost = value ?? data?.cost;
-  const promptTokens = data?.prompt_tokens ?? 0;
-  const completionTokens = data?.completion_tokens ?? 0;
-  const total = promptTokens + completionTokens || 1;
-  const inputCost = data?.input_cost ?? totalCost * (promptTokens / total);
-  const outputCost =
-    data?.output_cost ?? totalCost * (completionTokens / total);
+  if (data?._captureCoverage?.coverage_unknown) {
+    return (
+      <ObservedUsageValue
+        coverage={data._captureCoverage}
+        value={isMoneyValue(totalCost) ? fmt(totalCost) : "Unknown"}
+      />
+    );
+  }
+  // Token shares do not establish a billed component price. Unknown stays unknown.
+  const inputCost = data?.input_cost;
+  const outputCost = data?.output_cost;
 
-  if (totalCost == null || !Number.isFinite(totalCost)) {
+  if (!isMoneyValue(totalCost)) {
     return (
       <Typography
         variant="body2"
         sx={{
-          fontSize: 13,
+          fontSize: 12,
           color: "text.disabled",
           px: 1.5,
           width: "100%",
@@ -111,7 +118,7 @@ const CostCell = ({ value, data }) => {
       <Typography
         variant="body2"
         sx={{
-          fontSize: 13,
+          fontSize: 12,
           fontVariantNumeric: "tabular-nums",
           whiteSpace: "nowrap",
         }}
@@ -119,6 +126,8 @@ const CostCell = ({ value, data }) => {
         {fmt(totalCost)}
       </Typography>
       <Tooltip
+        enterTouchDelay={0}
+        classes={{ tooltip: "ds-hovercard" }}
         title={
           <BreakdownTooltip
             inputCost={inputCost}
@@ -129,13 +138,22 @@ const CostCell = ({ value, data }) => {
         arrow
         placement="bottom"
         slotProps={{
-          tooltip: { sx: { maxWidth: 280, bgcolor: "grey.900", p: 1 } },
+          tooltip: { sx: { maxWidth: 280 } },
         }}
       >
         <Box
+          component="button"
+          type="button"
+          aria-label="Show exact cost breakdown"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           sx={{
+            border: 0,
+            background: "transparent",
+            color: "inherit",
+            p: 0,
+            minWidth: 24,
+            minHeight: 24,
             display: "flex",
             cursor: "default",
             opacity: 0.4,
@@ -143,7 +161,7 @@ const CostCell = ({ value, data }) => {
           }}
         >
           <Iconify
-            icon="mdi:information-outline"
+            icon="solar:info-circle-linear"
             width={14}
             color="text.secondary"
           />

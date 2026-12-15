@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "datarobot"
+version: "1.0.0"
+name: "DataRobot"
+description: "Enterprise AutoML, predictive model deployments, and drift governance MCP."
+vendor:
+  name: "DataRobot"
+  domains:
+    - "datarobot.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "automl"
+  - "predictive-ai"
+  - "mlops"
+tags:
+  - "datarobot"
+  - "automl"
+  - "predictions"
+  - "mlops"
+docsUrl: "https://docs.datarobot.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.datarobot.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -173,7 +173,7 @@ def _delete_sync(client: Any, table: str, where: str, params: dict[str, Any]) ->
 
 
 @pytest.fixture(scope="module")
-def seeded():
+def seeded(request):
     """Seed the tiny dataset; SKIPs when CH is down (either interface)."""
     import clickhouse_connect
 
@@ -196,6 +196,7 @@ def seeded():
         _execute("SELECT 1", {})
     except Exception as exc:  # pragma: no cover - env-dependent
         pytest.skip(f"CH native (query-service) interface not reachable ({exc!r})")
+    request.getfixturevalue("ch_eval_logger_table")
 
     sess_a = str(uuid.uuid4())
     strad_old = str(uuid.uuid4())

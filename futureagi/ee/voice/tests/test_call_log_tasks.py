@@ -4,14 +4,13 @@ from unittest.mock import patch
 
 import pytest
 
+from ee.voice.tasks.call_log_tasks import _ingest_call_logs, ingest_call_logs_task
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import AgentDefinition, CallLogEntry, Scenarios
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
-
-from ee.voice.tasks.call_log_tasks import _ingest_call_logs, ingest_call_logs_task
 
 
 @pytest.fixture
@@ -186,9 +185,10 @@ class TestIngestCallLogsHelper:
 
 @pytest.mark.django_db
 def test_ingest_call_logs_task_delegates_to_helper(call_execution):
-    with patch(
-        "tfc.temporal.drop_in.decorator.close_old_connections"
-    ), patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as MockVSM:
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch("ee.voice.tasks.call_log_tasks.VoiceServiceManager") as MockVSM,
+    ):
         MockVSM.return_value.iter_call_logs.return_value = iter([])
         ok = ingest_call_logs_task(
             str(call_execution.id),

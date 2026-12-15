@@ -22,6 +22,9 @@ const VALUES = '/tracer/dashboard/filter_values/';
 const QUERY = '/tracer/dashboard/query/';
 const DASHBOARDS = '/tracer/dashboard/';
 const UI_READY = 60_000;
+const IMPORT_POLL = { timeout: POLL.ASYNC_JOB.timeout, intervals: [500, 1000] };
+const EVAL_POLL = { timeout: POLL.EVAL_RESULT.timeout, intervals: [1000, 1500] };
+const CDC_POLL = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
 
 // EXPECTATION-ONLY fallibility anchors. Never interpolate these into a prompt,
 // uploaded input, selected UI filter, or API setup body.
@@ -233,7 +236,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
 
   // DATA001 / file_upload.py: real upload, never insert equivalent rows ourselves.
   await page.goto('/dashboard/develop', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Add Dataset', exact: true }).first().click();
+  await page.getByRole('button', { name: /^add dataset$/i }).first().click();
   await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click();
   const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
   await uploadFixture(uploadDialog.locator('input[type="file"]'), 'catalog-regions.csv');
@@ -251,18 +254,22 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
   await ui(page).toHaveURL(new RegExp(`/dashboard/develop/${datasetId}`));
 
   await test.step('backend check 1: imported matrix and exact save-only bindings', async () => {
-    await expect.poll(async () => (await readPG()).length, POLL.ASYNC_JOB).toBe(6);
-    inputCells = await readPG();
-    columns = await readColumns();
+    await expect.poll(async () => (await readPG()).length, IMPORT_POLL).toBe(6);
+    const [pgCells, pgColumns, datasets, rows] = await Promise.all([
+      readPG(),
+      readColumns(),
+      probe.pg(`SELECT id,name,organization_id,workspace_id,source,dataset_config
+      FROM model_hub_dataset WHERE id=$1 AND NOT deleted`, [datasetId]),
+      probe.pg<{ id: string; dataset_id: string; order: number }>(
+        'SELECT id,dataset_id,"order" FROM model_hub_row WHERE dataset_id=$1 AND NOT deleted ORDER BY "order",id::text', [datasetId]),
+    ]);
+    inputCells = pgCells;
+    columns = pgColumns;
     expect(columns.map(c => [c.name, c.data_type]).sort()).toEqual([['quantity', 'integer'], ['region', 'text']]);
     for (const key of ['region', 'quantity'] as const) inputColumns[key] = columns.find(c => c.name === key)!.id;
-    const datasets = await probe.pg(`SELECT id,name,organization_id,workspace_id,source,dataset_config
-      FROM model_hub_dataset WHERE id=$1 AND NOT deleted`, [datasetId]);
     expect(datasets).toHaveLength(1);
     expect(datasets[0]).toMatchObject({ id: datasetId, name: datasetName,
       organization_id: actor.organizationId, workspace_id: actor.workspaceId });
-    const rows = await probe.pg<{ id: string; dataset_id: string; order: number }>(
-      'SELECT id,dataset_id,"order" FROM model_hub_row WHERE dataset_id=$1 AND NOT deleted ORDER BY "order",id::text', [datasetId]);
     expect(rows).toHaveLength(3);
     expect(rows.map(row => ['region', 'quantity'].map(key => inputCells.find(c => c.row_id === row.id &&
       c.column_id === inputColumns[key as 'region' | 'quantity'])?.value)))
@@ -275,9 +282,9 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     for (const cell of inputCells) expect(cell).toMatchObject({ dataset_id: datasetId, status: 'pass', deleted: false, deleted_at: null });
     await attach('imported-input-identities', { datasets, columns, rows, ids, cells: inputCells });
 
-    for (const family of families) {
+    await mockModel.assertReady();
+    await Promise.all(families.map(async family => {
       expect(family.name.length).toBeLessThanOrEqual(50);
-      await mockModel.assertReady();
       const wire = { name: family.name, eval_type: 'llm', instructions: family.instructions, model: mockModel.model,
         output_type: family.wireType, choice_scores: family.choiceScores, pass_threshold: 0.5,
         check_internet: false, error_localizer_enabled: false };
@@ -285,7 +292,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
       family.templateId = created.result.id;
       expect(created.result).toMatchObject({ name: family.name, version: 'V1' });
       await attach(`template-${family.key}`, { request: wire, body: created });
-    }
+    }));
     await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
     for (const [index, family] of families.entries()) {
       // SavedEvalsList's populated header owns this Add; collapsed picker
@@ -342,13 +349,18 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
       expect(wire.config.run_config.knowledge_base_id).toBeUndefined();
       expect(wire.config.run_config.data_injection).toEqual({ variables_only: true });
     }
-    const bindings = await probe.pg<{ id: string; dataset_id: string; template_id: string; name: string;
-      organization_id: string; workspace_id: string; model: string; status: string; kb_id: string | null;
-      error_localizer: boolean; pinned_version_id: string | null; config: { mapping: Record<string, string>; reason_column: boolean } }>(
-      `SELECT id,dataset_id,template_id,name,organization_id,workspace_id,model,status,kb_id,error_localizer,pinned_version_id,config
-      FROM model_hub_userevalmetric WHERE dataset_id=$1 AND NOT deleted ORDER BY name`, [datasetId]);
+    const [bindings, list, cellsAfterAttach, columnsAfterAttach] = await Promise.all([
+      probe.pg<{ id: string; dataset_id: string; template_id: string; name: string;
+        organization_id: string; workspace_id: string; model: string; status: string; kb_id: string | null;
+        error_localizer: boolean; pinned_version_id: string | null; config: { mapping: Record<string, string>; reason_column: boolean } }>(
+        `SELECT id,dataset_id,template_id,name,organization_id,workspace_id,model,status,kb_id,error_localizer,pinned_version_id,config
+        FROM model_hub_userevalmetric WHERE dataset_id=$1 AND NOT deleted ORDER BY name`, [datasetId]),
+      readEvals(),
+      readPG(),
+      readColumns(),
+    ]);
     expect(bindings).toHaveLength(2);
-    for (const family of families) {
+    await Promise.all(families.map(async family => {
       const binding = bindings.find(b => b.template_id === family.templateId)!;
       expect(binding).toMatchObject({ dataset_id: datasetId, name: family.name, organization_id: actor.organizationId,
         workspace_id: actor.workspaceId, model: mockModel.model, status: 'Inactive', kb_id: null,
@@ -356,10 +368,12 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
       expect(binding.config.mapping, 'EVAL004_NEG_BINDING').toEqual({ region: inputColumns.region,
         quantity: inputColumns[EXPECTED_QUANTITY_MAPPING] });
       family.bindingId = binding.id;
-      const templates = await probe.pg(`SELECT id,organization_id,workspace_id,model,eval_type,multi_choice,choice_scores,config
-        FROM model_hub_evaltemplate WHERE id=$1 AND NOT deleted`, [family.templateId]);
-      const versions = await probe.pg(`SELECT id,eval_template_id,version_number,is_default,model,organization_id,workspace_id,config_snapshot
-        FROM model_hub_eval_template_version WHERE eval_template_id=$1 AND NOT deleted`, [family.templateId]);
+      const [templates, versions] = await Promise.all([
+        probe.pg(`SELECT id,organization_id,workspace_id,model,eval_type,multi_choice,choice_scores,config
+          FROM model_hub_evaltemplate WHERE id=$1 AND NOT deleted`, [family.templateId]),
+        probe.pg(`SELECT id,eval_template_id,version_number,is_default,model,organization_id,workspace_id,config_snapshot
+          FROM model_hub_eval_template_version WHERE eval_template_id=$1 AND NOT deleted`, [family.templateId]),
+      ]);
       expect(templates).toHaveLength(1); expect(versions).toHaveLength(1);
       expect(templates[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId,
         model: mockModel.model, eval_type: 'llm', multi_choice: false, choice_scores: family.choiceScores,
@@ -368,12 +382,11 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
         model: mockModel.model, organization_id: actor.organizationId, workspace_id: actor.workspaceId,
         config_snapshot: { rule_prompt: family.instructions, output: family.output } });
       await attach(`binding-and-default-version-${family.key}`, { binding, templates, versions });
-    }
-    const list = await readEvals();
+    }));
     expect(list.result.evals.map(e => e.id).sort()).toEqual(families.map(f => f.bindingId).sort());
     for (const item of list.result.evals) expect(item).toMatchObject({ status: 'Inactive', column_id: null });
-    expect(await readPG()).toEqual(inputCells);
-    expect(await readColumns()).toEqual(columns);
+    expect(cellsAfterAttach).toEqual(inputCells);
+    expect(columnsAfterAttach).toEqual(columns);
     await attach('save-only-eval-list', list);
   });
 
@@ -398,9 +411,14 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
       const body = await readEvals();
       await attach('eval-terminal-observation', body);
       return body.result.evals.map(e => ({ id: e.id, status: e.status })).sort((a, b) => a.id.localeCompare(b.id));
-    }, POLL.EVAL_RESULT).toEqual(families.map(f => ({ id: f.bindingId, status: 'Completed' }))
+    }, EVAL_POLL).toEqual(families.map(f => ({ id: f.bindingId, status: 'Completed' }))
       .sort((a, b) => a.id.localeCompare(b.id)));
-    columns = await readColumns();
+    const [executedColumns, body, pgAfterEval] = await Promise.all([
+      readColumns(),
+      actor.api.get<TableBody>(tablePath(), tableParams),
+      readPG(),
+    ]);
+    columns = executedColumns;
     expect(columns).toHaveLength(6);
     for (const family of families) {
       const result = columns.filter(c => c.source === 'evaluation' && c.source_id === family.bindingId);
@@ -413,7 +431,6 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
       expect(reasons[0]).toMatchObject({ dataset_id: datasetId, name: `${family.name}-reason`, data_type: 'text', deleted: false });
     }
     await attach('executed-column-identities', { families, columns });
-    const body = await actor.api.get<TableBody>(tablePath(), tableParams);
     await attach('public-terminal-table', { path: tablePath(), params: tableParams, body });
     assertTablePage(body, ['R2', 'R7', 'R3']);
     expect(body.result.column_config.map(c => c.id).sort()).toEqual(columns.map(c => c.id).sort());
@@ -436,7 +453,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
       if (family.key === 'number' && wanted.alias === 'R7')
         expect((cell.value_infos as EvalInfo).data.result, 'EVAL004_NEG_TERMINAL_RESULT').toBe(EXPECTED_R7_API_NUMBER);
     }
-    finalPG = await readPG();
+    finalPG = pgAfterEval;
     await attach('executed-postgres-cells', finalPG);
     assertStoredMatrix(finalPG);
     for (const cell of finalPG) {
@@ -457,7 +474,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
       column_metadata: 'Nullable(String)', prompt_tokens: 'Nullable(Int32)', completion_tokens: 'Nullable(Int32)',
       response_time: 'Nullable(Float64)', deleted: 'Bool', created_at: 'DateTime64(6)',
       updated_at: 'DateTime64(6)', deleted_at: 'Nullable(DateTime64(6))' });
-    await expect.poll(async () => { finalCH = await readCH(); return finalCH; }, POLL.CDC_VISIBLE).toEqual(finalPG);
+    await expect.poll(async () => { finalCH = await readCH(); return finalCH; }, CDC_POLL).toEqual(finalPG);
     assertStoredMatrix(finalCH);
     expect(finalCH.find(c => c.row_id === ids.R3 && c.column_id === number.columnId)!.value,
       'EVAL004_NEG_CDC_CELL').toBe(EXPECTED_R3_CH_VALUE);
@@ -503,192 +520,212 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     await page.locator(`[data-filter-property-option="${family.columnId}"]`).click();
   };
   let choiceValuesReceipt: ValuesBody;
-  await test.step('backend check 4 / UI wall 1: typed chips and discovered choice filter', async () => {
-    // SavedEvalsList's Run All closes the drawer after both requests resolve.
-    await ui(page.getByText('All Evaluations', { exact: true })).not.toBeVisible();
-    await assertVisibleRows(['R2', 'R7', 'R3']);
-    for (const wanted of ORACLE) {
-      await ui(page.locator(`.ag-row[row-id="${ids[wanted.alias]}"] [col-id="${number.columnId}"]`)
-        .getByText(String(wanted.number), { exact: true })).toBeVisible();
-      await ui(page.locator(`.ag-row[row-id="${ids[wanted.alias]}"] [col-id="${choice.columnId}"]`)
-        .getByText(wanted.choice, { exact: true })).toBeVisible();
-    }
-    const since = Date.now();
-    const [valuesResponse] = await Promise.all([
-      page.waitForResponse(r => fresh(r, VALUES, 'POST', since) &&
-        r.request().postDataJSON().property_id === `dataset_column:${choice.columnId}`, { timeout: UI_READY }),
-      openProperty(choice),
-    ]);
-    choiceValuesReceipt = await receipt<ValuesBody>('native-choice-values', valuesResponse);
-    expect(valuesResponse.request().postDataJSON()).toMatchObject({ property_id: `dataset_column:${choice.columnId}`,
-      metric_name: choice.columnId, metric_type: 'custom_column', dataset_id: datasetId, source: 'dataset_column', page_size: 50 });
-    expect(choiceValuesReceipt.result).toMatchObject({ query_complete: true, query_status: 'complete',
-      has_more: false, browse_status: 'exhausted', next_cursor: null });
-    expect(choiceValuesReceipt.result.values.map(v => ({ value: v.value, label: v.label }))
-      .sort((a, b) => a.value.localeCompare(b.value))).toEqual([
-      { value: 'catalog-east', label: 'catalog-east' }, { value: 'catalog-west', label: 'catalog-west' },
-    ]);
-    await page.getByPlaceholder('Select values...', { exact: true }).click();
-    await ui(page.getByRole('option')).toHaveText(['catalog-east', 'catalog-west']);
-    const selectedAt = Date.now();
-    const [filtered] = await Promise.all([
-      page.waitForResponse(r => fresh(r, tablePath(), 'GET', selectedAt) && matchesFilters(r.request(), [choiceFilter]), { timeout: UI_READY }),
-      page.getByRole('option', { name: 'catalog-west', exact: true }).click(),
-    ]);
-    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
-    await verifyFilteredResponse('choice-table', filtered, [choiceFilter], ['R2', 'R3']);
-    await testInfo.attach('choice-ui', { contentType: 'image/png', body: await page.screenshot() });
-  }, { timeout: UI_READY });
+  // Once all 18 cells have landed in PG and CH, run the read-only dataset
+  // filters (UI walls 1–3 on `page`) in parallel with the independent dashboard
+  // widget journey (UI wall 4 on a second page — 2 concurrent pages max).
+  const dashPage = await page.context().newPage();
+  dashPage.setDefaultTimeout(UI_READY);
+  dashPage.on('request', outgoing => requests.set(outgoing, Date.now()));
+  try {
+    const uiWallsSettled = await Promise.allSettled([
+      (async () => {
+        await test.step('backend check 4 / UI wall 1: typed chips and discovered choice filter', async () => {
+          // SavedEvalsList's Run All closes the drawer after both requests resolve.
+          await ui(page.getByText('All Evaluations', { exact: true })).not.toBeVisible();
+          await assertVisibleRows(['R2', 'R7', 'R3']);
+          for (const wanted of ORACLE) {
+            await ui(page.locator(`.ag-row[row-id="${ids[wanted.alias]}"] [col-id="${number.columnId}"]`)
+              .getByText(String(wanted.number), { exact: true })).toBeVisible();
+            await ui(page.locator(`.ag-row[row-id="${ids[wanted.alias]}"] [col-id="${choice.columnId}"]`)
+              .getByText(wanted.choice, { exact: true })).toBeVisible();
+          }
+          const since = Date.now();
+          const [valuesResponse] = await Promise.all([
+            page.waitForResponse(r => fresh(r, VALUES, 'POST', since) &&
+              r.request().postDataJSON().property_id === `dataset_column:${choice.columnId}`, { timeout: UI_READY }),
+            openProperty(choice),
+          ]);
+          choiceValuesReceipt = await receipt<ValuesBody>('native-choice-values', valuesResponse);
+          expect(valuesResponse.request().postDataJSON()).toMatchObject({ property_id: `dataset_column:${choice.columnId}`,
+            metric_name: choice.columnId, metric_type: 'custom_column', dataset_id: datasetId, source: 'dataset_column', page_size: 50 });
+          expect(choiceValuesReceipt.result).toMatchObject({ query_complete: true, query_status: 'complete',
+            has_more: false, browse_status: 'exhausted', next_cursor: null });
+          expect(choiceValuesReceipt.result.values.map(v => ({ value: v.value, label: v.label }))
+            .sort((a, b) => a.value.localeCompare(b.value))).toEqual([
+            { value: 'catalog-east', label: 'catalog-east' }, { value: 'catalog-west', label: 'catalog-west' },
+          ]);
+          await page.getByPlaceholder('Select values...', { exact: true }).click();
+          await ui(page.getByRole('option')).toHaveText(['catalog-east', 'catalog-west']);
+          const selectedAt = Date.now();
+          const [filtered] = await Promise.all([
+            page.waitForResponse(r => fresh(r, tablePath(), 'GET', selectedAt) && matchesFilters(r.request(), [choiceFilter]), { timeout: UI_READY }),
+            page.getByRole('option', { name: 'catalog-west', exact: true }).click(),
+          ]);
+          await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+          await verifyFilteredResponse('choice-table', filtered, [choiceFilter], ['R2', 'R3']);
+          await testInfo.attach('choice-ui', { contentType: 'image/png', body: await page.screenshot() });
+        }, { timeout: UI_READY });
 
-  await test.step('backend check 4 / UI wall 2: inclusive numeric boundary', async () => {
-    await page.getByRole('button', { name: 'Filter', exact: true }).click();
-    await page.getByRole('button', { name: 'Clear all', exact: true }).click();
-    await openProperty(number);
-    await page.getByRole('combobox').filter({ hasText: 'equals' }).click();
-    await page.getByRole('option', { name: 'greater than or equals', exact: true }).click();
-    const since = Date.now();
-    const [filtered] = await Promise.all([
-      page.waitForResponse(r => fresh(r, tablePath(), 'GET', since) && matchesFilters(r.request(), [numberFilter]), { timeout: UI_READY }),
-      page.getByPlaceholder('Value', { exact: true }).fill('0.3'),
-    ]);
-    await page.keyboard.press('Escape');
-    const body = await receipt<TableBody>('number-boundary-table', filtered);
-    expect(body.result.table.map(r => r.row_id).sort(), 'EVAL004_NEG_FILTER_BOUNDARY').toEqual(orderedIds(EXPECTED_NUMBER_ROWS));
-    await verifyFilteredResponse('number-table', filtered, [numberFilter], ['R7', 'R3']);
-  }, { timeout: UI_READY });
+        await test.step('backend check 4 / UI wall 2: inclusive numeric boundary', async () => {
+          await page.getByRole('button', { name: 'Filter', exact: true }).click();
+          await page.getByRole('button', { name: 'Clear all', exact: true }).click();
+          await openProperty(number);
+          await page.getByRole('combobox').filter({ hasText: 'equals' }).click();
+          await page.getByRole('option', { name: 'greater than or equals', exact: true }).click();
+          const since = Date.now();
+          const [filtered] = await Promise.all([
+            page.waitForResponse(r => fresh(r, tablePath(), 'GET', since) && matchesFilters(r.request(), [numberFilter]), { timeout: UI_READY }),
+            page.getByPlaceholder('Value', { exact: true }).fill('0.3'),
+          ]);
+          await page.keyboard.press('Escape');
+          const body = await receipt<TableBody>('number-boundary-table', filtered);
+          expect(body.result.table.map(r => r.row_id).sort(), 'EVAL004_NEG_FILTER_BOUNDARY').toEqual(orderedIds(EXPECTED_NUMBER_ROWS));
+          await verifyFilteredResponse('number-table', filtered, [numberFilter], ['R7', 'R3']);
+        }, { timeout: UI_READY });
 
-  await test.step('backend check 4 / UI wall 3: exact choice and numeric intersection', async () => {
-    // Same document/actor/dataset/column/query: native choice cache may reuse
-    // the already validated receipt, but the changed table query must be fresh.
-    expect(choiceValuesReceipt!.result.values.map(v => v.value).sort()).toEqual(['catalog-east', 'catalog-west']);
-    await openProperty(choice, true);
-    await page.getByPlaceholder('Select values...', { exact: true }).click();
-    await ui(page.getByRole('option')).toHaveText(['catalog-east', 'catalog-west']);
-    const since = Date.now();
-    const [filtered] = await Promise.all([
-      page.waitForResponse(r => fresh(r, tablePath(), 'GET', since) && matchesFilters(r.request(), [numberFilter, choiceFilter]), { timeout: UI_READY }),
-      page.getByRole('option', { name: 'catalog-west', exact: true }).click(),
+        await test.step('backend check 4 / UI wall 3: exact choice and numeric intersection', async () => {
+          // Same document/actor/dataset/column/query: native choice cache may reuse
+          // the already validated receipt, but the changed table query must be fresh.
+          expect(choiceValuesReceipt!.result.values.map(v => v.value).sort()).toEqual(['catalog-east', 'catalog-west']);
+          await openProperty(choice, true);
+          await page.getByPlaceholder('Select values...', { exact: true }).click();
+          await ui(page.getByRole('option')).toHaveText(['catalog-east', 'catalog-west']);
+          const since = Date.now();
+          const [filtered] = await Promise.all([
+            page.waitForResponse(r => fresh(r, tablePath(), 'GET', since) && matchesFilters(r.request(), [numberFilter, choiceFilter]), { timeout: UI_READY }),
+            page.getByRole('option', { name: 'catalog-west', exact: true }).click(),
+          ]);
+          await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+          await verifyFilteredResponse('intersection-table', filtered, [numberFilter, choiceFilter], ['R3']);
+          expect(await readPG()).toEqual(finalPG);
+        }, { timeout: UI_READY });
+      })(),
+      test.step('backend check 4 / UI wall 4: saved numeric widget and unchanged sources', async () => {
+        const metricWire = { source: 'datasets', category: 'custom_column', role: 'metric',
+          search: number.name, cursor_mode: true, page_size: 25 };
+        const [catalog] = await Promise.all([
+          actor.api.post<CatalogBody>(METRICS, metricWire),
+          dashPage.goto('/dashboard/dashboards', { waitUntil: 'domcontentloaded' }),
+        ]);
+        await attach('numeric-native-catalog', { request: metricWire, body: catalog });
+        expect(catalog.result).toMatchObject({ query_complete: true, query_status: 'complete', has_more: false, next_cursor: null });
+        const metricIdentity = (m: Metric) => ({ property_id: m.property_id, name: m.name, display_name: m.display_name, output_type: m.output_type });
+        const expectedMetric = { property_id: `dataset_column:${number.columnId}`, name: number.columnId,
+          display_name: number.name, output_type: 'float' };
+        expect(catalog.result.metrics.map(metricIdentity)).toEqual([expectedMetric]);
+        const createdAt = Date.now();
+        const [createdResponse] = await Promise.all([
+          dashPage.waitForResponse(r => fresh(r, DASHBOARDS, 'POST', createdAt), { timeout: UI_READY }),
+          dashPage.getByRole('button', { name: /^create dashboard$/i }).click(),
+        ]);
+        const created = await receipt<{ result: { id: string } }>('dashboard-created', createdResponse);
+        const dashboardId = created.result.id;
+        await dashPage.getByRole('heading', { name: 'Untitled', exact: true }).click();
+        await dashPage.getByPlaceholder('Untitled Dashboard').fill(dashboardName);
+        const namedAt = Date.now();
+        const [named] = await Promise.all([
+          dashPage.waitForResponse(r => ['PATCH', 'PUT'].some(method => fresh(r, `${DASHBOARDS}${dashboardId}/`, method, namedAt)), { timeout: UI_READY }),
+          dashPage.getByPlaceholder('Untitled Dashboard').press('Enter'),
+        ]);
+        await receipt('dashboard-named', named);
+        await dashPage.getByRole('button', { name: /^add widget$/i }).first().click();
+        await dashPage.getByText('Untitled widget', { exact: true }).click();
+        await dashPage.getByPlaceholder('Untitled widget').fill(widgetName);
+        await dashPage.getByPlaceholder('Untitled widget').press('Enter');
+        await dashPage.getByRole('combobox').filter({ hasText: 'Line' }).click();
+        await dashPage.getByRole('option', { name: 'Metric', exact: true }).click();
+        await dashPage.getByText('Select Metric', { exact: true }).click();
+        const searchedAt = Date.now();
+        const [searched] = await Promise.all([
+          dashPage.waitForResponse(r => fresh(r, METRICS, 'POST', searchedAt) && r.request().postDataJSON().search === number.name, { timeout: UI_READY }),
+          dashPage.getByPlaceholder('Search metrics...', { exact: true }).fill(number.name),
+        ]);
+        const search = await receipt<CatalogBody>('numeric-metric-ui-search', searched);
+        expect(search.result.metrics.filter(m => m.property_id === expectedMetric.property_id).map(metricIdentity)).toEqual([expectedMetric]);
+        // Captured native options include a same-named evaluator and its dataset
+        // result column. Select the dataset's typed metric, not either label.
+        await dashPage.getByRole('button', { name: `${number.name} (float, Datasets)`, exact: true }).click();
+        await dashPage.getByText('Average', { exact: true }).click();
+        await dashPage.getByText('Sum', { exact: true }).click();
+        await dashPage.getByText('Filter', { exact: true }).click();
+        await dashPage.getByLabel(/^Datasets property count: /).locator('..').getByText('Datasets', { exact: true }).click();
+        await dashPage.getByPlaceholder('Search filter attributes...').fill('Dataset');
+        await dashPage.getByRole('button', { name: 'Dataset (string, Datasets)', exact: true }).click();
+        await dashPage.getByText('Select value...', { exact: true }).click();
+        await dashPage.getByPlaceholder('Search...', { exact: true }).fill(datasetName);
+        await dashPage.locator(`p[title="${datasetName}"]`).click();
+        const metricMatch = (q: QueryConfig) => q.metrics.length === 1 && q.metrics[0].id === number.columnId &&
+          q.metrics[0].aggregation === 'sum' && q.filters.length === 1 && q.filters[0].column_id === 'dataset' &&
+          isDeepStrictEqual(q.filters[0].filter_config.filter_value, [datasetName]);
+        const previewAt = Date.now();
+        const [previewResponse] = await Promise.all([
+          dashPage.waitForResponse(r => fresh(r, QUERY, 'POST', previewAt) && metricMatch(r.request().postDataJSON()), { timeout: UI_READY }),
+          dashPage.getByRole('button', { name: 'Add', exact: true }).click(),
+        ]);
+        const preview = await receipt<QueryBody>('numeric-widget-preview', previewResponse);
+        const previewConfig = previewResponse.request().postDataJSON() as QueryConfig;
+        expect(previewConfig.metrics).toHaveLength(1);
+        expect(previewConfig.metrics[0]).toMatchObject({ id: number.columnId, column_id: number.columnId,
+          property_id: `dataset_column:${number.columnId}`, source: 'datasets', type: 'custom_column', aggregation: 'sum' });
+        expect(previewConfig.filters[0]).toMatchObject({ column_id: 'dataset', source: 'datasets',
+          filter_config: { filter_op: 'in', filter_value: [datasetName], col_type: 'SYSTEM_METRIC' } });
+        const assertSum = (body: QueryBody) => {
+          expect(body.result).toMatchObject({ query_complete: true, query_exact: true });
+          expect(body.result.metrics).toHaveLength(1);
+          expect(body.result.metrics[0].id).toBe(number.columnId);
+          expect(body.result.metrics[0].series).toHaveLength(1);
+          const points = body.result.metrics[0].series[0].data;
+          expect(points.length).toBeGreaterThan(0);
+          for (const p of points) if (p.value !== null) expect(Number.isFinite(p.value)).toBe(true);
+          expect(Number(points.reduce((sum, p) => sum + (p.value ?? 0), 0).toFixed(12))).toBe(EXPECTED_SUM);
+        };
+        assertSum(preview);
+        await ui(dashPage.getByRole('heading', { level: 2, name: '1.20', exact: true })).toBeVisible();
+        const savedAt = Date.now();
+        const [savedResponse] = await Promise.all([
+          dashPage.waitForResponse(r => fresh(r, `${DASHBOARDS}${dashboardId}/widgets/`, 'POST', savedAt), { timeout: UI_READY }),
+          dashPage.getByRole('button', { name: 'Save', exact: true }).click(),
+        ]);
+        const saved = await receipt<{ result: Widget }>('saved-widget', savedResponse);
+        const saveWire = savedResponse.request().postDataJSON() as Omit<Widget, 'id'>;
+        expect(saveWire.query_config).toEqual(previewConfig);
+        expect(saved.result).toMatchObject({ name: widgetName, query_config: saveWire.query_config, chart_config: saveWire.chart_config });
+        const [dashboard, stored, detail] = await Promise.all([
+          probe.pg('SELECT id,name,workspace_id FROM tracer_dashboard WHERE id=$1 AND NOT deleted', [dashboardId]),
+          probe.pg('SELECT id,dashboard_id,name,query_config,chart_config FROM tracer_dashboardwidget WHERE id=$1 AND NOT deleted', [saved.result.id]),
+          actor.api.get<{ result: { id: string; name: string; workspace: string; widgets: Widget[] } }>(`${DASHBOARDS}${dashboardId}/`),
+        ]);
+        expect(dashboard).toEqual([{ id: dashboardId, name: dashboardName, workspace_id: actor.workspaceId }]);
+        expect(stored).toEqual([{ id: saved.result.id, dashboard_id: dashboardId, name: widgetName,
+          query_config: saveWire.query_config, chart_config: saveWire.chart_config }]);
+        expect(detail.result).toMatchObject({ id: dashboardId, name: dashboardName, workspace: actor.workspaceId });
+        expect(detail.result.widgets.map(w => ({ id: w.id, name: w.name, query_config: w.query_config, chart_config: w.chart_config })))
+          .toEqual([{ id: saved.result.id, name: widgetName, query_config: saveWire.query_config, chart_config: saveWire.chart_config }]);
+        await attach('saved-widget-storage-and-detail', { dashboard, stored, detail });
+        await ui(dashPage).toHaveURL(new RegExp(`/dashboard/dashboards/${dashboardId}$`));
+        await dashPage.reload({ waitUntil: 'domcontentloaded' });
+        const tile = dashPage.locator(`[data-widget-id="${saved.result.id}"]`);
+        await ui(tile.getByText('1.20', { exact: true })).toBeVisible();
+        const reopenedAt = Date.now();
+        const [reopened] = await Promise.all([
+          dashPage.waitForResponse(r => fresh(r, QUERY, 'POST', reopenedAt) &&
+            isDeepStrictEqual(r.request().postDataJSON(), saveWire.query_config), { timeout: UI_READY }),
+          tile.getByText(widgetName, { exact: true }).click(),
+        ]);
+        assertSum(await receipt<QueryBody>('reopened-widget-query', reopened));
+        await ui(dashPage.getByRole('heading', { level: 2, name: '1.20', exact: true })).toBeVisible();
+        await ui(dashPage.getByText(number.name, { exact: true }).first()).toBeVisible();
+        await ui(dashPage.getByText('Sum', { exact: true })).toBeVisible();
+        await ui(dashPage.getByText(datasetName, { exact: true })).toBeVisible();
+        await testInfo.attach('reopened-widget-ui', { contentType: 'image/png', body: await dashPage.screenshot() });
+      }, { timeout: 2 * UI_READY }),
     ]);
-    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
-    await verifyFilteredResponse('intersection-table', filtered, [numberFilter, choiceFilter], ['R3']);
-    expect(await readPG()).toEqual(finalPG);
-  }, { timeout: UI_READY });
-
-  await test.step('backend check 4 / UI wall 4: saved numeric widget and unchanged sources', async () => {
-    const metricWire = { source: 'datasets', category: 'custom_column', role: 'metric',
-      search: number.name, cursor_mode: true, page_size: 25 };
-    const catalog = await actor.api.post<CatalogBody>(METRICS, metricWire);
-    await attach('numeric-native-catalog', { request: metricWire, body: catalog });
-    expect(catalog.result).toMatchObject({ query_complete: true, query_status: 'complete', has_more: false, next_cursor: null });
-    const metricIdentity = (m: Metric) => ({ property_id: m.property_id, name: m.name, display_name: m.display_name, output_type: m.output_type });
-    const expectedMetric = { property_id: `dataset_column:${number.columnId}`, name: number.columnId,
-      display_name: number.name, output_type: 'float' };
-    expect(catalog.result.metrics.map(metricIdentity)).toEqual([expectedMetric]);
-    await page.goto('/dashboard/dashboards', { waitUntil: 'domcontentloaded' });
-    const createdAt = Date.now();
-    const [createdResponse] = await Promise.all([
-      page.waitForResponse(r => fresh(r, DASHBOARDS, 'POST', createdAt), { timeout: UI_READY }),
-      page.getByRole('button', { name: 'Create Dashboard', exact: true }).click(),
-    ]);
-    const created = await receipt<{ result: { id: string } }>('dashboard-created', createdResponse);
-    const dashboardId = created.result.id;
-    await page.getByRole('heading', { name: 'Untitled', exact: true }).click();
-    await page.getByPlaceholder('Untitled Dashboard').fill(dashboardName);
-    const namedAt = Date.now();
-    const [named] = await Promise.all([
-      page.waitForResponse(r => ['PATCH', 'PUT'].some(method => fresh(r, `${DASHBOARDS}${dashboardId}/`, method, namedAt)), { timeout: UI_READY }),
-      page.getByPlaceholder('Untitled Dashboard').press('Enter'),
-    ]);
-    await receipt('dashboard-named', named);
-    await page.getByRole('button', { name: 'Add Widget', exact: true }).first().click();
-    await page.getByText('Untitled widget', { exact: true }).click();
-    await page.getByPlaceholder('Untitled widget').fill(widgetName);
-    await page.getByPlaceholder('Untitled widget').press('Enter');
-    await page.getByRole('combobox').filter({ hasText: 'Line' }).click();
-    await page.getByRole('option', { name: 'Metric', exact: true }).click();
-    await page.getByText('Select Metric', { exact: true }).click();
-    const searchedAt = Date.now();
-    const [searched] = await Promise.all([
-      page.waitForResponse(r => fresh(r, METRICS, 'POST', searchedAt) && r.request().postDataJSON().search === number.name, { timeout: UI_READY }),
-      page.getByPlaceholder('Search metrics...', { exact: true }).fill(number.name),
-    ]);
-    const search = await receipt<CatalogBody>('numeric-metric-ui-search', searched);
-    expect(search.result.metrics.filter(m => m.property_id === expectedMetric.property_id).map(metricIdentity)).toEqual([expectedMetric]);
-    // Captured native options include a same-named evaluator and its dataset
-    // result column. Select the dataset's typed metric, not either label.
-    await page.getByRole('button', { name: `${number.name} (float, Datasets)`, exact: true }).click();
-    await page.getByText('Average', { exact: true }).click();
-    await page.getByText('Sum', { exact: true }).click();
-    await page.getByText('Filter', { exact: true }).click();
-    await page.getByLabel(/^Datasets property count: /).locator('..').getByText('Datasets', { exact: true }).click();
-    await page.getByPlaceholder('Search filter attributes...').fill('Dataset');
-    await page.getByRole('button', { name: 'Dataset (string, Datasets)', exact: true }).click();
-    await page.getByText('Select value...', { exact: true }).click();
-    await page.getByPlaceholder('Search...', { exact: true }).fill(datasetName);
-    await page.locator(`p[title="${datasetName}"]`).click();
-    const metricMatch = (q: QueryConfig) => q.metrics.length === 1 && q.metrics[0].id === number.columnId &&
-      q.metrics[0].aggregation === 'sum' && q.filters.length === 1 && q.filters[0].column_id === 'dataset' &&
-      isDeepStrictEqual(q.filters[0].filter_config.filter_value, [datasetName]);
-    const previewAt = Date.now();
-    const [previewResponse] = await Promise.all([
-      page.waitForResponse(r => fresh(r, QUERY, 'POST', previewAt) && metricMatch(r.request().postDataJSON()), { timeout: UI_READY }),
-      page.getByRole('button', { name: 'Add', exact: true }).click(),
-    ]);
-    const preview = await receipt<QueryBody>('numeric-widget-preview', previewResponse);
-    const previewConfig = previewResponse.request().postDataJSON() as QueryConfig;
-    expect(previewConfig.metrics).toHaveLength(1);
-    expect(previewConfig.metrics[0]).toMatchObject({ id: number.columnId, column_id: number.columnId,
-      property_id: `dataset_column:${number.columnId}`, source: 'datasets', type: 'custom_column', aggregation: 'sum' });
-    expect(previewConfig.filters[0]).toMatchObject({ column_id: 'dataset', source: 'datasets',
-      filter_config: { filter_op: 'in', filter_value: [datasetName], col_type: 'SYSTEM_METRIC' } });
-    const assertSum = (body: QueryBody) => {
-      expect(body.result).toMatchObject({ query_complete: true, query_exact: true });
-      expect(body.result.metrics).toHaveLength(1);
-      expect(body.result.metrics[0].id).toBe(number.columnId);
-      expect(body.result.metrics[0].series).toHaveLength(1);
-      const points = body.result.metrics[0].series[0].data;
-      expect(points.length).toBeGreaterThan(0);
-      for (const p of points) if (p.value !== null) expect(Number.isFinite(p.value)).toBe(true);
-      expect(Number(points.reduce((sum, p) => sum + (p.value ?? 0), 0).toFixed(12))).toBe(EXPECTED_SUM);
-    };
-    assertSum(preview);
-    await ui(page.getByRole('heading', { level: 2, name: '1.20', exact: true })).toBeVisible();
-    const savedAt = Date.now();
-    const [savedResponse] = await Promise.all([
-      page.waitForResponse(r => fresh(r, `${DASHBOARDS}${dashboardId}/widgets/`, 'POST', savedAt), { timeout: UI_READY }),
-      page.getByRole('button', { name: 'Save', exact: true }).click(),
-    ]);
-    const saved = await receipt<{ result: Widget }>('saved-widget', savedResponse);
-    const saveWire = savedResponse.request().postDataJSON() as Omit<Widget, 'id'>;
-    expect(saveWire.query_config).toEqual(previewConfig);
-    expect(saved.result).toMatchObject({ name: widgetName, query_config: saveWire.query_config, chart_config: saveWire.chart_config });
-    const dashboard = await probe.pg('SELECT id,name,workspace_id FROM tracer_dashboard WHERE id=$1 AND NOT deleted', [dashboardId]);
-    expect(dashboard).toEqual([{ id: dashboardId, name: dashboardName, workspace_id: actor.workspaceId }]);
-    const stored = await probe.pg('SELECT id,dashboard_id,name,query_config,chart_config FROM tracer_dashboardwidget WHERE id=$1 AND NOT deleted', [saved.result.id]);
-    expect(stored).toEqual([{ id: saved.result.id, dashboard_id: dashboardId, name: widgetName,
-      query_config: saveWire.query_config, chart_config: saveWire.chart_config }]);
-    const detail = await actor.api.get<{ result: { id: string; name: string; workspace: string; widgets: Widget[] } }>(`${DASHBOARDS}${dashboardId}/`);
-    expect(detail.result).toMatchObject({ id: dashboardId, name: dashboardName, workspace: actor.workspaceId });
-    expect(detail.result.widgets.map(w => ({ id: w.id, name: w.name, query_config: w.query_config, chart_config: w.chart_config })))
-      .toEqual([{ id: saved.result.id, name: widgetName, query_config: saveWire.query_config, chart_config: saveWire.chart_config }]);
-    await attach('saved-widget-storage-and-detail', { dashboard, stored, detail });
-    await ui(page).toHaveURL(new RegExp(`/dashboard/dashboards/${dashboardId}$`));
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    const tile = page.locator(`[data-widget-id="${saved.result.id}"]`);
-    await ui(tile.getByText('1.20', { exact: true })).toBeVisible();
-    const reopenedAt = Date.now();
-    const [reopened] = await Promise.all([
-      page.waitForResponse(r => fresh(r, QUERY, 'POST', reopenedAt) &&
-        isDeepStrictEqual(r.request().postDataJSON(), saveWire.query_config), { timeout: UI_READY }),
-      tile.getByText(widgetName, { exact: true }).click(),
-    ]);
-    assertSum(await receipt<QueryBody>('reopened-widget-query', reopened));
-    await ui(page.getByRole('heading', { level: 2, name: '1.20', exact: true })).toBeVisible();
-    await ui(page.getByText(number.name, { exact: true }).first()).toBeVisible();
-    await ui(page.getByText('Sum', { exact: true })).toBeVisible();
-    await ui(page.getByText(datasetName, { exact: true })).toBeVisible();
-    expect(await readPG()).toEqual(finalPG);
-    expect(await readCH()).toEqual(finalCH);
-    await testInfo.attach('reopened-widget-ui', { contentType: 'image/png', body: await page.screenshot() });
-  }, { timeout: UI_READY });
+    const uiWallsRejected = uiWallsSettled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (uiWallsRejected) throw uiWallsRejected.reason;
+    const [conservedPG, conservedCH] = await Promise.all([readPG(), readCH()]);
+    expect(conservedPG).toEqual(finalPG);
+    expect(conservedCH).toEqual(finalCH);
+  } finally {
+    await dashPage.close();
+  }
 });

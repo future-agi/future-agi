@@ -1,18 +1,83 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, get_args
+from urllib.parse import urlsplit
 
 from django.conf import settings
+from drf_yasg import openapi
 from rest_framework import serializers
 
-from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
+from simulate.constants.url_gym import (
+    MAX_URL_GYM_EXTRA_ORIGINS,
+    MAX_URL_GYM_MAX_STATES,
+    MAX_URL_GYM_OPENAPI_BYTES,
+    MIN_URL_GYM_MAX_STATES,
+    URL_GYM_DEFAULT_MAX_STATES,
+    URL_GYM_MAX_URL_LENGTH,
+    CaptureWritePolicy,
+    UrlGymMode,
+    UrlGymTrack,
+)
+from simulate.credential_validation import (
+    MAX_AGENT_ENV_NAMES,
+    MAX_CHOICE_NAMES,
+    MAX_ENV_CHOICES,
+    check_credential_values,
+    check_variable_values,
+    filter_user_environment_names,
+    is_runner_reserved_environment,
+    is_sensitive_environment_name,
+    usable_env_choices,
+)
+from simulate.models.harness_versioning import TaskSplit
+from simulate.models.hosted_harness import (
+    MAX_SCENARIOS_PER_JOB,
+    MAX_SEED,
+    HostedHarnessJob,
+)
+from simulate.models.run_policy import MAX_RUN_CREDITS
+from simulate.serializers.harness_source_selection import (
+    HarnessDesignSourceSelectionSerializer,
+)
 from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
 )
-from simulate.services.harness_credentials import agent_version_secret_ref
+from simulate.services.connected_agent_config import (
+    TARGET_SYSTEM_PROMPT_MAX_CHARS,
+    ConnectionFieldError,
+    validate_connection,
+)
+from simulate.services.harness_build_overrides import (
+    NATIVE_PYTHONS,
+    NODE_LOCKFILE,
+)
+from simulate.services.harness_credentials import (
+    agent_version_secret_ref,
+    infer_credential_purpose,
+)
+from simulate.services.phone_telephony import (
+    E164_PATTERN,
+    PHONE_DESTINATION_NOT_ALLOWED,
+    dial_destination_error,
+)
+from simulate.services.url_gym import (
+    validate_website_auth_secret_ref,
+    validate_website_source,
+)
+from simulate.types import UnprovedNext
+from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
+
+HARNESS_OPERATION_KEY = openapi.Parameter(
+    "Idempotency-Key",
+    openapi.IN_HEADER,
+    description="A fresh UUID per build or run; reuse it only to repeat the same operation.",
+    type=openapi.TYPE_STRING,
+    required=True,
+)
 
 # Port-generic loopback pattern for the C4 §7 Channel-1 literal-endpoint scan.
 # The declared fixed port is unknowable platform-side (the bundle is authored
@@ -20,61 +85,38 @@ from tfc.utils.serializer_fields import JsonValueField
 
 _LOOPBACK_ENDPOINT_RE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):\d+")
 
-RUNNER_RESERVED_ENVIRONMENT = {
-    "DOCKER_HOST",
-    "FI_API_KEY",
-    "FI_BASE_URL",
-    "FI_SECRET_KEY",
-    "HARNESS_PLATFORM_API_KEY",
-    "HARNESS_PLATFORM_SECRET_KEY",
-    "HARNESS_PLATFORM_URL",
-    "HOME",
-    "PATH",
-    "PYTHONPATH",
-}
+# A folder inside the repository, relative to its root: no leading slash, no "." or
+# ".." segment, no empty segment, no trailing slash. Empty means the root.
+_RELATIVE_PATH = r"(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
+SUBFOLDER_PATTERN = rf"^{_RELATIVE_PATH}$"
+BLANK_OR_SUBFOLDER_PATTERN = rf"^(?:{_RELATIVE_PATH})?$"
+_FILE_PATH = re.compile(SUBFOLDER_PATTERN)
+MAX_PATH_LENGTH = 512
 
 
-def _check_variable_values(values: Mapping[str, Any]) -> list[str]:
-    """What is wrong with a map of variable values, by name; never a value."""
-    if len(values) > 100:
-        return ["at most 100 values may be stored at once"]
-    invalid = [
-        name
-        for name in values
-        if not name
-        or not name.replace("_", "").isalnum()
-        or name[0].isdigit()
-        or name in RUNNER_RESERVED_ENVIRONMENT
-    ]
-    if invalid:
-        return [
-            "invalid or runner-reserved environment names: "
-            f"{', '.join(sorted(invalid))}"
-        ]
-    secret_bytes = sum(
-        len(value.encode("utf-8"))
-        for value in values.values()
-        if isinstance(value, str)
-    )
-    if secret_bytes > 1_048_576:
-        return ["environment values may not exceed 1 MiB"]
-    return []
+def source_entry(value: object) -> str:
+    """The entry file a source names, a relative path, or blank when it is not one."""
+    entry = value.strip() if isinstance(value, str) else ""
+    if len(entry) > MAX_PATH_LENGTH or not _FILE_PATH.fullmatch(entry):
+        return ""
+    return entry
 
 
-def _check_credential_values(values: Mapping[str, Any]) -> list[str]:
-    problems = _check_variable_values(values)
-    reserved = sorted(name for name in values if str(name).startswith("SIMULATOR_"))
-    if reserved:
-        problems.append(
-            "SIMULATOR_ names are reserved for platform-managed credentials: "
-            f"{', '.join(reserved)}"
-        )
-    not_text = sorted(
-        name for name, value in values.items() if not isinstance(value, str)
-    )
-    if not_text:
-        problems.append(f"values must be strings: {', '.join(not_text)}")
-    return problems
+# An agent's own chat reply deadline in the harness job's agent config, as `voice_call_timeout_seconds` is for voice.
+CHAT_CALL_TIMEOUT_KEY = "chat_call_timeout_seconds"
+# The harness never waits past a build's own budget.
+MAX_CHAT_CALL_TIMEOUT_SECONDS = 3300
+
+
+def _chat_call_timeout(raw: object) -> bool:
+    """Whether a chat reply deadline is a number of seconds, or a number written as text, the harness can use."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return False
+    try:
+        seconds = float(raw)
+    except ValueError:
+        return False
+    return 0 < seconds <= MAX_CHAT_CALL_TIMEOUT_SECONDS
 
 
 class RunVersionLabelSerializer(serializers.Serializer):
@@ -82,6 +124,29 @@ class RunVersionLabelSerializer(serializers.Serializer):
 
     id = serializers.UUIDField(read_only=True)
     label = serializers.CharField(read_only=True, allow_null=True)
+    git_ref = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
+    commit_sha = serializers.CharField(
+        read_only=True, required=False, allow_null=True, default=None
+    )
+
+    def to_representation(self, instance: Any) -> dict[str, Any]:
+        data: dict[str, Any] = super().to_representation(instance)
+        if data.get("git_ref") is None:
+            data.pop("git_ref", None)
+        if data.get("commit_sha") is None:
+            data.pop("commit_sha", None)
+        return data
+
+
+class RunLockedVersionLabelSerializer(serializers.Serializer):
+    """The locked version a run of a split ran under, such as "2026.11.1", and whether
+    it is locked still."""
+
+    id = serializers.UUIDField(read_only=True)
+    label = serializers.CharField(read_only=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
+    locked = serializers.BooleanField(read_only=True)
 
 
 class SecretReferenceSerializer(serializers.Serializer):
@@ -89,12 +154,185 @@ class SecretReferenceSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=255)
     version = serializers.CharField(max_length=255, required=False, allow_null=True)
     purpose = serializers.ChoiceField(
-        choices=("target_provider", "simulator_provider", "source_checkout")
+        choices=(
+            "target_provider",
+            "simulator_provider",
+            "source_checkout",
+            "browser_provider",
+            "target_site_login",
+        )
+    )
+
+
+class WebsiteSourceSerializer(StrictInputSerializer):
+    """Typed website-capture source payload for URL-to-Gym builds."""
+
+    url = serializers.URLField(max_length=URL_GYM_MAX_URL_LENGTH)
+    mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices,
+        default=UrlGymMode.AUTO,
+        required=False,
+    )
+    auth_secret_alias = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=False,
+        allow_null=True,
+    )
+    openapi_spec = serializers.CharField(
+        max_length=MAX_URL_GYM_OPENAPI_BYTES,
+        required=False,
+        allow_blank=False,
+        allow_null=True,
+    )
+    extra_origins = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=MAX_URL_GYM_EXTRA_ORIGINS,
+        required=False,
+        default=list,
+    )
+    max_states = serializers.IntegerField(
+        min_value=MIN_URL_GYM_MAX_STATES,
+        max_value=MAX_URL_GYM_MAX_STATES,
+        default=URL_GYM_DEFAULT_MAX_STATES,
+        required=False,
+    )
+    capture_write_policy = serializers.ChoiceField(
+        choices=CaptureWritePolicy.choices,
+        default=CaptureWritePolicy.BLOCK,
+        required=False,
+    )
+    authorization_attested = serializers.BooleanField()
+    target_is_test_tenant = serializers.BooleanField(default=False, required=False)
+
+
+class _FiniteFloatField(serializers.FloatField):
+    """FloatField that rejects ``NaN`` and infinite values."""
+
+    def to_internal_value(self, data: Any) -> float:
+        value = float(super().to_internal_value(data))
+        if not math.isfinite(value):
+            raise serializers.ValidationError("Value must be a finite number.")
+        return value
+
+
+class UrlGymProvenanceSerializer(serializers.Serializer):
+    """Typed schema validator for ``url-gym-provenance.json`` written by ALK authoring."""
+
+    schema_version = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    track = serializers.ChoiceField(choices=UrlGymTrack.choices)
+    reasons = serializers.ListField(
+        child=serializers.CharField(max_length=128),
+        required=False,
+        default=list,
+    )
+    target_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH, required=False, allow_null=True
+    )
+    final_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    redirect_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    requested_mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices, required=False, allow_null=True
+    )
+    mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices, required=False, allow_null=True
+    )
+    capture_epoch_ms = serializers.IntegerField(
+        min_value=0,
+        max_value=9_223_372_036_854_775_807,
+        required=False,
+        allow_null=True,
+    )
+    origins = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        default=list,
+    )
+    origins_count = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    states = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    exchanges = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    miss_rate = _FiniteFloatField(
+        min_value=0.0, max_value=1.0, required=False, allow_null=True
+    )
+    critic_iterations = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    structural_score = _FiniteFloatField(
+        min_value=0.0, max_value=1.0, required=False, allow_null=True
+    )
+    structural_scores = serializers.DictField(
+        child=_FiniteFloatField(min_value=0.0, max_value=1.0),
+        required=False,
+        default=dict,
+    )
+    archive_digest = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise serializers.ValidationError(
+                "provenance payload must be a JSON object"
+            )
+        normalized = dict(data)
+        raw_origins = normalized.get("origins")
+        if isinstance(raw_origins, int) and not isinstance(raw_origins, bool):
+            normalized.setdefault("origins_count", raw_origins)
+            normalized["origins"] = []
+        elif isinstance(raw_origins, list):
+            coerced_origins: list[Any] = []
+            for item in raw_origins:
+                if isinstance(item, Mapping) and isinstance(item.get("host"), str):
+                    coerced_origins.append(item["host"])
+                else:
+                    coerced_origins.append(item)
+            normalized["origins"] = coerced_origins
+        raw_scores = normalized.get("structural_scores")
+        if raw_scores == [] or raw_scores is None:
+            normalized["structural_scores"] = {}
+        return dict(super().to_internal_value(normalized))
+
+
+class HarnessBuildOptionsSerializer(serializers.Serializer):
+    """Allowlisted pre-build overrides persisted to ``payload.metadata.build_overrides``."""
+
+    python_version = serializers.ChoiceField(
+        choices=NATIVE_PYTHONS,
+        required=False,
+        allow_null=True,
+    )
+    node_lockfile = serializers.ChoiceField(
+        choices=NODE_LOCKFILE,
+        required=False,
+        allow_null=True,
+    )
+    python_extras = serializers.ListField(
+        child=serializers.RegexField(
+            r"^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$", max_length=40
+        ),
+        max_length=8,
+        required=False,
     )
 
 
 class HarnessSourceSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=("github", "archive", "remote", "provider"))
+    kind = serializers.ChoiceField(
+        choices=("github", "archive", "bundle", "remote", "provider", "website")
+    )
     repository = serializers.RegexField(
         r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", required=False, allow_null=True
     )
@@ -102,11 +340,30 @@ class HarnessSourceSerializer(serializers.Serializer):
     commit_sha = serializers.RegexField(
         r"^[0-9a-fA-F]{40}$", required=False, allow_null=True
     )
+    # A scanned branch head is carried for reproducible checkout, but only an
+    # explicit pin opts the environment out of subsequent branch watching.
+    commit_sha_explicit = serializers.BooleanField(default=False)
     installation_id = serializers.CharField(
         max_length=255, required=False, allow_null=True
     )
+    subfolder = serializers.RegexField(
+        BLANK_OR_SUBFOLDER_PATTERN,
+        max_length=512,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+    entry = serializers.RegexField(
+        BLANK_OR_SUBFOLDER_PATTERN,
+        max_length=512,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
     archive_artifact_id = serializers.UUIDField(required=False, allow_null=True)
+    bundle_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     endpoint = serializers.URLField(required=False, allow_null=True)
+    website = WebsiteSourceSerializer(required=False, allow_null=True)
     visibility = serializers.ChoiceField(
         choices=("public", "private"), default="public"
     )
@@ -117,9 +374,40 @@ class HarnessSourceSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),
         required=False,
     )
+    build_options = HarnessBuildOptionsSerializer(required=False, allow_null=True)
+
+    def validate_environment_values(self, values):
+        problems = check_variable_values(values)
+        if problems:
+            raise serializers.ValidationError(problems[0])
+        sensitive = sorted(
+            name for name in values if is_sensitive_environment_name(name)
+        )
+        if sensitive:
+            raise serializers.ValidationError(
+                "credential-looking names are not allowed in inline "
+                "source.environment_values; submit them via secret_values "
+                "(or credential_values / agent.secret_refs): "
+                f"{', '.join(sensitive)}"
+            )
+        return values
 
     def validate(self, attrs):
         kind = attrs["kind"]
+        if attrs.get("subfolder") and kind != "github":
+            raise serializers.ValidationError(
+                {"subfolder": "only a github source names a folder"}
+            )
+        if attrs.get("subfolder") and not getattr(
+            settings, "HARNESS_SOURCE_SUBFOLDER_ENABLED", False
+        ):
+            raise serializers.ValidationError(
+                {"subfolder": "not supported yet; builds use the repository root"}
+            )
+        if attrs.get("website") is not None and kind != "website":
+            raise serializers.ValidationError(
+                {"website": "only a website source accepts website configuration"}
+            )
         if kind == "github":
             if not attrs.get("repository"):
                 raise serializers.ValidationError(
@@ -127,8 +415,21 @@ class HarnessSourceSerializer(serializers.Serializer):
                 )
             if attrs["visibility"] == "private" and not attrs.get("installation_id"):
                 raise serializers.ValidationError(
-                    {"installation_id": "required for private github sources"}
+                    {
+                        "installation_id": (
+                            "This repository is private. Install the Future AGI "
+                            "GitHub App on it and enter its installation ID."
+                        )
+                    }
                 )
+        elif kind == "bundle":
+            missing = {
+                field: "required for bundle sources"
+                for field in ("bundle_artifact_id", "archive_artifact_id")
+                if not attrs.get(field)
+            }
+            if missing:
+                raise serializers.ValidationError(missing)
         elif kind == "archive" and not attrs.get("archive_artifact_id"):
             raise serializers.ValidationError(
                 {"archive_artifact_id": "required for archive sources"}
@@ -137,6 +438,23 @@ class HarnessSourceSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"endpoint": "required for remote sources"}
             )
+        elif kind == "website":
+            website = attrs.get("website")
+            if not website:
+                raise serializers.ValidationError(
+                    {"website": "required for website sources"}
+                )
+            # When nested under HarnessJobCreateSerializer, secret_refs live on the
+            # sibling ``agent`` object and are cross-checked in its validate().
+            is_standalone = self.parent is None
+            try:
+                validate_website_source(
+                    website,
+                    secret_refs=self.context.get("secret_refs") or (),
+                    validate_secret_refs=is_standalone,
+                )
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({"website": exc.detail}) from exc
         return attrs
 
 
@@ -145,10 +463,51 @@ class HarnessSourceSerializer(serializers.Serializer):
 VOICE_CONNECTORS = ("livekit", "vapi", "retell", "phone")
 
 # Connectors that reach an already-running agent, so the run carries no source tree.
-PROVIDER_TARGET_CONNECTORS = {"vapi", "retell", "retell_chat", "phone", "livekit"}
+CUA_ENDPOINT = "cua_endpoint"
+PROVIDER_TARGET_CONNECTORS = {
+    "vapi",
+    "retell",
+    "retell_chat",
+    "phone",
+    "livekit",
+    CUA_ENDPOINT,
+}
+
+# Our own agent (contract §6.4): runs in the harness from a spec, so it has no source either.
+HOSTED_AGENT = "hosted_agent"
+# A connected code agent on a ready environment, adapted and run as ALK's declared agent
+# (`simulate.services.harness_code_agents`).
+MCP_CLIENT = "mcp_client"
+HOSTED_AGENT_CONFIG = ("name", "instructions", "model")
+HOSTED_AGENT_MODELS = ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash")
+# Matches ALK ``ProviderImportSpec.public_capability`` (``fi/alk/harness/provider_import.py``).
+_PUBLIC_CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_HOSTED_AGENT_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+
+
+def is_valid_hosted_agent_model(value: object) -> bool:
+    """Accept curated hosted models and self-hosted gateway/BYOK model IDs."""
+    if not isinstance(value, str):
+        return False
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    return cleaned in HOSTED_AGENT_MODELS or bool(
+        _HOSTED_AGENT_MODEL_RE.fullmatch(cleaned)
+    )
+
+
+def names_agent_version(agent, metadata) -> bool:
+    metadata = metadata or {}
+    return (
+        agent.get("connector") == "auto"
+        and bool(metadata.get("agent_definition_id"))
+        and bool(metadata.get("agent_version_id"))
+    )
+
 
 # Mirrors the SDK's own E.164 rule so a malformed number is refused at admission.
-_E164 = re.compile(r"^\+[1-9]\d{6,14}$")
+_E164 = E164_PATTERN
 _PHONE_FIXED_NATIONAL_DIGITS = (("91", 10), ("1", 10))
 
 
@@ -169,12 +528,50 @@ def phone_number_error(value: str) -> str | None:
     return None
 
 
-TARGET_SYSTEM_PROMPT_MAX_CHARS = 65_536
+class HarnessAgentConfigChangeSerializer(StrictInputSerializer):
+    phone_number = serializers.CharField(max_length=512, required=False)
+    agent_name = serializers.CharField(max_length=512, required=False)
+    target_speaks_first = serializers.BooleanField(required=False)
+
+    def validate_phone_number(self, value):
+        error = phone_number_error(value)
+        if error:
+            raise serializers.ValidationError(error)
+        cleaned = value.strip()
+        if destination_error := dial_destination_error(cleaned):
+            raise serializers.ValidationError(
+                destination_error, code=PHONE_DESTINATION_NOT_ALLOWED
+            )
+        return cleaned
+
+
+def _declared_tools(value: Any) -> bool:
+    """A declared agent's tools: each a name, a description and a JSON Schema object."""
+    return isinstance(value, list) and all(
+        isinstance(tool, dict)
+        and set(tool) <= {"name", "description", "parameters"}
+        and isinstance(tool.get("name"), str)
+        and isinstance(tool.get("description", ""), str)
+        and isinstance(tool.get("parameters", {}), dict)
+        for tool in value
+    )
 
 
 class HarnessAgentSerializer(serializers.Serializer):
     connector = serializers.ChoiceField(
-        choices=("livekit", "vapi", "retell", "retell_chat", "phone", "auto")
+        choices=(
+            "livekit",
+            "vapi",
+            "retell",
+            "retell_chat",
+            "http",
+            "chat_endpoint",
+            "phone",
+            "auto",
+            HOSTED_AGENT,
+            MCP_CLIENT,
+            CUA_ENDPOINT,
+        )
     )
     mode = serializers.ChoiceField(
         choices=("connect_only", "environment_backed", "provider_import"),
@@ -210,6 +607,14 @@ class HarnessAgentSerializer(serializers.Serializer):
         for name in ("inbound", "target_speaks_first"):
             if name in value and not isinstance(value[name], bool):
                 raise serializers.ValidationError(f"{name} must be a boolean")
+        # How long one chat reply may take; absent, the harness keeps its 300 s default. Capped at the build's budget.
+        if CHAT_CALL_TIMEOUT_KEY in value and not _chat_call_timeout(
+            value[CHAT_CALL_TIMEOUT_KEY]
+        ):
+            raise serializers.ValidationError(
+                f"{CHAT_CALL_TIMEOUT_KEY} must be a number of seconds above 0 and at most "
+                f"{MAX_CHAT_CALL_TIMEOUT_SECONDS}"
+            )
         secret_names = ("token", "secret", "password", "api_key", "private_key")
         invalid = []
         for key, item in value.items():
@@ -222,6 +627,9 @@ class HarnessAgentSerializer(serializers.Serializer):
                     for name, entry in item.items()
                 ):
                     continue
+            if key == "tools" and _declared_tools(item):
+                # A code agent's declared tools (`validate` allows them on no other connector).
+                continue
             if not isinstance(item, (str, int, float, bool)):
                 invalid.append(str(key))
         if invalid:
@@ -237,17 +645,26 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     f"invalid environment-variable alias: {alias!r}"
                 )
-            if alias.startswith("SIMULATOR_"):
+            if alias.upper().startswith("SIMULATOR_"):
                 raise serializers.ValidationError(
                     "SIMULATOR_ aliases are reserved for platform-managed credentials"
+                )
+            if is_runner_reserved_environment(alias):
+                raise serializers.ValidationError(
+                    f"runner-reserved environment-variable alias: {alias!r}"
                 )
             if reference["manager"] != "platform-vault":
                 raise serializers.ValidationError(
                     "agent secret_refs only accept manager platform-vault"
                 )
-            if reference["purpose"] != "target_provider":
+            if reference["purpose"] not in (
+                "target_provider",
+                "browser_provider",
+                "target_site_login",
+            ):
                 raise serializers.ValidationError(
-                    "agent secret_refs only accept purpose target_provider"
+                    "agent secret_refs only accept purpose target_provider, "
+                    "browser_provider, or target_site_login"
                 )
         return value
 
@@ -255,6 +672,23 @@ class HarnessAgentSerializer(serializers.Serializer):
         connector = attrs["connector"]
         mode = attrs.get("mode")
         config = attrs.get("config") or {}
+        if config.get("surface_access") in {"raw_cdp", "raw_vnc"}:
+            raise serializers.ValidationError(
+                {
+                    "config": (
+                        "remote_raw_surface_unsupported: use the alk.cua-turn.v1 "
+                        "protocol or run the agent in the sandbox"
+                    )
+                }
+            )
+        if connector == HOSTED_AGENT:
+            return self._validate_hosted_agent(attrs)
+        if connector == MCP_CLIENT:
+            return self._validate_code_agent(attrs)
+        if "tools" in config:
+            raise serializers.ValidationError(
+                {"config": "only a code agent is declared by its tools"}
+            )
         provider_connector = "retell" if connector == "retell_chat" else connector
         # A chat target has no call to place in either direction, so a direction
         # here means the caller has the wrong connector rather than a preference
@@ -271,6 +705,23 @@ class HarnessAgentSerializer(serializers.Serializer):
                     )
                 }
             )
+        if "phone_number" in config and connector == "livekit":
+            if mode != "connect_only":
+                raise serializers.ValidationError(
+                    {"mode": "LiveKit targets support connect_only only"}
+                )
+            needs_only = (
+                "a LiveKit agent reached by phone needs only phone_number and "
+                "target_system_prompt"
+            )
+            if str(config.get("agent_name") or "").strip():
+                raise serializers.ValidationError({"config": needs_only})
+            if attrs.get("secret_refs") and not getattr(
+                self.root, "checks_phone_routing", False
+            ):
+                raise serializers.ValidationError({"secret_refs": needs_only})
+            attrs["secret_refs"] = {}
+            attrs["connector"] = connector = provider_connector = "phone"
         if "phone_number" in config and connector != "phone":
             if connector not in {"vapi", "retell"} or mode != "connect_only":
                 raise serializers.ValidationError(
@@ -298,51 +749,38 @@ class HarnessAgentSerializer(serializers.Serializer):
                 )
             if not has_id:
                 attrs["connector"] = connector = provider_connector = "phone"
-        if connector == "livekit" and mode is not None:
+        if connector == "phone" or (connector == "livekit" and mode is not None):
             if mode != "connect_only":
+                label = "LiveKit" if connector == "livekit" else "phone"
                 raise serializers.ValidationError(
-                    {"mode": "LiveKit targets support connect_only only"}
+                    {"mode": f"{label} targets support connect_only only"}
                 )
-            if not str(config.get("agent_name") or "").strip():
+            try:
+                validate_connection(connector, config)
+            except ConnectionFieldError as exc:
+                raise serializers.ValidationError({"config": str(exc)}) from exc
+            if connector == "phone":
+                # Dialing policy also checks country-specific national lengths.
+                if error := phone_number_error(config.get("phone_number")):
+                    raise serializers.ValidationError({"config": error})
+            return attrs
+        if connector in {"http", "chat_endpoint"}:
+            if mode is not None and mode != "connect_only":
                 raise serializers.ValidationError(
-                    {"config": "agent_name is required for a connected LiveKit agent"}
+                    {"mode": "HTTP chat endpoint targets support connect_only only"}
                 )
-            prompt = str(config.get("target_system_prompt") or "").strip()
-            if not prompt or len(prompt) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
+            endpoint_url = str(
+                config.get("url") or config.get("endpoint_url") or ""
+            ).strip()
+            if not endpoint_url.startswith(("http://", "https://")):
                 raise serializers.ValidationError(
-                    {
-                        "config": "target_system_prompt is required (maximum 65536 characters)"
-                    }
+                    {"config": "url must be an http:// or https:// endpoint"}
                 )
             return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(
                 {"mode": "provider mode is supported only for Vapi, Retell, and phone"}
             )
-        if connector == "phone":
-            if mode != "connect_only":
-                raise serializers.ValidationError(
-                    {"mode": "phone targets support connect_only only"}
-                )
-            forbidden = {
-                str(name)
-                for name in config
-                if str(name).lower().startswith(("sip_", "livekit_"))
-            }
-            if forbidden:
-                raise serializers.ValidationError(
-                    {"config": "phone dialer and LiveKit settings are platform-owned"}
-                )
-            if error := phone_number_error(config.get("phone_number")):
-                raise serializers.ValidationError({"config": error})
-            prompt = str(config.get("target_system_prompt") or "").strip()
-            if not prompt or len(prompt) > 65536:
-                raise serializers.ValidationError(
-                    {
-                        "config": "target_system_prompt is required (maximum 65536 characters)"
-                    }
-                )
-            return attrs
         if mode == "connect_only":
             target_key = "assistant_id" if provider_connector == "vapi" else "agent_id"
             if not str(config.get(target_key) or "").strip():
@@ -381,6 +819,69 @@ class HarnessAgentSerializer(serializers.Serializer):
                     raise serializers.ValidationError(
                         {"config": f"{path_key} must be an absolute safe URL path"}
                     )
+            capability = str(config.get("public_capability") or "").strip()
+            if capability and not _PUBLIC_CAPABILITY_RE.fullmatch(capability):
+                raise serializers.ValidationError(
+                    {
+                        "config": (
+                            "public_capability must be a lowercase identifier "
+                            "(letters, digits, underscores, starting with a letter)"
+                        )
+                    }
+                )
+        return attrs
+
+    def _validate_code_agent(self, attrs):
+        if not (self.context.get("composition") or self.context.get("adaptation")):
+            raise serializers.ValidationError(
+                {
+                    "connector": "a code agent is adapted to a ready environment, then run on it"
+                }
+            )
+        config = attrs.get("config") or {}
+        if attrs.get("mode") or attrs.get("call_direction"):
+            raise serializers.ValidationError(
+                {"agent": "a code agent takes no mode or call direction"}
+            )
+        if not str(config.get("name") or "").strip() or not isinstance(
+            config.get("tools"), list
+        ):
+            raise serializers.ValidationError(
+                {"config": "a code agent is declared by its name and its tools"}
+            )
+        return attrs
+
+    def _validate_hosted_agent(self, attrs):
+        if not self.context.get("composition"):
+            raise serializers.ValidationError(
+                {
+                    "connector": "our hosted agent runs only on an environment it is composed with"
+                }
+            )
+        config = attrs.get("config") or {}
+        if attrs.get("mode") or attrs.get("secret_refs") or attrs.get("call_direction"):
+            raise serializers.ValidationError(
+                {
+                    "agent": "our hosted agent takes no mode, credentials or call direction"
+                }
+            )
+        if set(config) != set(HOSTED_AGENT_CONFIG) or not all(
+            isinstance(config[name], str) and config[name].strip()
+            for name in HOSTED_AGENT_CONFIG
+        ):
+            raise serializers.ValidationError(
+                {
+                    "config": f"a hosted agent's config is exactly {', '.join(HOSTED_AGENT_CONFIG)}"
+                }
+            )
+        if not is_valid_hosted_agent_model(config["model"]):
+            raise serializers.ValidationError(
+                {"config": "model must be a valid non-empty model identifier"}
+            )
+        if len(config["instructions"]) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
+            raise serializers.ValidationError(
+                {"config": "instructions are at most 65536 characters"}
+            )
         return attrs
 
 
@@ -419,6 +920,22 @@ class HarnessSecuritySerializer(serializers.Serializer):
                 "hosted security invariants cannot be relaxed"
             )
         return attrs
+
+
+class HarnessBrowserSerializer(serializers.Serializer):
+    """The browser an environment gives a browser agent. Its sites are checked, with a coded
+    refusal, where the run's egress is checked."""
+
+    allowed_sites = serializers.ListField(
+        child=serializers.CharField(max_length=253, allow_blank=True),
+        max_length=100,
+        help_text=(
+            "The sites the environment's browser may open, apart from the additional egress"
+            " domains. List every host the site needs: its sign-in, its API, its files. Host"
+            " names such as example.com, with no scheme, port, path or address. At least"
+            " one, at most 10."
+        ),
+    )
 
 
 class HarnessRetrySerializer(serializers.Serializer):
@@ -460,6 +977,16 @@ CREDENTIAL_VALUE_MAX_CHARS = 65_536
 
 
 class HarnessJobCreateSerializer(serializers.Serializer):
+    test_focus = serializers.CharField(required=False, max_length=4000)
+    source_selection = HarnessDesignSourceSelectionSerializer(required=False)
+    hold_until_checked = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "When the connected agent version named in metadata.agent_version_id is"
+            " still being checked, store the build and start it once the check"
+            " passes, instead of refusing it with version_not_ready."
+        ),
+    )
     # Create refuses a job whose connector has no credentials; preflight reports them as
     # unmet requirements instead, so the readiness panel can tell the user what to add.
     reject_missing_credentials = True
@@ -482,6 +1009,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
     seed = serializers.IntegerField(required=False, allow_null=True)
     runtime = HarnessRuntimeSerializer(default=dict)
     security = HarnessSecuritySerializer(default=dict)
+    browser = HarnessBrowserSerializer(required=False)
     retry = HarnessRetrySerializer(default=dict)
     artifacts = HarnessArtifactSerializer()
     platform_run_id = serializers.CharField(
@@ -501,6 +1029,39 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             " agent version, never echoed."
         ),
     )
+    required_env_names = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        write_only=True,
+        max_length=MAX_AGENT_ENV_NAMES,
+        help_text=(
+            "Names the build form marked required; kept on the environment's first"
+            " agent version with the ones its check finds."
+        ),
+    )
+    required_env_choices = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.CharField(max_length=255), max_length=MAX_CHOICE_NAMES
+        ),
+        required=False,
+        write_only=True,
+        max_length=MAX_ENV_CHOICES,
+        help_text=(
+            "Groups of names the build form needs one of; kept on the environment's"
+            " first agent version."
+        ),
+    )
+
+    def validate_required_env_names(self, value):
+        usable = [
+            name
+            for name in filter_user_environment_names(value)
+            if not check_credential_values({name: ""})
+        ]
+        return list(dict.fromkeys(usable))
+
+    def validate_required_env_choices(self, value):
+        return usable_env_choices(value)
 
     def to_internal_value(self, data):
         # Names are checked, then seeded as names-only refs, before the fields
@@ -509,7 +1070,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             data.get("credential_values"), Mapping
         ):
             secret_values = data["credential_values"]
-            problems = _check_credential_values(secret_values)
+            problems = check_credential_values(secret_values)
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             agent = data.get("agent")
@@ -519,13 +1080,19 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                 for name in sorted(secret_values):
                     if secret_values[name]:
                         # A given value wins over a ref under the same name.
-                        refs[name] = agent_version_secret_ref(name)
+                        refs[name] = agent_version_secret_ref(
+                            name, purpose=infer_credential_purpose(name, data)
+                        )
                 data = {**data, "agent": {**agent, "secret_refs": refs}}
         return super().to_internal_value(data)
 
     def validate_metadata(self, value):
         reserved = {
+            "simulation_only",
+            "provided_bundle",
+            "admitted_agent_version_id",
             "agent_definition_owner",
+            "agent_source_explicit_commit",
             "agent_source_repository_id",
             "agent_source_seen",
             "attempt_cycle_start",
@@ -534,11 +1101,64 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "parallelism_warnings",
             "observability_refusal",
             "requested_agent_definition_id",
+            # Written only by the release services; they name the archives a sandbox unpacks.
+            "adaptation",
+            "adaptation_result",
+            "design",
+            "design_result",
+            "release_composition",
+            "benchmark_release",
+            "benchmark_job",
+            "benchmark_job_result",
+            "run_manifest",
+            "source_review_basis",
+            "accepted_source_review",
+            "source_review_receipt",
+            "assigned_source_cases",
+            "design_source_selection",
+            "design_source_pin",
+            "build_source_selection",
+            "build_source_pin",
+            "test_focus",
+            "source_review_documents",
+            "source_review",
+            "source_review_id",
+            "design_review",
+            "design_edits",
+            "suggested_evals",
+            # Written only by the build; they name stored archives and its seed.
+            "authoring_object_key",
+            "authoring_uncertified",
+            "resume_point",
+            "pending_agent_version_id",
+            "build_inputs",
+            "build_overrides",
+            "build_questions",
+            "build_parked",
+            "input_requests",
+            "rejected_input_requests",
+            "sealed_bundle_object_key",
+            "authoring_revision",
+            "authoring_frozen_evidence",
+            "assembly",
+            "seeded_contract",
+            # Written by builds and default moves; they name each pair's kept archive.
+            "default_pairs",
+            "default_pair_sealed",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
                 "metadata contains reserved execution-control keys"
             )
+        from simulate.services.browser_surface import (
+            SurfaceValidationError,
+            validate_surface_metadata,
+        )
+
+        try:
+            validate_surface_metadata(value)
+        except SurfaceValidationError as exc:
+            raise serializers.ValidationError(exc.errors) from exc
         return value
 
     def validate(self, attrs):
@@ -551,24 +1171,46 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         runtime = attrs["runtime"]
         agent = attrs["agent"]
         source = attrs.get("source")
-        provider_target_mode = agent.get("mode") in {
-            "connect_only",
-            "provider_import",
-        }
+        release_context = bool(
+            self.context.get("composition") or self.context.get("adaptation")
+        )
+        # Standalone ``provider_import`` rewires custom tools to an HTTP server
+        # compiled from the submitted repository (ALK never synthesizes tool
+        # implementations without a repo or a release bundle). Only release
+        # compositions and adaptations supply ``release_tool_server.py`` without
+        # a user repository.
+        if (
+            agent.get("mode") == "provider_import"
+            and not release_context
+            and (source is None or source.get("kind") == "provider")
+        ):
+            raise serializers.ValidationError(
+                {
+                    "source": (
+                        "provider_import requires a repository source (github or archive) "
+                        "that implements the agent's tool webhooks; use connect_only "
+                        "without a repository or attach the agent to a ready environment"
+                    )
+                }
+            )
+        provider_target_mode = agent["connector"] == HOSTED_AGENT or agent.get(
+            "mode"
+        ) in (
+            {"connect_only", "provider_import"} if release_context else {"connect_only"}
+        )
+        no_source = PROVIDER_TARGET_CONNECTORS | {HOSTED_AGENT}
         if source is None:
-            if (
-                agent["connector"] not in PROVIDER_TARGET_CONNECTORS
-                or not provider_target_mode
-            ):
+            if agent["connector"] not in no_source or not provider_target_mode:
                 raise serializers.ValidationError(
                     {
                         "source": "required unless a hosted agent ID or phone number is connected"
                     }
                 )
             attrs["source"] = {"kind": "provider", "visibility": "public"}
-        elif source["kind"] == "provider" and (
-            agent["connector"] not in PROVIDER_TARGET_CONNECTORS
-            or not provider_target_mode
+        elif (
+            source["kind"] == "provider"
+            and not names_agent_version(agent, attrs.get("metadata"))
+            and (agent["connector"] not in no_source or not provider_target_mode)
         ):
             raise serializers.ValidationError(
                 {
@@ -590,12 +1232,75 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             runtime["parallelism"] > runtime["cpu_units"]
         ):
             raise serializers.ValidationError(
-                {"runtime": "voice parallelism must not exceed cpu_units"}
+                {
+                    "runtime": (
+                        f"You can run up to {runtime['cpu_units']} parallel "
+                        "worlds on your current plan. Upgrade your plan to "
+                        "run more."
+                    )
+                }
             )
         if attrs["source"]["kind"] == "remote" and agent["secret_refs"]:
-            raise serializers.ValidationError(
-                {"agent": "remote sources must own their target credentials"}
-            )
+            if connector == CUA_ENDPOINT:
+                refs = agent["secret_refs"]
+                if len(refs) > 1 or set(refs) != {"CUA_ENDPOINT_TOKEN"}:
+                    raise serializers.ValidationError(
+                        {
+                            "agent": {
+                                "secret_refs": (
+                                    "cua_endpoint accepts at most one secret ref named "
+                                    "CUA_ENDPOINT_TOKEN"
+                                )
+                            }
+                        }
+                    )
+            else:
+                raise serializers.ValidationError(
+                    {"agent": "remote sources must own their target credentials"}
+                )
+        from simulate.services.browser_surface import (
+            detect_surface_kind,
+            has_live_sites,
+            is_internal_or_single_label,
+            is_ip_literal,
+        )
+
+        surface_kind = detect_surface_kind(attrs, is_payload=True)
+        if connector == CUA_ENDPOINT:
+            if attrs["source"]["kind"] != "remote":
+                raise serializers.ValidationError(
+                    {"source": {"endpoint": "cua_endpoint_requires_https"}}
+                )
+            endpoint_raw = str(attrs["source"].get("endpoint") or "").strip()
+            parsed_endpoint = urlsplit(endpoint_raw)
+            endpoint_host = (parsed_endpoint.hostname or "").strip().lower().rstrip(".")
+            if (
+                parsed_endpoint.scheme.lower() != "https"
+                or not endpoint_host
+                or is_ip_literal(endpoint_host)
+                or is_internal_or_single_label(endpoint_host)
+            ):
+                raise serializers.ValidationError(
+                    {"source": {"endpoint": "cua_endpoint_requires_https"}}
+                )
+            if surface_kind not in {"browser", "desktop"}:
+                raise serializers.ValidationError(
+                    {"agent": {"connector": "cua_endpoint_requires_surface"}}
+                )
+        if surface_kind in {"browser", "desktop"}:
+            artifacts = attrs.get("artifacts")
+            if isinstance(artifacts, Mapping) and artifacts.get("level") not in {
+                "traces-and-recordings",
+                "full",
+            }:
+                raise serializers.ValidationError(
+                    {"artifacts": {"level": "cua_recordings_required"}}
+                )
+        if has_live_sites(attrs, is_payload=True):
+            attrs["metadata"] = {
+                **(attrs.get("metadata") or {}),
+                "rl_blocked_reason": "live_site",
+            }
         if self.reject_missing_credentials and attrs["source"]["kind"] != "remote":
             connector = agent["connector"]
             missing = missing_provider_credentials(agent)
@@ -611,6 +1316,44 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                         }
                     }
                 )
+        # Cross-field check: when browser.allowed_sites is supplied alongside metadata.browser_first_page,
+        # validate start URL against the canonical browser.allowed_sites list.
+        browser_block = attrs.get("browser")
+        metadata_block = attrs.get("metadata")
+        if isinstance(browser_block, dict) and isinstance(metadata_block, dict):
+            raw_browser_sites = browser_block.get("allowed_sites")
+            if raw_browser_sites is not None and metadata_block.get(
+                "browser_first_page"
+            ):
+                from simulate.services.browser_surface import (
+                    SurfaceValidationError,
+                    _canonical_allowed_sites,
+                    validate_surface_metadata,
+                )
+
+                normalized_sites, site_err = _canonical_allowed_sites(raw_browser_sites)
+                if site_err is None and normalized_sites is not None:
+                    try:
+                        validate_surface_metadata(
+                            metadata_block, allowed_sites=normalized_sites
+                        )
+                    except SurfaceValidationError as exc:
+                        raise serializers.ValidationError(
+                            {"metadata": exc.errors}
+                        ) from exc
+
+        # Cross-check website auth_secret_alias against agent.secret_refs (both operands live here).
+        if attrs["source"]["kind"] == "website":
+            try:
+                validate_website_auth_secret_ref(
+                    attrs["source"]["website"],
+                    secret_refs=attrs["agent"].get("secret_refs") or {},
+                )
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError(
+                    {"source": {"website": exc.detail}}
+                ) from exc
+
         # An alias may not appear in BOTH the inline plaintext
         # source.environment_values (Channel 1) and agent.secret_refs — only
         # here are both operands visible (secret_refs lives on the sibling agent).
@@ -663,6 +1406,28 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             runtime["max_duration_seconds"], execution_limit
         )
 
+    @staticmethod
+    def _reject_undersized_runtime(attrs) -> None:
+        """Refuse a runtime that cannot fit one world instead of failing at launch."""
+        from simulate.services.harness_capacity import (
+            InsufficientSandboxResourcesError,
+            configured_capacity,
+        )
+
+        try:
+            configured_capacity(attrs)
+        except InsufficientSandboxResourcesError as exc:
+            raise serializers.ValidationError(
+                {
+                    "runtime": (
+                        f"{exc}: cpu_units and memory_mb are too small to run one world"
+                    )
+                }
+            ) from exc
+        except ValueError:
+            # Other capacity problems are operator-side and surface at launch.
+            return
+
     def _apply_parallelism_belt(self, attrs, runtime):
         """Create-time W>1 admission belt (C4 §5 / §7 Channel 1, Track E).
 
@@ -677,21 +1442,19 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         """
         requested = runtime.get("parallelism") or 1
         if requested <= 1:
+            self._reject_undersized_runtime(attrs)
             return
         # Lazy import keeps the serializer module import-cycle-free.
-        from simulate.services.harness_capacity import configured_capacity
-        from simulate.services.hosted_harness import clamp_parallelism
+        from simulate.services.hosted_harness import (
+            admitted_slots,
+            launch_snapshot_digest,
+        )
 
         metadata = dict(attrs.get("metadata") or {})
         try:
-            capacity = configured_capacity(attrs)
+            admitted = admitted_slots(attrs, launch_snapshot_digest(attrs))
         except ValueError as exc:
             raise serializers.ValidationError({"runtime": str(exc)}) from exc
-        from simulate.services.hosted_sandbox import sandbox_runtime_policy
-
-        digest = capacity.snapshot_digest or sandbox_runtime_policy().digest
-        admitted, _ = clamp_parallelism(requested, digest)
-        admitted = min(admitted, capacity.parallelism)
         if admitted != requested:
             metadata["parallelism_clamped"] = {
                 "requested": requested,
@@ -714,8 +1477,6 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             )
             metadata["parallelism_warnings"] = warnings
         attrs["metadata"] = metadata
-
-
 
 
 LIVEKIT_ALIASES = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
@@ -760,10 +1521,12 @@ def missing_provider_credentials(agent, detected_connectors=()):
     """
     present = present_provider_aliases(agent)
     connector = agent["connector"]
-    # The platform dials a phone target with its own dialler, so the run needs no
-    # target-provider credential at all. Kept out of ``CONNECTOR_ALIASES`` so an empty
-    # family cannot satisfy ``complete_provider_families`` for every other connector.
-    if connector == "phone":
+    # The platform dials a phone target with its own dialler, and our hosted agent calls its model
+    # on the platform's key, so neither needs a target-provider credential; a code agent's keys are
+    # its version's own, whatever its code reads. Kept out of
+    # ``CONNECTOR_ALIASES`` so an empty family cannot satisfy ``complete_provider_families`` for
+    # every other connector.
+    if connector in ("phone", HOSTED_AGENT, MCP_CLIENT):
         return []
     if connector != "auto":
         return [alias for alias in CONNECTOR_ALIASES[connector] if alias not in present]
@@ -778,10 +1541,90 @@ def missing_provider_credentials(agent, detected_connectors=()):
     ]
 
 
+# The provider connectors admission may store for an ``auto`` job.
+SETTLED_PROVIDER_CONNECTORS = ("vapi", "retell")
+
+
+def settled_provider_connector(agent, detected_connectors=()) -> str | None:
+    """The provider connector an ``auto`` job is stored with at admission, or ``None``.
+
+    Settled only when the source scan detected the provider, the job carries that
+    provider's complete credential family, the family check above passes, no other
+    detected provider's family is complete as well, and the job carries no LiveKit
+    URL. Credential names alone never settle it: without detection the job stays
+    ``auto``.
+    """
+    if str(agent.get("connector") or "auto").strip().lower() != "auto":
+        return None
+    # A LiveKit URL decides first at launch, so admission never stores a provider
+    # over it.
+    if "LIVEKIT_URL" in present_provider_aliases(agent):
+        return None
+    detected = [name for name in detected_connectors if name in CONNECTOR_ALIASES]
+    if not detected or missing_provider_credentials(
+        {**agent, "connector": "auto"}, detected
+    ):
+        return None
+    complete = set(complete_provider_families(agent))
+    candidates = sorted({name for name in detected if name in complete})
+    if len(candidates) != 1 or candidates[0] not in SETTLED_PROVIDER_CONNECTORS:
+        return None
+    return str(candidates[0])
+
+
+class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
+    """A design job's payload (contract §7.9): no agent and no source, because the harness designs
+    the environment rather than testing an agent. `metadata.design` is written by the design
+    service only. It runs one world at a time."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        del fields["agent"], fields["source_selection"], fields["hold_until_checked"]
+        return fields
+
+    def validate(self, attrs):
+        for name in ("runtime", "security", "retry"):
+            if not attrs.get(name):
+                attrs[name] = self.fields[name].run_validation({})
+        attrs["source"] = {"kind": "provider", "visibility": "public"}
+        attrs["runtime"]["parallelism"] = 1
+        self._apply_sandbox_runtime_limits(attrs["runtime"])
+        return attrs
+
+
 class HarnessJobActionSerializer(serializers.Serializer):
     reason = serializers.ChoiceField(
         choices=("user_canceled", "ttl_exceeded"), default="user_canceled"
     )
+
+
+_SEED_DIGITS = len(str(MAX_SEED))
+
+
+class RunSeedField(serializers.Field[int, Any, str, Any]):
+    """A run seed, published as decimal text: seeds go up to 2^63 - 1, past what a JSON number keeps exactly."""
+
+    default_error_messages = {
+        "invalid_seed": "A seed is a whole number from 0 to 2^63 - 1."
+    }
+
+    def to_internal_value(self, data: Any) -> int:
+        text = (
+            str(data).strip()
+            if isinstance(data, (str, int)) and not isinstance(data, bool)
+            else ""
+        )
+        digits = text.isascii() and text.isdigit() and len(text) <= _SEED_DIGITS
+        if not digits or int(text) > MAX_SEED:
+            self.fail("invalid_seed")
+        return int(text)
+
+    def to_representation(self, value: int) -> str:
+        return str(value)
+
+    class Meta:
+        # Only its type: the server refuses any other text with its own message, so no client gate holds a seed back.
+        swagger_schema_fields = {"type": "string", "minLength": 1}
 
 
 class HarnessRunCreateSerializer(serializers.Serializer):
@@ -789,12 +1632,86 @@ class HarnessRunCreateSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=255),
         allow_empty=False,
         max_length=1000,
+        required=False,
+        help_text=(
+            "The scenarios to run, at most 1000. Leave it out to run every scenario"
+            " of the chosen suite version, or of the split when one is given,"
+            " resolved by the server; an empty list is refused."
+        ),
+    )
+    exclude_scenario_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=1000,
+        required=False,
+        help_text=(
+            "Run every scenario of the chosen suite version but these, at most 1000;"
+            " empty excludes none. Refused with scenario_ids or a split."
+        ),
+    )
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Run this split of the locked version of the run's versions; absent or null runs"
+            " scenario_ids, or every scenario when they are left out."
+        ),
     )
     trials = serializers.IntegerField(min_value=1, max_value=20, default=1)
+    # The run's seed: the same seed draws the same personas and variations again. Absent or null keeps the
+    # environment's own.
+    seed = RunSeedField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "The same seed draws the same personas and variations again; absent keeps the environment's. A whole"
+            " number from 0 to 2^63 - 1, as decimal text."
+        ),
+    )
     # Absent or null runs the environment's default for that piece.
     agent_version_id = serializers.UUIDField(required=False, allow_null=True)
     environment_version_id = serializers.UUIDField(required=False, allow_null=True)
     suite_version_id = serializers.UUIDField(required=False, allow_null=True)
+    max_credits = serializers.IntegerField(
+        min_value=1,
+        max_value=MAX_RUN_CREDITS,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Per-run credit limit at list rates. Omitting it uses the workspace maximum "
+            "if one is configured; a value above the workspace maximum is refused."
+        ),
+    )
+    source_run_id = serializers.UUIDField(
+        required=False,
+        help_text=(
+            "Re-run this run of the environment (its test execution or run id) with"
+            " the versions it was pinned to. With `only`, the server picks its"
+            " scenarios; scenario_ids, trials and agent_version_id still win."
+        ),
+    )
+    only = serializers.ChoiceField(
+        choices=("failed", "flaky"),
+        required=False,
+        help_text="The source run's scenarios to re-run, by their result over all trials.",
+    )
+    persona_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Saved persona to apply to every call in this run. Its channel "
+            "(chat or voice) must match the environment's agent."
+        ),
+    )
+
+    def validate(self, attrs):
+        if ("only" in attrs) != ("source_run_id" in attrs):
+            raise serializers.ValidationError(
+                "source_run_id and only are given together."
+            )
+        # Absent trials re-run the source run's count; the field default cannot tell.
+        attrs["trials_given"] = "trials" in self.initial_data
+        return attrs
 
 
 class HarnessRunPinnedVersionsSerializer(serializers.Serializer):
@@ -803,6 +1720,15 @@ class HarnessRunPinnedVersionsSerializer(serializers.Serializer):
     agent = RunVersionLabelSerializer(allow_null=True)
     environment = RunVersionLabelSerializer(allow_null=True)
     suite = RunVersionLabelSerializer(allow_null=True)
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        allow_null=True,
+        help_text="The split the run runs; null for the scenarios selected.",
+    )
+    locked_version = RunLockedVersionLabelSerializer(
+        allow_null=True,
+        help_text="The locked version the run of a split runs under; null without a split.",
+    )
 
 
 class HarnessRunWarningSerializer(serializers.Serializer):
@@ -810,6 +1736,102 @@ class HarnessRunWarningSerializer(serializers.Serializer):
     message = serializers.CharField()
     piece = serializers.ChoiceField(
         choices=("agent", "environment", "suite"), allow_null=True
+    )
+    scenario_keys = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="Every scenario the warning is about, when it names scenarios.",
+    )
+    details = serializers.DictField(
+        required=False,
+        help_text="Optional structured warning metadata such as documentation paths.",
+    )
+
+
+class HarnessCapabilityExcludedSerializer(serializers.Serializer):
+    count = serializers.IntegerField(min_value=0)
+    keys = serializers.ListField(child=serializers.CharField())
+    truncated = serializers.BooleanField()
+    reason = serializers.ChoiceField(
+        choices=("not_selected",), help_text="Suite cases not selected for this run."
+    )
+
+
+class HarnessCapabilityChangedSinceSerializer(serializers.Serializer):
+    run_id = serializers.UUIDField()
+    suite_version = RunVersionLabelSerializer(allow_null=True)
+
+
+class HarnessCapabilityChangedSerializer(serializers.Serializer):
+    count = serializers.IntegerField(min_value=0)
+    keys = serializers.ListField(child=serializers.CharField())
+    truncated = serializers.BooleanField()
+    since = HarnessCapabilityChangedSinceSerializer(
+        allow_null=True,
+        help_text=(
+            "The newest run of this agent and environment version the selected cases"
+            " are compared with; null when there is none."
+        ),
+    )
+
+
+class HarnessCapabilityScopeSerializer(serializers.Serializer):
+    suite_total = serializers.IntegerField(
+        min_value=0, help_text="Every case of the suite version."
+    )
+    excluded = HarnessCapabilityExcludedSerializer()
+    changed = HarnessCapabilityChangedSerializer(
+        help_text=(
+            "Selected cases whose contents differ from that run's suite version, or"
+            " that it did not have."
+        )
+    )
+
+
+class HarnessRunHeldBackSerializer(serializers.Serializer):
+    count = serializers.IntegerField(min_value=0)
+    keys = serializers.ListField(child=serializers.CharField())
+    truncated = serializers.BooleanField()
+    names = serializers.DictField(
+        child=serializers.CharField(),
+        help_text="Each listed case's current name, by its key; a case without one is shown by its key.",
+    )
+    by = serializers.DictField(
+        child=serializers.IntegerField(min_value=0),
+        help_text=(
+            "Held-back cases per row that held them: a readiness row, worker:<id>, worker_limits, scenario_dropped, "
+            "no_world_door, or a lifecycle row (not_validated, not_active, proof_failed, tool_not_on_agent, scenario_archived, and "
+            "unreadable for a case whose cited seed records could not be read just now)."
+        ),
+    )
+    by_key = serializers.DictField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="The row each listed case is counted under in `by`, by its key; its words are in `reasons`.",
+    )
+    reason_by_key = serializers.DictField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=(
+            "Each listed case's own reason, by its key, where its lifecycle gives one (not validated, not active, proof"
+            " failed, archived, seed records unread): show it for that case instead of the row's `reasons`."
+        ),
+    )
+
+
+class HarnessRunReadinessSelectionSerializer(HarnessCapabilityScopeSerializer):
+    requested = serializers.IntegerField(min_value=1)
+    running = serializers.IntegerField(min_value=0)
+    held_back = HarnessRunHeldBackSerializer()
+    reasons = serializers.DictField(
+        child=serializers.CharField(),
+        help_text="Each holding row's reason, in plain words.",
+    )
+    next = serializers.ChoiceField(
+        choices=get_args(UnprovedNext),
+        allow_null=True,
+        required=False,
+        help_text="As the run preview's selection.next.",
     )
 
 
@@ -824,31 +1846,94 @@ class HarnessRunCreateResponseSerializer(serializers.Serializer):
     total_calls = serializers.IntegerField(min_value=1)
     state = serializers.CharField()
     stage = serializers.CharField()
+    max_credits = serializers.IntegerField(
+        allow_null=True,
+        required=False,
+        help_text="Resolved per-run credit limit at list rates; null when unlimited.",
+    )
     versions = HarnessRunPinnedVersionsSerializer()
     warnings = HarnessRunWarningSerializer(many=True)
+    selection = HarnessRunReadinessSelectionSerializer(
+        allow_null=True,
+        help_text=(
+            "The cases readiness held back from this run and why; null when runs are"
+            " not pinned to versions, and for a coding agent's key."
+        ),
+    )
+
+
+class _PreflightCredentialValuesField(serializers.DictField):
+    child = serializers.CharField(
+        allow_blank=True,
+        max_length=CREDENTIAL_VALUE_MAX_CHARS,
+        trim_whitespace=False,
+    )
+
+    def run_child_validation(self, data: Mapping[str, Any]) -> dict[str, str]:
+        # The destination check needs the LiveKit URL exactly as submitted.
+        values = {
+            name: (
+                value.strip()
+                if isinstance(value, str) and name.upper() != "LIVEKIT_URL"
+                else value
+            )
+            for name, value in data.items()
+        }
+        validated: dict[str, str] = super().run_child_validation(values)
+        return validated
 
 
 class HarnessPreflightSerializer(HarnessJobCreateSerializer):
     reject_missing_credentials = False
+    checks_phone_routing = True
     # Raw target-provider values the form holds before Run stores them. Preflight exercises
     # them against the provider and discards them; they are never persisted or echoed.
-    credential_values = serializers.DictField(
-        child=serializers.CharField(
-            allow_blank=True, max_length=CREDENTIAL_VALUE_MAX_CHARS
-        ),
+    credential_values = _PreflightCredentialValuesField(
         required=False,
         write_only=True,
         help_text="Target-provider values to verify live; used for this check only.",
     )
 
+    def get_fields(self):
+        fields = super().get_fields()
+        del fields["hold_until_checked"]
+        return fields
+
+
+class HarnessPreflightEvidenceSerializer(serializers.Serializer):
+    path = serializers.CharField()
+    line = serializers.IntegerField(min_value=1)
+
+
+class HarnessPreflightSourceSerializer(serializers.Serializer):
+    languages = serializers.ListField(child=serializers.CharField(), required=False)
+    candidates = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    entrypoint_candidates = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    python_extras = serializers.ListField(child=serializers.CharField(), required=False)
+
 
 class HarnessPreflightCheckSerializer(serializers.Serializer):
     id = serializers.CharField()
     label = serializers.CharField()
-    status = serializers.ChoiceField(choices=("passed", "failed", "skipped"))
+    status = serializers.ChoiceField(
+        choices=("passed", "failed", "skipped", "pass", "warn", "block")
+    )
     detail = serializers.CharField(allow_blank=True)
     missing = serializers.ListField(child=serializers.CharField())
     fix = serializers.CharField(allow_null=True)
+    reason_code = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    attribution = serializers.ChoiceField(
+        choices=("outside_scope", "user_actionable", "platform_internal"),
+        required=False,
+        allow_null=True,
+    )
+    evidence = HarnessPreflightEvidenceSerializer(many=True, required=False)
 
 
 class HarnessPreflightCredentialsSerializer(serializers.Serializer):
@@ -868,6 +1953,13 @@ class HarnessPreflightResponseSerializer(serializers.Serializer):
     effective_parallelism = serializers.IntegerField()
     resource_profile = serializers.JSONField(allow_null=True)
     snapshot = serializers.JSONField()
+    rejected = serializers.ListField(child=serializers.CharField())
+    credential_files = serializers.ListField(child=serializers.CharField())
+    agent_definition_id = serializers.CharField(required=False)
+    elapsed_ms = serializers.IntegerField(required=False, min_value=0)
+    source = HarnessPreflightSourceSerializer(  # type: ignore[assignment]
+        required=False, allow_null=True
+    )
 
 
 class HarnessJobAdjustmentSerializer(serializers.Serializer):
@@ -921,7 +2013,7 @@ class HarnessSourceUploadResponseSerializer(serializers.Serializer):
 class HarnessSecretFileUploadResponseSerializer(serializers.Serializer):
     environment_name = serializers.RegexField(r"^[A-Za-z_][A-Za-z0-9_]*$")
     secret_ref = SecretReferenceSerializer()
-    size = serializers.IntegerField(min_value=1)
+    size = serializers.IntegerField(min_value=0)
 
 
 class HarnessSecretValuesSerializer(serializers.Serializer):
@@ -953,7 +2045,7 @@ class HarnessSecretValuesSerializer(serializers.Serializer):
         return attrs
 
     def validate_environment_values(self, values):
-        problems = _check_variable_values(values)
+        problems = check_variable_values(values)
         if problems:
             raise serializers.ValidationError(problems[0])
         return values
@@ -962,28 +2054,228 @@ class HarnessSecretValuesSerializer(serializers.Serializer):
 # ── Read DTO response serializers ───────────────────────────────────────
 
 
+class HarnessJobSourceReviewSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    state = serializers.CharField()
+    revision = serializers.IntegerField()
+    draft_digest = serializers.CharField(allow_blank=True)
+    schema_digest = serializers.CharField(allow_null=True)
+
+
 class HarnessJobInfoSerializer(serializers.Serializer):
     job_id = serializers.UUIDField()
     run_id = serializers.UUIDField()
     source = serializers.DictField()
     metadata = serializers.DictField(child=JsonValueField(allow_null=True))
+    source_review = HarnessJobSourceReviewSerializer(required=False)
     runtime = serializers.DictField(required=False)
     run_test_id = serializers.UUIDField(allow_null=True)
     test_execution_id = serializers.UUIDField(allow_null=True)
 
 
+class CapacityQueueSerializer(serializers.Serializer):
+    state = serializers.ChoiceField(choices=("waiting_for_capacity",))
+    position = serializers.IntegerField(min_value=1)
+    reason = serializers.ChoiceField(
+        choices=("platform_capacity", "org_capacity", "provider_rate_limited"),
+    )
+    queued_at = serializers.DateTimeField()
+    max_wait_seconds = serializers.IntegerField(min_value=1)
+    wait_exceeded = serializers.BooleanField()
+
+
+class HarnessBuildFailureSummarySerializer(serializers.Serializer):
+    """Actionable, secret-safe diagnosis of a failed environment build."""
+
+    owner = serializers.ChoiceField(
+        choices=("agent_code", "agent_config", "infrastructure", "environment")
+    )
+    title = serializers.CharField()
+    message = serializers.CharField()
+    action_hint = serializers.CharField()
+    evidence_excerpt = serializers.CharField(allow_null=True, allow_blank=True)
+    cause = serializers.CharField(allow_null=True, allow_blank=True)
+    code = serializers.CharField()
+
+
+class HarnessBuildInputOptionSerializer(serializers.Serializer):
+    """One selectable choice for a paused build's input field."""
+
+    value = serializers.CharField()
+    description = serializers.CharField(allow_blank=True, required=False, default="")
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        return {**super().get_fields(), "label": serializers.CharField()}
+
+
+class HarnessBuildInputValidationSerializer(serializers.Serializer):
+    """Safe client-side validation hints for a paused build's input field."""
+
+    min_length = serializers.IntegerField(min_value=0, max_value=65536, required=False)
+    max_length = serializers.IntegerField(min_value=0, max_value=65536, required=False)
+    accept = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class HarnessBuildInputFieldSerializer(serializers.Serializer):
+    """One requested input field for a paused environment build."""
+
+    key = serializers.CharField()
+    kind = serializers.ChoiceField(
+        choices=("secret", "env_var", "file", "agent_config", "choice", "text")
+    )
+    description = serializers.CharField(allow_blank=True, required=False, default="")
+    sensitive = serializers.BooleanField(default=False)
+    process = serializers.CharField(allow_null=True, required=False)
+    source_location = serializers.CharField(allow_null=True, required=False)
+    options = HarnessBuildInputOptionSerializer(many=True, required=False, default=list)
+    validation = HarnessBuildInputValidationSerializer(required=False)
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        fields = super().get_fields()
+        fields["label"] = serializers.CharField()
+        fields["required"] = serializers.BooleanField(default=True)
+        return fields
+
+
+class HarnessBuildInputRequestSerializer(serializers.Serializer):
+    """Structured request for missing customer inputs on a parked build."""
+
+    schema_version = serializers.CharField()
+    reason_code = serializers.CharField()
+    failed_stage = serializers.CharField()
+    resume_stage = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks")
+    )
+    summary = serializers.CharField()
+    allow_start_over = serializers.BooleanField(default=True)
+    allow_cancel = serializers.BooleanField(default=True)
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        fields = super().get_fields()
+        fields["fields"] = HarnessBuildInputFieldSerializer(many=True)
+        return fields
+
+
+class HarnessBuildCheckpointSerializer(serializers.Serializer):
+    """Public summary of a saved partial build checkpoint (never exposes storage keys)."""
+
+    resume_stage = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks"),
+        allow_null=True,
+    )
+    failed_stage = serializers.CharField(allow_null=True, allow_blank=True)
+    completed_stages = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=("understand", "world", "scenarios", "validation")
+        )
+    )
+    saved_at = serializers.CharField(allow_null=True)
+    rounds = serializers.IntegerField(min_value=0)
+    reason = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class HarnessCredentialProbeResultSerializer(serializers.Serializer):
+    """Result of one live read-only provider or target probe."""
+
+    provider = serializers.CharField()
+    aliases = serializers.ListField(child=serializers.CharField())
+    ok = serializers.BooleanField()
+    message = serializers.CharField(allow_blank=True)
+    target_name = serializers.CharField(required=False, allow_blank=True)
+    retryable = serializers.BooleanField(required=False)
+    rejected = serializers.BooleanField(required=False)
+    unverified = serializers.BooleanField(required=False)
+    reason_code = serializers.CharField(required=False, allow_blank=True)
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        return {**super().get_fields(), "label": serializers.CharField()}
+
+
+class HarnessBuildSecretFileRefSerializer(serializers.Serializer):
+    """Reference to an uploaded credential file staged via secret-files/ or stored in the workspace."""
+
+    manager = serializers.CharField(max_length=255, required=False)
+    key = serializers.CharField(max_length=255, required=False)
+    version = serializers.CharField(max_length=255, required=False, allow_null=True)
+    purpose = serializers.CharField(max_length=255, required=False)
+    credential_file_id = serializers.UUIDField(required=False)
+    id = serializers.UUIDField(required=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if not (attrs.get("key") or attrs.get("credential_file_id") or attrs.get("id")):
+            raise serializers.ValidationError(
+                "Provide either a staged secret reference (key) or credential_file_id."
+            )
+        return attrs
+
+
+class HarnessPublicFailureFieldsSerializer(serializers.Serializer):
+    name = serializers.CharField(required=False)
+    path = serializers.CharField(required=False)
+    line = serializers.IntegerField(required=False)
+    options = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class HarnessPublicFailureSerializer(serializers.Serializer):
+    attribution = serializers.ChoiceField(
+        choices=("outside_scope", "user_actionable", "platform_internal")
+    )
+    code = serializers.CharField()
+    title = serializers.CharField()
+    message = serializers.CharField()
+    fields = HarnessPublicFailureFieldsSerializer(required=False)  # type: ignore[assignment]
+    actions = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=("retry", "answer", "edit_source", "contact_support")
+        )
+    )
+    incident_ref = serializers.CharField(allow_null=True)
+    charge_waived = serializers.BooleanField()
+    retryable = serializers.BooleanField()
+
+
 class HarnessJobStatusSerializer(serializers.Serializer):
     state = serializers.CharField()
     stage = serializers.CharField()
+    capacity_queue = CapacityQueueSerializer(allow_null=True, required=False)
     updated_at = serializers.CharField()
     attempt = serializers.IntegerField()
+    attempt_started_at = serializers.CharField(
+        allow_null=True,
+        required=False,
+        help_text="When the current attempt was created; null before the first one.",
+    )
     completed_scenarios = serializers.IntegerField()
     failed_scenarios = serializers.IntegerField()
     active_scenarios = serializers.IntegerField(required=False)
     queued_scenarios = serializers.IntegerField(required=False)
     total_scenarios = serializers.IntegerField()
     deadline_at = serializers.CharField()
+    cancel_requested_at = serializers.CharField(allow_null=True, required=False)
+    cancel_confirmed_at = serializers.CharField(allow_null=True, required=False)
+    cancel_confirmed_by = serializers.ChoiceField(
+        choices=HostedHarnessJob.CancelConfirmation.choices,
+        allow_null=True,
+        required=False,
+    )
+    cancel_status = serializers.ChoiceField(
+        choices=("requested", "confirmed", "unconfirmed", "cleanup_failed"),
+        allow_null=True,
+        required=False,
+    )
     failure = serializers.JSONField(allow_null=True)
+    failure_summary = HarnessBuildFailureSummarySerializer(
+        allow_null=True, required=False
+    )
+    input_request = HarnessBuildInputRequestSerializer(allow_null=True, required=False)
+    checkpoint = HarnessBuildCheckpointSerializer(allow_null=True, required=False)
+    public_failure = HarnessPublicFailureSerializer(allow_null=True, required=False)
+    retry_from = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks"),
+        allow_null=True,
+        required=False,
+        help_text="Where trying or resuming a stopped build starts; null when it cannot be resumed.",
+    )
 
 
 class HarnessJobEventSerializer(serializers.Serializer):
@@ -1015,6 +2307,68 @@ class HarnessScenarioAmendSerializer(serializers.Serializer):
     rework = serializers.BooleanField(required=False, default=True)
 
 
+SCENARIO_AMEND_CODES = (
+    "applied",
+    "unchanged",
+    "fault_invalid",
+    "needs_rework",
+    "not_editable",
+    "scenario_unknown",
+    "unknown_change",
+    "edit_invalid",
+    "not_saved",
+)
+
+
+class HarnessFaultProblemSerializer(serializers.Serializer):
+    """Why the test world cannot apply one test condition."""
+
+    index = serializers.IntegerField(
+        allow_null=True,
+        help_text="Its place in the scenario's list; null when the list itself is unreadable.",
+    )
+    field = serializers.CharField(
+        allow_null=True,
+        help_text="The test-condition field it is shown under; null when it is no one field's.",
+    )
+    message = serializers.CharField()
+
+
+class HarnessScenarioAmendReceiptSerializer(serializers.Serializer):
+    """What became of one change to one scenario."""
+
+    scenario = serializers.CharField(allow_blank=True)
+    outcome = serializers.ChoiceField(choices=("applied", "queued", "refused"))
+    why = serializers.CharField()
+    code = serializers.ChoiceField(
+        choices=SCENARIO_AMEND_CODES,
+        help_text="applied (also when queued); unchanged: the field already had that value (outcome applied); "
+        "fault_invalid: the test world cannot apply the test condition; "
+        "needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: "
+        "the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
+    )
+    field = serializers.CharField(
+        allow_null=True,
+        help_text="The scenario field the receipt is about: `faults` for a test condition, `persona`, or the set "
+        "field; null for a whole-scenario change.",
+    )
+    problems = HarnessFaultProblemSerializer(
+        many=True,
+        help_text="For fault_invalid: every test condition the world cannot apply, each by its place in the list; "
+        "empty on any other receipt.",
+    )
+
+
+class HarnessScenarioAmendDraftSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    revision = serializers.IntegerField()
+
+
+class HarnessScenarioAmendResponseSerializer(serializers.Serializer):
+    receipts = HarnessScenarioAmendReceiptSerializer(many=True)
+    draft = HarnessScenarioAmendDraftSerializer(required=False, allow_null=True)
+
+
 class HarnessStageOutputSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     title = serializers.CharField()
@@ -1025,7 +2379,7 @@ class HarnessStageOutputSerializer(serializers.Serializer):
 
 class HarnessScenarioSerializer(serializers.Serializer):
     scenario_key = serializers.CharField()
-    scenario_id = serializers.UUIDField()
+    scenario_id = serializers.UUIDField(allow_null=True)
     name = serializers.CharField(allow_blank=True)
     instruction = serializers.CharField(
         allow_null=True, allow_blank=True, required=False
@@ -1033,6 +2387,12 @@ class HarnessScenarioSerializer(serializers.Serializer):
     use_case = serializers.CharField(allow_null=True, allow_blank=True, required=False)
     call_execution_id = serializers.UUIDField(allow_null=True, required=False)
     status = serializers.CharField(allow_null=True, required=False)
+    surface_kind = serializers.CharField(
+        allow_blank=True, required=False, read_only=True
+    )
+    surface_task = serializers.JSONField(
+        allow_null=True, required=False, read_only=True
+    )
 
 
 class HarnessPlatformSerializer(serializers.Serializer):
@@ -1076,6 +2436,76 @@ class HarnessVersioningFlagsSerializer(serializers.Serializer):
     nudges_enabled = serializers.BooleanField()
 
 
+class RunLimitRefusalSerializer(serializers.Serializer):
+    """Structured refusal when a run credit limit or workspace policy rejects a request."""
+
+    # Refusal codes: run_limit_over_policy, run_limit_too_low, run_limit_reached,
+    # run_limit_unpriced, run_limit_unavailable, usage_check_failed.
+    error = serializers.CharField()
+    message = serializers.CharField()
+    retryable = serializers.BooleanField(required=False, default=False)
+    # Workspace ceiling in credits (run_limit_over_policy).
+    max_allowed = serializers.IntegerField(required=False, allow_null=True)
+    # Credits already used on this run (run_limit_too_low).
+    current_usage = serializers.FloatField(required=False, allow_null=True)
+
+
+class RunCostByActionSerializer(serializers.Serializer):
+    """One metered action line in a run's Cost drawer (simulation or evaluations)."""
+
+    action = serializers.ChoiceField(choices=("simulation", "evaluations"))
+    quantity = serializers.FloatField(allow_null=True, min_value=0)
+    unit = serializers.ChoiceField(choices=("tokens", "minutes"), allow_null=True)
+    rate_credits = serializers.FloatField(allow_null=True, min_value=0)
+    credits = serializers.FloatField(min_value=0)
+
+
+class RunCostNotInTotalSerializer(serializers.Serializer):
+    """Uncharged calls excluded from the run's credit total."""
+
+    item = serializers.ChoiceField(choices=("not_started", "platform_failure"))
+    count = serializers.IntegerField(min_value=0)
+
+
+class RunCostSummarySerializer(serializers.Serializer):
+    """Header-level run cost summary at list rates."""
+
+    # Total list-rate credits used (provisional until final); null if unavailable.
+    credits = serializers.FloatField(allow_null=True, min_value=0)
+    basis = serializers.ChoiceField(choices=("list_rate",))
+    state = serializers.ChoiceField(choices=("running", "provisional", "final"))
+    max_credits = serializers.IntegerField(
+        allow_null=True, min_value=1, max_value=MAX_RUN_CREDITS
+    )
+    limit_reached_at = serializers.DateTimeField(allow_null=True)
+    stopped_by = serializers.ChoiceField(
+        choices=("run_limit", "org_limit"), allow_null=True
+    )
+    not_started = serializers.IntegerField(min_value=0)
+    # Credits locked at first finalization; differs from credits if late usage arrived.
+    final_credits = serializers.FloatField(allow_null=True, min_value=0)
+    cost_final_at = serializers.DateTimeField(allow_null=True)
+    cost_adjusted_at = serializers.DateTimeField(allow_null=True)
+    # Net credit adjustment from late usage arriving after cost_final_at.
+    late_usage_credits = serializers.FloatField(allow_null=True)
+    reason = serializers.ChoiceField(
+        choices=("billing_off", "pricing_unavailable"),
+        allow_null=True,
+        required=False,
+    )
+
+
+class RunCostDetailSerializer(RunCostSummarySerializer):
+    """Full Cost drawer breakdown for a hosted run."""
+
+    by_action = RunCostByActionSerializer(many=True)
+    not_in_total = RunCostNotInTotalSerializer(many=True)
+    # Metered items not gated by the per-run credit limit.
+    uncounted = serializers.ListField(
+        child=serializers.ChoiceField(choices=("error_localizer", "eval_only_reruns"))
+    )
+
+
 class HarnessJobReadSerializer(serializers.Serializer):
     """Consolidated public read DTO for list/create/retrieve/cancel/poll."""
 
@@ -1090,5 +2520,73 @@ class HarnessJobReadSerializer(serializers.Serializer):
     parallelism = HarnessParallelismSerializer(required=False)
     conversation = HarnessConversationReadSerializer(allow_null=True, required=False)
     consumption = HarnessConsumptionSerializer(required=False, allow_null=True)
+    cost = RunCostDetailSerializer(required=False, allow_null=True)
     usage_limit = serializers.JSONField(required=False, allow_null=True)
     versioning = HarnessVersioningFlagsSerializer(required=False)
+
+
+class RunStopSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=("requested", "confirmed", "unconfirmed", "cleanup_failed"),
+        help_text="requested until the agent's side is seen to stop, confirmed once it"
+        " is, unconfirmed when the provider check gave up, cleanup_failed when it"
+        " stayed unverified for 10 minutes.",
+    )
+    kind = serializers.ChoiceField(
+        choices=("sandbox", "provider", "endpoint"),
+        help_text="How a stop can be confirmed: our sandbox, the provider's calls, or"
+        " never for an agent at its own URL.",
+    )
+    provider = serializers.CharField(allow_null=True)
+    requested_at = serializers.DateTimeField()
+    confirmed_at = serializers.DateTimeField(allow_null=True)
+    confirmed_by = serializers.ChoiceField(
+        choices=HostedHarnessJob.CancelConfirmation.choices, allow_null=True
+    )
+    reason = serializers.ChoiceField(
+        choices=("no_key", "key_rejected", "no_target", "no_calls", "too_many_calls"),
+        allow_null=True,
+        help_text="Why the provider could not be checked, when confirmed_by is"
+        " provider_unchecked.",
+    )
+    check_window_minutes = serializers.IntegerField(
+        help_text="How long the provider check waits for open calls to end."
+    )
+    cleanup_grace_minutes = serializers.IntegerField(
+        help_text="How long a stop stays unverified before it reads cleanup_failed."
+    )
+
+
+class HarnessBundleUploadResponseSerializer(serializers.Serializer):
+    bundle_artifact_id = serializers.UUIDField()
+    digest = serializers.CharField()
+    source_digest = serializers.CharField()
+    generator_version = serializers.CharField()
+
+
+class HarnessBundleUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(help_text="Environment authoring archive.")
+
+
+class HarnessSecretFileUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(
+        allow_empty_file=True,
+        help_text="Credential file; transferred without entering job JSON.",
+    )
+    environment_name = serializers.CharField(
+        help_text="Environment variable that will point to the mounted file.",
+    )
+
+
+class BuildSecretAnswerSerializer(serializers.Serializer):
+    """Write-only secret submission for an open secret build question (PLAT-3 §6.6)."""
+
+    value = serializers.CharField(
+        max_length=4096,
+        write_only=True,
+        trim_whitespace=False,
+    )
+
+
+class BuildSecretAnswerResponseSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=("accepted",))

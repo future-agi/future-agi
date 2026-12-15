@@ -40,13 +40,15 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
     rewrite_v1_sql_to_v2,
 )
 
-# Every stored CH25 ``spans`` column, in the declared order of
-# ``v2/schema/002_spans_v2.sql`` — that is, exactly the set an ordinary
-# ``SELECT *`` returns (MATERIALIZED and ALIAS columns are excluded; no later
-# schema file adds a stored column). The latest-state collapse that replaced
-# ``FROM spans FINAL`` projects this set verbatim, so no consumer of the former
-# source loses a column. ``test_span_latest_state_argmax`` pins it against the
-# schema files; a stored column added there must be added here too.
+# Every stored CH25 ``spans`` column every install has, in the declared order
+# of ``v2/schema/002_spans_v2.sql`` followed by ``028_environment_release.sql``
+# / ``039_environment_release_default_expr_and_indexes.sql`` — that is, the set
+# an ordinary ``SELECT *`` returns there (MATERIALIZED and ALIAS columns are
+# excluded; the 040 trajectory pointer columns are listed apart, below). The
+# latest-state collapse that replaced ``FROM spans FINAL`` projects this set
+# verbatim, so no consumer of the former source loses a column.
+# ``test_span_latest_state_argmax`` pins it against the schema files; a stored
+# column added there must be added here or to the optional list below.
 _PHYSICAL_SPAN_COLUMNS = (
     "project_id",
     "observation_type",
@@ -94,6 +96,25 @@ _PHYSICAL_SPAN_COLUMNS = (
     "updated_at",
     "is_deleted",
     "_version",
+    "environment",
+    "release",
+)
+
+# Stored columns populated by ClickHouse DEFAULT expressions (039) rather than
+# named in ``CH_INSERT_COLUMNS``. Exported for replay-projection parity checks.
+_ENVIRONMENT_RELEASE_COLUMNS = ("environment", "release")
+
+# Trajectory-store pointer columns (040_trajectory_items.sql). They exist only
+# once 040 is applied, so they join the packed set only while the read flag is
+# on; with it off a dotted filter key such as ``metadata.payload_encoding`` must
+# never pull a bare pointer column into the collapse.
+_TRAJECTORY_POINTER_COLUMNS = (
+    "input_item_hashes",
+    "output_item_hashes",
+    "tool_def_hashes",
+    "item_scope_id",
+    "payload_encoding",
+    "payload_envelope",
 )
 
 # The deployed ReplacingMergeTree sorting key, in its declared order. The hour
@@ -123,6 +144,9 @@ _PHYSICAL_SPAN_FLOOR_COLUMNS = frozenset(
 )
 _PHYSICAL_SPAN_COLUMN_REFERENCE_RE = re.compile(
     r"\b(" + "|".join(_PHYSICAL_SPAN_COLUMNS) + r")\b"
+)
+_TRAJECTORY_POINTER_REFERENCE_RE = re.compile(
+    r"\b(" + "|".join(_TRAJECTORY_POINTER_COLUMNS) + r")\b"
 )
 
 
@@ -754,6 +778,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         )
 
     @staticmethod
+    @staticmethod
     def _latest_state_packed_columns(consumer_sql):
         """The stored columns one latest-state winner tuple carries.
 
@@ -772,33 +797,39 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         names here before reading the reference set; the rewritten copy is used
         for that decision alone and never emitted.
         """
-        referenced = set(
-            _PHYSICAL_SPAN_COLUMN_REFERENCE_RE.findall(
-                rewrite_v1_sql_to_v2(consumer_sql)
-            )
-        )
-        return tuple(
+        rewritten = rewrite_v1_sql_to_v2(consumer_sql)
+        referenced = set(_PHYSICAL_SPAN_COLUMN_REFERENCE_RE.findall(rewritten))
+        packed = tuple(
             column
             for column in _PHYSICAL_SPAN_COLUMNS
             if column not in _PHYSICAL_SPAN_KEY_COLUMNS
             and (column in _PHYSICAL_SPAN_FLOOR_COLUMNS or column in referenced)
         )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            is_trajectory_store_read_enabled,
+        )
 
-    def _latest_state_source_sql(self, alias, *, scope_sql, consumer_sql):
+        if not is_trajectory_store_read_enabled():
+            return packed
+        pointers = set(_TRAJECTORY_POINTER_REFERENCE_RE.findall(rewritten))
+        return packed + tuple(
+            column for column in _TRAJECTORY_POINTER_COLUMNS if column in pointers
+        )
+
+    def _latest_state_source_sql(
+        self, alias, *, scope_sql, consumer_sql, logical_span_key=False
+    ):
         """Latest state for every identity the scope admits, as a FROM source.
 
-        ``scope_sql`` may restrict only immutable primary-key coordinates: all
-        versions of an admitted identity share them, so the collapse input is
-        complete and a stale value or tombstone can only add work, never a
-        public match. Mutable predicates (deletion, exact timestamps, attribute
-        values) stay in the caller's outer scope, where they see latest state.
+        ``scope_sql`` must admit all revisions of each candidate key (as of
+        the cutoff for snapshot reads). Deletion, exact event timestamps and
+        attribute filters stay outside the election, where they see its winner.
 
-        ``GROUP BY`` is the deployed sorting key in its declared order, so the
-        ``optimize_aggregation_in_order`` the v2 settings boundary appends can
-        stream the collapse in primary-key order rather than buffering the
-        scope. This replaces ``SELECT * FROM spans FINAL``: predicates,
-        ordering and keysets are unchanged, and the projection covers exactly
-        the columns that source's consumers read.
+        Normally ``GROUP BY`` is the deployed sorting key in its declared order,
+        so ``optimize_aggregation_in_order`` can stream the collapse in
+        primary-key order rather than buffering the scope. This replaces
+        ``SELECT * FROM spans FINAL``: predicates, ordering and keysets are
+        unchanged, and the projection covers exactly the columns consumers read.
 
         The winner tuple is unpacked ONE LEVEL ABOVE the aggregate that builds
         it. Unpacking it in the same SELECT would alias ``_physical_winner.N``
@@ -807,8 +838,23 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         UNKNOWN_IDENTIFIER before it reads a byte. The trace lane's root replay
         (``v2/query_builders/trace_list.py``) nests for the same reason.
         """
-        packed = self._latest_state_packed_columns(consumer_sql)
-        keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
+        packed = tuple(self._latest_state_packed_columns(consumer_sql) or ())
+        if logical_span_key:
+            # Closed span samples follow a logical span even when a correction
+            # changes its physical hour, service or type. Return those fields
+            # from the same winning revision rather than grouping by them.
+            keys_sql = group_by_sql = "project_id, trace_id, id"
+            packed = ("observation_type", "service_name", *packed)
+        else:
+            keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
+            group_by_sql = _PHYSICAL_SPAN_GROUP_BY_SQL
+        if not packed:
+            return f"""(
+            SELECT {keys_sql}
+            FROM {self.TABLE}
+            PREWHERE {scope_sql}
+            GROUP BY {group_by_sql}
+        ) AS {alias}"""  # noqa: S608
         unpacked_sql = ",\n                   ".join(
             f"_physical_winner.{position} AS {column}"
             for position, column in enumerate(packed, start=1)
@@ -821,7 +867,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                        argMax(tuple({", ".join(packed)}), _version) AS _physical_winner
                 FROM {self.TABLE}
                 PREWHERE {scope_sql}
-                GROUP BY {_PHYSICAL_SPAN_GROUP_BY_SQL}
+                GROUP BY {group_by_sql}
             ) AS replayed_{alias}
         ) AS {alias}"""
 
@@ -953,7 +999,9 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             else ""
         )
 
-    def build_content_query(self, span_ids, *, span_identities=None):
+    def build_content_query(
+        self, span_ids, *, span_identities=None, include_trajectory: bool = False
+    ):
         identities = self._normalize_span_identities(span_identities)
         ids = tuple(dict.fromkeys(str(value) for value in span_ids if value))
         if not ids or identities == ():
@@ -974,17 +1022,49 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             project_version = "AND project_version_id = %(project_version_id)s"
         # Exact identities are immutable full-hour coordinates. Do not reuse
         # an exact timestamp or a request +/- day filter before replacement.
+        # The span metadata is read as JSON text only for the simulation call
+        # link it may hold (``tracer.services.simulation_recordings``); it is
+        # not served on the list. One flag per span tells whether a resource
+        # path of the span is a simulation mark or link key; it reads the
+        # resource paths only, never their values, and is not served either.
+        # The flag covers every stored version of the span, not only the latest
+        # one: a mark held by an older version still starts the page's evidence
+        # read. It is read in one grouped statement over the same candidate
+        # scope as the content rows, so it stays bounded to the page's spans.
+        from tracer.services.simulation_recordings import recording_resource_path_sql
+
         content_columns_sql = (
             "project_id, trace_id, id, start_time, observation_type, "
             "service_name, _version, input, output, attributes_extra, "
-            "attrs_string, attrs_number, attrs_bool"
+            "attrs_string, attrs_number, attrs_bool, "
+            "toJSONString(metadata) AS metadata"
         )
+        identity_sql = "project_id, observation_type, service_name, trace_id, id"
+        resource_mark_sql = f"""(({identity_sql}) IN (
+                SELECT {identity_sql}
+                FROM {self.TABLE}
+                PREWHERE {self.project_filter_sql()}
+                  AND id IN %(candidate_span_ids)s
+                  {scope}
+                GROUP BY {identity_sql}
+                HAVING max({recording_resource_path_sql()})
+            )) AS has_resource_mark"""
+        if include_trajectory:
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                TRAJECTORY_SPAN_COLUMNS,
+                is_trajectory_store_read_enabled,
+            )
+
+            if is_trajectory_store_read_enabled():
+                content_columns_sql = (
+                    f"{content_columns_sql}, {', '.join(TRAJECTORY_SPAN_COLUMNS)}"
+                )
         source = self._filter_match_source_sql(
             scope, consumer_sql=f"{content_columns_sql} {project_version}"
         )
         return (
             f"""
-        SELECT {content_columns_sql}
+        SELECT {content_columns_sql}, {resource_mark_sql}
         FROM {source}
         WHERE is_deleted = 0 {project_version}
         {self._FILTER_READ_SETTINGS}
