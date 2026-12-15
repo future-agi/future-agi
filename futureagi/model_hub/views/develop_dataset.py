@@ -3883,6 +3883,7 @@ class GetRowDataView(APIView):
             with transaction.atomic():
                 request_data = request.validated_data
                 filters = request_data.get("filters", [])
+                search = request_data.get("search", {})
                 sort_configs = request_data.get("sort", [])
                 row_id = request_data.get("row_id")
 
@@ -3944,6 +3945,15 @@ class GetRowDataView(APIView):
                 if filters:
                     rows = GetDatasetTableView()._apply_filters(
                         cells, rows, filters, error_messages, columns_map
+                    )
+                if search:
+                    deadline.before_query()
+                    rows, _search_results = GetDatasetTableView()._apply_search(
+                        cells.filter(column_id__in=columns_map),
+                        rows,
+                        search,
+                        dataset.id,
+                        error_messages,
                     )
                 if sort_configs:
                     rows = GetDatasetTableView()._apply_sorting(
@@ -6507,14 +6517,19 @@ class UpdateCellValueView(APIView):
                 )
             new_value = payload.get("new_value")
 
-            dataset_pk = (
+            dataset_row = (
                 _request_dataset_queryset(request)
                 .filter(pk=dataset_id)
-                .values_list("pk", flat=True)
+                .values_list("pk", "organization_id")
                 .first()
             )
-            if dataset_pk is None:
+            if dataset_row is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+            dataset_pk, dataset_org_id = dataset_row
+            if dataset_org_id is None:
+                dataset_org_id = getattr(
+                    getattr(request, "organization", None), "id", None
+                )
 
             # A linked cell comes first. A second cell with the same link
             # means the coordinates do not identify a unique cell at that level.
@@ -6732,6 +6747,7 @@ class UpdateCellValueView(APIView):
                                 if new_value == cell.value
                                 else None
                             ),
+                            org_id=dataset_org_id,
                         )
                         value_infos = (
                             json.loads(cell.value_infos) if cell.value_infos else {}
@@ -7280,6 +7296,7 @@ def perform_conversion(column_id, new_data_type):
             new_data_type,
             column.dataset_id,
             allow_partial_failure=True,  # Keep original values for failed cells
+            organization_id=dataset.organization_id if dataset is not None else None,
         )
         converter.convert(cells)
 
@@ -7307,10 +7324,26 @@ class DatatypeConverter:
     Only updates DB if ALL conversions succeed.
     """
 
-    def __init__(self, new_data_type, dataset_id=None, allow_partial_failure=False):
+    def __init__(
+        self,
+        new_data_type,
+        dataset_id=None,
+        allow_partial_failure=False,
+        organization_id=None,
+    ):
         self.new_data_type = new_data_type
         self.dataset_id = dataset_id
         self.allow_partial_failure = allow_partial_failure
+        self.organization_id = organization_id
+
+    def _resolve_organization_id(self):
+        if self.organization_id is None and self.dataset_id is not None:
+            self.organization_id = (
+                Dataset.objects.filter(pk=self.dataset_id)
+                .values_list("organization_id", flat=True)
+                .first()
+            )
+        return self.organization_id
 
     def convert(self, cells_queryset):
         """
@@ -7745,6 +7778,7 @@ class DatatypeConverter:
                     if hasattr(cell, "column_metadata")
                     else None
                 ),
+                org_id=self._resolve_organization_id(),
             )
             return audio_url, {}
         except Exception as e:
@@ -12303,15 +12337,15 @@ class AddVectorDBColumnView(APIView):
         sub_type = config.get("sub_type") if isinstance(config, dict) else None
         if sub_type in VECTOR_DB_URL_SUB_TYPES:
             raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
+        from model_hub.views.dynamic_columns import _invalid_embedding_config
+
+        raw_embedding_config = (
+            config.get("embedding_config") if isinstance(config, dict) else None
+        )
+        if _invalid_embedding_config(raw_embedding_config):
+            raise ValueError("Invalid embedding_config")
         try:
             # 1. Set up the embedding model based on config
-            from model_hub.views.dynamic_columns import _invalid_embedding_config
-
-            raw_embedding_config = (
-                config.get("embedding_config") if isinstance(config, dict) else None
-            )
-            if _invalid_embedding_config(raw_embedding_config):
-                raise ValueError("Invalid embedding_config")
             embedding_config = raw_embedding_config or {}
             embedding_type = embedding_config.get("type", "")
             if embedding_type == "openai":
@@ -17208,7 +17242,11 @@ class CreateKnowledgeBaseView(APIView):
 
         try:
             file_name = file_obj.name
-            extension = file_name.split(".")[-1].lower()
+            extension = (
+                file_name.rsplit(".", 1)[-1].lower()
+                if isinstance(file_name, str) and "." in file_name
+                else ""
+            )
 
             try:
                 file_obj.seek(0)
@@ -17290,6 +17328,12 @@ class CreateKnowledgeBaseView(APIView):
                         }
                 except Exception:
                     return {"status": False, "error": "Invalid RTF file"}
+
+            else:
+                return {
+                    "status": False,
+                    "error": "Unsupported file type. Supported types are: pdf, docx, txt, rtf",
+                }
 
             return {"status": True}
 

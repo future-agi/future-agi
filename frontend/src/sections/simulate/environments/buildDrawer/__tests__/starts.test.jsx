@@ -16,6 +16,12 @@ import {
   shows its whole design and its last step only says it's UI only.
 */
 
+// These cases cover the UI only flows themselves, so they switch them on.
+vi.mock("../../uiOnlyFeatures", async (original) => ({
+  ...(await original()),
+  SHOW_UI_ONLY_FLOWS: true,
+}));
+
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
   return { ...actual, useNavigate: () => vi.fn() };

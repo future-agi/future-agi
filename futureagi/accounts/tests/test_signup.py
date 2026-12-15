@@ -2030,6 +2030,55 @@ class TestActivateAccountRateLimit:
         api_client.get(url, REMOTE_ADDR=ip)
         assert cache.get(f"activate_account_rate:{ip}") == 1
 
+    def test_overlapping_attempts_share_the_last_slot(self, api_client, db):
+        """With one attempt left, an attempt counted while this one is admitted
+        takes the slot: this one is refused before the account is read."""
+        from django.core.cache import cache
+
+        from accounts.views import signup
+
+        user = self._inactive_user(db)
+        url = self._activation_url(user)
+        ip = "10.20.30.1"
+        key = f"activate_account_rate:{ip}"
+        cache.set(key, 9, timeout=60)
+
+        class OverlappingAttempt:
+            """The real cache; another request's attempt is counted right
+            after this request first touches the counter."""
+
+            landed = False
+
+            def __getattr__(self, name):
+                operation = getattr(cache, name)
+
+                def call(*args, **kwargs):
+                    result = operation(*args, **kwargs)
+                    if not self.landed and args and args[0] == key:
+                        self.landed = True
+                        cache.incr(key)
+                    return result
+
+                return call
+
+        with (
+            patch.object(signup, "cache", OverlappingAttempt()),
+            # Decoding the link is the step right before the account lookup.
+            patch.object(
+                signup,
+                "urlsafe_base64_decode",
+                wraps=signup.urlsafe_base64_decode,
+            ) as decoded,
+        ):
+            response = api_client.get(url, REMOTE_ADDR=ip)
+
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        decoded.assert_not_called()
+        user.refresh_from_db()
+        assert user.is_active is False
+        # The refused attempt is given back; the other one keeps its slot.
+        assert cache.get(key) == 10
+
     def test_rate_limit_ignores_x_forwarded_for_without_listed_proxy(
         self, api_client, db, settings, monkeypatch
     ):
@@ -3636,7 +3685,11 @@ class TestAuthLinkBuilders:
         assert "/auth/jwt/invitation/accept/" in build_invite_accept_link(user)
         assert "/auth/jwt/verify/" in build_password_reset_link("u", "t")
 
-    @override_settings(APP_URL="localhost:3000", APP_BASE_URL="http://localhost:3000")
+    @override_settings(
+        APP_URL="localhost:3000",
+        APP_BASE_URL="http://localhost:3000",
+        FRONTEND_BASE_URL="",
+    )
     def test_links_carry_a_scheme(self):
         """APP_URL is a bare host; a link built from it alone
         (``localhost:3000/auth/...``) does not open from a copied invite."""
@@ -3650,6 +3703,18 @@ class TestAuthLinkBuilders:
         )
         assert build_password_reset_link("UID123", "TOKEN456") == (
             "http://localhost:3000/auth/jwt/verify/UID123/TOKEN456"
+        )
+
+    @override_settings(
+        APP_BASE_URL="http://internal-backend:8000",
+        FRONTEND_BASE_URL="https://app.example.test/",
+    )
+    def test_reset_link_uses_configured_public_frontend_origin(self):
+        """build_password_reset_link prefers FRONTEND_BASE_URL over APP_BASE_URL."""
+        from accounts.utils import build_password_reset_link
+
+        assert build_password_reset_link("UID123", "TOKEN456") == (
+            "https://app.example.test/auth/jwt/verify/UID123/TOKEN456"
         )
 
 

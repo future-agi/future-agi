@@ -698,6 +698,8 @@ function SkillDetailPanel({
     icon: "solar:star-linear",
     instructions: "",
     trigger_phrases: [],
+    tool_names: [],
+    example_trajectories: [],
   });
   const [phraseInput, setPhraseInput] = useState("");
   const [saving, setSaving] = useState(false);
@@ -711,6 +713,10 @@ function SkillDetailPanel({
         icon: skill.icon || "solar:star-linear",
         instructions: skill.instructions || "",
         trigger_phrases: skill.trigger_phrases || [],
+        tool_names: Array.isArray(skill.tool_names) ? skill.tool_names : [],
+        example_trajectories: Array.isArray(skill.example_trajectories)
+          ? skill.example_trajectories
+          : [],
       });
     } else if (isEditing && !skill) {
       setForm({
@@ -719,6 +725,8 @@ function SkillDetailPanel({
         icon: "solar:star-linear",
         instructions: "",
         trigger_phrases: [],
+        tool_names: [],
+        example_trajectories: [],
       });
     }
     setError(null);
@@ -762,7 +770,9 @@ function SkillDetailPanel({
         "../hooks/useFalconAPI"
       );
       if (skill?.id && !skill.is_builtin && !skill.is_system) {
-        await updateSkill(skill.id, form);
+        const { example_trajectories: _omitTrajectories, ...updatePayload } =
+          form;
+        await updateSkill(skill.id, updatePayload);
       } else {
         await createSkill(form);
       }
@@ -1243,6 +1253,8 @@ SkillDetailPanel.propTypes = {
     icon: PropTypes.string,
     instructions: PropTypes.string,
     trigger_phrases: PropTypes.arrayOf(PropTypes.string),
+    tool_names: PropTypes.arrayOf(PropTypes.string),
+    example_trajectories: PropTypes.arrayOf(PropTypes.object),
     is_builtin: PropTypes.bool,
     is_system: PropTypes.bool,
     created_by_display: PropTypes.string,
