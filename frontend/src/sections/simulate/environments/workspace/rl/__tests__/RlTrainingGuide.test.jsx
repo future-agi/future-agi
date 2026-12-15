@@ -144,7 +144,7 @@ describe("RlTrainingGuide", () => {
       "src/api/rl-training/support",
     );
     const { supportFixture } = await import(
-      "src/_mock/api/rl-training-handlers/fixtures/support"
+      "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/support"
     );
     support.current = {
       isPending: false,
@@ -166,7 +166,7 @@ describe("RlTrainingGuide", () => {
       "src/api/rl-training/support",
     );
     const { supportFixture } = await import(
-      "src/_mock/api/rl-training-handlers/fixtures/support"
+      "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/support"
     );
     support.current = {
       isPending: false,

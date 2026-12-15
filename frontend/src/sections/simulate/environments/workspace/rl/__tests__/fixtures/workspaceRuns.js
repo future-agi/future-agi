@@ -3,7 +3,7 @@ import { runsFixture } from "./runs";
 // workspace/runs/ in the real shape (rl_ui_runs.list_workspace_runs): a row per
 // run, newest first across environments, and a row with run null for an environment with
 // none (active_lock null too when it was never locked). Each row here comes with the date
-// the backend sorts it by; the handler adds the local environment's rows from its runs/.
+// the backend sorts it by.
 const LONG_ENV =
   "Airline rebooking assistant for delayed international connections and partner fares";
 

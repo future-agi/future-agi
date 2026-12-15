@@ -1,7 +1,7 @@
 // runs/ and runs/<run_ref>/ in the real shapes
 // (simulate/serializers/rl_ui.py). Rates are 0-1; credits are decimal
 // strings, null when the stack has no prices. Each row's lock and its held-out lock are
-// null here; the handler fills them from the environment's lock history.
+// null here.
 
 const hoursAgo = (hours) =>
   new Date(Date.now() - hours * 3_600_000).toISOString();

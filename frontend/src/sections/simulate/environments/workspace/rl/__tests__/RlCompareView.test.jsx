@@ -3,8 +3,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
-import { runsFixture } from "src/_mock/api/rl-training-handlers/fixtures/runs";
-import { compareBody } from "src/_mock/api/rl-training-handlers/fixtures/support";
+import { runsFixture } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/runs";
+import { compareBody } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/support";
 import { compareFromApi, runsFromApi } from "src/api/rl-training/trainingRuns";
 
 const reads = vi.hoisted(() => ({ compare: null }));

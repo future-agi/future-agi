@@ -6,13 +6,13 @@ import { palette } from "src/theme/palette";
 import {
   runDetail,
   runsFixture,
-} from "src/_mock/api/rl-training-handlers/fixtures/runs";
+} from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/runs";
 import {
   attemptsFixture,
   passRulesFixture,
   runLogsFixture,
   scenariosFixture,
-} from "src/_mock/api/rl-training-handlers/fixtures/runParts";
+} from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/runParts";
 import {
   attemptsFromApi,
   passRulesFromApi,

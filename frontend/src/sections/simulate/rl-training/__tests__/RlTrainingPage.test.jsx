@@ -4,11 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
-import { runsFixture } from "src/_mock/api/rl-training-handlers/fixtures/runs";
+import { runsFixture } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/runs";
 import {
   LOCAL_ENV,
   workspaceRunsFixture,
-} from "src/_mock/api/rl-training-handlers/fixtures/workspaceRuns";
+} from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/workspaceRuns";
 import { workspaceRunsFromApi } from "src/api/rl-training/trainingRuns";
 
 const read = vi.hoisted(() => ({ current: null, args: [] }));

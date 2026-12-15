@@ -1,7 +1,5 @@
 import { format } from "date-fns";
 import { HOST_API } from "src/config-global";
-import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { isDuplicateName } from "src/sections/keys/keys.constants";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { RUNS_PAGE_SIZE } from "src/api/rl-training/trainingRuns";
 
@@ -11,40 +9,6 @@ export const RL_SETUP_PARAM = "rlSetup";
 // RL needs the detail's surface: unknown until it lands, and voice has no RL.
 export const rlAvailable = (env) =>
   Boolean(env?.surface) && env.surface !== "voice";
-
-// Key names hold 100 characters (OrgApiKey.name): the rest is 37, " (10)" included.
-const NAME_PART_MAX = 60;
-
-// The generated key name; the create retries with " (2)", " (3)" while it's taken.
-export const trainerKeyName = (target, at) => {
-  const part =
-    target.length > NAME_PART_MAX
-      ? `${target.slice(0, NAME_PART_MAX - 1)}…`
-      : target;
-  return `RL trainer · ${part} · ${format(at, "yyyy-MM-dd HH:mm")}`;
-};
-
-// Key names are unique per organization: past this many taken names, show the refusal.
-const MAX_NAME_TRIES = 10;
-
-// Makes a key with create({keyName, scope}), retrying " (2)", " (3)" while the name is
-// taken. Returns {key} or {error}, the backend's message (a 400 sends it in `result`).
-export async function createWithFreeName(create, base, scope) {
-  for (let n = 1; ; n += 1) {
-    const keyName = n === 1 ? base : `${base} (${n})`;
-    try {
-      return { key: await create({ keyName, scope }) };
-    } catch (error) {
-      if (!isDuplicateName(error) || n >= MAX_NAME_TRIES)
-        return {
-          error: errorMessage(
-            error,
-            typeof error?.result === "string" ? error.result : undefined,
-          ),
-        };
-    }
-  }
-}
 
 // The trainer's view of one lock: its names, each a placeholder until known, and key
 // placeholders until a key is made in the drawer (the guide fills those in).
@@ -239,7 +203,6 @@ export const RL_COPY = {
     renew: "New key",
     lockFirst: "Lock versions first",
     earlier: "Your earlier keys keep working until you disable them in Keys.",
-    workspace: "workspace",
   },
   dialog: {
     title: "Copy your key now",

@@ -107,7 +107,7 @@ export const compareFromApi = (data = {}) => {
   return {
     runs,
     headline: {
-      // "held_out" (the handover says held_out_graded) or "training"
+      // "held_out" or "training"
       basis: data.headline?.basis ?? null,
       delta: data.headline?.delta ?? null,
       // improved | worse | "not enough to tell" | no_held_out

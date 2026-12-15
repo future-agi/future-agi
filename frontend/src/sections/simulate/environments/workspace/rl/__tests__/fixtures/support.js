@@ -1,8 +1,5 @@
 // support/ and compare/ in the real shapes (simulate/serializers/rl_ui.py).
 
-const daysAgo = (days) =>
-  new Date(Date.now() - days * 86_400_000).toISOString();
-
 const LONG_SCENARIO =
   "Passenger on a cancelled overnight connection asks to rebook onto a partner airline";
 
@@ -89,44 +86,6 @@ export const supportFixture = {
 supportFixture.heldOutOff = {
   ...supportFixture.full,
   held_out: supportFixture.long.held_out,
-};
-
-// Unlocked locks the stand-in's lock history starts with: versions/ (locked_versions),
-// locks/ and runs/ all read it, so the earlier-locks line and drawer show locally. The
-// environment got new versions after the last of them (stale, changedAt: when the current
-// pair became the default, the same for every lock it postdates).
-export const earlierLocksFixture = {
-  full: [
-    {
-      label: "2026.11.2",
-      lockedAt: daysAgo(20),
-      unlockedAt: daysAgo(9),
-      train: 10,
-      test: 4,
-      stale: true,
-      changedAt: daysAgo(8),
-    },
-    {
-      label: "2026.11.1",
-      lockedAt: daysAgo(30),
-      unlockedAt: daysAgo(21),
-      train: 8,
-      test: 4,
-      stale: true,
-      changedAt: daysAgo(8),
-    },
-  ],
-  long: Array.from({ length: 30 }, (_, index) => ({
-    label: `2026.${(index % 12) + 1}.${index + 1}`,
-    // newest first, as locks/ lists them
-    lockedAt: daysAgo(110 + index * 10),
-    unlockedAt: daysAgo(105 + index * 10),
-    train: 10_400,
-    test: 2_600,
-    stale: true,
-    changedAt: daysAgo(100),
-  })),
-  empty: [],
 };
 
 // compare/ as rl_ui_runs.compare_runs builds it: the first run is the baseline, the last the

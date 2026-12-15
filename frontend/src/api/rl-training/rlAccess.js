@@ -5,8 +5,6 @@ import { rlTrainingKeys } from "./keys";
 /**
  * What one environment shows for RL training: its active lock, the trainer key that
  * reaches it and the attempts on it.
- * No Swagger schema yet (`swagger_schema = None`, simulate/views/rl_front_door.py), so
- * the shape is typed here from `rl_sessions.rl_access` and `session_view`.
  *
  * @typedef {{ id: string, label: string, lockedAt: string | null,
  *   stale: boolean, changedAt: string | null,

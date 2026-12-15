@@ -7,7 +7,7 @@ import {
   attemptDetail,
   attemptLog,
   attemptsFixture,
-} from "src/_mock/api/rl-training-handlers/fixtures/runParts";
+} from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/runParts";
 import {
   attemptFromApi,
   attemptLogFromApi,

@@ -101,15 +101,17 @@ export default function RlCompareScores({ data = null }) {
   const latest = data.runs.at(-1);
   const pair = `${base?.name ?? base?.id} → ${latest?.name ?? latest?.id}`;
   const { headline } = data;
-  // Anything but "training" is the held-out basis (the handover names it held_out_graded).
-  const onTraining = headline.basis === "training";
+  // The headline is on "held_out" or "training"; any other basis gets no verdict line.
+  const onHeldOut = headline.basis === "held_out";
   const changes = {
     training: headline.training,
-    held_out: onTraining ? null : headline,
+    held_out: onHeldOut ? headline : null,
   };
-  const line = onTraining
-    ? COPY.verdicts.training[headline.training.verdict]
-    : COPY.verdicts.heldOut[headline.verdict];
+  const line = onHeldOut
+    ? COPY.verdicts.heldOut[headline.verdict]
+    : headline.basis === "training"
+      ? COPY.verdicts.training[headline.training.verdict]
+      : null;
   return (
     <Stack spacing={1} sx={frame}>
       {line && (

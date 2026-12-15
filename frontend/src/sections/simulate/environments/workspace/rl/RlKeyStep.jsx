@@ -12,7 +12,8 @@ import {
 } from "@mui/material";
 import { useCreateTrainerKey } from "src/api/rl-training/trainerKey";
 import { RHFSelect } from "src/components/hook-form";
-import { RL_COPY, createWithFreeName, trainerKeyName } from "./rl.constants";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { RL_COPY } from "./rl.constants";
 import RlKeyDialog from "./RlKeyDialog";
 
 const COPY = RL_COPY.key;
@@ -55,12 +56,18 @@ export default function RlKeyStep({
   const busy = create.isPending;
 
   const onCreate = async () => {
-    const target = scope === "environment" ? envName : COPY.workspace;
-    const made = await createWithFreeName(
-      create.mutateAsync,
-      trainerKeyName(target, new Date()),
-      scope,
-    );
+    let made;
+    try {
+      made = { key: await create.mutateAsync({ scope }) };
+    } catch (error) {
+      // A 400 sends the backend's message in `result`.
+      made = {
+        error: errorMessage(
+          error,
+          typeof error?.result === "string" ? error.result : undefined,
+        ),
+      };
+    }
     setResult({ ...made, scope });
     setDialogOpen(true);
     if (made.key) onCreated?.(made.key);

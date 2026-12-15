@@ -5,8 +5,3 @@ const SWITCH_ACTIONS = new Set(["enable", "disable"]);
 
 export const switchLocked = (key, actionType) =>
   SWITCH_ACTIONS.has(actionType) && key?.can_switch === false;
-
-// KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
-export const isDuplicateName = (error) =>
-  error?.statusCode === 400 &&
-  error.result === "Keys with this already name exists.";

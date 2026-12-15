@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
-import { runsFixture } from "src/_mock/api/rl-training-handlers/fixtures/runs";
+import { runsFixture } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/runs";
 import { runsFromApi } from "src/api/rl-training/trainingRuns";
 
 const reads = vi.hoisted(() => ({
