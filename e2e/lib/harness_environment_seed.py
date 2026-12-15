@@ -27,8 +27,13 @@ Every row belongs to the given organization and workspace. Prints one JSON line.
 import json
 import os
 import sys
+from pathlib import Path
 
-from fixture_github_source import fixture_github_source
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+from fixture_github_source import fixture_github_source  # noqa: E402
 
 TOOLS = ("lookup_order", "issue_refund")
 SUB_GOALS = [
