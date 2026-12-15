@@ -627,7 +627,7 @@ def test_a_change_to_actors_json_outside_one_record_per_actor_still_reads_as_a_c
     assert hashing.actor_digests({"actors.json": b"[]"}) is None
 
 
-def test_draft_changes_excludes_actor_other_and_limits_keys():
+def test_draft_changes_excludes_actor_other_and_keeps_limits_key():
     from types import SimpleNamespace
 
     from simulate.services.harness_versioning import drafts, hashing
@@ -646,7 +646,7 @@ def test_draft_changes_excludes_actor_other_and_limits_keys():
         }
     )
 
-    assert drafts._changes(draft, "environment")["actors"] == 2
+    assert drafts._changes(draft, "environment")["actors"] == 3
 
 
 def test_an_actor_who_speaks_takes_the_whole_contract_in_the_one_actor_list(

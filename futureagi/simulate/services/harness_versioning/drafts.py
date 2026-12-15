@@ -1898,9 +1898,14 @@ def _changes(draft: Any, piece: str) -> dict[str, int]:
     actors = diff.get("actors") or {}
     return {
         "actors": size(
-            diffs._cast(actors.get("added")),
-            diffs._cast(actors.get("removed")),
-            diffs._cast(actors.get("changed")),
+            *(
+                [
+                    one
+                    for one in actors.get(bucket) or []
+                    if diffs._key(one) != hashing.ACTOR_OTHER_KEY
+                ]
+                for bucket in ("added", "removed", "changed")
+            )
         ),
         "tools": size(tools.get("added"), tools.get("removed"), tools.get("changed")),
         "rules": size(rules.get("added"), rules.get("removed")),
