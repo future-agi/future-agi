@@ -77,6 +77,7 @@ func TestAuthenticate_DurableRevocationMarkerEvictsFreshAndWarmCache(t *testing.
 
 			var mu sync.Mutex
 			revokedAt := map[string]int64{}
+			a.revokeCheckInterval = 0
 			a.revokedChecker = func(_ context.Context, ck string) int64 {
 				mu.Lock()
 				defer mu.Unlock()
@@ -134,5 +135,53 @@ func TestPGResolver_CredentialPoolPrefersPrimary(t *testing.T) {
 	rReadOnly := &PGResolver{read: readPool}
 	if got := rReadOnly.credentialPool(); got != readPool {
 		t.Fatalf("credentialPool() without write = %p, want read pool %p", got, readPool)
+	}
+}
+
+// Verifies that fresh L1 cache hits do not issue synchronous Redis checks on
+// every request when revokeCheckInterval is positive, preventing a hot-key
+// storm on high-RPS ingest traffic while still checking once the interval passes.
+func TestAuthenticate_FreshHitsThrottleRevocationChecks(t *testing.T) {
+	ck := CacheKey("ak-hot", "sk-hot")
+	resolver := &revocationTestResolver{
+		enabled: map[string]bool{ck: true},
+	}
+	a, err := NewWithResolver(Config{
+		CacheTTL: 5 * time.Minute,
+		WarmTTL:  time.Hour,
+	}, resolver, nil, nil)
+	if err != nil {
+		t.Fatalf("NewWithResolver: %v", err)
+	}
+	a.revokeCheckInterval = 2 * time.Second
+
+	var checks int
+	a.revokedChecker = func(_ context.Context, _ string) int64 {
+		checks++
+		return 0
+	}
+
+	ctx := context.Background()
+	if _, err := a.Authenticate(ctx, "ak-hot", "sk-hot"); err != nil {
+		t.Fatalf("initial auth failed: %v", err)
+	}
+	for i := 0; i < 100; i++ {
+		if _, err := a.Authenticate(ctx, "ak-hot", "sk-hot"); err != nil {
+			t.Fatalf("fresh hit %d failed: %v", i, err)
+		}
+	}
+	if checks != 0 {
+		t.Fatalf("expected 0 revocation checks within 2s interval, got %d", checks)
+	}
+
+	// Simulate elapsed interval: next hit performs exactly one check.
+	if val, ok := a.cache.m.Load(ck); ok {
+		val.(*cacheEntry).lastRevokeCheckMs.Store(time.Now().Add(-3 * time.Second).UnixMilli())
+	}
+	if _, err := a.Authenticate(ctx, "ak-hot", "sk-hot"); err != nil {
+		t.Fatalf("auth after interval failed: %v", err)
+	}
+	if checks != 1 {
+		t.Fatalf("expected 1 revocation check after interval elapsed, got %d", checks)
 	}
 }

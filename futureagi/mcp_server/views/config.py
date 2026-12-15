@@ -131,15 +131,19 @@ class MCPToolGroupsView(APIView):
         organization = request.organization
         workspace = request.workspace
 
-        lookup = {
-            "user": user,
-            "workspace": workspace,
-            "deleted": False,
-        }
-        if organization is not None:
-            lookup["organization"] = organization
+        if not organization:
+            return Response(
+                build_error_envelope("No organization context", status_code=403),
+                status=403,
+            )
+
         connection = (
-            MCPConnection.no_workspace_objects.filter(**lookup)
+            MCPConnection.no_workspace_objects.filter(
+                user=user,
+                organization=organization,
+                workspace=workspace,
+                deleted=False,
+            )
             .order_by("created_at", "pk")
             .first()
         )

@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	revocationChannel        = "fi:auth:revoke"
-	revokedKeyPrefix         = "fi:auth:revoked:"
-	projectInvalidateChannel = "fi:project:invalidate"
+	revocationChannel          = "fi:auth:revoke"
+	revokedKeyPrefix           = "fi:auth:revoked:"
+	projectInvalidateChannel   = "fi:project:invalidate"
+	defaultRevokeCheckInterval = 2 * time.Second
 )
 
 var (
@@ -77,6 +78,7 @@ type Authenticator struct {
 	dropLog             LogLimiter
 	clock               func() time.Time // nil: time.Now
 	revokedChecker      func(context.Context, string) int64
+	revokeCheckInterval time.Duration
 	onProjectInvalidate func(string)
 
 	// Project PII redaction settings: the store, the reader that fills it
@@ -230,7 +232,8 @@ func NewWithResolver(cfg Config, resolver Resolver, rdb *redis.Client, log *slog
 		log = slog.Default()
 	}
 	a := &Authenticator{cfg: cfg, keys: resolver, projects: resolver,
-		cache: newCache(cfg.CacheTTL, cfg.WarmTTL), rdb: rdb, log: log}
+		cache: newCache(cfg.CacheTTL, cfg.WarmTTL), rdb: rdb, log: log,
+		revokeCheckInterval: defaultRevokeCheckInterval}
 	if reader, ok := resolver.(piiSettingsReader); ok {
 		a.piiReader = reader
 	}
@@ -394,9 +397,11 @@ func (a *Authenticator) Authenticate(ctx context.Context, apiKey, secretKey stri
 		}
 		switch status {
 		case "fresh", "warm":
-			if revokedMs := a.revokedAtMs(ctx, ck); revokedMs > 0 && revokedMs >= entry.fetchedAt.UnixMilli() {
-				a.cache.invalidateKey(ck)
-				break
+			if status == "warm" || a.shouldCheckRevocation(entry) {
+				if revokedMs := a.revokedAtMs(ctx, ck); revokedMs > 0 && revokedMs >= entry.fetchedAt.UnixMilli() {
+					a.cache.invalidateKey(ck)
+					break
+				}
 			}
 			if status == "fresh" {
 				return entry.result, nil
@@ -418,6 +423,29 @@ func (a *Authenticator) Authenticate(ctx context.Context, apiKey, secretKey stri
 	return nil, &ProjectAuthChangedError{}
 }
 
+// shouldCheckRevocation rate-limits durable Redis revocation checks on fresh
+// L1 hits using an atomic CAS on the cache entry so high-RPS ingest traffic
+// stays zero-I/O between intervals while converging within revokeCheckInterval
+// if a Pub/Sub eviction message is missed.
+func (a *Authenticator) shouldCheckRevocation(entry *cacheEntry) bool {
+	if a == nil || entry == nil {
+		return false
+	}
+	if a.revokedChecker == nil && a.rdb == nil {
+		return false
+	}
+	intervalMs := a.revokeCheckInterval.Milliseconds()
+	if intervalMs <= 0 {
+		return true
+	}
+	nowMs := time.Now().UnixMilli()
+	lastMs := entry.lastRevokeCheckMs.Load()
+	if nowMs-lastMs < intervalMs {
+		return false
+	}
+	return entry.lastRevokeCheckMs.CompareAndSwap(lastMs, nowMs)
+}
+
 func (a *Authenticator) revokedAtMs(ctx context.Context, cacheKey string) int64 {
 	if a == nil {
 		return 0
@@ -428,7 +456,9 @@ func (a *Authenticator) revokedAtMs(ctx context.Context, cacheKey string) int64 
 	if a.rdb == nil {
 		return 0
 	}
-	val, err := a.rdb.Get(ctx, revokedKeyPrefix+cacheKey).Result()
+	checkCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	val, err := a.rdb.Get(checkCtx, revokedKeyPrefix+cacheKey).Result()
 	if err != nil || val == "" {
 		return 0
 	}
