@@ -990,7 +990,7 @@ def render_code_sentence(
         options = safe_fields.get("options")
         if options:
             return COPY[code].format(options=", ".join(options))
-        return "We found more than one way to start your agent."
+        return "We couldn't tell which way to start your agent."
     if code == "tool_not_bound":
         tools = safe_fields.get("tools")
         shape = _expected_shape_for(

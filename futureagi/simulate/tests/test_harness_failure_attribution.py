@@ -1449,6 +1449,26 @@ class TestProviderConfigFailures:
         assert verdict.fields == fields
         assert verdict.evidence_source == "guest"
 
+    def test_an_invalid_public_capability_reads_as_an_unclear_start(self):
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=_REPAIR_EXHAUSTED,
+            preflight_reason=None,
+            message=(
+                "provider_import/spawn_failed: "
+                "provider_import_public_capability_invalid: 'x' is not an HTTP "
+                "capability"
+            ),
+        )
+
+        assert (
+            render_code_sentence(verdict.code, verdict.fields)
+            == "We couldn't tell which way to start your agent."
+        )
+
     @pytest.mark.parametrize(
         "message",
         [

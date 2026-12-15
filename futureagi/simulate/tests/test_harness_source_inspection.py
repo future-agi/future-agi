@@ -496,8 +496,19 @@ _ALIAS_BOMB = (
         "provider:\n  type: retell\ndate: 2026-13-45\n",
         "provider:\n  type: retell\nnested: " + "[" * 5000 + "]" * 5000 + "\n",
         "provider: [unclosed\n",
+        "provider:\n  type: 0x" + "f" * 4000 + "\n",
+        "provider:\n  type: [retell]\n",
+        "provider:\n  type: 42\n",
     ],
-    ids=["alias-bomb", "bad-date", "deep-nesting", "unparseable"],
+    ids=[
+        "alias-bomb",
+        "bad-date",
+        "deep-nesting",
+        "unparseable",
+        "huge-hex-int",
+        "list-type",
+        "int-type",
+    ],
 )
 def test_a_manifest_that_cannot_be_read_safely_adds_no_check(manifest):
     archive = _tarball({"alk.yaml": manifest})

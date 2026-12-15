@@ -630,11 +630,8 @@ def manifest_finding(
     except (yaml.YAMLError, ValueError, TypeError, RecursionError):
         return None
     provider = data.get("provider") if isinstance(data, dict) else None
-    declared = (
-        str(provider.get("type") or "").strip().lower()
-        if isinstance(provider, dict)
-        else ""
-    )
+    kind = provider.get("type") if isinstance(provider, dict) else None
+    declared = kind.strip().lower() if isinstance(kind, str) else ""
     if not declared:
         return None
     matches = declared == built
