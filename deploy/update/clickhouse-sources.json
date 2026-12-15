@@ -345,7 +345,7 @@
     {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/replicated_integration_test.go",
       "reason": "Inspected testing.T disposable replicated ClickHouse fixtures, not a shipping entrypoint.",
-      "sha256": "ee042815d425ed7d38c7de02009e5712ce3081db46c9c5ef4b1d1b660f34a5eb"
+      "sha256": "50cb22e210e2cdba165216acbdf5ae9716dea529a20ab84303608109ce8b19f5"
     },
     {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/scan_integration_test.go",

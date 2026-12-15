@@ -108,12 +108,19 @@ def open_pull_request(
         from simulate.selectors.agent_fix import _agent_runtime, _pull_request_source
 
         installation_id, repository, ref, _ = _pull_request_source(
-            _agent_runtime(fix_run.base_agent_version_id), None, before_run=True
+            _agent_runtime(fix_run.base_agent_version_id),
+            None,
+            before_run=True,
+            organization_id=fix_run.organization_id,
+            workspace_id=fix_run.workspace_id,
         )
         commit = recheck_commit
     else:
         installation_id, repository, ref, commit = github_ship_source(
-            fix_run.base_agent_version_id, fix_run.source_run
+            fix_run.base_agent_version_id,
+            fix_run.source_run,
+            organization_id=fix_run.organization_id,
+            workspace_id=fix_run.workspace_id,
         )
     patch = verified_candidate_patch(candidate)
     branch = f"futureagi/fix-{str(fix_run.id)[:8]}-{candidate.attempt}"
