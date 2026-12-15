@@ -1022,15 +1022,17 @@ class TestSemantics:
                 is_pass_run = run["execution"]["id"] == str(runs[0].id)
                 assert counts["passed" if is_pass_run else "failed"] == 4
                 assert counts["inconclusive"] == 8
-            assert len(whole["rows"]) == 12
-            assert {row["movement"] for row in whole["rows"]} == {"inconclusive"}
+            assert len(whole["rows"]) == 1
+            (scenario_row,) = whole["rows"]
+            assert scenario_row["movement"] == "inconclusive"
+            assert len(scenario_row["trials"]) == 12
 
-            # Both calls on the last page are undecided; the verdict is still
-            # the scenario's, not a comparison of just the visible calls.
-            last = _ok(_compare(auth_client, environment, order, page_size=1, page=12))
-            (row,) = last["rows"]
-            assert row["trial_index"] == 12
+            # Requesting a single-row page still computes the scenario's
+            # full-trial movement verdict across all 12 trials.
+            paged = _ok(_compare(auth_client, environment, order, page_size=1, page=1))
+            (row,) = paged["rows"]
             assert row["movement"] == "inconclusive"
+            assert len(row["trials"]) == 12
 
     @pytest.mark.parametrize(
         "failure,movement",

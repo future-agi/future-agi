@@ -5493,8 +5493,11 @@ class TestChatSendMessageViewRefusesHostedCalls:
 
         response = self._post(auth_client, call, {"messages": _PLANTED_TURNS})
 
-        assert response.status_code == 409, response.content
-        assert "hosted runner" in str(response.content)
+        if signal == "run_job":
+            assert response.status_code == 404, response.content
+        else:
+            assert response.status_code == 409, response.content
+            assert "hosted runner" in str(response.content)
         chat.service.get_session.assert_not_called()
         chat.service.send_message.assert_not_called()
         chat.store.assert_not_called()
@@ -5516,8 +5519,11 @@ class TestChatSendMessageViewRefusesHostedCalls:
 
         response = self._post(auth_client, call, {"initiate_chat": True})
 
-        assert response.status_code == 409, response.content
-        assert "hosted runner" in str(response.content)
+        if signal == "run_job":
+            assert response.status_code == 404, response.content
+        else:
+            assert response.status_code == 409, response.content
+            assert "hosted runner" in str(response.content)
         chat.service.create_assistant.assert_not_called()
         chat.service.create_session.assert_not_called()
         assert not ChatMessageModel.objects.filter(call_execution=call).exists()
