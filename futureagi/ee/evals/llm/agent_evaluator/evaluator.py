@@ -1649,14 +1649,20 @@ class AgentEvaluator:
             )
             raise
         except Exception as e:
-            err_msg = str(e).strip() or type(e).__name__
-            logger.exception(
+            from tfc.utils.safe_traceback import sanitized_exception_traceback
+
+            diagnostics = _extract_gateway_diagnostics(e)
+            logger.error(
                 "agent_evaluator_error",
-                error=err_msg,
                 error_type=type(e).__name__,
                 eval_id=self._current_eval_id,
                 model=self._model,
-                **_extract_gateway_diagnostics(e),
+                exception_traceback=sanitized_exception_traceback(e),
+                **{
+                    k: v
+                    for k, v in diagnostics.items()
+                    if k in {"upstream_status_code", "gateway_request_id"}
+                },
             )
             # Preserve the specific generic message raised from inner
             # paths (USER_FACING_EVAL_FAILED). Re-wrapping here would

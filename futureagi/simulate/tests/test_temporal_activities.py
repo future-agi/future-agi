@@ -1714,8 +1714,11 @@ class TestRunSimulateEvaluationsActivity:
                 )
             )
 
+        from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
         assert result.success is False
-        assert "Evaluation failed" in result.error
+        assert result.error == EVALUATION_FAILED_REASON
+        assert "Evaluation failed" not in result.error
 
     @pytest.mark.asyncio
     async def test_run_simulate_evaluations_cancelled_before_starting(
@@ -1982,8 +1985,11 @@ class TestRunToolCallEvaluationActivity:
                 )
             )
 
+        from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
         assert result.success is False
-        assert "Tool evaluation failed" in result.error
+        assert result.error == EVALUATION_FAILED_REASON
+        assert "Tool evaluation failed" not in result.error
 
     @pytest.mark.asyncio
     async def test_run_tool_call_evaluation_cancelled_before_starting(

@@ -2143,7 +2143,11 @@ class EvaluationRunner:
                 },
             )
         except Exception as e:
-            logger.exception(f"Error updating or creating cell: {str(e)}")
+            logger.error(
+                "eval_runner_cell_upsert_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             # The result was not stored, so the cell keeps its RUNNING state.
             # Fail the row so the caller finishes it instead of counting it as
             # a success.
