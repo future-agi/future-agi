@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from django.utils import timezone
 
-from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPProxyClient
+from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
 from ee.falcon_ai.oauth_client import _refresh_access_token
 
 pytestmark = pytest.mark.unit
@@ -33,7 +33,7 @@ def _expired_oauth_connector() -> SimpleNamespace:
 
 @pytest.mark.asyncio
 async def test_execute_tool_runs_before_send_before_oauth_token_refresh():
-    client = MCPProxyClient()
+    client = MCPConnectorProxy()
     connector = _expired_oauth_connector()
     before_send = AsyncMock(side_effect=AttemptRefused("Access revoked"))
 
@@ -49,7 +49,7 @@ async def test_execute_tool_runs_before_send_before_oauth_token_refresh():
 
 
 def test_execute_tool_sync_runs_before_send_before_oauth_token_refresh():
-    client = MCPProxyClient()
+    client = MCPConnectorProxy()
     connector = _expired_oauth_connector()
     before_send = MagicMock(side_effect=AttemptRefused("Connector disabled"))
 
