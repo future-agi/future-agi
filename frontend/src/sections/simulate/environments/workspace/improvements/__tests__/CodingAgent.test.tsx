@@ -915,6 +915,7 @@ describe("An attempt's running stages and ending", () => {
     ["failed", { code: "fix_deadline", message: "x" }, false],
     ["no_improvement", null, false],
     ["out_of_budget", null, false],
+    ["out_of_time", null, false],
   ])(
     "ends %s in attempt words, with the coding agent's next step",
     (state, failure, retryable) => {
@@ -974,7 +975,7 @@ describe("An attempt's running stages and ending", () => {
 describe("Which attempts the Epochs list marks as not counted", () => {
   it("is the one the platform says does not count, whatever its state and candidates", () => {
     const fix = attemptFix();
-    for (const state of ["out_of_budget", "stopped", "failed"] as const) {
+    for (const state of ["out_of_budget", "out_of_time", "stopped", "failed"] as const) {
       expect(
         isUncountedAttempt({ ...fix, state, candidates: [], counted: false }),
       ).toBe(true);

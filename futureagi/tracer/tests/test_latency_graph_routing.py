@@ -26,6 +26,7 @@ pytestmark = pytest.mark.unit
 
 PROJECT_ID = "44444444-4444-4444-8444-444444444444"
 ORG = "55555555-5555-4555-8555-555555555555"
+WORKSPACE = "66666666-6666-4666-8666-666666666666"
 WINDOW = {
     "column_id": "created_at",
     "filter_config": {
@@ -431,7 +432,9 @@ def _session_graph(metric_id, filters, monkeypatch):
         filters=filters,
         interval="day",
         req_data_config={"type": "SYSTEM_METRIC", "id": metric_id},
+        # As the view passes them: the request's organization and workspace.
         organization_id=ORG,
+        workspace_id=WORKSPACE,
     )
     return response, rollup, scheduled
 

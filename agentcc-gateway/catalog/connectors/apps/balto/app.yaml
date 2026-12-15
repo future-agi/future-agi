@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "balto"
+version: "1.0.0"
+name: "Balto"
+description: "Real-time contact center guidance platform prompting support agents live during customer calls."
+vendor:
+  name: "Balto"
+  domains:
+    - "balto.ai"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "agent-assist"
+  - "contact-center"
+  - "cx"
+tags:
+  - "real-time-guidance"
+  - "checklists"
+  - "voice"
+  - "qa"
+docsUrl: "https://docs.balto.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.balto.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, TypeGuard
 
 import structlog
 from django.conf import settings
@@ -41,6 +41,10 @@ from simulate.services.canonical_json import canonical_digest
 from simulate.services.harness_versioning import archives, hashing
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox.base import SandboxCommandStep
+from simulate.services.hosted_sandbox.guest_files import (
+    read_archive_bytes,
+    read_file_head,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -98,6 +102,14 @@ _RESET = {
     "built_by_attempt": None,
     "error": None,
 }
+_LAUNCH_MEMO_KEYS = (
+    "outcome",
+    "cached",
+    "archive_key",
+    "source_digest",
+    "bundle_object_key",
+    "notice",
+)
 
 
 def certify_enabled() -> bool:
@@ -482,6 +494,82 @@ def _seal(read: Any, seeded: bool, sha256: str) -> Seal | None:
     )
 
 
+_MAX_RL_SERVE_BYTES = 1024 * 1024
+
+
+def valid_published_tools(published_tools: Any) -> TypeGuard[dict[str, Any]]:
+    """Whether ``published_tools`` has the expected dict shape and valid tool entries."""
+    return (
+        isinstance(published_tools, dict)
+        and isinstance(published_tools.get("speech_tool"), str)
+        and isinstance(published_tools.get("tools"), list)
+        and all(
+            isinstance(tool, dict)
+            and isinstance(tool.get("name"), str)
+            and bool(tool["name"])
+            and isinstance(tool.get("description"), str)
+            and isinstance(tool.get("input_schema"), dict)
+            for tool in published_tools["tools"]
+        )
+    )
+
+
+def _sealed_rl_data(
+    sealed: Mapping[str, bytes],
+    *,
+    expected_bundle_digest: str | None = None,
+) -> dict[str, Any] | None:
+    """Parse and validate ``rl-serve.json`` from sealed bytes already in memory.
+
+    Rejects (> 1 MiB, invalid JSON, unsupported version, digest mismatch, or unexpected
+    shape) with a warning log and ``None`` so malformed or stale data falls back to the
+    lazy Redis path rather than breaking builds/locks.
+    """
+    raw = sealed.get("rl-serve.json")
+    if raw is None:
+        return None
+    if len(raw) > _MAX_RL_SERVE_BYTES:
+        logger.warning("rl_serve_rejected", reason="too_large", size=len(raw))
+        return None
+    try:
+        data = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        logger.warning("rl_serve_rejected", reason="invalid_json")
+        return None
+    if not isinstance(data, dict):
+        logger.warning("rl_serve_rejected", reason="invalid_shape")
+        return None
+    version = data.get("version")
+    if isinstance(version, bool) or version != 1:
+        logger.warning("rl_serve_rejected", reason="invalid_version")
+        return None
+    if expected_bundle_digest is not None:
+        stamped_digest = data.get("bundle_digest")
+        if (
+            not isinstance(stamped_digest, str)
+            or stamped_digest != expected_bundle_digest
+        ):
+            logger.warning("rl_serve_rejected", reason="bundle_digest_mismatch")
+            return None
+    unserved = data.get("unserved")
+    published_tools = data.get("published_tools")
+    if not (
+        isinstance(unserved, dict)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in unserved.items())
+        and valid_published_tools(published_tools)
+    ):
+        logger.warning("rl_serve_rejected", reason="invalid_shape")
+        return None
+    return {
+        **({"bundle_digest": expected_bundle_digest} if expected_bundle_digest else {}),
+        "unserved": dict(unserved),
+        "published_tools": {
+            "tools": [dict(tool) for tool in published_tools["tools"]],
+            "speech_tool": published_tools["speech_tool"],
+        },
+    }
+
+
 def seed_ready_bundle(
     model: Any,
     *,
@@ -529,6 +617,7 @@ def seed_ready_bundle(
         "size": size,
         "certificate": certificate,
         "certification_files": certification_files(sealed, object_key),
+        "rl_certify_data": _sealed_rl_data(sealed, expected_bundle_digest=digest),
         "warnings": [],
         "error": None,
     }
@@ -555,6 +644,25 @@ def seed_ready_bundle(
         stale = stale.exclude(state=HarnessAssembledBundle.State.READY)
     if stale.update(**values, updated_at=timezone.now()):
         bundle.refresh_from_db()
+    elif values["rl_certify_data"] is not None:
+        # A build writes rl-serve.json after its certificate, so the first snapshot of this
+        # same bundle can lack it: the kept row takes it once a later snapshot holds it.
+        without = model._base_manager.filter(
+            id=bundle.id,
+            state=HarnessAssembledBundle.State.READY,
+            bundle_digest=digest,
+            rl_certify_data__isnull=True,
+        )
+        if without.update(
+            rl_certify_data=values["rl_certify_data"], updated_at=timezone.now()
+        ):
+            logger.info(
+                "harness_bundle_cache",
+                outcome="rl_serve_data_added",
+                environment_id=str(job.id),
+                assembly_key=key,
+            )
+            bundle.refresh_from_db()
     return bundle
 
 
@@ -1627,13 +1735,20 @@ def certify_job_payload(
 
 
 def source_check_command(source_digest: str | None) -> str:
-    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs."""
+    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs.
+
+    A digest made by ALK's fingerprint from before it skipped secret-looking files
+    (``local_build_fingerprint``) still matches.
+    """
     if not source_digest or not _SOURCE_DIGEST.fullmatch(source_digest):
         return ""
     code = (
         "import sys; from fi.alk.harness.provision import source_fingerprint; "
+        "import fi.alk.harness.provision as p; "
         "e = sys.argv[1]; a = source_fingerprint('/work/source'); "
-        "a == e or (sys.stderr.write('bundle_source_mismatch: the cached environment "
+        "o = getattr(p, 'local_build_fingerprint', None); "
+        "a == e or (o is not None and o('/work/source') == e) or "
+        "(sys.stderr.write('bundle_source_mismatch: the cached environment "
         "bundle was built from other agent source (expected %s, found %s)\\n' % (e, a)), "
         "sys.exit(78))"
     )
@@ -1641,6 +1756,8 @@ def source_check_command(source_digest: str | None) -> str:
 
 
 FAILURE_RECORD_PATH = "/work/failure.json"
+# The tested agent can write this file too, so a larger one is read as unreadable.
+_FAILURE_RECORD_MAX_BYTES = 1024 * 1024
 _FAILURE_DOMAINS = frozenset({"harness", "world", "agent"})
 _FAILURE_FIELDS = ("phase", "stage", "code", "process", "message")
 
@@ -1651,8 +1768,11 @@ def failure_record(sandbox: Any) -> dict[str, Any] | None:
     writes none or it cannot be read."""
     try:
         document = _json_object(
-            sandbox.fs.download_file(
-                FAILURE_RECORD_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
+            read_file_head(
+                sandbox,
+                FAILURE_RECORD_PATH,
+                _FAILURE_RECORD_MAX_BYTES,
+                timeout=_CERTIFY_REPORT_TIMEOUT_SECONDS,
             )
         )
     except Exception as exc:  # noqa: BLE001 - older templates write no record
@@ -1672,25 +1792,46 @@ def failure_record(sandbox: Any) -> dict[str, Any] | None:
 REPORTED_PREFIX = "Reported by the sandbox's failure record: "
 
 
-def reported_excerpt(failure: dict[str, Any]) -> str | None:
+def reported_excerpt(failure: dict[str, Any], *, audience: str = "staff") -> str | None:
     """The failure record's message as a reader may see it: labelled as the sandbox's report. The tested agent can
-    write that file, so its text is never shown as the harness's own line and never decides whose failure it is."""
+    write that file, so its text is never shown as the harness's own line and never decides whose failure it is.
+
+    When ``HARNESS_FAILURE_ATTRIBUTION_ENABLED`` is on and ``audience != "staff"`` (L11),
+    returns the platform-owned C4 sentence instead of the sandbox prefix and ALK text.
+    """
     message = ((failure.get("details") or {}).get("harness_failure") or {}).get(
         "message"
     )
-    return f"{REPORTED_PREFIX}{message}" if message else None
+    if not message:
+        return None
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_sentence_for_failure,
+    )
+
+    if attribution_enabled() and audience != "staff":
+        return public_sentence_for_failure(failure)
+    return f"{REPORTED_PREFIX}{message}"
 
 
 TOOL_ROUTING_PATH = "/work/authoring/generic-harness/tool-routing-observations.json"
+
+
+def _read_report(
+    sandbox: Any, path: str, max_bytes: int = 8 * 1024 * 1024
+) -> dict[str, Any] | None:
+    return _json_object(
+        read_file_head(
+            sandbox, path, max_bytes, timeout=_CERTIFY_REPORT_TIMEOUT_SECONDS
+        )
+    )
 
 
 def tool_routing_observations(sandbox: Any) -> dict[str, Any] | None:
     """The tools a check's qualification saw reaching the test world, as ALK wrote
     them; ``None`` when absent or unreadable."""
     try:
-        document = _json_object(
-            sandbox.fs.download_file(TOOL_ROUTING_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS)
-        )
+        document = _read_report(sandbox, TOOL_ROUTING_PATH)
     except Exception as exc:  # noqa: BLE001 - older templates write none
         logger.info("harness_tool_routing_unread", error=type(exc).__name__)
         return None
@@ -1716,11 +1857,7 @@ def scenario_proofs(sandbox: Any) -> dict[str, Any] | None:
     """The proofs a validation made of every scenario, ``{key: entry}``; ``None`` when the
     file is absent or unreadable, which reads as "no new proofs"."""
     try:
-        document = _json_object(
-            sandbox.fs.download_file(
-                SCENARIO_PROOFS_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
-            )
-        )
+        document = _read_report(sandbox, SCENARIO_PROOFS_PATH, 64 * 1024 * 1024)
     except Exception as exc:  # noqa: BLE001 - a job that proved nothing writes none
         logger.info("harness_scenario_proofs_unread", error=type(exc).__name__)
         return None
@@ -1814,11 +1951,7 @@ def agent_reading(sandbox: Any) -> dict[str, Any] | None:
     """The agent document a reading wrote, ``{sdk_version, agent}``; ``None`` when it
     is absent or unreadable."""
     try:
-        document = _json_object(
-            sandbox.fs.download_file(
-                AGENT_READING_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
-            )
-        )
+        document = _read_report(sandbox, AGENT_READING_PATH)
     except Exception as exc:  # noqa: BLE001 - a reading that failed writes nothing
         logger.info("harness_agent_reading_unread", error=type(exc).__name__)
         return None
@@ -1984,14 +2117,7 @@ def _filled_files(files: Mapping[str, bytes], paths: list[str]) -> dict[str, byt
 def certify_warnings(sandbox: Any) -> list[dict[str, Any]]:
     """What certifying dropped from or narrowed in the suite; best-effort."""
     try:
-        report = (
-            _json_object(
-                sandbox.fs.download_file(
-                    CERTIFY_REPORT_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
-                )
-            )
-            or {}
-        )
+        report = _read_report(sandbox, CERTIFY_REPORT_PATH) or {}
     except Exception:  # noqa: BLE001 - an older image writes no report
         return []
     warnings: list[dict[str, Any]] = []
@@ -2010,11 +2136,7 @@ def certify_failed_actions(sandbox: Any) -> list[dict[str, str]] | None:
     """The action probes a rejected certify failed, each ``{action, reason}``; ``None``
     when the report is absent or unreadable."""
     try:
-        report = _json_object(
-            sandbox.fs.download_file(
-                ACTION_CERTIFICATION_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
-            )
-        )
+        report = _read_report(sandbox, ACTION_CERTIFICATION_PATH)
     except Exception as exc:  # noqa: BLE001 - a certify can stop before it probes actions
         logger.info("harness_certify_action_report_unread", error=type(exc).__name__)
         return None
@@ -2087,7 +2209,9 @@ def fill_bundle(
             return
         sealed = _filled_files(
             archives.read_archive(
-                sandbox.fs.download_file(_FILL_ARCHIVE, _FILL_DOWNLOAD_TIMEOUT_SECONDS)
+                read_archive_bytes(
+                    sandbox, _FILL_ARCHIVE, timeout=_FILL_DOWNLOAD_TIMEOUT_SECONDS
+                )
             ),
             paths,
         )
@@ -2133,6 +2257,7 @@ def fill_bundle(
                 bundle_digest=digest,
                 certificate={**certificate, **({"recast": recast} if recast else {})},
                 certification_files=certification_files(sealed, object_key),
+                rl_certify_data=_sealed_rl_data(sealed, expected_bundle_digest=digest),
                 warnings=certify_warnings(sandbox),
                 built_by_attempt_id=attempt.id,
                 error=None,
@@ -2172,8 +2297,8 @@ def mark_failed(
 ) -> None:
     """A rejected certify leaves its row failed with the actions it failed, so the next
     run rebuilds; a validation job's failure is marked as the validation's. A hit whose
-    source check failed puts its row back to pending, so the next run certifies again or
-    falls back.
+    source check failed puts its row back to pending and forgets the job's memoised
+    launch, so the next attempt, a Resume included, certifies again or falls back.
     """
     from simulate.services.harness_versioning.validation import (
         FAILURE_SOURCE,
@@ -2190,19 +2315,43 @@ def mark_failed(
         rows.filter(object_key=assembly.get("bundle_object_key")).update(
             **_RESET, updated_at=timezone.now()
         )
+        with transaction.atomic():
+            locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.id
+            )
+            payload = dict(locked.payload or {})
+            metadata = dict(payload.get("metadata") or {})
+            memo = {
+                k: v
+                for k, v in (metadata.get("assembly") or {}).items()
+                if k not in _LAUNCH_MEMO_KEYS
+            }
+            metadata["assembly"] = memo
+            payload["metadata"] = metadata
+            locked.payload = payload
+            locked.save(update_fields=["payload", "updated_at"])
+        job.payload = locked.payload
         outcome = "reset"
     elif certify_only(job) and platform_failure(failure, failed_actions):
         # A check that failed on our side settles as unavailable, never failed.
         return
     elif assembly.get("outcome") == "miss":
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        pub = public_failure_for_dict(failure, can_retry=False)
         error: dict[str, Any] = {
             "code": "authoring_runtime_validation_failed",
             "message": str(failure.get("message") or "")[:1000],
             "run_id": str(job.id),
         }
+        if pub:
+            error["public_code"] = pub["code"]
+            error["public_message"] = pub["message"]
         if failed_actions is not None:
             error["failed_actions"] = failed_actions
-        excerpt = reported_excerpt(failure)
+        excerpt = reported_excerpt(failure, audience="staff")
         if excerpt:
             error["excerpt"] = excerpt
         if certify_only(job):

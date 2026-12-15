@@ -6,8 +6,10 @@ through here so that every mint leaves a record.
 This is a convention, not an invariant. `issue_sos_tokens` remains callable
 directly, so a future caller could mint a pair with no audit line; the ruff
 banned-api rule on that import is what keeps the convention honest in CI.
-Making it unforgeable needs the provenance on the row itself (an `is_sos` /
-`issued_by` column on AuthToken), which is tracked as follow-up work.
+Both rows of a pair carry `SOS_ORIGIN`, so the session never adds a sign-in
+factor, mints a key or approves a connected app. The rows do not record who
+minted them: making the audit unforgeable needs an `issued_by` column on
+AuthToken, which is tracked as follow-up work.
 """
 
 from typing import TypedDict
@@ -21,6 +23,15 @@ from accounts.models.user import User
 from accounts.services.token_service import CredentialStateChanged, issue_sos_tokens
 
 logger = structlog.get_logger(__name__)
+
+
+SOS_PRIVILEGED_TARGET_ERROR = (
+    "Support sessions cannot be started for staff or superuser accounts."
+)
+
+
+class SosTargetForbidden(ValueError):
+    """Raised when a support session targets a staff or superuser account."""
 
 
 class SosTokens(TypedDict):
@@ -39,6 +50,9 @@ def start_sos_session(
 
     Returns: {'access': encrypted_token, 'refresh': encrypted_token}
     """
+    if target.is_staff or target.is_superuser:
+        raise SosTargetForbidden(SOS_PRIVILEGED_TARGET_ERROR)
+
     tokens = issue_sos_tokens(target)
 
     logger.warning(
@@ -70,11 +84,16 @@ def build_sos_handoff_url(
     except (User.DoesNotExist, ValidationError, ValueError):
         return None, "Active user not found."
 
+    if target.is_staff or target.is_superuser:
+        return None, SOS_PRIVILEGED_TARGET_ERROR
+
     if not settings.APP_BASE_URL:
         return None, "APP_URL is not configured — cannot build the SOS handoff URL."
 
     try:
         tokens = start_sos_session(target, source=source, operator=operator)
+    except SosTargetForbidden as exc:
+        return None, str(exc)
     except CredentialStateChanged:
         return None, "This user's sign-in state just changed. Search again and retry."
 

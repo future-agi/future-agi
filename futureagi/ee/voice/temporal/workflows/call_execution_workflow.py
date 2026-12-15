@@ -16,6 +16,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import TimeoutError as ActivityTimeoutError
 from temporalio.workflow import ActivityCancellationType
 
 from ee.voice.temporal.types.phone_number_dispatcher import PhoneNumberGrantedSignal
@@ -31,6 +32,7 @@ from simulate.temporal.retry_policies import (
     EVAL_RETRY_POLICY,
     NO_RETRY_POLICY,
     PROVIDER_RETRY_POLICY,
+    RESULT_READ_RETRY_POLICY,
     SIGNAL_RETRY_POLICY,
 )
 from simulate.temporal.types.activities import (
@@ -79,6 +81,36 @@ with workflow.unsafe.imports_passed_through():
 
 
 _REQUIRE_CALL_DATA_PATCH = "require-fetched-call-data"
+# A Vapi call result counts only when the read returned the initiated call id.
+_CALL_RESULT_TRUST_PATCH = "call-result-trust-v1"
+# Extend the verified-result rule to non-Vapi providers (LiveKit, Bland, Retell).
+_ALL_PROVIDER_RESULT_TRUST_PATCH = "call-result-trust-all-providers-v1"
+# A poll the provider refused for good bills the duration the monitor verified.
+_MONITOR_UNREADABLE_BILL_PATCH = "monitor-unreadable-bill-v1"
+
+# A Vapi result read makes one GET per attempt; Temporal retries it within a
+# window, so a burst of rate limiting is ridden out and a hung read ends.
+_MAIN_READ_ATTEMPT_TIMEOUT = timedelta(seconds=90)
+_MAIN_READ_WINDOW = timedelta(seconds=360)
+_CLEANUP_READ_ATTEMPT_TIMEOUT = timedelta(seconds=120)
+_CLEANUP_READ_WINDOW = timedelta(seconds=240)
+
+_RESULT_UNAVAILABLE = "Could not fetch or store the call result."
+_RESULT_UNVERIFIED = "The call result could not be verified."
+
+
+def _is_unavailable_result_read(error: ActivityError) -> bool:
+    """A read that timed out or that the read activity could not complete.
+
+    Any other cause, such as a cancellation, is not decided here.
+    """
+    cause = error.cause
+    if isinstance(cause, ActivityTimeoutError):
+        return True
+    return isinstance(cause, ApplicationError) and cause.type in {
+        "VapiCallDataFetchError",
+        "CallDataFetchError",
+    }
 
 
 @workflow.defn
@@ -117,12 +149,16 @@ class CallExecutionWorkflow:
         # Provider tracking (default LiveKit for new executions)
         self._provider: str = ProviderChoices.LIVEKIT.value
         self._initiate_provider_data: dict = {}
+        # Credentials for every read of a Vapi-owned SIP outbound call result.
+        self._result_provider_config: dict = {}
 
         # LiveKit call-ended signal state
         self._call_ended = False
         self._call_ended_status: str = ""
         self._call_ended_duration: int = 0
         self._call_ended_reason: str = ""
+        self._call_ended_room_sid: str = ""
+        self._active_room_sid: str = ""
 
         # Signal handlers
         self._slot_granted = False
@@ -316,9 +352,21 @@ class CallExecutionWorkflow:
                     self._phone_requested = True
 
                     # Wait for phone_number_granted signal or cancellation
-                    await workflow.wait_condition(
-                        lambda: self._phone_granted or self._cancelled
-                    )
+                    if workflow.patched("phone-wait-timeout"):
+                        try:
+                            await workflow.wait_condition(
+                                lambda: self._phone_granted or self._cancelled,
+                                timeout=timedelta(minutes=30),
+                            )
+                        except TimeoutError:
+                            return await self._fail(
+                                input,
+                                "Timed out waiting for an outbound phone number to become available.",
+                            )
+                    else:
+                        await workflow.wait_condition(
+                            lambda: self._phone_granted or self._cancelled
+                        )
 
                     if self._cancelled:
                         raise asyncio.CancelledError()
@@ -423,6 +471,13 @@ class CallExecutionWorkflow:
             # Start bridge or direct LiveKit simulation for web calls
             bridge_task = None
             bridge_type = self._initiate_provider_data.get("bridge_type")
+            # SIP outbound results live in the customer's account: every read of
+            # a Vapi-owned result uses the customer's key, whoever monitored the
+            # call. Reads of any other owner's result keep their own config.
+            if self._is_outbound and not bridge_type and prepare_result.client_api_key:
+                self._result_provider_config = {
+                    "api_key": prepare_result.client_api_key
+                }
             if bridge_type:
                 # Web bridge (Vapi, Retell, LiveKit bridge): run bridge activity in parallel
                 bridge_task = workflow.start_activity(
@@ -483,6 +538,12 @@ class CallExecutionWorkflow:
             monitor_provider_config: dict = {}
 
             if self._provider == ProviderChoices.LIVEKIT.value:
+                active_room_sid = str(
+                    (self._initiate_provider_data.get("livekit") or {}).get("room_sid")
+                    or self._initiate_provider_data.get("room_sid")
+                    or ""
+                ).strip()
+                self._prepare_livekit_monitoring(active_room_sid)
                 # LiveKit: signal-based monitoring (webhook → Temporal signal)
                 # Cap at 35 min — if the agent worker crashes and never sends
                 # call_ended, we don't want to wait for the full VAPI timeout.
@@ -555,6 +616,12 @@ class CallExecutionWorkflow:
                 bridge_task.cancel()
 
             if not monitor_result.success:
+                if monitor_result.unreadable and workflow.patched(
+                    _MONITOR_UNREADABLE_BILL_PATCH
+                ):
+                    # The provider refused the initiated call's poll for good. The
+                    # monitor stored the duration it verified; bill that, then fail.
+                    await self._deduct_call_cost(input)
                 return await self._fail(
                     input, f"Call monitoring failed: {monitor_result.error}"
                 )
@@ -635,13 +702,16 @@ class CallExecutionWorkflow:
             )
 
             # Update call status to ANALYZING now that slot is released
-            # This indicates call completed and we're processing results
+            # This indicates call completed and we're processing results.
+            # The monitored duration is stored here, before any result read, so
+            # usage is billed on it whatever the read returns.
             await workflow.execute_activity(
                 "update_call_status",
                 UpdateCallStatusInput(
                     call_id=input.call_id,
                     status=CallExecutionModel.CallStatus.ANALYZING,
                     test_execution_id=input.test_execution_id,
+                    duration_seconds=monitor_result.duration_seconds,
                 ),
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=DB_RETRY_POLICY,
@@ -674,6 +744,7 @@ class CallExecutionWorkflow:
             # - Saves all call result fields to CallExecution
             # - Converts recordings to S3
             # - Updates CreateCallExecution status
+            vapi_result = self._result_owner_is_vapi()
             fetch_activity = workflow.execute_activity(
                 "fetch_and_persist_call_result",
                 FetchAndPersistCallResultInput(
@@ -690,127 +761,177 @@ class CallExecutionWorkflow:
                     duration_seconds=monitor_result.duration_seconds,
                     end_reason=monitor_result.end_reason,
                     provider_data=self._initiate_provider_data,
-                    provider_config=monitor_provider_config,
+                    provider_config=(
+                        self._result_provider_config
+                        if vapi_result
+                        else monitor_provider_config
+                    ),
                 ),
-                start_to_close_timeout=timedelta(minutes=5),
+                start_to_close_timeout=(
+                    _MAIN_READ_ATTEMPT_TIMEOUT if vapi_result else timedelta(minutes=5)
+                ),
+                schedule_to_close_timeout=_MAIN_READ_WINDOW if vapi_result else None,
                 heartbeat_timeout=timedelta(
                     minutes=1
                 ),  # Detect stuck activities quickly
-                retry_policy=PROVIDER_RETRY_POLICY,
+                retry_policy=(
+                    RESULT_READ_RETRY_POLICY if vapi_result else PROVIDER_RETRY_POLICY
+                ),
                 task_queue=QUEUE_L,
                 result_type=FetchAndPersistCallResultOutput,
             )
+            # Only the activity's own failure is captured here; the decision
+            # below sees the result or the failure before any other command.
+            fetch_error: ActivityError | None = None
             try:
                 fetch_persist_result = await fetch_activity
             except ActivityError as exc:
-                if not (
-                    isinstance(exc.cause, ApplicationError)
-                    and exc.cause.type == "VapiCallDataFetchError"
-                    and workflow.patched(_REQUIRE_CALL_DATA_PATCH)
-                ):
-                    raise
+                fetch_error = exc
                 fetch_persist_result = FetchAndPersistCallResultOutput(success=False)
 
-            # ========================================
-            # PHASE 5: POST-PERSISTENCE TASKS (PARALLEL)
-            # ========================================
-            # Run these fast tasks in parallel after persist_call_result:
-            # - deduct_call_cost: Cost deduction
-            # - calculate_conversation_metrics: Conversation metrics (both inbound/outbound)
-            # - fetch_client_call_data: Client's call data (outbound only, if applicable)
-            # Note: update_call_status is called after CSAT calculation completes
-
-            # Build list of parallel tasks to await
-            parallel_tasks = [
-                # Deduct actual cost from organization
-                workflow.execute_activity(
-                    "deduct_call_cost",
-                    DeductCostInput(
-                        call_id=input.call_id,
-                        org_id=input.org_id,
-                        cost=0,  # Activity will calculate from call duration
-                    ),
-                    start_to_close_timeout=timedelta(minutes=1),
-                    retry_policy=DB_RETRY_POLICY,
-                    task_queue=QUEUE_L,
-                ),
-                # Calculate conversation metrics for both inbound and outbound calls
-                workflow.execute_activity(
-                    "calculate_conversation_metrics",
-                    CalculateConversationMetricsInput(
-                        call_id=input.call_id,
-                        is_outbound=self._is_outbound,
-                        provider=self._provider,
-                        # When the customer's account holds the call data (SIP
-                        # outbound), transcript reads must dispatch to the
-                        # customer's engine. Web bridge / inbound keep the system
-                        # provider, so leave it unset there.
-                        client_provider=(
-                            self._client_provider
-                            if self._is_outbound
-                            and not self._initiate_provider_data.get("bridge_type")
-                            else None
+            trust = workflow.patched(_CALL_RESULT_TRUST_PATCH)
+            trust_result = trust and (
+                vapi_result or workflow.patched(_ALL_PROVIDER_RESULT_TRUST_PATCH)
+            )
+            if trust_result:
+                # A call result counts only when this run's read returned the
+                # initiated call id. Anything else is unavailable: billed on the
+                # monitored duration, with nothing derived from it.
+                expected_id = self._provider_call_id or ""
+                verified = bool(
+                    expected_id
+                    and fetch_error is None
+                    and fetch_persist_result.success
+                    and fetch_persist_result.verified_provider_call_id == expected_id
+                )
+                if not verified:
+                    if fetch_error is not None and not _is_unavailable_result_read(
+                        fetch_error
+                    ):
+                        raise fetch_error
+                    await self._deduct_call_cost(input)
+                    return await self._fail(
+                        input,
+                        (
+                            _RESULT_UNVERIFIED
+                            if fetch_error is None and fetch_persist_result.success
+                            else _RESULT_UNAVAILABLE
                         ),
-                    ),
-                    start_to_close_timeout=timedelta(minutes=2),
-                    retry_policy=DB_RETRY_POLICY,
-                    task_queue=QUEUE_L,
-                ),
-            ]
+                        result_storage_failed=True,
+                    )
+                await self._process_verified_result(input, prepare_result, expected_id)
+            else:
+                if fetch_error is not None and not (
+                    isinstance(fetch_error.cause, ApplicationError)
+                    and fetch_error.cause.type == "VapiCallDataFetchError"
+                    and workflow.patched(_REQUIRE_CALL_DATA_PATCH)
+                ):
+                    raise fetch_error
 
-            # Fetch client's call data from their provider account.
-            # Needed for: outbound calls, inbound with tool eval, and web
-            # bridge calls (to get provider-native system metrics like
-            # endpointing, transcriber, model, voice latencies).
-            if workflow.patched("fetch-client-data-for-web-bridge"):
-                _is_web_bridge = bool(self._initiate_provider_data.get("bridge_type"))
-                if (
-                    self._is_outbound
-                    or _is_web_bridge
-                    or (
+                # ========================================
+                # PHASE 5: POST-PERSISTENCE TASKS (PARALLEL)
+                # ========================================
+                # Run these fast tasks in parallel after persist_call_result:
+                # - deduct_call_cost: Cost deduction
+                # - calculate_conversation_metrics: Conversation metrics (both inbound/outbound)
+                # - fetch_client_call_data: Client's call data (outbound only, if applicable)
+                # Note: update_call_status is called after CSAT calculation completes
+
+                # Build list of parallel tasks to await
+                parallel_tasks = [
+                    # Deduct actual cost from organization
+                    workflow.execute_activity(
+                        "deduct_call_cost",
+                        DeductCostInput(
+                            call_id=input.call_id,
+                            org_id=input.org_id,
+                            cost=0,  # Activity will calculate from call duration
+                        ),
+                        start_to_close_timeout=timedelta(minutes=1),
+                        retry_policy=DB_RETRY_POLICY,
+                        task_queue=QUEUE_L,
+                    ),
+                    # Calculate conversation metrics for both inbound and outbound calls
+                    workflow.execute_activity(
+                        "calculate_conversation_metrics",
+                        CalculateConversationMetricsInput(
+                            call_id=input.call_id,
+                            is_outbound=self._is_outbound,
+                            provider=self._provider,
+                            # When the customer's account holds the call data (SIP
+                            # outbound), transcript reads must dispatch to the
+                            # customer's engine. Web bridge / inbound keep the system
+                            # provider, so leave it unset there.
+                            client_provider=(
+                                self._client_provider
+                                if self._is_outbound
+                                and not self._initiate_provider_data.get("bridge_type")
+                                else None
+                            ),
+                        ),
+                        start_to_close_timeout=timedelta(minutes=2),
+                        retry_policy=DB_RETRY_POLICY,
+                        task_queue=QUEUE_L,
+                    ),
+                ]
+
+                # Fetch client's call data from their provider account.
+                # Needed for: outbound calls, inbound with tool eval, and web
+                # bridge calls (to get provider-native system metrics like
+                # endpointing, transcriber, model, voice latencies).
+                if workflow.patched("fetch-client-data-for-web-bridge"):
+                    _is_web_bridge = bool(
+                        self._initiate_provider_data.get("bridge_type")
+                    )
+                    if (
+                        self._is_outbound
+                        or _is_web_bridge
+                        or (
+                            prepare_result.enable_tool_evaluation
+                            and prepare_result.client_uses_own_provider
+                        )
+                    ):
+                        parallel_tasks.append(
+                            self._fetch_and_persist_client_data(input, prepare_result)
+                        )
+                elif workflow.patched("fetch-client-data-for-inbound-tool-eval"):
+                    if self._is_outbound or (
                         prepare_result.enable_tool_evaluation
                         and prepare_result.client_uses_own_provider
-                    )
+                    ):
+                        parallel_tasks.append(
+                            self._fetch_and_persist_client_data(input, prepare_result)
+                        )
+                else:
+                    if self._is_outbound:
+                        parallel_tasks.append(
+                            self._fetch_and_persist_client_data(input, prepare_result)
+                        )
+
+                # Wait for all fast parallel tasks to complete
+                # Use return_exceptions=True so one failure doesn't cancel others
+                results = await asyncio.gather(*parallel_tasks, return_exceptions=True)
+
+                # Log any failures but don't fail the workflow
+                for i, result in enumerate(results):
+                    if isinstance(result, Exception):
+                        task_names = ["deduct_call_cost", "metrics_calculation"]
+                        task_name = (
+                            task_names[i] if i < len(task_names) else f"task_{i}"
+                        )
+                        workflow.logger.warning(
+                            f"Post-persistence task '{task_name}' failed for call {input.call_id}: {result}"
+                        )
+
+                # The call took place, so keep usage accounting even on a failed fetch.
+                if not fetch_persist_result.success and workflow.patched(
+                    _REQUIRE_CALL_DATA_PATCH
                 ):
-                    parallel_tasks.append(
-                        self._fetch_and_persist_client_data(input, prepare_result)
+                    return await self._fail(
+                        input,
+                        "Could not fetch or store the call result.",
+                        result_storage_failed=True,
                     )
-            elif workflow.patched("fetch-client-data-for-inbound-tool-eval"):
-                if self._is_outbound or (
-                    prepare_result.enable_tool_evaluation
-                    and prepare_result.client_uses_own_provider
-                ):
-                    parallel_tasks.append(
-                        self._fetch_and_persist_client_data(input, prepare_result)
-                    )
-            else:
-                if self._is_outbound:
-                    parallel_tasks.append(
-                        self._fetch_and_persist_client_data(input, prepare_result)
-                    )
-
-            # Wait for all fast parallel tasks to complete
-            # Use return_exceptions=True so one failure doesn't cancel others
-            results = await asyncio.gather(*parallel_tasks, return_exceptions=True)
-
-            # Log any failures but don't fail the workflow
-            for i, result in enumerate(results):
-                if isinstance(result, Exception):
-                    task_names = ["deduct_call_cost", "metrics_calculation"]
-                    task_name = task_names[i] if i < len(task_names) else f"task_{i}"
-                    workflow.logger.warning(
-                        f"Post-persistence task '{task_name}' failed for call {input.call_id}: {result}"
-                    )
-
-            # The call took place, so keep usage accounting even on a failed fetch.
-            if not fetch_persist_result.success and workflow.patched(
-                _REQUIRE_CALL_DATA_PATCH
-            ):
-                return await self._fail(
-                    input,
-                    "Could not fetch or store the call result.",
-                    result_storage_failed=True,
-                )
 
             # ========================================
             # PHASE 6: EVALUATION (CSAT + Evals in parallel)
@@ -1073,22 +1194,47 @@ class CallExecutionWorkflow:
         self._system_phone_number_id = phone_data.phone_number_id
         self._phone_granted = True
 
+    def _prepare_livekit_monitoring(self, room_sid: str) -> None:
+        """Bind monitoring to the active room and clear a stale pre-monitoring signal.
+
+        A signal is stale only when it names another room than the active one.
+        One that names no room (or arrives before the room is known) cannot be
+        told apart from this call's own end, so it is kept: dropping it would
+        leave the call unmeasured and unbilled until the monitoring cap.
+        """
+        self._active_room_sid = room_sid
+        if (
+            self._call_ended
+            and room_sid
+            and self._call_ended_room_sid
+            and self._call_ended_room_sid != room_sid
+        ):
+            self._call_ended = False
+            self._call_ended_status = ""
+            self._call_ended_duration = 0
+            self._call_ended_reason = ""
+            self._call_ended_room_sid = ""
+
     @workflow.signal
     async def call_ended(
         self,
         status: str,
         duration_seconds: int = 0,
         end_reason: str = "",
+        room_sid: str = "",
     ):
         """Signal from LiveKit webhook that the call has ended.
 
         Replaces polling-based monitoring for LiveKit provider.
         Webhook → API → Temporal signal → workflow continues.
         """
+        if self._active_room_sid and room_sid and room_sid != self._active_room_sid:
+            return
         self._call_ended = True
         self._call_ended_status = status
         self._call_ended_duration = duration_seconds
         self._call_ended_reason = end_reason
+        self._call_ended_room_sid = room_sid
 
     # ========================================
     # QUERIES
@@ -1326,6 +1472,18 @@ class CallExecutionWorkflow:
                 error=str(e),
             )
 
+    @staticmethod
+    def _is_cancellation_error(exc: BaseException) -> bool:
+        """Return True if ``exc`` represents a Temporal or asyncio cancellation."""
+        if isinstance(exc, asyncio.CancelledError):
+            return True
+        try:
+            from temporalio.exceptions import is_cancelled_exception
+
+            return bool(is_cancelled_exception(exc))
+        except ImportError:
+            return False
+
     async def _fail(
         self,
         input: CallExecutionInput,
@@ -1335,6 +1493,7 @@ class CallExecutionWorkflow:
     ) -> CallExecutionOutput:
         """Mark workflow as failed and update database."""
         self._status = CallExecutionModel.CallStatus.FAILED
+        cancelled_during_cleanup = False
 
         # After a storage failure, finalize both rows without redoing provider writes.
         try:
@@ -1350,10 +1509,15 @@ class CallExecutionWorkflow:
                 retry_policy=DB_RETRY_POLICY,
                 task_queue=QUEUE_S,
             )
-        except Exception as e:
-            workflow.logger.warning(
-                f"Failed to update call status to FAILED for {input.call_id}: {str(e)}"
-            )
+        except BaseException as e:
+            if self._is_cancellation_error(e):
+                cancelled_during_cleanup = True
+            elif isinstance(e, Exception):
+                workflow.logger.warning(
+                    f"Failed to update call status to FAILED for {input.call_id}: {str(e)}"
+                )
+            else:
+                raise
 
         # Release resources if acquired and not already released
         # Also release if slot was requested but not yet granted (removes from dispatcher pending queue)
@@ -1400,14 +1564,17 @@ class CallExecutionWorkflow:
         if release_tasks:
             results = await asyncio.gather(*release_tasks, return_exceptions=True)
             for result in results:
-                if isinstance(result, Exception):
-                    workflow.logger.warning(
-                        f"Failed to release resource for call {input.call_id}: {str(result)}"
-                    )
+                if isinstance(result, BaseException):
+                    if self._is_cancellation_error(result):
+                        cancelled_during_cleanup = True
+                    else:
+                        workflow.logger.warning(
+                            f"Failed to release resource for call {input.call_id}: {str(result)}"
+                        )
                     # Don't mark as released if it failed — stale slot reaper will clean up
 
             # Only mark released if no exceptions
-            if not any(isinstance(r, Exception) for r in results):
+            if not any(isinstance(r, BaseException) for r in results):
                 self._slot_released = True
                 self._phone_released = True
             else:
@@ -1428,9 +1595,9 @@ class CallExecutionWorkflow:
                     )
                     else -1
                 )
-                if slot_idx >= 0 and not isinstance(results[slot_idx], Exception):
+                if slot_idx >= 0 and not isinstance(results[slot_idx], BaseException):
                     self._slot_released = True
-                if phone_idx >= 0 and not isinstance(results[phone_idx], Exception):
+                if phone_idx >= 0 and not isinstance(results[phone_idx], BaseException):
                     self._phone_released = True
         else:
             self._slot_released = True
@@ -1439,6 +1606,7 @@ class CallExecutionWorkflow:
         # Persist failed status to database (updates CallExecution and CreateCallExecution)
         fetch_persist_result: FetchAndPersistCallResultOutput | None = None
         if not result_storage_failed:
+            vapi_result = self._result_owner_is_vapi()
             try:
                 fetch_persist_result = await workflow.execute_activity(
                     "fetch_and_persist_call_result",
@@ -1456,17 +1624,35 @@ class CallExecutionWorkflow:
                         client_provider=self._client_provider,
                         end_reason=error,
                         provider_data=self._initiate_provider_data,
+                        provider_config=(
+                            self._result_provider_config if vapi_result else {}
+                        ),
                     ),
-                    start_to_close_timeout=timedelta(minutes=2),
+                    start_to_close_timeout=(
+                        _CLEANUP_READ_ATTEMPT_TIMEOUT
+                        if vapi_result
+                        else timedelta(minutes=2)
+                    ),
+                    schedule_to_close_timeout=(
+                        _CLEANUP_READ_WINDOW if vapi_result else None
+                    ),
                     heartbeat_timeout=timedelta(minutes=1),
-                    retry_policy=DB_RETRY_POLICY,
+                    retry_policy=(
+                        RESULT_READ_RETRY_POLICY if vapi_result else DB_RETRY_POLICY
+                    ),
                     task_queue=QUEUE_L,
                     result_type=FetchAndPersistCallResultOutput,
                 )
             # Best-effort cleanup after a failure: the call is already failing, so a
-            # failed status write is logged and the workflow carries on, as before.
-            except Exception:  # noqa: BLE001
-                workflow.logger.warning("Failed to persist data for a failed call")
+            # failed status write is logged and the workflow carries on, as before,
+            # unless a cancellation arrived during cleanup.
+            except BaseException as persist_exc:
+                if self._is_cancellation_error(persist_exc):
+                    cancelled_during_cleanup = True
+                elif isinstance(persist_exc, Exception):
+                    workflow.logger.warning("Failed to persist data for a failed call")
+                else:
+                    raise
 
         # Persist explicit skipped outcomes for failed calls so UI can render
         # non-empty cells with reason (instead of blank/error ambiguity).
@@ -1498,10 +1684,18 @@ class CallExecutionWorkflow:
                     retry_policy=DB_RETRY_POLICY,
                     task_queue=QUEUE_S,
                 )
-            except Exception as outcome_error:
-                workflow.logger.warning(
-                    f"Failed to persist skipped outcomes for failed call {input.call_id}: {str(outcome_error)}"
-                )
+            except BaseException as outcome_error:
+                if self._is_cancellation_error(outcome_error):
+                    cancelled_during_cleanup = True
+                elif isinstance(outcome_error, Exception):
+                    workflow.logger.warning(
+                        f"Failed to persist skipped outcomes for failed call {input.call_id}: {str(outcome_error)}"
+                    )
+                else:
+                    raise
+
+        if cancelled_during_cleanup:
+            return await self._handle_cancellation(input)
 
         # Signal parent workflow that this call failed
         try:
@@ -1517,10 +1711,15 @@ class CallExecutionWorkflow:
                 retry_policy=SIGNAL_RETRY_POLICY,
                 task_queue=QUEUE_L,
             )
-        except Exception as e:
-            workflow.logger.warning(
-                f"Failed to signal parent for failed call {input.call_id}: {str(e)}"
-            )
+        except BaseException as e:
+            if self._is_cancellation_error(e):
+                return await self._handle_cancellation(input)
+            if isinstance(e, Exception):
+                workflow.logger.warning(
+                    f"Failed to signal parent for failed call {input.call_id}: {str(e)}"
+                )
+            else:
+                raise
 
         return CallExecutionOutput(
             status=CallExecutionModel.CallStatus.FAILED,
@@ -1528,6 +1727,129 @@ class CallExecutionWorkflow:
             provider_call_id=self._provider_call_id,
             error=error,
         )
+
+    def _result_owner_is_vapi(self) -> bool:
+        """Whether a Vapi account owns the call result.
+
+        SIP outbound results belong to the customer's provider; bridge and
+        inbound results belong to the system provider.
+        """
+        bridge_type = self._initiate_provider_data.get("bridge_type")
+        uses_client_account = self._is_outbound and not bridge_type
+        owner = self._client_provider if uses_client_account else self._provider
+        return owner == ProviderChoices.VAPI.value
+
+    async def _deduct_call_cost(self, input: CallExecutionInput) -> None:
+        """Bill the duration stored on the row; a failed deduct is logged only."""
+        try:
+            await workflow.execute_activity(
+                "deduct_call_cost",
+                DeductCostInput(
+                    call_id=input.call_id,
+                    org_id=input.org_id,
+                    cost=0,  # Activity will calculate from call duration
+                ),
+                start_to_close_timeout=timedelta(minutes=1),
+                retry_policy=DB_RETRY_POLICY,
+                task_queue=QUEUE_L,
+            )
+        except ActivityError as exc:
+            workflow.logger.warning(
+                "deduct_call_cost failed for call %s: %s", input.call_id, exc
+            )
+
+    async def _process_verified_result(
+        self,
+        input: CallExecutionInput,
+        prepare_result: PrepareCallOutput,
+        expected_id: str,
+    ) -> None:
+        """Bill and derive from a verified Vapi result before evaluation.
+
+        Deduct and metrics run together; the customer leg is enriched only after
+        metrics finish, so metrics always read the initiated call's payload.
+        """
+        bridge_type = self._initiate_provider_data.get("bridge_type")
+        uses_client_account = self._is_outbound and not bridge_type
+        metrics_results = await asyncio.gather(
+            self._deduct_call_cost(input),
+            workflow.execute_activity(
+                "calculate_conversation_metrics",
+                CalculateConversationMetricsInput(
+                    call_id=input.call_id,
+                    is_outbound=self._is_outbound,
+                    provider=self._provider,
+                    client_provider=(
+                        self._client_provider if uses_client_account else None
+                    ),
+                    expected_provider_call_id=expected_id,
+                ),
+                start_to_close_timeout=timedelta(minutes=2),
+                retry_policy=DB_RETRY_POLICY,
+                task_queue=QUEUE_L,
+            ),
+            return_exceptions=True,
+        )
+        if isinstance(metrics_results[1], Exception):
+            workflow.logger.warning(
+                "Metrics calculation failed for call %s: %s",
+                input.call_id,
+                metrics_results[1],
+            )
+
+        # Outbound calls, web bridge calls and inbound calls with tool
+        # evaluation on the customer's own account have a customer leg.
+        if not (
+            self._is_outbound
+            or bridge_type
+            or (
+                prepare_result.enable_tool_evaluation
+                and prepare_result.client_uses_own_provider
+            )
+        ):
+            return
+        try:
+            client_data = await workflow.execute_activity(
+                "fetch_verified_client_call_data",
+                FetchClientCallInput(
+                    call_id=input.call_id,
+                    call_type=(
+                        CallType.OUTBOUND.value
+                        if self._is_outbound
+                        else CallType.INBOUND.value
+                    ),
+                    client_provider=self._client_provider,
+                    client_api_key=prepare_result.client_api_key,
+                    client_assistant_id=prepare_result.client_assistant_id,
+                    customer_phone_number=(
+                        self._system_phone_number
+                        if self._is_outbound
+                        else prepare_result.customer_phone_number
+                    ),
+                    system_assistant_id=self._system_assistant_id,
+                    system_phone_number=self._system_phone_number,
+                    system_phone_number_id=self._system_phone_number_id,
+                    expected_provider_call_id=expected_id,
+                    read_initiated_call=uses_client_account,
+                ),
+                start_to_close_timeout=timedelta(minutes=10),
+                heartbeat_timeout=timedelta(minutes=2),
+                retry_policy=PROVIDER_RETRY_POLICY,
+                task_queue=QUEUE_XL,
+                result_type=FetchClientCallOutput,
+            )
+        except ActivityError as exc:
+            # A lost enrichment only leaves the customer-side fields empty.
+            workflow.logger.warning(
+                "Client call enrichment failed for call %s: %s", input.call_id, exc
+            )
+            return
+        if not client_data.success:
+            workflow.logger.warning(
+                "Client call enrichment skipped for call %s: %s",
+                input.call_id,
+                client_data.error,
+            )
 
     async def _fetch_and_persist_client_data(
         self, input: CallExecutionInput, prepare_result: PrepareCallOutput
@@ -1644,6 +1966,7 @@ class CallExecutionWorkflow:
 
         if workflow.patched("livekit-cancel-cleanup"):
             # New path: persist status + clean up provider resources (LiveKit room/egress)
+            vapi_result = self._result_owner_is_vapi()
             try:
                 await workflow.execute_activity(
                     "fetch_and_persist_call_result",
@@ -1661,10 +1984,22 @@ class CallExecutionWorkflow:
                         client_provider=self._client_provider,
                         end_reason="cancelled",
                         provider_data=self._initiate_provider_data,
+                        provider_config=(
+                            self._result_provider_config if vapi_result else {}
+                        ),
                     ),
-                    start_to_close_timeout=timedelta(minutes=2),
+                    start_to_close_timeout=(
+                        _CLEANUP_READ_ATTEMPT_TIMEOUT
+                        if vapi_result
+                        else timedelta(minutes=2)
+                    ),
+                    schedule_to_close_timeout=(
+                        _CLEANUP_READ_WINDOW if vapi_result else None
+                    ),
                     heartbeat_timeout=timedelta(minutes=1),
-                    retry_policy=DB_RETRY_POLICY,
+                    retry_policy=(
+                        RESULT_READ_RETRY_POLICY if vapi_result else DB_RETRY_POLICY
+                    ),
                     task_queue=QUEUE_L,
                     result_type=FetchAndPersistCallResultOutput,
                 )

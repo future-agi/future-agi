@@ -269,7 +269,12 @@ const WORKFLOWS = {
     concurrency: BY_REF,
     notice: true,
     gate: null,
-    heavy: ["standalone-install", "distributed-install", "upgrade"],
+    heavy: [
+      "standalone-install",
+      "distributed-install",
+      "upgrade",
+      "standalone-compose-default-smoke",
+    ],
     light: ["changes", "standalone-unit"],
     derived: {},
     elsewhere: {},
@@ -627,8 +632,12 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
 // a draft's run is already the full run).
 test("agentcc-gateway-ci.yml: not draft-gated, by decision", () => {
   const workflow = load("agentcc-gateway-ci.yml");
-  assert.equal(workflow.on.pull_request.types, undefined);
-  assert.deepEqual(Object.keys(workflow.jobs), ["gateway"]);
+  assert.equal(workflow.on.pull_request?.types, undefined);
+  assert.deepEqual(Object.keys(workflow.jobs), [
+    "changes",
+    "gateway",
+    "gateway-pass",
+  ]);
   const { gateway } = workflow.jobs;
   assert.ok(!flat(gateway.if).includes("pull_request.draft"), flat(gateway.if));
   assert.ok(

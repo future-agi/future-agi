@@ -1,0 +1,605 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.keycdn.com/api",
+    "sha256": "5f264577de82fb4f7796bea27be8913b9d6c7de3f6fd38cccaa5e81e9689fcd5"
+  },
+  "tools": [
+    {
+      "name": "list_keycdn_zones",
+      "title": "List KeyCDN keycdn zones",
+      "description": "Retrieve a paginated list of keycdn zones from KeyCDN.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/zones.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum keycdn zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_keycdn_zone",
+      "title": "Get KeyCDN keycdn zone",
+      "description": "Fetch full details for one KeyCDN keycdn zone by zone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/zones.json/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "description": "KeyCDN keycdn zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_keycdn_zone",
+      "title": "Create KeyCDN keycdn zone",
+      "description": "Create a new keycdn zone record in KeyCDN.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/zones.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Zone identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "pull or push"
+          },
+          "originurl": {
+            "type": "string",
+            "description": "Origin URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_keycdn_zone",
+      "title": "Update KeyCDN keycdn zone",
+      "description": "Update fields on an existing KeyCDN keycdn zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/zones.json/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "description": "KeyCDN keycdn zone identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Zone identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "pull or push"
+          },
+          "originurl": {
+            "type": "string",
+            "description": "Origin URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_keycdn_zone",
+      "title": "Delete KeyCDN keycdn zone",
+      "description": "Permanently delete a keycdn zone from KeyCDN.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/zones.json/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "description": "KeyCDN keycdn zone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_keycdn_aliases",
+      "title": "List KeyCDN keycdn aliases",
+      "description": "Retrieve a paginated list of keycdn aliases from KeyCDN.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/zonealiases.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum keycdn aliases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_keycdn_alias",
+      "title": "Get KeyCDN keycdn alias",
+      "description": "Fetch full details for one KeyCDN keycdn alias by alias_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/zonealiases.json/{alias_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alias_id": {
+            "type": "string",
+            "description": "KeyCDN keycdn alias identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "alias_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_keycdn_alias",
+      "title": "Create KeyCDN keycdn alias",
+      "description": "Create a new keycdn alias record in KeyCDN.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/zonealiases.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "integer",
+            "description": "Parent zone ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom CNAME hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "zone_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_keycdn_alias",
+      "title": "Delete KeyCDN keycdn alias",
+      "description": "Permanently delete a keycdn alias from KeyCDN.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/zonealiases.json/{alias_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alias_id": {
+            "type": "string",
+            "description": "KeyCDN keycdn alias identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "alias_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_keycdn_referrers",
+      "title": "List KeyCDN keycdn referrers",
+      "description": "Retrieve a paginated list of keycdn referrers from KeyCDN.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/zonereferrers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum keycdn referrers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_keycdn_referrer",
+      "title": "Get KeyCDN keycdn referrer",
+      "description": "Fetch full details for one KeyCDN keycdn referrer by referrer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/zonereferrers.json/{referrer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "referrer_id": {
+            "type": "string",
+            "description": "KeyCDN keycdn referrer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "referrer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_keycdn_referrer",
+      "title": "Create KeyCDN keycdn referrer",
+      "description": "Create a new keycdn referrer record in KeyCDN.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/zonereferrers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "integer",
+            "description": "Parent zone ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Allowed referrer domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "zone_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_keycdn_referrer",
+      "title": "Delete KeyCDN keycdn referrer",
+      "description": "Permanently delete a keycdn referrer from KeyCDN.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/zonereferrers.json/{referrer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "referrer_id": {
+            "type": "string",
+            "description": "KeyCDN keycdn referrer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "referrer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_keycdn_reports",
+      "title": "List KeyCDN keycdn reports",
+      "description": "Retrieve a paginated list of keycdn reports from KeyCDN.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/reports/traffic.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum keycdn reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_keycdn_report",
+      "title": "Get KeyCDN keycdn report",
+      "description": "Fetch full details for one KeyCDN keycdn report by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/reports/traffic.json/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "KeyCDN keycdn report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_keycdn_zone",
+      "title": "Purge entire KeyCDN zone",
+      "description": "Purge all cached edge objects in a KeyCDN zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "GET",
+        "path": "/zones/purge/{zone_id}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "integer",
+            "description": "KeyCDN zone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_keycdn_urls",
+      "title": "Purge KeyCDN URLs",
+      "description": "Purge specific asset URLs from a KeyCDN pull zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/zones/purgeurl/{zone_id}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "integer",
+            "description": "KeyCDN zone ID"
+          },
+          "urls": {
+            "type": "array",
+            "description": "Relative paths to purge",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.keycdn.com",
+        "required": [
+          "zone_id",
+          "urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -85,6 +85,70 @@ export const TYPE_CONFIG = {
   },
 };
 
+// OTel SpanKind enum values are transport/execution roles, not FI span types.
+const OTEL_SPAN_KINDS = new Set([
+  "internal",
+  "server",
+  "client",
+  "producer",
+  "consumer",
+]);
+
+const KNOWN_FI_SPAN_KINDS = new Set(
+  Object.keys(TYPE_CONFIG).filter(
+    (key) => key !== "unknown" && !OTEL_SPAN_KINDS.has(key),
+  ),
+);
+
+const FI_SPAN_KIND_ATTR_KEYS = [
+  "fi.span.kind",
+  "gen_ai.span.kind",
+  "openinference.span.kind",
+];
+
+function normalizeSpanKind(raw, { preserveCase = false } = {}) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (!lower || !KNOWN_FI_SPAN_KINDS.has(lower)) return null;
+  return preserveCase ? trimmed : lower;
+}
+
+/**
+ * Resolve a span's FI kind from `observation_type`, `span_kind`, or FI /
+ * GenAI / OpenInference span-kind attributes, restricted to spanTypeConfig's
+ * known FI span types. Ignores OTel SpanKind values (INTERNAL, SERVER, CLIENT,
+ * PRODUCER, CONSUMER) and returns null when none is present.
+ */
+export const resolveSpanKind = (span) => {
+  if (!span || typeof span !== "object") return null;
+  const direct =
+    normalizeSpanKind(span.observation_type, { preserveCase: true }) ||
+    normalizeSpanKind(span.span_kind);
+  if (direct) return direct;
+
+  let attrs = span.span_attributes || span.eval_attributes;
+  if (typeof attrs === "string") {
+    try {
+      attrs = JSON.parse(attrs);
+    } catch {
+      attrs = null;
+    }
+  }
+  if (attrs && typeof attrs === "object") {
+    for (const key of FI_SPAN_KIND_ATTR_KEYS) {
+      const found = normalizeSpanKind(attrs[key]);
+      if (found) return found;
+    }
+    const nested =
+      normalizeSpanKind(attrs?.fi?.span?.kind) ||
+      normalizeSpanKind(attrs?.gen_ai?.span?.kind) ||
+      normalizeSpanKind(attrs?.openinference?.span?.kind);
+    if (nested) return nested;
+  }
+  return null;
+};
+
 export const getTypeConfig = (type) =>
   TYPE_CONFIG[(type || "").toLowerCase()] || TYPE_CONFIG.unknown;
 

@@ -19,6 +19,7 @@ class AgentFixRun(BaseModel):
         NO_IMPROVEMENT = "no_improvement", "No safe improvement"
         NOT_REPRODUCED = "not_reproduced", "Could not reproduce"
         OUT_OF_BUDGET = "out_of_budget", "Stopped at budget"
+        OUT_OF_TIME = "out_of_time", "Stopped at time limit"
         STOPPED = "stopped", "Stopped"
         FAILED = "failed", "Failed"
         # Even with variations of its failing cases, too few failed to prove a fix.
@@ -29,14 +30,16 @@ class AgentFixRun(BaseModel):
         DISMISSED = "dismissed", "Dismissed"
 
     ACTIVE_STATES = (State.QUEUED, State.RUNNING, State.STOPPING)
+    PAUSE_STATES = (State.OUT_OF_BUDGET, State.OUT_OF_TIME)
     # The endings an Epoch can reach before any check of a candidate's change: a
     # failure, the platform's or the agent's, a baseline that passed when measured
-    # again, the budget, a stop (a person's own included), or too few failing cases.
+    # again, the budget or time limit, a stop (a person's own included), or too few failing cases.
     UNCHECKED_ENDINGS = frozenset(
         {
             State.FAILED,
             State.NOT_REPRODUCED,
             State.OUT_OF_BUDGET,
+            State.OUT_OF_TIME,
             State.STOPPED,
             State.TOO_FEW_CASES,
         }
@@ -306,5 +309,33 @@ class AgentFixIssueJob(BaseModel):
         indexes = [
             models.Index(
                 fields=["environment", "-created_at"], name="idx_issue_job_env_created"
+            ),
+        ]
+
+
+class AgentFixEvalTopUp(BaseModel):
+    """What a fix's winner billed grading a check run it neither started nor adopted: a
+    baseline an earlier fix's winner claimed, topped up with the verdicts it lacks. The run's
+    ``fix_eval_cost_usd`` still holds every eval it billed; these rows are the part its owner
+    does not pay, each charged to the fix whose winner queued it."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    fix_run = models.ForeignKey(
+        AgentFixRun, on_delete=models.CASCADE, related_name="eval_top_ups"
+    )
+    run = models.ForeignKey(
+        "simulate.HostedHarnessJob",
+        on_delete=models.CASCADE,
+        related_name="eval_top_ups",
+    )
+    eval_cost_usd = models.DecimalField(
+        max_digits=10, decimal_places=4, default=0, db_default=0
+    )
+
+    class Meta:
+        db_table = "simulate_agent_fix_eval_top_up"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["fix_run", "run"], name="uniq_agent_fix_eval_top_up"
             ),
         ]

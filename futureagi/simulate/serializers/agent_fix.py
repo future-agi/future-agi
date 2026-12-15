@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
@@ -139,8 +140,26 @@ class AgentFixLaunchSerializer(serializers.Serializer):
     )
     # The most the agent may spend per conversation, in US dollars; none by default.
     cost_limit_usd = serializers.FloatField(required=False, allow_null=True)
+    # Optional proposer (engine) model chosen from settings.AGENT_FIX_ENGINE_MODELS.
+    proposer_model = serializers.CharField(
+        max_length=200, required=False, allow_null=True, default=None
+    )
     # Email the caller once when this Epoch finishes.
     notify_me = serializers.BooleanField(required=False, default=False)
+
+    def validate_proposer_model(self, value):
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        allowed = list(getattr(settings, "AGENT_FIX_ENGINE_MODELS", ()) or ())
+        if cleaned not in allowed:
+            raise serializers.ValidationError(
+                f"proposer_model {cleaned!r} is not an allowed engine model. "
+                f"Allowed models: {', '.join(allowed) if allowed else 'none configured'}."
+            )
+        return cleaned
 
     def validate_cost_limit_usd(self, value):
         if value is not None and not (math.isfinite(value) and value > 0):
@@ -265,6 +284,9 @@ class AgentFixRequestSerializer(serializers.Serializer):
     # What the fix is held to beyond the scenarios. A fix started before these existed
     # reads as FixRequest reads it: untraced, so its lock and cost limit are not verified.
     allowed_models = serializers.ListField(child=serializers.CharField(), default=list)
+    proposer_model = serializers.CharField(
+        allow_null=True, required=False, default=None
+    )
     reply_latency_margin_pct = serializers.IntegerField(default=MARGIN_PCT_DEFAULT)
     cost_margin_pct = serializers.IntegerField(default=MARGIN_PCT_DEFAULT)
     cost_limit_usd = serializers.FloatField(allow_null=True, default=None)
@@ -1234,7 +1256,9 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
 class AgentFixListEnvironmentSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
-    agent_type = serializers.CharField(help_text="``voice`` or ``chat``.")
+    agent_type = serializers.CharField(
+        allow_null=True, help_text="``voice`` or ``chat``."
+    )
 
 
 class AgentFixRunListSerializer(serializers.Serializer):
@@ -1281,8 +1305,20 @@ class AgentFixNotifyResponseSerializer(serializers.Serializer):
 
 
 class AgentFixContinueSerializer(serializers.Serializer):
-    budget_credits = serializers.IntegerField(min_value=1, max_value=BUDGET_CREDITS_MAX)
+    budget_credits = serializers.IntegerField(
+        min_value=1, max_value=BUDGET_CREDITS_MAX, required=False, allow_null=True
+    )
+    extra_minutes = serializers.IntegerField(
+        min_value=1, max_value=MAX_MINUTES_MAX, required=False, allow_null=True
+    )
     notify_me = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if attrs.get("budget_credits") is None and attrs.get("extra_minutes") is None:
+            raise serializers.ValidationError(
+                "Specify budget_credits, extra_minutes, or both."
+            )
+        return attrs
 
 
 class AgentFixRecheckRequestSerializer(serializers.Serializer):
@@ -1325,6 +1361,20 @@ class AgentFixCheckRunRequestSerializer(serializers.Serializer):
 
 class AgentFixCheckRunCreatedSerializer(serializers.Serializer):
     run_id = serializers.UUIDField()
+
+
+class AgentFixCheckRunCancelRequestSerializer(serializers.Serializer):
+    reason = serializers.CharField(
+        max_length=64,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+
+
+class AgentFixCheckRunCancelResponseSerializer(serializers.Serializer):
+    run_id = serializers.UUIDField()
+    state = serializers.ChoiceField(choices=HostedHarnessJob.State.choices)
 
 
 class AgentFixCandidateUpdateSerializer(serializers.Serializer):
@@ -1370,6 +1420,7 @@ class AgentFixEngineReportSerializer(serializers.Serializer):
     stopped_at_budget = AgentFixStoppedAtBudgetSerializer(
         required=False, allow_null=True, default=None
     )
+    checkpoint = serializers.JSONField(required=False, allow_null=True, default=None)
 
 
 class AgentFixEngineStateSerializer(serializers.Serializer):
@@ -1450,6 +1501,8 @@ class AgentFixLaunchLimitsSerializer(serializers.Serializer):
     # The failing cases a fix needs; with fewer it first writes variations of each.
     cases_min = serializers.IntegerField()
     variations_per_case = serializers.IntegerField()
+    # Upper bound per failing case when few cases must clear a larger shortfall.
+    variations_per_case_max = serializers.IntegerField(required=False)
     # Fewer failing cases than this can only end with limited validation.
     verified_cases_min = serializers.IntegerField()
     scenarios_max = serializers.IntegerField()
@@ -1461,6 +1514,18 @@ class AgentFixMustPassSummarySerializer(serializers.Serializer):
 
     total = serializers.IntegerField(min_value=0)
     rerun_with_candidate = serializers.IntegerField(min_value=0)
+
+
+class AgentFixOrgQuotasSerializer(serializers.Serializer):
+    running = serializers.IntegerField(min_value=0)
+    max_running = serializers.IntegerField()
+    queued = serializers.IntegerField(min_value=0)
+    max_queued = serializers.IntegerField()
+    monthly_runs_used = serializers.IntegerField(min_value=0)
+    monthly_runs_limit = serializers.IntegerField()
+    monthly_spend_credits = serializers.FloatField(min_value=0)
+    monthly_spend_limit_credits = serializers.IntegerField()
+    remaining_spend_credits = serializers.FloatField(allow_null=True)
 
 
 class AgentFixLaunchOptionsSerializer(serializers.Serializer):
@@ -1476,6 +1541,11 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
     surfaces = AgentFixLaunchSurfaceSerializer(many=True)
     defaults = AgentFixLaunchDefaultsSerializer()
     limits = AgentFixLaunchLimitsSerializer()
+    engine_models = serializers.SerializerMethodField()
+
+    def get_engine_models(self, obj) -> list[str]:
+        return list(getattr(settings, "AGENT_FIX_ENGINE_MODELS", ()) or ())
+
     # Set when Start must be disabled, with the reason launch would give.
     blocked = AgentFixLaunchBlockedSerializer(allow_null=True)
     # Set when a launch that first writes variations would be refused, with the reason.
@@ -1507,7 +1577,19 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
         help_text="Effective Epoch constraints configured on the agent; null when no"
         " agent version is linked.",
     )
+    quotas = AgentFixOrgQuotasSerializer(
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text="Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+    )
     must_pass_summary = serializers.SerializerMethodField()
+    excluded_without_sub_goal_count = serializers.IntegerField(
+        min_value=0,
+        required=False,
+        help_text="Scenarios in the source run that failed without any failing"
+        " sub-goal and so cannot be targeted by an Epoch.",
+    )
 
     @swagger_serializer_method(
         serializer_or_field=AgentFixMustPassSummarySerializer(allow_null=True)
