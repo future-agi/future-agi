@@ -54,7 +54,6 @@ import DecisionModelSection from "./DecisionModelSection";
 import { FagiMark, PickerRow, PickerSectionLabel } from "./ModelPickerParts";
 import useDecisionModels from "src/api/evaluations/decision-models";
 import { useDecisionJudgesEnabled } from "src/sections/common/DecisionJudges/DecisionJudgesContext";
-import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
   decisionModelLabel,
   filterDecisionGroups,
@@ -845,11 +844,9 @@ const ModelSelector = ({
   const { data: providerStatuses } = useApiKeysStatus();
   const decisionCatalog = useDecisionModels(Boolean(modelAnchor) || isJevModel);
   // The native Jev models are listed on every screen. The rest of the
-  // decision catalog is listed only where the launch switch shows decision
-  // models and the screen lists them (DecisionJudgesContext).
+  // decision catalog is listed where the screen enables it (DecisionJudgesContext).
   const decisionJudges = useDecisionJudgesEnabled();
-  const decisionCatalogShown =
-    decisionJudges && isSurfaceShown("models.decision");
+  const decisionCatalogShown = decisionJudges;
   const decisionGroups = useMemo(() => {
     // Catalog readiness uses the backend's exact workspace key resolver.
     // The older provider-status list is only a fallback for legacy Jev rows.
