@@ -1,0 +1,185 @@
+# Stripe's MCP server with an agent API key as the bearer. Stripe stops
+# accepting full-access secret keys and restricted keys without the Agent tag
+# in December 2026. Its stripe_api_read and stripe_api_write tools take any
+# Stripe API method, so per-tool policy sees only read or write.
+schema: "connector-manifest/v1#provider"
+app: stripe
+id: agent-key
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.stripe.com
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Agent API key
+      help: "A Stripe agent API key. From December 2026 Stripe MCP refuses other secret and restricted keys."
+      helpUrl: https://docs.stripe.com/mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.stripe.com/mcp
+    fetchedAt: 2026-10-20
+  - fact: auth.kind
+    url: https://docs.stripe.com/mcp
+    fetchedAt: 2026-10-20
+  - fact: auth.credentialParts
+    url: https://docs.stripe.com/mcp
+    fetchedAt: 2026-10-20
+  # "Agent-tagged keys work the same as other restricted API keys for authentication and permissions."
+  - fact: auth.credentialParts
+    url: https://docs.stripe.com/keys.md
+    fetchedAt: 2026-11-16
+  # "If you need to authenticate using bearer auth (for example, for a cross-origin request), use `-H "Authorization: Bearer <<YOUR_SECRET_KEY>>"` instead of `-u <<YOUR_SECRET_KEY>>`."
+  - fact: auth.credentialParts
+    url: https://docs.stripe.com/api/authentication.md
+    fetchedAt: 2026-11-16
+  # The authentication example uses "https://api.stripe.com/v1/charges".
+  - fact: x-gateway.proxy.baseUrl
+    url: https://docs.stripe.com/api/authentication.md
+    fetchedAt: 2026-11-16
+  # "Returns a list of your customers." The example uses curl -G (GET).
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://docs.stripe.com/api/customers/list.md
+    fetchedAt: 2026-11-16
+  # "Creates a new customer object." The example posts form data with curl -d.
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://docs.stripe.com/api/customers/create.md
+    fetchedAt: 2026-11-16
+  # "Permanently deletes a customer." The example uses curl -X DELETE.
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://docs.stripe.com/api/customers/delete.md
+    fetchedAt: 2026-11-16
+x-omega: { ossId: stripe }
+# Descriptors do not provision webhooks, signing secrets or authorized adapters.
+# These are snapshot Event payloads, not thin event notifications.
+# Vendor excerpts fetched 2026-11-16; event descriptions below are verbatim.
+# https://docs.stripe.com/webhooks
+# "Stripe uses HTTPS to send webhook events to your app as a JSON payload that includes event information."
+# "To mitigate such attacks, Stripe includes a timestamp in the `Stripe-Signature` header."
+# "The value for the prefix `t` corresponds to the timestamp, and each `v1` value corresponds to a signature."
+# "The `signed_payload` string is created by concatenating:"
+# - "The timestamp value (as a string)"
+# - "The character `.`"
+# - "The actual JSON payload (that is, the unmodified HTTP request body)"
+# "Compute an HMAC with the SHA-256 hash function."
+# "Our libraries have a default tolerance of 5 minutes between the timestamp and the current time."
+# https://docs.stripe.com/api/events/object
+# id: "Unique identifier for the object."
+# type: "Description of the event (for example, `invoice.created` or `charge.refunded`)."
+# created: "Time at which the object was created. Measured in seconds since the Unix epoch."
+triggers:
+  events:
+    - event: checkout.session.completed
+      description: "Occurs when a Checkout Session has been successfully completed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: Stripe-Signature
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: /id
+        eventTypePointer: /type
+        identitySource: payload
+        occurredAtPointer: /created
+      sources:
+        - fact: event
+          url: https://docs.stripe.com/api/events/types
+          fetchedAt: 2026-11-16
+        - fact: description
+          url: https://docs.stripe.com/api/events/types
+          fetchedAt: 2026-11-16
+        - fact: delivery
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: signature.scheme
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: signature.header
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: signature.prefix
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: signature.format
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: payload.eventIdPointer
+          url: https://docs.stripe.com/api/events/object
+          fetchedAt: 2026-11-16
+        - fact: payload.eventTypePointer
+          url: https://docs.stripe.com/api/events/object
+          fetchedAt: 2026-11-16
+        - fact: payload.identitySource
+          url: https://docs.stripe.com/api/events/object
+          fetchedAt: 2026-11-16
+        - fact: payload.occurredAtPointer
+          url: https://docs.stripe.com/api/events/object
+          fetchedAt: 2026-11-16
+    - event: payment_intent.succeeded
+      description: "Occurs when a PaymentIntent has successfully completed payment."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: Stripe-Signature
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: /id
+        eventTypePointer: /type
+        identitySource: payload
+        occurredAtPointer: /created
+      sources:
+        - fact: event
+          url: https://docs.stripe.com/api/events/types
+          fetchedAt: 2026-11-16
+        - fact: description
+          url: https://docs.stripe.com/api/events/types
+          fetchedAt: 2026-11-16
+        - fact: delivery
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: signature.scheme
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: signature.header
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: signature.prefix
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: signature.format
+          url: https://docs.stripe.com/webhooks
+          fetchedAt: 2026-11-16
+        - fact: payload.eventIdPointer
+          url: https://docs.stripe.com/api/events/object
+          fetchedAt: 2026-11-16
+        - fact: payload.eventTypePointer
+          url: https://docs.stripe.com/api/events/object
+          fetchedAt: 2026-11-16
+        - fact: payload.identitySource
+          url: https://docs.stripe.com/api/events/object
+          fetchedAt: 2026-11-16
+        - fact: payload.occurredAtPointer
+          url: https://docs.stripe.com/api/events/object
+          fetchedAt: 2026-11-16
+# Core REST methods only; agent-key permissions and approval rules still apply.
+x-gateway:
+  proxy:
+    baseUrl: https://api.stripe.com
+    allowedMethods: [GET, POST, DELETE]

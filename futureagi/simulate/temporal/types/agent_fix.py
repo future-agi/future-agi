@@ -73,6 +73,8 @@ class AgentFixLaunch:
     observation: Observation
     # The engine process in its sandbox, when one was started.
     command_id: str = ""
+    # True when waiting on shared platform sandbox capacity rather than Epoch-internal caps.
+    capacity_wait: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,17 @@ class AgentFixWatchInput:
 @dataclass(frozen=True)
 class AgentFixWatch:
     observation: Observation
+
+
+@dataclass(frozen=True)
+class AgentFixEndedSignal:
+    """Sent after a terminal AgentFixRun state commits so the workflow wakes immediately."""
+
+    # Segment counter for in-place continued Epochs; stale signals for earlier
+    # segments are ignored by newer workflow runs.
+    segment: int = 0
+    # Terminal AgentFixRun.State value that closed this segment.
+    state: str = ""
 
 
 @dataclass(frozen=True)

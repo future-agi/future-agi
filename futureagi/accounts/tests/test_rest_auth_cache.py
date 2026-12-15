@@ -11,7 +11,11 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from accounts.authentication import APIKeyAuthentication, generate_encrypted_message
+from accounts.authentication import (
+    APIKeyAuthentication,
+    decode_token,
+    generate_encrypted_message,
+)
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -93,6 +97,26 @@ def test_warm_request_uses_one_read_and_no_writes(session, user):
     assert queries[0]["sql"].lstrip().upper().startswith("SELECT")
     row.refresh_from_db()
     assert row.last_used_at == touched
+
+
+def test_read_only_scope_check_skips_cache_and_writes(session, user):
+    row, _ = session
+    token = generate_encrypted_message({"id": str(row.pk), "user_id": str(user.pk)})
+    request = Request(APIRequestFactory().get("/"))
+    with patch("accounts.authentication._AccessTokenCache.call") as cache:
+        assert decode_token(token, touch=False, scope_request=request)[0] == user
+        assert not hasattr(request, "_rest_scope_cache")
+        before = row.last_used_at
+        row.refresh_from_db()
+        assert row.last_used_at == before
+
+        row.last_used_at = timezone.now() - timedelta(days=365)
+        row.save(update_fields=["last_used_at"])
+        with pytest.raises(AuthenticationFailed, match="inactivity"):
+            decode_token(token, touch=False, scope_request=request)
+        row.refresh_from_db()
+        assert row.is_active
+        cache.assert_not_called()
 
 
 def test_token_touch_resumes_after_sixty_seconds(session):

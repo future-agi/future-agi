@@ -93,7 +93,7 @@ def uninstall(apps, schema_editor):
 
 class Migration(migrations.Migration):
     atomic = False
-    dependencies = [("accounts", "0040_invited_by_and_user_organization_set_null")]
+    dependencies = [("accounts", "0043_merge_0041_authtoken_refresh_family_and_0042")]
     operations = [
         migrations.RunSQL(
             "CREATE TABLE IF NOT EXISTS accounts_authscoperevision "

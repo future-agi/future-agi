@@ -232,15 +232,29 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     for target in targets:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
     gateway = _programs()["gateway"]
-    assert f"--config {SECRETS_DIR}/agentcc.yaml" in gateway["command"]
+    assert gateway["user"] == "appuser"
+    assert _programs()["sandbox"]["user"] == "sandbox"
+    assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
-        f'GOOGLE_APPLICATION_CREDENTIALS="{SECRETS_DIR}/vertex.json"'
-        in (gateway["environment"])
+        'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
+        in gateway["environment"]
     )
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
     assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert "chmod 700 /data " in start
+    assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
+    assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert "install -d -m 0750 -o root -g appuser /run/futureagi/secrets" in start
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/agentcc.yaml "
+        "/run/futureagi/secrets/agentcc.yaml" in start
+    )
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/vertex.json "
+        "/run/futureagi/secrets/vertex.json" in start
+    )
 
 
 def _image_healthcheck() -> str:
@@ -348,6 +362,7 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "objects",
         "bootstrap",
         "api",
+        "billing_consumer",
         "collector",
         "gateway",
         "sandbox",
@@ -456,7 +471,11 @@ def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     assert not [line for line in directives if "/tmp" in line]
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert f"> {SECRETS_DIR}/redis.conf" in start
-    assert "requirepass" in start and "umask 077" in start
+    # Redis runs as appuser: the config is service-group readable, never world.
+    assert "requirepass" in start and "umask 037" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert f"chgrp appuser {SECRETS_DIR}/redis.conf" in start
+    assert f"chmod 0640 {SECRETS_DIR}/redis.conf" in start
 
 
 def test_a_fatal_program_stops_the_container() -> None:
@@ -481,14 +500,14 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
         "FRONTEND_IMAGE",
         "FI_COLLECTOR_IMAGE",
         "AGENTCC_GATEWAY_IMAGE",
-        "TEMPORAL_IMAGE",
+        "TEMPORAL_GO_IMAGE",
         "MINIO_IMAGE",
     ):
         assert f"ARG {arg}=" in dockerfile
     assert "ARG BACKEND_IMAGE=futureagi/future-agi:latest" in dockerfile
     assert "\nFROM ${BACKEND_IMAGE}\n" in dockerfile
     # Third-party binaries that run as root are pinned by digest.
-    for arg in ("TEMPORAL_IMAGE", "MINIO_IMAGE"):
+    for arg in ("TEMPORAL_GO_IMAGE", "MINIO_IMAGE"):
         assert re.search(rf"^ARG {arg}=\S+@sha256:[0-9a-f]{{64}}$", dockerfile, re.M)
     # RLIMIT_NPROC counts a uid across the host: not postgres's 999.
     assert "useradd --system --uid 18060 " in dockerfile
@@ -506,6 +525,37 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
             assert source.rstrip("/") not in ignored, source
     for script in ("start", "after-bootstrap", "bootstrap.py"):
         assert (STANDALONE / "bin" / script).stat().st_mode & 0o111, script
+
+
+def test_standalone_temporal_is_built_with_a_patched_toolchain() -> None:
+    """OME-1935: the bundled `temporal` binary runs as root. The upstream
+    temporalio/temporal images are built with a Go release and x/net that
+    govulncheck -mode=binary reports as fixable, so the binary is built here
+    from a sha256-pinned source archive with Go >= 1.26.12 and x/net >= 0.64.0."""
+    dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
+    assert not re.search(r"^(?:ARG \w+=|FROM )temporalio/temporal:", dockerfile, re.M)
+    go_image = re.search(
+        r"^ARG TEMPORAL_GO_IMAGE=golang:(\d+)\.(\d+)\.(\d+)-alpine@sha256:[0-9a-f]{64}$",
+        dockerfile,
+        re.M,
+    )
+    assert go_image, "TEMPORAL_GO_IMAGE must name a full Go release and a digest"
+    assert tuple(int(part) for part in go_image.groups()) >= (1, 26, 12)
+    assert re.search(r"^ARG TEMPORAL_CLI_COMMIT=[0-9a-f]{40}$", dockerfile, re.M)
+    assert re.search(r"^ARG TEMPORAL_CLI_SHA256=[0-9a-f]{64}$", dockerfile, re.M)
+    xnet = re.search(
+        r"^ARG TEMPORAL_XNET_VERSION=v(\d+)\.(\d+)\.(\d+)$", dockerfile, re.M
+    )
+    assert xnet and tuple(int(part) for part in xnet.groups()) >= (0, 64, 0)
+    stage = dockerfile.split("FROM ${TEMPORAL_GO_IMAGE} AS temporal\n", 1)[1]
+    stage = stage.split("\nFROM ", 1)[0]
+    assert "sha256sum -c -" in stage
+    assert 'go get "golang.org/x/net@${TEMPORAL_XNET_VERSION}"' in stage
+    assert "GOTOOLCHAIN=local" in stage  # never silently swap the pinned Go
+    assert (
+        "COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal"
+        in dockerfile
+    )
 
 
 def test_the_standalone_image_reports_its_version_to_telemetry() -> None:
@@ -705,17 +755,101 @@ def test_start_points_google_credentials_at_the_mounted_key(
     """.env's GOOGLE_APPLICATION_CREDENTIALS is the key's path on the host;
     docker-compose.yml mounts the file at SECRETS_DIR/vertex.json."""
     key = tmp_path / "vertex.json"
+    staged_dir = tmp_path / "run-secrets"
+    staged_dir.mkdir()
     # Without a key, compose mounts /dev/null there.
     key.write_text('{"type": "service_account"}' if key_mounted else "")
-    section = _start_section(
-        f"if [ -s {SECRETS_DIR}/vertex.json ]; then", "fi\n"
-    ).replace(f"{SECRETS_DIR}/vertex.json", str(key))
+    section = (
+        _start_section(
+            f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json",
+            "\nfi\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(f"{SECRETS_DIR}/vertex.json", str(key))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
     out = _run_start_section(
         section,
         {"GOOGLE_APPLICATION_CREDENTIALS": "/Users/me/sa.json"},
-        'printf %s "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}"',
+        'printf "%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}" "$STANDALONE_VERTEX_CREDENTIALS"',
     )
-    assert out == (str(key) if key_mounted else "<unset>")
+    gac, svc = out.split("|", 1)
+    staged_key = staged_dir / "vertex.json"
+    expected_key = str(staged_key if staged_key.exists() else key)
+    assert svc == expected_key
+    assert gac == (expected_key if key_mounted else "<unset>")
+
+
+@pytest.mark.parametrize("readable_by_appuser", [False, True])
+def test_start_stages_unreadable_gateway_secrets_for_appuser(
+    tmp_path, readable_by_appuser
+) -> None:
+    """When host permissions block appuser from reading bind-mounted secrets,
+    bin/start stages 0640 root:appuser copies under /run/futureagi/secrets."""
+    secrets_dir = tmp_path / "etc-secrets"
+    secrets_dir.mkdir()
+    agentcc = secrets_dir / "agentcc.yaml"
+    vertex = secrets_dir / "vertex.json"
+    agentcc.write_text("providers: {}\n", encoding="utf-8")
+    vertex.write_text('{"type": "service_account"}\n', encoding="utf-8")
+    staged_dir = tmp_path / "run-secrets"
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    install_log = tmp_path / "install.log"
+    (bin_dir / "id").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bin_dir / "su").write_text(
+        f"#!/bin/sh\nexit {0 if readable_by_appuser else 1}\n", encoding="utf-8"
+    )
+    (bin_dir / "install").write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{install_log}"\n'
+        'if [ "$1" = "-d" ]; then\n'
+        "  shift\n"
+        '  while [ "$#" -gt 1 ]; do shift; done\n'
+        '  mkdir -p "$1"\n'
+        "else\n"
+        '  src=""\n'
+        '  while [ "$#" -gt 1 ]; do src="$1"; shift; done\n'
+        '  cp "$src" "$1"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    for tool in ("id", "su", "install"):
+        (bin_dir / tool).chmod(0o755)
+
+    section = (
+        _start_section(
+            "install -d -m 0750 -o root -g appuser /run/futureagi/secrets",
+            "\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(SECRETS_DIR, str(secrets_dir))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
+    out = _run_start_section(
+        section,
+        {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        'printf "%s|%s|%s" "$AGENTCC_CONFIG_FILE" "$STANDALONE_VERTEX_CREDENTIALS" "$GOOGLE_APPLICATION_CREDENTIALS"',
+    )
+    agentcc_env, vertex_env, gac_env = out.split("|")
+    calls = install_log.read_text(encoding="utf-8").splitlines()
+    assert f"-d -m 0750 -o root -g appuser {staged_dir}" in calls
+    if readable_by_appuser:
+        assert agentcc_env == str(agentcc)
+        assert vertex_env == str(vertex)
+        assert gac_env == str(vertex)
+        assert len(calls) == 1
+    else:
+        staged_agentcc = staged_dir / "agentcc.yaml"
+        staged_vertex = staged_dir / "vertex.json"
+        assert agentcc_env == str(staged_agentcc)
+        assert vertex_env == str(staged_vertex)
+        assert gac_env == str(staged_vertex)
+        assert staged_agentcc.read_text(encoding="utf-8") == "providers: {}\n"
+        assert (
+            staged_vertex.read_text(encoding="utf-8") == '{"type": "service_account"}\n'
+        )
+        assert f"-m 0640 -o root -g appuser {agentcc} {staged_agentcc}" in calls
+        assert f"-m 0640 -o root -g appuser {vertex} {staged_vertex}" in calls
 
 
 @pytest.mark.parametrize(

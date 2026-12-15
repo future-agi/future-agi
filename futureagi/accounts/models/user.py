@@ -21,6 +21,7 @@ from accounts.models.workspace import Workspace
 from tfc.constants.roles import OrganizationRoles, RoleMapping
 from tfc.middleware.workspace_context import _membership_request, membership_memo
 from tfc.utils.base_model import BaseModel
+from tfc.utils.email_fields import AccountEmailField
 from tracer.services.derived_metrics.pg_response_hooks import (
     PgResponseManagerMixin,
     pg_response_save,
@@ -28,6 +29,24 @@ from tracer.services.derived_metrics.pg_response_hooks import (
 
 
 class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
+    @classmethod
+    def normalize_email(cls, email):
+        """Normalize the email domain with IDNA and refuse ASCII-folding domains."""
+        email = email or ""
+        try:
+            email_name, domain_part = email.strip().rsplit("@", 1)
+        except ValueError:
+            return email
+        if domain_part.isascii():
+            return f"{email_name}@{domain_part.lower()}"
+        try:
+            ascii_domain = domain_part.encode("idna").decode("ascii").lower()
+        except UnicodeError as exc:
+            raise ValueError("Invalid internationalized email domain") from exc
+        if "xn--" not in ascii_domain:
+            raise ValueError("Email domain contains disallowed folding characters")
+        return f"{email_name}@{ascii_domain}"
+
     def create_user(self, email, password=None, **extra_fields):
         if not email:
             raise ValueError("The Email field must be set")
@@ -95,7 +114,7 @@ ACTIVATED_AT_INTRODUCED = datetime.datetime(2026, 12, 2, tzinfo=datetime.UTC)
 class User(AbstractBaseUser, PermissionsMixin):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
-    email = models.EmailField(unique=True)
+    email = AccountEmailField(unique=True)
     name = models.CharField(max_length=255)
     is_active = models.BooleanField(default=True)
     # When the account was first active. Set by save() and never cleared, so an

@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.planet.com/docs/apis/",
+    "sha256": "63ac7686488b8fbaec29acc2cc33b0dc1317e44daedbe4e43eadebb5c2c8919d"
+  },
+  "tools": [
+    {
+      "name": "list_saved_aoi_searches",
+      "title": "List Planet Labs saved aoi searches",
+      "description": "Retrieve a paginated list of saved aoi searches from Planet Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v1/searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved aoi searches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_aoi_search",
+      "title": "Get Planet Labs saved aoi search",
+      "description": "Fetch full details for one Planet Labs saved aoi search by search_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v1/searches/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "Planet Labs saved aoi search identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_aoi_search",
+      "title": "Create Planet Labs saved aoi search",
+      "description": "Create a new saved aoi search record in Planet Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v1/searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Area-of-interest saved search name"
+          },
+          "item_types": {
+            "type": "array",
+            "description": "PSScene or SkySatCollect",
+            "items": {
+              "type": "string"
+            }
+          },
+          "filter": {
+            "type": "object",
+            "description": "GeoJSON + cloud cover filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "name",
+          "item_types",
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_saved_aoi_search",
+      "title": "Update Planet Labs saved aoi search",
+      "description": "Update fields on an existing Planet Labs saved aoi search.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/data/v1/searches/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "Planet Labs saved aoi search identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Area-of-interest saved search name"
+          },
+          "item_types": {
+            "type": "array",
+            "description": "PSScene or SkySatCollect",
+            "items": {
+              "type": "string"
+            }
+          },
+          "filter": {
+            "type": "object",
+            "description": "GeoJSON + cloud cover filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_saved_aoi_search",
+      "title": "Delete Planet Labs saved aoi search",
+      "description": "Permanently delete a saved aoi search from Planet Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/v1/searches/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "Planet Labs saved aoi search identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_imagery_orders",
+      "title": "List Planet Labs imagery orders",
+      "description": "Retrieve a paginated list of imagery orders from Planet Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/ops/orders/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum imagery orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_imagery_order",
+      "title": "Get Planet Labs imagery order",
+      "description": "Fetch full details for one Planet Labs imagery order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/ops/orders/v2/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Planet Labs imagery order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_imagery_order",
+      "title": "Create Planet Labs imagery order",
+      "description": "Create a new imagery order record in Planet Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/ops/orders/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Satellite clip & orthorectify order"
+          },
+          "products": {
+            "type": "array",
+            "description": "Scene IDs and asset bundles",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "name",
+          "products"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_imagery_order",
+      "title": "Delete Planet Labs imagery order",
+      "description": "Permanently delete a imagery order from Planet Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/ops/orders/v2/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Planet Labs imagery order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_basemap_mosaics",
+      "title": "List Planet Labs basemap mosaics",
+      "description": "Retrieve a paginated list of basemap mosaics from Planet Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/basemaps/v1/mosaics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum basemap mosaics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_basemap_mosaic",
+      "title": "Get Planet Labs basemap mosaic",
+      "description": "Fetch full details for one Planet Labs basemap mosaic by mosaic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/basemaps/v1/mosaics/{mosaic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mosaic_id": {
+            "type": "string",
+            "description": "Planet Labs basemap mosaic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "mosaic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_basemap_mosaics",
+      "title": "Search Planet Labs basemap mosaics",
+      "description": "Search and filter Planet Labs basemap mosaics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/basemaps/v1/mosaics/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for basemap mosaics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_planet_subs",
+      "title": "List Planet Labs planet subs",
+      "description": "Retrieve a paginated list of planet subs from Planet Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum planet subs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_planet_sub",
+      "title": "Get Planet Labs planet sub",
+      "description": "Fetch full details for one Planet Labs planet sub by subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/v1/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Planet Labs planet sub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_planet_sub",
+      "title": "Create Planet Labs planet sub",
+      "description": "Create a new planet sub record in Planet Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Continuous satellite monitoring feed"
+          },
+          "source": {
+            "type": "object",
+            "description": "AOI geometry and Planetary Variable"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "name",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_planet_sub",
+      "title": "Update Planet Labs planet sub",
+      "description": "Update fields on an existing Planet Labs planet sub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/v1/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Planet Labs planet sub identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Continuous satellite monitoring feed"
+          },
+          "source": {
+            "type": "object",
+            "description": "AOI geometry and Planetary Variable"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_planet_sub",
+      "title": "Delete Planet Labs planet sub",
+      "description": "Permanently delete a planet sub from Planet Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/v1/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Planet Labs planet sub identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quick_search_scenes",
+      "title": "Search Planet satellite scenes",
+      "description": "Query PlanetScope and SkySat catalog scenes by AOI polygon and cloud percentage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v1/quick-search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_types": {
+            "type": "array",
+            "description": "Satellite catalog types",
+            "items": {
+              "type": "string"
+            }
+          },
+          "filter": {
+            "type": "object",
+            "description": "Geometry and date filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "item_types",
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_scene_stats",
+      "title": "Compute satellite revisit histogram",
+      "description": "Count available clear-sky satellite captures over an AOI across date intervals.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v1/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_types": {
+            "type": "array",
+            "description": "Catalog types",
+            "items": {
+              "type": "string"
+            }
+          },
+          "interval": {
+            "type": "string",
+            "description": "day, week, or month"
+          },
+          "filter": {
+            "type": "object",
+            "description": "AOI filter object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.planet.com",
+        "required": [
+          "item_types",
+          "interval",
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

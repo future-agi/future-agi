@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "grist"
+version: "1.0.0"
+name: "Grist"
+description: "Relational spreadsheet workspace with Python formulas, SQL queries, and docs."
+vendor:
+  name: "Grist Labs"
+  domains:
+    - "getgrist.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "spreadsheets"
+  - "relational-db"
+  - "workspace"
+tags:
+  - "grist"
+  - "spreadsheets"
+  - "python-formulas"
+  - "tables"
+docsUrl: "https://support.getgrist.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.getgrist.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

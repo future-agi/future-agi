@@ -1441,15 +1441,6 @@ def _expected_vertex_credential_error(error: object) -> bool:
     )
 
 
-def _resolve_sentry_release() -> str:
-    """Resolve the Sentry release tag from APP_VERSION, GIT_SHA, or SERVICE_VERSION."""
-    for env_var in ("APP_VERSION", "GIT_SHA", "SERVICE_VERSION"):
-        value = (os.getenv(env_var) or "").strip()
-        if value:
-            return value
-    return "unknown"
-
-
 def _get_before_send() -> Callable:
     """
     Create the before_send hook that runs on every error event.
@@ -1827,6 +1818,8 @@ def capture_message(
     level: str = "info",
     context: dict | None = None,
     tags: dict | None = None,
+    fingerprint: list[str] | None = None,
+    extra: dict | None = None,
 ) -> str | None:
     """
     Capture a message to Sentry.
@@ -1836,6 +1829,8 @@ def capture_message(
         level: Log level ("debug", "info", "warning", "error", "fatal")
         context: Additional context data
         tags: Additional tags for filtering
+        fingerprint: Optional custom Sentry issue grouping fingerprint
+        extra: Optional additional key/value metadata attached to the scope
 
     Returns:
         The Sentry event ID if captured, None otherwise
@@ -1853,6 +1848,11 @@ def capture_message(
             if tags:
                 for key, value in tags.items():
                     scope.set_tag(key, value)
+            if fingerprint is not None:
+                scope.fingerprint = list(fingerprint)
+            if extra:
+                for key, value in extra.items():
+                    scope.set_extra(key, value)
             return sentry_sdk.capture_message(message, level=level)
     except Exception:
         return None
