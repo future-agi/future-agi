@@ -989,11 +989,24 @@ class AgentLoop:
                     except (json.JSONDecodeError, KeyError, TypeError):
                         pass
 
-                # Clean error messages before sending to LLM, then truncate
+                # Clean error messages before sending to LLM, then truncate.
+                # Explicit exact span reads keep the wider exact-read budget.
                 content_for_llm = result_text
                 if is_error:
                     content_for_llm = self._clean_error_message(result_text)
-                truncated_result = self.context_manager.truncate_result(content_for_llm)
+                is_exact_span_read = (
+                    not is_error
+                    and exec_info["tool_name"] == "read_trace_span"
+                    and bool((exec_info.get("args") or {}).get("exact"))
+                )
+                result_limit = (
+                    self.context_manager.MAX_EXACT_RESULT_CHARS
+                    if is_exact_span_read
+                    else None
+                )
+                truncated_result = self.context_manager.truncate_result(
+                    content_for_llm, max_chars=result_limit
+                )
                 messages.append(
                     {
                         "role": "tool",
