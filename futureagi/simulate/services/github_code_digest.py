@@ -1,4 +1,5 @@
 import hashlib
+import os
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
@@ -16,16 +17,18 @@ from simulate.services.harness_github import (
 logger = structlog.get_logger(__name__)
 
 _ACCEPT = "application/vnd.github+json"
-_DOC_PREFIXES = (
-    "readme",
-    "license",
-    "licence",
-    "copying",
-    "changelog",
-    "contributing",
-    "notice",
+_DOC_NAMES = frozenset(
+    {
+        "readme",
+        "license",
+        "licence",
+        "copying",
+        "changelog",
+        "contributing",
+        "notice",
+    }
 )
-_DOC_SUFFIXES = (".md", ".mdx", ".rst")
+_DOC_EXTENSIONS = frozenset({"", ".md", ".mdx", ".rst", ".txt"})
 _DOC_FOLDERS = frozenset({"docs", "doc"})
 
 
@@ -33,7 +36,8 @@ def _is_docs(name: str, kind: str) -> bool:
     lowered = name.lower()
     if kind == "tree":
         return lowered in _DOC_FOLDERS
-    return lowered.startswith(_DOC_PREFIXES) or lowered.endswith(_DOC_SUFFIXES)
+    root, extension = os.path.splitext(lowered)
+    return root in _DOC_NAMES and extension in _DOC_EXTENSIONS
 
 
 def _repository_path(source: Mapping[str, Any]) -> str | None:

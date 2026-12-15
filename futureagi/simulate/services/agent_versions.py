@@ -49,6 +49,7 @@ from simulate.services.harness_agent_versions import (
     stamp_requested_at,
     stored_choices,
     stored_version_values,
+    trigger_label,
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
@@ -463,7 +464,7 @@ def version_at_head(
         trigger=trigger,
         user=user,
         commit_message_override=(
-            f"{_trigger_label(trigger)}: No code changes from v{parent.version_number}"
+            f"{trigger_label(trigger)}: No code changes from v{parent.version_number}"
             if unchanged
             else None
         ),
@@ -474,12 +475,6 @@ def version_at_head(
             version, new_digest, parent.version_number if unchanged else None
         )
     return version, created
-
-
-def _trigger_label(trigger: str) -> str:
-    from simulate.services.harness_agent_versions import _TRIGGER_LABELS
-
-    return _TRIGGER_LABELS.get(trigger, trigger)
 
 
 def _code_digest(

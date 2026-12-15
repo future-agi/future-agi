@@ -801,6 +801,14 @@ def _in_production(version):
         set_production(version)
 
 
+def test_the_trigger_label_names_a_trigger_and_passes_an_unknown_one_through():
+    from simulate.services.harness_agent_versions import trigger_label
+
+    assert trigger_label(Trigger.SYNC) == "Synced"
+    assert trigger_label(Trigger.PUSH) == "Source pushed"
+    assert trigger_label("something_else") == "something_else"
+
+
 class TestVersionAtHead:
     def test_the_production_commit_is_production(self, agent, production):
         version, created = version_at_head(agent, "A" * 40, trigger=Trigger.PUSH)

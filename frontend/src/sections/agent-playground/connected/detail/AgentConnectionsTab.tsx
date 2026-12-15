@@ -281,13 +281,14 @@ export default function AgentConnectionsTab() {
           const current = isProviderSource(agent.source)
             ? `${label} already matches what's on ${sourceLabel(agent.source)}`
             : `${label} is already at the latest commit`;
+          const unchanged = noCodeChangesLabel(
+            data?.version?.no_code_changes_from,
+          );
           enqueueSnackbar(
             data?.up_to_date
               ? current
               : `${label} created; it is being checked${
-                  noCodeChangesLabel(data?.version?.no_code_changes_from)
-                    ? `. ${noCodeChangesLabel(data?.version?.no_code_changes_from)}`
-                    : ""
+                  unchanged ? `. ${unchanged}` : ""
                 }`,
             { variant: data?.up_to_date ? "info" : "success" },
           );
