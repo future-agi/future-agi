@@ -465,7 +465,7 @@
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
       "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. The added managed (one key) refusal tables and their classifiers, the Omega Hub, rollout, observe and agent error messages and KEY_LIMIT_NOT_ENFORCED are display text and dict lookups that do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "22d9288f170292c1361c41975a5f46a976572ab19cfddbf21a1dcaffb197a9ba"
+      "sha256": "3b847457c4b006360efdea475c59d06fa3b4add2e58bf12fe7b7bb65147ac004"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
