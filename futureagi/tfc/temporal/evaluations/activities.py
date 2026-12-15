@@ -87,6 +87,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             # The organization stored with the evaluation, the request's when
             # it was queued: a worker has no request to resolve one from.
             organization=evaluation.organization,
+            evaluation_id=str(evaluation.id),
         )
 
         # Update evaluation with results
@@ -95,7 +96,11 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         evaluation.runtime = eval_result.get("runtime")
         evaluation.model = eval_result.get("model")
         evaluation.metrics = eval_result.get("metrics")
-        evaluation.metadata = eval_result.get("metadata")
+        result_meta = eval_result.get("metadata")
+        if isinstance(result_meta, dict):
+            evaluation.metadata = {**result_meta, "_charged": True}
+        else:
+            evaluation.metadata = result_meta
         evaluation.output_type = eval_result.get("output")
         evaluation.value = eval_result.get("value")
         evaluation.status = StatusChoices.COMPLETED

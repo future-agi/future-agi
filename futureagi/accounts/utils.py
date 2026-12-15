@@ -692,20 +692,41 @@ def build_invite_links(invites):
     if not invites or not is_oss():
         return {}
 
+    pending = [invite for invite in invites if invite.status == InviteStatus.PENDING]
+    if not pending:
+        return {}
+
+    pending_ids = [invite.pk for invite in pending if invite.pk is not None]
+    db_lower_by_pk = (
+        dict(
+            OrganizationInvite.objects.using("default")
+            .filter(pk__in=pending_ids)
+            .annotate(target_email_lower=Lower("target_email"))
+            .values_list("pk", "target_email_lower")
+        )
+        if pending_ids
+        else {}
+    )
     offers = {
-        (invite.organization_id, invite.target_email): invite
-        for invite in invites
-        if invite.status == InviteStatus.PENDING
+        (
+            invite.organization_id,
+            db_lower_by_pk.get(invite.pk, invite.target_email.lower()),
+        ): invite
+        for invite in pending
     }
-    users = User.objects.using("default").filter(
-        ~User.ever_activated_q(),
-        email__in=[email for _, email in offers],
-        is_active=False,
+    users = (
+        User.objects.using("default")
+        .annotate(email_lower=Lower("email"))
+        .filter(
+            ~User.ever_activated_q(),
+            email_lower__in=[email for _, email in offers],
+            is_active=False,
+        )
     )
     return {
         offer.pk: build_invite_accept_link(user, offer=offer)
         for user in users
-        if (offer := offers.get((user.organization_id, user.email))) is not None
+        if (offer := offers.get((user.organization_id, user.email_lower))) is not None
         and offer.accepted_by_id in (None, user.pk)
     }
 

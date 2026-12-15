@@ -394,8 +394,7 @@ class TestFileUploadView:
             UPLOAD_BUCKET_NAME, falcon_file.storage_key
         )
         assert falcon_file.storage_url == expected_url
-        assert "X-Amz-Signature=" in resp.data["result"]["url"]
-        assert falcon_file.storage_key in resp.data["result"]["url"]
+        assert resp.data["result"]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
         [client] = FakeStorageSDK.instances
         assert client.endpoint == endpoint
         assert client.access_key == access_key
@@ -410,12 +409,7 @@ class TestFileUploadView:
         assert put["object_key"] == falcon_file.storage_key
         assert put["data"] == b"Falcon file upload text"
         assert put["content_type"] == "text/plain"
-        [presign] = client.presign_calls
-        assert presign["bucket"] == UPLOAD_BUCKET_NAME
-        assert presign["object_key"] == falcon_file.storage_key
-        assert presign["response_headers"]["response-content-disposition"] == (
-            'attachment; filename="falcon notes.txt"'
-        )
+        assert client.presign_calls == []
 
     @pytest.mark.parametrize(
         ("endpoint", "public_url", "host", "secure", "base_url"),
@@ -482,8 +476,7 @@ class TestFileUploadView:
         expected_url = (
             f"{base_url or public_url}/{UPLOAD_BUCKET_NAME}/{falcon_file.storage_key}"
         )
-        assert "X-Amz-Signature=" in resp.data["result"]["url"]
-        assert falcon_file.storage_key in resp.data["result"]["url"]
+        assert resp.data["result"]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
         assert falcon_file.storage_url == expected_url
         client = FakeStorageSDK.instances[0]
         assert client.endpoint == host
@@ -491,8 +484,7 @@ class TestFileUploadView:
         assert client.secure is secure
         assert client.bucket_exists_calls == [UPLOAD_BUCKET_NAME]
         assert len(client.put_calls) == 1
-        presign_client = FakeStorageSDK.instances[-1]
-        assert len(presign_client.presign_calls) == 1
+        assert client.presign_calls == []
 
     @pytest.mark.parametrize("setting", ["S3_ENDPOINT", "S3_ENDPOINT_URL", "MINIO_URL"])
     @pytest.mark.parametrize(

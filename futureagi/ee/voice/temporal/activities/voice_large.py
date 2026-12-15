@@ -429,10 +429,26 @@ async def monitor_call_until_complete(input: MonitorCallInput) -> MonitorCallOut
                 try:
                     # Async version avoids thread-pool exhaustion. Returns
                     # FAGICallData with normalized status/duration/ended_reason.
-                    fagi_call_data = await voice_manager.get_call_async(
-                        call_id=input.provider_call_id,
-                        call_data_stored=False,
-                    )
+                    # Bound Vapi poll requests to the remaining activity budget.
+                    if vapi_poll:
+                        from ee.voice.services.vapi_service import (
+                            CALL_RESULT_READ_BUDGET_SECONDS,
+                        )
+
+                        remaining = max(1.0, input.max_duration_seconds - elapsed)
+                        poll_timeout = min(CALL_RESULT_READ_BUDGET_SECONDS, remaining)
+                        fagi_call_data = await asyncio.wait_for(
+                            voice_manager.get_call_async(
+                                call_id=input.provider_call_id,
+                                call_data_stored=False,
+                            ),
+                            timeout=poll_timeout,
+                        )
+                    else:
+                        fagi_call_data = await voice_manager.get_call_async(
+                            call_id=input.provider_call_id,
+                            call_data_stored=False,
+                        )
                     call_status = fagi_call_data.status
                     duration_seconds = fagi_call_data.duration_seconds
                     ended_reason = fagi_call_data.ended_reason
@@ -1136,6 +1152,19 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
             billable_mins = billable_voice_sim_minutes(call.duration_seconds)
             if billable_secs <= 0 or billable_mins <= 0:
                 return
+            from asgiref.sync import sync_to_async
+
+            from simulate.services.test_executor import (
+                claim_voice_call_charge,
+                voice_call_usage_event_id,
+            )
+
+            claimed = await sync_to_async(claim_voice_call_charge)(call)
+            if not claimed:
+                activity.logger.info(
+                    f"Voice call {input.call_id} already charged for this attempt, skipping usage emit"
+                )
+                return
             emitted_amount = float(billable_mins)
             if (
                 emit is not None
@@ -1144,7 +1173,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
             ):
                 emit(
                     UsageEvent(
-                        event_id=event_id,
+                        event_id=voice_call_usage_event_id(call),
                         org_id=org_id,
                         event_type=BillingEventType.VOICE_CALL,
                         amount=emitted_amount,

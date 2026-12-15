@@ -467,7 +467,16 @@ def dispatch_managed_request(
         on_unauthorized,
         retry_after=response.headers.get("Retry-After"),
     )
-    return response.json()
+    data = response.json()
+    if isinstance(data, dict):
+        headers = getattr(response, "headers", None)
+        cost_header = headers.get("x-agentcc-cost") if headers is not None else None
+        if cost_header is not None:
+            try:
+                data["_agentcc_cost"] = float(cost_header)
+            except (TypeError, ValueError):
+                logger.debug("invalid_agentcc_cost_header", value=str(cost_header))
+    return data
 
 
 async def dispatch_managed_stream(

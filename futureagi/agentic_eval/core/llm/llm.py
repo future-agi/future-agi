@@ -320,12 +320,33 @@ class LLM:
                 return None
             return raw_base.strip()
 
+        _placeholder_keys = frozenset({"api_key"})
+        self._caller_supplied_api_key: str | None = None
+        platform_key_conflicts: list[tuple[str, str]] = []
+
+        def _real_caller_key(raw: Any) -> str | None:
+            candidate = _dict_api_key(raw) if isinstance(raw, dict) else raw
+            if not isinstance(candidate, str):
+                return None
+            cleaned = candidate.strip()
+            if not cleaned or cleaned in _placeholder_keys:
+                return None
+            return cleaned
+
+        self._caller_supplied_api_key = _real_caller_key(api_key)
+
         def _key_for(name: str, env_var: str) -> str | None:
-            # The platform env var comes first, as before; the caller's key is
-            # the fallback, and only for self.provider's own slot.
+            # Never populate a provider slot with the platform env var when the
+            # caller supplied a distinct real string key for that same provider.
             supplied = api_key if self.provider == name else None
             if isinstance(supplied, dict):
                 supplied = _dict_api_key(supplied)
+            elif isinstance(supplied, str):
+                caller_key = _real_caller_key(supplied)
+                env_value = (os.getenv(env_var) or "").strip()
+                if caller_key is not None and env_value and env_value != caller_key:
+                    platform_key_conflicts.append((name, env_var))
+                    return None
             return optional_provider_key(supplied, env_var)
 
         self.provider_api_keys = {
@@ -379,6 +400,10 @@ class LLM:
             },
         }
 
+        self._platform_key_conflict: tuple[str, str] | None = (
+            platform_key_conflicts[0] if platform_key_conflicts else None
+        )
+
         # Initialize provider-specific client
         if self.provider == "openai":
             if isinstance(api_key, dict):
@@ -396,6 +421,8 @@ class LLM:
                 self.provider_api_keys["openai"] = resolved_key
                 self.llm_client = OpenAI(**client_kwargs)
                 self.llm_client_async = AsyncOpenAI(**client_kwargs)
+            elif self._platform_key_conflict is not None:
+                self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             else:
                 openai_key = self.provider_api_keys.get("openai")
                 self.llm_client = OpenAI(
@@ -410,17 +437,27 @@ class LLM:
                 if not anthropic_key:
                     raise CustomModelCredentialError(API_KEY_REQUIRED)
                 self.provider_api_keys["anthropic"] = anthropic_key
+            elif self._platform_key_conflict is not None:
+                anthropic_key = None
             else:
                 raw_anthropic_key = self.provider_api_keys.get("anthropic")
                 anthropic_key = (
                     raw_anthropic_key if isinstance(raw_anthropic_key, str) else None
                 )
-            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
-            self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
+            if self._platform_key_conflict is not None:
+                self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            else:
+                self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
+                self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
         elif self.provider == "openrouter":
-            openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
-            # Left as None, not an SDK client, when no OpenRouter key is set.
+            # Left as None, not an SDK client, when no OpenRouter key is set or a
+            # caller key conflicts with the platform env variable.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            openrouter_key = (
+                None
+                if self._platform_key_conflict is not None
+                else self._endpoint_key(api_key, "OPENROUTER_API_KEY")
+            )
             if openrouter_key is not None:
                 self.provider_api_keys["openrouter"] = openrouter_key
                 if self.api_key is None:
@@ -434,10 +471,15 @@ class LLM:
                     api_key=openrouter_key,
                 )
         elif self.provider == "xai":
-            xai_key = self._endpoint_key(api_key, "XAI_API_KEY")
-            # Left as None, not an SDK client, when no xAI key is set; direct
+            # Left as None, not an SDK client, when no xAI key is set or a
+            # caller key conflicts with the platform env variable; direct
             # requests check for it with _require_direct_client.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            xai_key = (
+                None
+                if self._platform_key_conflict is not None
+                else self._endpoint_key(api_key, "XAI_API_KEY")
+            )
             if xai_key is not None:
                 self.provider_api_keys["xai"] = xai_key
                 if self.api_key is None:
@@ -573,6 +615,13 @@ class LLM:
 
     def _require_direct_client(self, attr: str) -> None:
         """Raise before a direct-client request when no client was built."""
+        conflict = getattr(self, "_platform_key_conflict", None)
+        if conflict is not None:
+            provider_name, env_var = conflict
+            raise ValueError(
+                f"Refusing to use platform {env_var} for provider '{provider_name}' "
+                "when a caller-supplied API key is present."
+            )
         if getattr(self, attr, None) is None:
             raise ValueError(
                 f"No API key configured for provider '{self.provider}'; "
@@ -612,6 +661,15 @@ class LLM:
             raise TimeoutError(
                 "bounded tool completion is unavailable for managed transport"
             )
+        if isinstance(payload, dict) and "messages" in payload:
+            from agentic_eval.core.llm.judge_text_sanitizer import (
+                sanitize_judge_messages,
+            )
+
+            payload = {
+                **payload,
+                "messages": sanitize_judge_messages(payload["messages"]),
+            }
         managed_response = self._try_managed_ai_completion(payload, tools=tools)
         if managed_response is not None:
             return managed_response
@@ -728,6 +786,15 @@ class LLM:
         self, payload: dict, tools: list | None = None
     ) -> Any | None:
         """Async version: attempt completion via Agentcc gateway."""
+        if isinstance(payload, dict) and "messages" in payload:
+            from agentic_eval.core.llm.judge_text_sanitizer import (
+                sanitize_judge_messages,
+            )
+
+            payload = {
+                **payload,
+                "messages": sanitize_judge_messages(payload["messages"]),
+            }
         managed_response = await self._try_managed_ai_completion_async(
             payload, tools=tools
         )
@@ -1625,8 +1692,10 @@ class LLM:
         if threshold and _max_tokens > threshold:
             _max_tokens = threshold
 
+        from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
+
         payload = {
-            "messages": messages,
+            "messages": sanitize_judge_messages(messages),
             "temperature": self.temperature,
             "max_tokens": _max_tokens,
             "model": _model,
@@ -2319,10 +2388,12 @@ class LLM:
         Raises:
             ValueError: If audio input is invalid or transcription fails.
         """
-        try:
-            logger.info("Starting audio transcription")
-            audio_bytes = self._process_audio_input(audio_input)
+        logger.info("Starting audio transcription")
+        # Audio read / validation / download failures must surface as errors
+        # rather than being masked as stand-in text for the evaluator to grade.
+        audio_bytes = self._process_audio_input(audio_input)
 
+        try:
             # Try Groq transcription first
             try:
                 logger.info("Attempting Groq transcription")
@@ -2431,6 +2502,18 @@ class LLM:
 
     def _try_openai_transcription(self, audio_bytes: bytes) -> str:
         """Attempt transcription using OpenAI."""
+        caller_key = getattr(self, "_caller_supplied_api_key", None)
+        env_openai = (os.getenv("OPENAI_API_KEY") or "").strip()
+        if (
+            getattr(self, "provider", None) == "openai"
+            and caller_key is not None
+            and env_openai
+            and env_openai != caller_key
+        ):
+            raise ValueError(
+                "Refusing to use platform OPENAI_API_KEY for OpenAI transcription "
+                "when a caller-supplied API key is present."
+            )
         # OPENAI_API_KEY comes first, as before; the "openai" slot is the
         # fallback (the caller's key only when this instance is for OpenAI).
         openai_api_key = required_provider_key(
