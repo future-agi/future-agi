@@ -3639,6 +3639,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return _stats({}, [], False)
             value = resolve_end_user_fields(
                 end_user_ids,
+                project_ids={
+                    str(row["project_id"])
+                    for row in result.data
+                    if row.get("end_user_id") and row.get("project_id")
+                },
                 timeout_ms=read_deadline.remaining_ms(SPAN_LIST_ENRICHMENT_TIMEOUT_MS),
                 settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
             )
@@ -3863,7 +3868,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # `EndUser.objects.filter(id__in=…)` lookup (which is EMPTY for a net-new
         # user's id — no PG row post-flip) for the SHIPPED, remap-aware
         # `end_user_dict_reader.resolve_end_user_fields`. It resolves each id
-        # new→old through `end_user_id_remap` then `dictGetOrNull`s the curated
+        # new→old through `end_user_id_remap` then reads the curated `end_users`
         # fields, so a net-new span's deterministic id (no remap entry → resolves
         # to itself) still yields its `end_users` fields, a straddler's new-id
         # span resolves to the old curated row, and a missing/orphan id → all-None
