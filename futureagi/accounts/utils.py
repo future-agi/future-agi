@@ -196,6 +196,37 @@ def lock_account_and_membership(organization, target_user, *, no_key=False):
     )
 
 
+def lock_account_membership_and_seats(
+    organization,
+    target_user,
+    *,
+    workspace_ids=None,
+    no_key=False,
+):
+    """Lock ``target_user``'s account row, organization membership, and
+    workspace seats in canonical primary-key order inside a transaction.
+
+    Canonical multi-seat lock hierarchy shared with ``lock_member_role_rows``:
+    ``User (pk) -> OrganizationInvite (pk) -> OrganizationMembership (pk) ->
+    WorkspaceMembership (pk)``.
+
+    Returns ``(org_membership, workspace_seats)``.
+    """
+    from accounts.models.workspace import WorkspaceMembership
+
+    org_membership = lock_account_and_membership(
+        organization, target_user, no_key=no_key
+    )
+    seats_qs = WorkspaceMembership._base_manager.select_for_update(of=("self",)).filter(
+        user=target_user,
+        workspace__organization=organization,
+    )
+    if workspace_ids is not None:
+        seats_qs = seats_qs.filter(workspace_id__in=list(workspace_ids))
+    workspace_seats = list(seats_qs.order_by("pk"))
+    return org_membership, workspace_seats
+
+
 def lock_account_and_owner_memberships(organization, target_user):
     """Lock ``target_user``'s account row, then the organization's active
     Owner memberships and the target's membership.

@@ -94,6 +94,7 @@ from accounts.utils import (
     generate_password,
     invite_resend_skip_event,
     lock_account_and_membership,
+    lock_account_membership_and_seats,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
     removed_membership_refusal,
@@ -491,6 +492,9 @@ class WorkspaceInviteAPIView(APIView):
             if not workspaces.exists():
                 return self._gm.bad_request("No valid workspaces found for invitation")
 
+            workspaces = workspaces.order_by("pk")
+            target_workspace_ids = list(workspaces.values_list("id", flat=True))
+
             # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN for all target workspaces
             org_role = resolve_org_role(user, organization)
             has_org_permission = org_role and org_role in [
@@ -689,13 +693,13 @@ class WorkspaceInviteAPIView(APIView):
             with transaction.atomic():
                 for email, target_user in resolved_batch:
                     if target_user is not None:
-                        # Activate the org membership of a pending invitee.
-                        # Without this, login returns requires_org_setup=True.
-                        org_mem = OrganizationMembership.all_objects.filter(
-                            user=target_user,
-                            organization=organization,
-                            deleted=False,
-                        ).first()
+                        # Lock account -> org membership -> workspace seats in canonical
+                        # pk order before mutating org membership or workspace seats.
+                        org_mem, _locked_seats = lock_account_membership_and_seats(
+                            organization,
+                            target_user,
+                            workspace_ids=target_workspace_ids,
+                        )
                         if org_mem and not org_mem.is_active:
                             org_mem.is_active = True
                             org_mem.deleted = False
