@@ -79,9 +79,10 @@ def public_eval_config_scope(request) -> Q:
         return Q(pk__in=[])
     if _get_request_organization(request) is None:
         return Q(pk__in=[])
+    workspace_scope: Q = _project_workspace_scope_q(request)
     return (
         Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
-    ) & _project_workspace_scope_q(request)
+    ) & workspace_scope
 
 
 def eval_tasks_in_scope(
