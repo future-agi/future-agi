@@ -760,7 +760,13 @@ def operation_risks(operation, app, state, registry, fresh=None):
         if (getattr(old, "many_to_many", False) or getattr(new, "many_to_many", False)) and old.deconstruct() != new.deconstruct():
             add(table, "table_rewrite")
         if old.null and not new.null:
-            add(table, "not_null")
+            add(table, "not_null", any_table=True)
+        if (
+            not new.null
+            and getattr(old, "db_default", NOT_PROVIDED) is not NOT_PROVIDED
+            and getattr(new, "db_default", NOT_PROVIDED) is NOT_PROVIDED
+        ):
+            add(table, "not_null", any_table=True)
         if (new.db_index and not old.db_index) or (new.unique and not old.unique):
             add(table, "index")
         if ((getattr(new, "db_constraint", False) and not getattr(old, "db_constraint", False)) or

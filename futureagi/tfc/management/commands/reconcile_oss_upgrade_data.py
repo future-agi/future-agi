@@ -114,10 +114,32 @@ def _is_ephemeral_integration_key() -> bool:
         .strip()
         .lower()
     )
-    return (
-        env_type == "local"
-        and not os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+    has_persistent_key = bool(
+        os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+        or os.environ.get("INTEGRATION_ENCRYPTION_KEYS", "").strip()
     )
+    return env_type == "local" and not has_persistent_key
+
+
+def _batched_null_update(qs, field: str, default: Any, *, using: str) -> int:
+    """Update ``field=default`` on ``isnull`` rows in bounded keyset chunks."""
+    updated = 0
+    last_pk: Any = None
+    while True:
+        chunk_qs = qs.filter(**{f"{field}__isnull": True})
+        if last_pk is not None:
+            chunk_qs = chunk_qs.filter(pk__gt=last_pk)
+        pks = list(chunk_qs.order_by("pk").values_list("pk", flat=True)[:BATCH_SIZE])
+        if not pks:
+            break
+        with transaction.atomic(using=using):
+            updated += qs.filter(pk__in=pks, **{f"{field}__isnull": True}).update(
+                **{field: default}
+            )
+        last_pk = pks[-1]
+        if len(pks) < BATCH_SIZE:
+            break
+    return updated
 
 
 def _prune_dataset_column_order_chunk(
@@ -163,10 +185,9 @@ def reconcile_datasets(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
     order_pruned = 0
     qs = Dataset._base_manager.using(using)
 
-    with transaction.atomic(using=using):
-        null_fixed += qs.filter(dataset_config__isnull=True).update(dataset_config={})
-        null_fixed += qs.filter(column_config__isnull=True).update(column_config={})
-        null_fixed += qs.filter(eval_reasons__isnull=True).update(eval_reasons=[])
+    null_fixed += _batched_null_update(qs, "dataset_config", {}, using=using)
+    null_fixed += _batched_null_update(qs, "column_config", {}, using=using)
+    null_fixed += _batched_null_update(qs, "eval_reasons", [], using=using)
 
     chunk: list[tuple[Any, list[Any], list[uuid.UUID]]] = []
     for dataset in (
@@ -196,19 +217,18 @@ def reconcile_experiments(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
     """Ensure legacy v1/v2 experiment rows never hold NULL JSON configs."""
     from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
 
-    legacy_table_fixed = 0
-    dataset_table_fixed = 0
-    with transaction.atomic(using=using):
-        legacy_table_fixed += (
-            ExperimentsTable._base_manager.using(using)
-            .filter(prompt_config__isnull=True)
-            .update(prompt_config=[])
-        )
-        dataset_table_fixed += (
-            ExperimentDatasetTable._base_manager.using(using)
-            .filter(legacy_prompt_config__isnull=True)
-            .update(legacy_prompt_config={})
-        )
+    legacy_table_fixed = _batched_null_update(
+        ExperimentsTable._base_manager.using(using),
+        "prompt_config",
+        [],
+        using=using,
+    )
+    dataset_table_fixed = _batched_null_update(
+        ExperimentDatasetTable._base_manager.using(using),
+        "legacy_prompt_config",
+        {},
+        using=using,
+    )
     return {
         "legacy_experiments_normalized": legacy_table_fixed,
         "experiment_dataset_tables_normalized": dataset_table_fixed,
@@ -275,16 +295,19 @@ def reconcile_monitor_delivery_credentials(
     *,
     encrypt_fn=None,
     prefix: str | None = None,
+    batch_size: int = BATCH_SIZE,
 ) -> dict[str, Any]:
     """Idempotently encrypt any legacy plaintext UserAlertMonitor delivery URLs at rest.
 
-    Only runs when EncryptedDeliveryField / encrypt_delivery_credential is active
-    on tracer.models.monitor (or explicitly supplied in tests) and a persistent
-    encryption key is configured. Safe to run repeatedly; leaves NULL/empty/already-
-    encrypted rows untouched and never leaks webhook URLs in logs.
+    Filters plaintext candidates directly in SQL using keyset pagination in short
+    atomic batches with ``FOR UPDATE``, leaving NULL, empty, and already-encrypted
+    rows untouched and never encrypting under ephemeral local keys.
     """
     from tracer.models import monitor as monitor_mod
     from tracer.models.monitor import UserAlertMonitor
+
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
 
     resolved_encrypt = encrypt_fn or getattr(
         monitor_mod, "encrypt_delivery_credential", None
@@ -298,81 +321,92 @@ def reconcile_monitor_delivery_credentials(
     from django.db import connections
     from psycopg import sql
 
-    qs = UserAlertMonitor._base_manager.using(using)
     conn = connections[using]
     tbl_ident = sql.Identifier(UserAlertMonitor._meta.db_table)
     pk_ident = sql.Identifier(UserAlertMonitor._meta.pk.column)
-    with conn.cursor() as cursor:
-        cursor.execute(
-            sql.SQL(
-                "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
-                "WHERE slack_webhook_url IS NOT NULL OR webhook_url IS NOT NULL"
-            ).format(pk=pk_ident, tbl=tbl_ident)
-        )
-        raw_rows = cursor.fetchall()
-
-    pending: list[tuple[Any, dict[str, str]]] = []
-    for pk, slack_raw, webhook_raw in raw_rows:
-        updates: dict[str, str] = {}
-        if (
-            isinstance(slack_raw, str)
-            and slack_raw
-            and not slack_raw.startswith(resolved_prefix)
-        ):
-            updates["slack_webhook_url"] = slack_raw
-        if (
-            isinstance(webhook_raw, str)
-            and webhook_raw
-            and not webhook_raw.startswith(resolved_prefix)
-        ):
-            updates["webhook_url"] = webhook_raw
-        if updates:
-            pending.append((pk, updates))
-
-    if not pending:
-        return {"monitor_rows_encrypted": 0, "status": "clean"}
+    prefix_like = f"{resolved_prefix}%"
+    plaintext_pred = sql.SQL(
+        "(slack_webhook_url IS NOT NULL AND slack_webhook_url <> '' "
+        "AND slack_webhook_url NOT LIKE %s) OR "
+        "(webhook_url IS NOT NULL AND webhook_url <> '' AND webhook_url NOT LIKE %s)"
+    )
 
     if encrypt_fn is None and _is_ephemeral_integration_key():
+        with conn.cursor() as cursor:
+            cursor.execute(
+                sql.SQL("SELECT COUNT(*) FROM {tbl} WHERE {pred}").format(
+                    tbl=tbl_ident, pred=plaintext_pred
+                ),
+                [prefix_like, prefix_like],
+            )
+            pending_count = int(cursor.fetchone()[0])
+        if not pending_count:
+            return {"monitor_rows_encrypted": 0, "status": "clean"}
         return {
             "monitor_rows_encrypted": 0,
-            "pending_plaintext_rows": len(pending),
+            "pending_plaintext_rows": pending_count,
             "status": "skipped_ephemeral_key",
         }
 
     encrypted_rows = 0
-    for idx in range(0, len(pending), BATCH_SIZE):
-        chunk = pending[idx : idx + BATCH_SIZE]
+    last_pk: Any = None
+    while True:
         with transaction.atomic(using=using):
-            pks = [pk for pk, _ in chunk]
+            where_sql = sql.SQL("({pred})").format(pred=plaintext_pred)
+            params: list[Any] = [prefix_like, prefix_like]
+            if last_pk is not None:
+                where_sql = sql.SQL("{pk} > %s AND ({pred})").format(
+                    pk=pk_ident, pred=plaintext_pred
+                )
+                params = [last_pk, *params]
+            params.append(batch_size)
             with conn.cursor() as cursor:
                 cursor.execute(
                     sql.SQL(
                         "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
-                        "WHERE {pk} = ANY(%s) FOR UPDATE"
-                    ).format(pk=pk_ident, tbl=tbl_ident),
-                    [pks],
+                        "WHERE {where} ORDER BY {pk} LIMIT %s FOR UPDATE"
+                    ).format(pk=pk_ident, tbl=tbl_ident, where=where_sql),
+                    params,
                 )
-                locked = {
-                    r[0]: {"slack_webhook_url": r[1], "webhook_url": r[2]}
-                    for r in cursor.fetchall()
-                }
-            for pk, _ in chunk:
-                row = locked.get(pk)
-                if row is None:
-                    continue
-                updates = {}
-                for field in ("slack_webhook_url", "webhook_url"):
-                    val = row.get(field)
+                locked_rows = cursor.fetchall()
+            if not locked_rows:
+                break
+            for pk, slack_raw, webhook_raw in locked_rows:
+                last_pk = pk
+                assignments: list[sql.Composable] = []
+                update_params: list[Any] = []
+                for field, val in (
+                    ("slack_webhook_url", slack_raw),
+                    ("webhook_url", webhook_raw),
+                ):
                     if (
                         isinstance(val, str)
                         and val
                         and not val.startswith(resolved_prefix)
                     ):
-                        updates[field] = resolved_encrypt(val)
-                if updates:
-                    qs.filter(pk=pk).update(**updates)
+                        encrypted_val = resolved_encrypt(val)
+                        if encrypted_val != val:
+                            assignments.append(
+                                sql.SQL("{col} = %s").format(col=sql.Identifier(field))
+                            )
+                            update_params.append(encrypted_val)
+                if assignments:
+                    update_params.append(pk)
+                    with conn.cursor() as cursor:
+                        cursor.execute(
+                            sql.SQL("UPDATE {tbl} SET {sets} WHERE {pk} = %s").format(
+                                tbl=tbl_ident,
+                                sets=sql.SQL(", ").join(assignments),
+                                pk=pk_ident,
+                            ),
+                            update_params,
+                        )
                     encrypted_rows += 1
+        if len(locked_rows) < batch_size:
+            break
 
+    if encrypted_rows == 0:
+        return {"monitor_rows_encrypted": 0, "status": "clean"}
     return {"monitor_rows_encrypted": encrypted_rows, "status": "encrypted"}
 
 
