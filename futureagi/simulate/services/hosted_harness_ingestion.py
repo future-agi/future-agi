@@ -826,15 +826,25 @@ def ingest_manifest(
         ).first()
         if existing:
             return existing, False
-        for entry in body["entries"]:
+        entries = body["entries"]
+        unique_sha256s = list(
+            dict.fromkeys(
+                entry["artifact_id"].removeprefix("sha256:") for entry in entries
+            )
+        )
+        known_artifacts: set[tuple[str, int, str]] = set()
+        chunk_size = 500
+        for start in range(0, len(unique_sha256s), chunk_size):
+            chunk = unique_sha256s[start : start + chunk_size]
+            known_artifacts.update(
+                HostedHarnessArtifact.no_workspace_objects.filter(
+                    job=attempt.job,
+                    sha256__in=chunk,
+                ).values_list("sha256", "size", "kind")
+            )
+        for entry in entries:
             artifact_id = entry["artifact_id"].removeprefix("sha256:")
-            artifact = HostedHarnessArtifact.no_workspace_objects.filter(
-                job=attempt.job,
-                sha256=artifact_id,
-                size=entry["size"],
-                kind=entry["kind"],
-            ).first()
-            if artifact is None:
+            if (artifact_id, entry["size"], entry["kind"]) not in known_artifacts:
                 raise HostedHarnessError(
                     "artifact_unknown",
                     f"manifest artifact is not acknowledged: {entry['artifact_id']}",
