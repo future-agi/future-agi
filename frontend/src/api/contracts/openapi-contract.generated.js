@@ -120220,7 +120220,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         rl_available: {
           title: "Rl available",
           description:
-            "Whether trainer sessions can run (voice, CUA, and built-lock bundle refusals).",
+            "Whether trainer sessions can run (voice, CUA, and built-lock bundle refusals). Hosted runs are not gated by this.",
           type: "boolean",
         },
         reason: {

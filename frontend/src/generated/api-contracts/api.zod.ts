@@ -107200,7 +107200,7 @@ export const SimulateApiRlAccessReadResponse = zod.object({
   rl_available: zod
     .boolean()
     .describe(
-      "Whether trainer sessions can run (voice, CUA, and built-lock bundle refusals).",
+      "Whether trainer sessions can run (voice, CUA, and built-lock bundle refusals). Hosted runs are not gated by this.",
     ),
   reason: zod.union([zod.string().min(1), zod.null()]),
   sessions: zod.array(

@@ -45081,7 +45081,7 @@ export interface RlAccessResponseApi {
   lock: RlAccessLockApi | null;
   surface?: RlAccessResponseApiSurface;
   trainer_key: RlAccessTrainerKeyApi | null;
-  /** Whether trainer sessions can run (voice, CUA, and built-lock bundle refusals). */
+  /** Whether trainer sessions can run (voice, CUA, and built-lock bundle refusals). Hosted runs are not gated by this. */
   rl_available: boolean;
   reason: string | null;
   sessions: RlAccessSessionApi[];

@@ -3793,8 +3793,10 @@ def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
             lock_id=str(lock.id),
             exc_info=True,
         )
+        cache.set(key, "", _LOCK_REFUSAL_SECONDS)
         return None
     if refusal is not None and refusal.retryable:
+        cache.set(key, "", _LOCK_REFUSAL_SECONDS)
         return None
     message = refusal.message if refusal is not None else ""
     cache.set(key, message, _LOCK_REFUSAL_SECONDS)
