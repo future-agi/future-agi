@@ -46,6 +46,10 @@ class AuditAction:
     OBSERVE_COMMENT_CREATED = "observe_comment.created"
     OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
     DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
+    # User eval template changes (model_hub/services/eval_template_audit.py).
+    EVAL_TEMPLATE_CREATED = "eval_template.created"
+    EVAL_TEMPLATE_UPDATED = "eval_template.updated"
+    EVAL_TEMPLATE_DELETED = "eval_template.deleted"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.

@@ -132,7 +132,7 @@ from model_hub.serializers.eval_runner import (
     UpdateColumnConfigSerializer,
     UpdateEvalTemplateSerializer,
 )
-from model_hub.services import composite_versions
+from model_hub.services import composite_versions, eval_template_audit
 from model_hub.services.composite_versions import (
     CompositeVersionNotRestorable,
     _resolve_child_pinned_versions,
@@ -152,6 +152,10 @@ from model_hub.services.eval_template_as_of import (
 )
 from model_hub.services.eval_template_as_of import (
     apply_version_to_template as _apply_version_snapshot_to_template,
+)
+from model_hub.services.eval_template_audit import (
+    audit_eval_template_change,
+    content_sha256,
 )
 from model_hub.utils.api_log_config import parse_api_log_config
 from model_hub.utils.eval_input_validation import EvalConfigError
@@ -3241,6 +3245,21 @@ class EvalTemplateBulkDeleteView(APIView):
                     else 0
                 )
 
+                # One audit row per template this request actually deleted.
+                if deleted_count:
+                    for deleted_template in EvalTemplate.all_objects.filter(
+                        id__in=deleted_template_ids,
+                        organization=organization,
+                        deleted_at=delete_ts,
+                    ):
+                        audit_eval_template_change(
+                            request,
+                            deleted_template,
+                            eval_template_audit.DELETED,
+                            organization=organization,
+                            route="bulk-delete",
+                        )
+
                 # Fetch all UserEvalMetrics bound to the templates actually deleted
                 # Scoped to the requesting org to prevent cross-tenant cascade
                 metrics = (
@@ -3731,27 +3750,36 @@ class EvalTemplateCreateV2View(APIView):
             # Build eval_tags — category tags only (not type)
             eval_tags = list(req.tags) if req.tags else []
 
-            # 7. Create EvalTemplate
-            eval_template = EvalTemplate.objects.create(
-                name=cleaned_name,
-                organization=organization,
-                owner=OwnerChoices.USER.value,
-                eval_type=req.eval_type,
-                eval_tags=eval_tags,
-                config=config,
-                choices=choices_list,
-                description=req.description or "",
-                criteria=criteria,
-                multi_choice=req.multi_choice,
-                proxy_agi=True,
-                visible_ui=not is_draft,
-                model=req.model,
-                # New scoring fields
-                output_type_normalized=req.output_type,
-                pass_threshold=req.pass_threshold,
-                choice_scores=req.choice_scores,
-                error_localizer_enabled=req.error_localizer_enabled,
-            )
+            # 7. Create EvalTemplate, with its audit row in the same
+            # transaction so a template never exists without one.
+            with transaction.atomic():
+                eval_template = EvalTemplate.objects.create(
+                    name=cleaned_name,
+                    organization=organization,
+                    owner=OwnerChoices.USER.value,
+                    eval_type=req.eval_type,
+                    eval_tags=eval_tags,
+                    config=config,
+                    choices=choices_list,
+                    description=req.description or "",
+                    criteria=criteria,
+                    multi_choice=req.multi_choice,
+                    proxy_agi=True,
+                    visible_ui=not is_draft,
+                    model=req.model,
+                    # New scoring fields
+                    output_type_normalized=req.output_type,
+                    pass_threshold=req.pass_threshold,
+                    choice_scores=req.choice_scores,
+                    error_localizer_enabled=req.error_localizer_enabled,
+                )
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.CREATED,
+                    organization=organization,
+                    route="create-v2",
+                )
 
             # Drafts defer V1 until first publish.
             if not is_draft:
@@ -4149,6 +4177,7 @@ class EvalTemplateUpdateView(APIView):
                     f.attname: copy.deepcopy(getattr(template, f.attname))
                     for f in template._meta.concrete_fields
                 }
+                _content_before = content_sha256(template)
 
                 # Update fields if provided
                 # Skip the validation + uniqueness scan when the name is unchanged;
@@ -4555,6 +4584,17 @@ class EvalTemplateUpdateView(APIView):
                     publish=bool(req.publish),
                     is_draft=req.is_draft,
                 )
+
+                if _dirty_fields:
+                    audit_eval_template_change(
+                        request,
+                        template,
+                        eval_template_audit.UPDATED,
+                        organization=organization,
+                        route="update-v2",
+                        content_before=_content_before,
+                        changed_fields=_dirty_fields,
+                    )
 
             response = EvalUpdateResponse(
                 id=str(template.id),
@@ -8912,6 +8952,23 @@ class UpdateEvalTemplateView(APIView):
                         get_error_message("MISSING_EVAL_TEMPLATE")
                     )
 
+                _legacy_audited_fields = (
+                    "description",
+                    "criteria",
+                    "eval_tags",
+                    "multi_choice",
+                    "model",
+                    "choices",
+                    "config",
+                    "error_localizer_enabled",
+                    "name",
+                )
+                _legacy_before = {
+                    f: copy.deepcopy(getattr(eval_template, f))
+                    for f in _legacy_audited_fields
+                }
+                _content_before = content_sha256(eval_template)
+
                 config = copy.deepcopy(eval_template.config or {})
                 if "description" in raw_data:
                     eval_template.description = description
@@ -9013,6 +9070,22 @@ class UpdateEvalTemplateView(APIView):
                     request_touches_graded_input=request_touches_graded_input,
                 )
 
+                _legacy_changed = [
+                    f
+                    for f in _legacy_audited_fields
+                    if getattr(eval_template, f) != _legacy_before[f]
+                ]
+                if _legacy_changed:
+                    audit_eval_template_change(
+                        request,
+                        eval_template,
+                        eval_template_audit.UPDATED,
+                        organization=org,
+                        route="legacy-update",
+                        content_before=_content_before,
+                        changed_fields=_legacy_changed,
+                    )
+
             return self._gm.success_response("Evaluation template updated successfully")
 
         except Exception as exc:
@@ -9068,6 +9141,13 @@ class DeleteEvalTemplateView(APIView):
                 eval_template.deleted = True
                 eval_template.deleted_at = timezone.now()
                 eval_template.save(update_fields=["deleted", "deleted_at"])
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.DELETED,
+                    organization=org,
+                    route="delete",
+                )
 
                 # Delete all related objects that reference this EvalTemplate
 
