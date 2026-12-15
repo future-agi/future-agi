@@ -10,12 +10,12 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // - Removing or reinstating an add-on, annual billing, Enterprise contracts, spend limits, budgets and
 //   retention: frontend/src/sections/settings/{PricingV3,BillingV2,UsageSummaryV2}/__tests__.
 //
-// Deliberate failures, one run per check; each run must fail on that check and no earlier one.
-// 1. send `billing_interval: "annual"` from upgradeMutation in PricingPage.jsx: the recorded upgrade
-//    body and the fixture's checkout_opened event no longer read monthly.
-// 2. drop the `session_id` PUT in PricingPage.jsx's Stripe return effect: the plan stays Developer and
-//    the fixture never records checkout_confirmed.
-// 3. post `{ addon: plan }` instead of `{ plan }` from addonMutation: the recorded add-on body differs.
+// Deliberate failures run for this flow, one run per backend check, each failing on that check and no
+// earlier one (temporary edits to e2e/stack/backend/e2e_google.py, restored afterwards):
+// 1. record checkout_opened with billing_interval "annual": the recorded-events check reports
+//    "annual" where the page asked for monthly.
+// 2. answer has_payment_method false from the plans route: the post-checkout plans check reports it.
+// 3. answer addon_fees_usd 0 with the Security Pack on: the post-purchase plans check reports 0, not 50.
 
 const UI_READY = 60_000;
 

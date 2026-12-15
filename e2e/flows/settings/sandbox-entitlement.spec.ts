@@ -1,5 +1,7 @@
 import type { APIResponse } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+// A brand-new organization for this test alone (lib/fresh-actor): the flow asserts its exact plan and
+// credit balance, which a worker-shared organization cannot guarantee.
+import { test, expect } from '../../lib/fresh-actor';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedCreditGrant, seedLedgerCredential } from '../../lib/ledger-seed';
