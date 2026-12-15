@@ -58,7 +58,9 @@ def _root_mode_sandbox_conf() -> str:
     (write_root_supervisor_conf); the baked config runs as uid 10001 and has
     no in-container sandbox."""
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
-    begin = start.index("cat >> \"$dst\" <<'EOF'\n", start.index("write_root_supervisor_conf()"))
+    begin = start.index(
+        "cat >> \"$dst\" <<'EOF'\n", start.index("write_root_supervisor_conf()")
+    )
     body = start[start.index("\n", begin) + 1 :]
     return body[: body.index("\nEOF\n")]
 
@@ -624,7 +626,9 @@ def test_start_exports_every_value_supervisor_interpolates() -> None:
     settings = [
         line
         for line in (
-            (STANDALONE / "supervisord.conf").read_text() + "\n" + _root_mode_sandbox_conf()
+            (STANDALONE / "supervisord.conf").read_text()
+            + "\n"
+            + _root_mode_sandbox_conf()
         ).splitlines()
         if not line.startswith(";")
     ]
@@ -759,7 +763,9 @@ def test_start_keeps_a_collector_without_direct_mode_running(
     assert out == expected
 
 
-def _start_helpers(script: str, tmp_path: Path, env: dict[str, str] | None = None) -> str:
+def _start_helpers(
+    script: str, tmp_path: Path, env: dict[str, str] | None = None
+) -> str:
     """Runs `script` after sourcing bin/start (its helpers only: the script
     returns before its main part when sourced), with the secrets dir in
     tmp_path."""
@@ -828,7 +834,9 @@ def test_the_root_step_copies_a_host_private_secret_for_the_service_uid(
     used in place, and an old copy goes."""
     secrets = tmp_path / "secrets"
     secrets.mkdir()
-    (secrets / "vertex.json").write_text('{"type": "service_account"}', encoding="utf-8")
+    (secrets / "vertex.json").write_text(
+        '{"type": "service_account"}', encoding="utf-8"
+    )
     (secrets / "vertex.staged.json").write_text("stale", encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
