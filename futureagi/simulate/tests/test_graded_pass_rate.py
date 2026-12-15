@@ -95,8 +95,16 @@ def _surfaces(auth_client, workspace, agent, execution):
         {"agent_definition_id": agent.id},
         HTTP_X_WORKSPACE_ID=str(workspace.id),
     )
-    for response in (detail, analytics, listed, agent_runs, environments):
+    performance = auth_client.get(
+        f"/simulate/test-executions/{execution.id}/performance-summary/"
+    )
+    for response in (detail, analytics, listed, agent_runs, environments, performance):
         assert response.status_code == status.HTTP_200_OK, response.content
+    # The legacy performance summary serves the run page's rate too.
+    assert (
+        performance.json()["test_run_performance_metrics"]["pass_rate"]
+        == detail.json()["execution"]["summary"]["pass_rate"]
+    )
     run_id = str(execution.id)
     rows = {
         "runs list": next(

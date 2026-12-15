@@ -410,7 +410,7 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 	}
 
 	// Propagate non-empty SDK tag.tags from any span (including child spans)
-	// onto the batch'''s curated Trace row so trace-level Tag filters find SDK tags
+	// onto the batch's curated Trace row so trace-level Tag filters find SDK tags
 	// without unindexed span-table scans.
 	for _, r := range rows {
 		tags, _ := r["tags"].(string)
@@ -1273,9 +1273,12 @@ func statusString(c ptrace.StatusCode) string {
 	}
 }
 
+// spanEventsJSON serialises events as a JSON array. We hand back a JSON
+// string (not []any) because the CH `span_events String` column stores it
+// verbatim — saves a re-serialise on the writer side.
 // spanTagsJSON maps the OpenInference/OTLP `tag.tags` span attribute into the
 // ClickHouse `tags` column (JSON array text, default "[]"). SDKs emit `tag.tags`
-// either as a JSON-encoded string (`”'["a","b"]”'`, e.g. traceAI Python/TS) or as
+// either as a JSON-encoded string (`'["a","b"]'`, e.g. traceAI Python/TS) or as
 // a native OTLP array value (`[]string{"a", "b"}`).
 func spanTagsJSON(attrs pcommon.Map) string {
 	val, ok := attrs.Get("tag.tags")
@@ -1354,9 +1357,6 @@ func spanTagsJSON(attrs pcommon.Map) string {
 	return string(b)
 }
 
-// spanEventsJSON serialises events as a JSON array. We hand back a JSON
-// string (not []any) because the CH `span_events String` column stores it
-// verbatim — saves a re-serialise on the writer side.
 func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {

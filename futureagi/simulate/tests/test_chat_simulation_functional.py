@@ -1,6 +1,7 @@
 """Functional coverage for chat-sim get-id-by-name, chat-execute, and batch endpoints."""
 
 import uuid
+from datetime import timedelta
 
 import pytest
 from rest_framework import status
@@ -133,6 +134,79 @@ class TestRunTestGetIdByName:
         body = response.json()
         assert body["status"] is False
         assert "Run test not found" in str(body)
+
+    @staticmethod
+    def _other_workspace(organization, user):
+        return Workspace.no_workspace_objects.create(
+            name=f"Other Workspace {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+
+    def test_get_id_by_name_prefers_callers_workspace_over_newer_same_name(
+        self, auth_client, organization, workspace, user
+    ):
+        own = _seed_chat_stack(organization, workspace, run_test_name="Same Name")
+        own_run_test = own["run_test"]
+        own_run_test.agent_version = own["agent_definition"].create_version(
+            description="v1",
+            commit_message="initial",
+            status=AgentVersion.StatusChoices.ACTIVE,
+        )
+        own_run_test.save(update_fields=["agent_version"])
+
+        other = _seed_chat_stack(
+            organization,
+            self._other_workspace(organization, user),
+            run_test_name="Same Name",
+        )
+        # Make the other workspace's run test strictly the newest in the org.
+        RunTest.no_workspace_objects.filter(pk=other["run_test"].pk).update(
+            created_at=own_run_test.created_at + timedelta(minutes=5)
+        )
+
+        response = auth_client.get(self.URL.format(name="Same Name"))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["run_test_id"] == str(own_run_test.id)
+
+        execute = auth_client.post(
+            f"/simulate/run-tests/{own_run_test.id}/chat-execute/",
+            {},
+            format="json",
+        )
+        assert execute.status_code == status.HTTP_200_OK
+        assert execute.json()["result"]["run_test_id"] == str(own_run_test.id)
+
+    def test_get_id_by_name_other_workspace_only_is_not_found(
+        self, auth_client, organization, user
+    ):
+        _seed_chat_stack(
+            organization,
+            self._other_workspace(organization, user),
+            run_test_name="Elsewhere Only",
+        )
+
+        response = auth_client.get(self.URL.format(name="Elsewhere Only"))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Run test not found" in str(response.json())
+
+    def test_get_id_by_name_duplicate_in_scope_is_rejected(
+        self, auth_client, organization, workspace
+    ):
+        _seed_chat_stack(organization, workspace, run_test_name="Twice Named")
+        _seed_chat_stack(organization, workspace, run_test_name="Twice Named")
+
+        response = auth_client.get(self.URL.format(name="Twice Named"))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.json()
+        assert body["status"] is False
+        assert "2 run tests are named 'Twice Named'" in str(body)
+        assert "run_test_id" not in str(body)
 
     def test_get_id_by_name_unauthenticated_is_rejected(self, api_client):
         response = api_client.get(self.URL.format(name="anything"))

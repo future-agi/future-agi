@@ -1,0 +1,716 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.cloudflare.com/api/resources/r2/",
+    "sha256": "dff86acd8676a532ab4527415f95f0fc2547eeff95b28454b81cf4a986e0250b"
+  },
+  "tools": [
+    {
+      "name": "list_r2_buckets",
+      "title": "List Cloudflare R2 Storage r2 buckets",
+      "description": "Retrieve a paginated list of r2 buckets from Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum r2 buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_r2_bucket",
+      "title": "Get Cloudflare R2 Storage r2 bucket",
+      "description": "Fetch full details for one Cloudflare R2 Storage r2 bucket by bucket_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "Cloudflare R2 Storage r2 bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_r2_bucket",
+      "title": "Create Cloudflare R2 Storage r2 bucket",
+      "description": "Create a new r2 bucket record in Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "locationHint": {
+            "type": "string",
+            "description": "wnam, enam, weur, or apac"
+          },
+          "storageClass": {
+            "type": "string",
+            "description": "Standard or InfrequentAccess"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_r2_bucket",
+      "title": "Delete Cloudflare R2 Storage r2 bucket",
+      "description": "Permanently delete a r2 bucket from Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "Cloudflare R2 Storage r2 bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_r2_custom_domains",
+      "title": "List Cloudflare R2 Storage r2 custom domains",
+      "description": "Retrieve a paginated list of r2 custom domains from Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum r2 custom domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_r2_custom_domain",
+      "title": "Get Cloudflare R2 Storage r2 custom domain",
+      "description": "Fetch full details for one Cloudflare R2 Storage r2 custom domain by domain_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "Cloudflare R2 Storage r2 custom domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_r2_custom_domain",
+      "title": "Create Cloudflare R2 Storage r2 custom domain",
+      "description": "Create a new r2 custom domain record in Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Custom domain hostname"
+          },
+          "zoneId": {
+            "type": "string",
+            "description": "Cloudflare zone ID"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Enable public reads"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "domain",
+          "zoneId",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_r2_custom_domain",
+      "title": "Delete Cloudflare R2 Storage r2 custom domain",
+      "description": "Permanently delete a r2 custom domain from Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}/domains/custom/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "Cloudflare R2 Storage r2 custom domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_r2_event_queues",
+      "title": "List Cloudflare R2 Storage r2 event queues",
+      "description": "Retrieve a paginated list of r2 event queues from Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum r2 event queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_r2_event_queue",
+      "title": "Create Cloudflare R2 Storage r2 event queue",
+      "description": "Create a new r2 event queue record in Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "queueId": {
+            "type": "string",
+            "description": "Target Cloudflare Queue ID"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Object action filters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "queueId",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_r2_event_queue",
+      "title": "Delete Cloudflare R2 Storage r2 event queue",
+      "description": "Permanently delete a r2 event queue from Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "queue_id": {
+            "type": "string",
+            "description": "Cloudflare R2 Storage r2 event queue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_r2_cors_policy",
+      "title": "Get Cloudflare R2 Storage r2 cors policy",
+      "description": "Fetch full details for one Cloudflare R2 Storage r2 cors policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}/cors/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Cloudflare R2 Storage r2 cors policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_r2_cors_policy",
+      "title": "Update Cloudflare R2 Storage r2 cors policy",
+      "description": "Update fields on an existing Cloudflare R2 Storage r2 cors policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}/cors/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Cloudflare R2 Storage r2 cors policy identifier"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Allowed origins and methods",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_r2_cors_policy",
+      "title": "Delete Cloudflare R2 Storage r2 cors policy",
+      "description": "Permanently delete a r2 cors policy from Cloudflare R2 Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}/cors/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Cloudflare R2 Storage r2 cors policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "configure_r2_sippy",
+      "title": "Configure R2 Sippy incremental migration",
+      "description": "Enable automatic lazy object migration from AWS S3 or GCS into R2.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}/sippy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "source": {
+            "type": "object",
+            "description": "Upstream S3/GCS bucket config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "put_r2_lifecycle",
+      "title": "Update R2 bucket lifecycle rules",
+      "description": "Configure object expiration or Infrequent Access tiering rules on R2.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/client/v4/accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "bucket_name": {
+            "type": "string",
+            "description": "R2 bucket name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Lifecycle rule objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "bucket_name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

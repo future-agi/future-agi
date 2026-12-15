@@ -38,7 +38,6 @@ from markupsafe import EscapeFormatter, Markup, soft_str
 DEFAULT_MAX_JINJA_RENDER_CHARS = 1_000_000
 DEFAULT_MAX_JINJA_RANGE = 10_000
 DEFAULT_MAX_JINJA_LOOP_ITERATIONS = 50_000
-DEFAULT_MAX_JINJA_RENDER_SECONDS = 2.0
 
 # Values whose size grows with "+" and "*" in a template.
 _SIZED_VALUE_TYPES = (str, bytes, bytearray, list, tuple)
@@ -65,60 +64,37 @@ class JsonStr(dict):
         return self._raw
 
 
+class PromptRenderLimitError(ValueError):
+    """Raised when a prompt template exceeds output, memory, or time limits."""
+
+    def __init__(self, limit: int = DEFAULT_MAX_JINJA_RENDER_CHARS) -> None:
+        super().__init__(f"Prompt exceeds {limit} characters.")
+
+
 @dataclass
-class _JinjaRenderBudget:
-    deadline: float
+class _RenderBudget:
     max_iterations: int
+    max_render_chars: int
+    deadline: float | None = None
     iterations: int = 0
 
     def step(self) -> None:
         self.iterations += 1
         if self.iterations > self.max_iterations:
-            raise PromptRenderLimitError(
-                message=f"Prompt exceeds {self.max_iterations} loop iterations."
-            )
-        if time.monotonic() > self.deadline:
-            raise PromptRenderLimitError(
-                message="Prompt rendering exceeded time budget."
-            )
+            raise PromptRenderLimitError(self.max_render_chars)
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise PromptRenderLimitError(self.max_render_chars)
 
 
-_active_render_budget: ContextVar[_JinjaRenderBudget | None] = ContextVar(
+_active_render_budget: ContextVar[_RenderBudget | None] = ContextVar(
     "_active_render_budget", default=None
 )
-
-
-class PromptRenderLimitError(ValueError):
-    """Raised when a prompt template exceeds output, memory, or time limits."""
-
-    def __init__(
-        self,
-        limit: int = DEFAULT_MAX_JINJA_RENDER_CHARS,
-        message: str | None = None,
-    ) -> None:
-        super().__init__(message or f"Prompt exceeds {limit} characters.")
 
 
 def _check_render_budget() -> None:
     budget = _active_render_budget.get()
     if budget is not None:
         budget.step()
-
-
-def _bounded_range(*args: Any) -> Iterable[int]:
-    rng = range(*args)
-    if len(rng) > DEFAULT_MAX_JINJA_RANGE:
-        raise PromptRenderLimitError(
-            message=f"Prompt range exceeds maximum length of {DEFAULT_MAX_JINJA_RANGE}."
-        )
-    _check_render_budget()
-
-    def _iter_bounded() -> Iterable[int]:
-        for value in rng:
-            _check_render_budget()
-            yield value
-
-    return _iter_bounded()
 
 
 def _text_size(value: Any) -> int:
@@ -380,11 +356,16 @@ class PromptSandbox(ImmutableSandboxedEnvironment):
         self,
         *args: Any,
         max_render_chars: int = DEFAULT_MAX_JINJA_RENDER_CHARS,
+        max_range: int = DEFAULT_MAX_JINJA_RANGE,
+        max_loop_iterations: int = DEFAULT_MAX_JINJA_LOOP_ITERATIONS,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.max_render_chars = max_render_chars
+        self.max_range = max_range
+        self.max_loop_iterations = max_loop_iterations
         self.globals.pop("lipsum", None)
+        self.globals["range"] = self._bounded_range
         self.filters["format"] = _bounded_format_filter
         self.filters["replace"] = _bounded_replace
         self.filters["center"] = _bounded_center
@@ -392,11 +373,23 @@ class PromptSandbox(ImmutableSandboxedEnvironment):
         self.filters["wordwrap"] = _bounded_wordwrap
         self.filters["truncate"] = _bounded_truncate
         self.filters["join"] = _bounded_join
-        self.globals["range"] = _bounded_range
         self.concat = self._bounded_concat  # type: ignore[method-assign]
 
     def check_render_budget(self) -> None:
         _check_render_budget()
+
+    def _bounded_range(self, *args: Any) -> Iterable[int]:
+        rng = range(*args)
+        if len(rng) > self.max_range:
+            raise PromptRenderLimitError(self.max_render_chars)
+        _check_render_budget()
+
+        def _iter_bounded() -> Iterable[int]:
+            for value in rng:
+                _check_render_budget()
+                yield value
+
+        return _iter_bounded()
 
     def _bounded_concat(self, parts: Iterable[str]) -> str:
         collected: list[str] = []
@@ -466,24 +459,30 @@ def render_in_sandbox(
     variables: dict[str, Any],
     *,
     max_render_chars: int = DEFAULT_MAX_JINJA_RENDER_CHARS,
-    max_render_seconds: float = DEFAULT_MAX_JINJA_RENDER_SECONDS,
+    max_range: int = DEFAULT_MAX_JINJA_RANGE,
     max_loop_iterations: int = DEFAULT_MAX_JINJA_LOOP_ITERATIONS,
+    timeout_seconds: float | None = None,
 ) -> str:
     """Compile and stream-render a Jinja2 template inside PromptSandbox."""
-    if max_render_seconds <= 0:
-        raise PromptRenderLimitError(
-            max_render_chars,
-            message=f"Prompt rendering exceeded {max_render_seconds:g}s time budget.",
-        )
-    env = PromptSandbox(max_render_chars=max_render_chars)
-    remaining = max_render_chars
-    chunks: list[str] = []
+    if timeout_seconds is not None and timeout_seconds <= 0:
+        raise PromptRenderLimitError(max_render_chars)
+    env = PromptSandbox(
+        max_render_chars=max_render_chars,
+        max_range=max_range,
+        max_loop_iterations=max_loop_iterations,
+    )
+    deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    )
     budget_token = _active_render_budget.set(
-        _JinjaRenderBudget(
-            deadline=time.monotonic() + max_render_seconds,
+        _RenderBudget(
             max_iterations=max_loop_iterations,
+            max_render_chars=max_render_chars,
+            deadline=deadline,
         )
     )
+    remaining = max_render_chars
+    chunks: list[str] = []
     try:
         for chunk in env.from_string(template_str).generate(**variables):
             _check_render_budget()
@@ -501,7 +500,6 @@ __all__ = [
     "DEFAULT_MAX_JINJA_LOOP_ITERATIONS",
     "DEFAULT_MAX_JINJA_RANGE",
     "DEFAULT_MAX_JINJA_RENDER_CHARS",
-    "DEFAULT_MAX_JINJA_RENDER_SECONDS",
     "JsonStr",
     "PromptRenderLimitError",
     "PromptSandbox",

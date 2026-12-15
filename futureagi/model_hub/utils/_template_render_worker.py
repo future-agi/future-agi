@@ -135,14 +135,10 @@ def main() -> int:
     _apply_limits(max_memory_bytes, max_cpu_seconds)
 
     try:
-        max_render_seconds = req.get("max_render_seconds")
-        kwargs: dict[str, Any] = {"max_render_chars": max_render_chars}
-        if max_render_seconds is not None:
-            kwargs["max_render_seconds"] = float(max_render_seconds)
         rendered = sandbox.render_in_sandbox(
             template_str,
             variables,
-            **kwargs,
+            max_render_chars=max_render_chars,
         )
     except (sandbox.PromptRenderLimitError, MemoryError, RecursionError):
         _write_response({"ok": False, "error": "limit"})

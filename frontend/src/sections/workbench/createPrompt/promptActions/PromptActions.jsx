@@ -235,7 +235,7 @@ const PromptActions = () => {
      * @returns
      */
     mutationFn: async (data) => {
-      const resolvedId = await ensurePromptDraft();
+      const resolvedId = ensurePromptDraft ? await ensurePromptDraft() : id;
       return axios.post(
         endpoints.develop.runPrompt.getNameChange(resolvedId),
         data,
@@ -449,7 +449,7 @@ const PromptActions = () => {
                   typography="s3"
                   fontWeight={"fontWeightRegular"}
                   color={
-                    currentTab === "Metrics" ? "text.primary" : "text.disabled"
+                    currentTab === "Metrics" ? "text.primary" : "text.tertiary"
                   }
                 >
                   {currentTab === "Metrics"

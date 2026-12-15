@@ -139,7 +139,7 @@ func newVertexTestGatewayWithHeaders(t *testing.T, bearerToken string, extraHead
 		APIKey:    bearerToken,
 		APIFormat: "gemini",
 		Headers:   headers,
-		Models: []string{"vertex-gemini"},
+		Models:    []string{"vertex-gemini"},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
 		},
@@ -328,8 +328,8 @@ func TestGatewayHTTP_VertexTokenErrorOmittedFromCallerAndLogs(t *testing.T) {
 			body:           `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
 			upstreamStatus: http.StatusUnauthorized,
 			upstreamBody:   fmt.Sprintf(`{"error":{"code":401,"message":"native generate %s (%s)","status":"UNAUTHENTICATED"}}`, token, upstreamNoise),
-			wantHTTPStatus: http.StatusUnauthorized,
-			wantFixedMsg:   models.UpstreamRejection(http.StatusUnauthorized).Message,
+			wantHTTPStatus: http.StatusBadGateway,
+			wantFixedMsg:   strings.ReplaceAll(providerAuthMessage("vertex", credentialGateway, http.StatusUnauthorized), `"`, `\"`),
 			expectTrace:    true,
 		},
 		{

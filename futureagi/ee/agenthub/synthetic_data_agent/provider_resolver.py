@@ -71,12 +71,14 @@ def _lookup_org_byok_key(
 ) -> str | None:
     """Return the decrypted BYOK key for ``provider``, or None if there is none.
 
-    Uses the same lookup as prompt and eval execution
+    Provider API keys use the same lookup as prompt and eval execution
     (``LiteLLMModelManager._find_api_key_entry``): the workspace's own key, else
     the organization-level key (saved with no workspace), and never a key saved
     in another workspace. Without a workspace id it uses the organization's
-    default workspace, as execution does. The request-time preflight and the
-    Celery task therefore resolve the same key.
+    default workspace, as execution does. The lookup filters explicitly rather
+    than through the request's workspace context, so the request-time preflight
+    and the Celery task resolve the same key. AI Gateway credentials, scoped the
+    same way, are the fallback.
     """
     if not organization_id:
         return None
@@ -87,6 +89,7 @@ def _lookup_org_byok_key(
         from agentic_eval.core_evals.run_prompt.litellm_models import (
             LiteLLMModelManager,
         )
+        from model_hub.utils.model_endpoints import refuse_platform_values
     except ImportError:
         return None
 
@@ -95,20 +98,44 @@ def _lookup_org_byok_key(
         if not workspace_id:
             workspace_id = manager._resolve_default_workspace_id(organization_id)
         entry = manager._find_api_key_entry(organization_id, workspace_id, provider)
-        if entry is None:
-            return None
-        try:
-            key_val = entry.actual_key
-        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            logger.debug(
-                "synthetic_byok_key_read_failed",
-                provider=provider,
-                error_type=type(exc).__name__,
-            )
-            return None
-        if not isinstance(key_val, str) or not key_val.strip():
-            return None
-        return key_val.strip()
+        if entry is not None:
+            try:
+                key_val = entry.actual_key
+            except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+                logger.debug(
+                    "synthetic_byok_key_read_failed",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
+                key_val = None
+            if isinstance(key_val, str) and key_val.strip():
+                try:
+                    refuse_platform_values(key_val)
+                    return key_val.strip()
+                except ValueError as exc:
+                    logger.debug(
+                        "synthetic_byok_key_rejected",
+                        provider=provider,
+                        error_type=type(exc).__name__,
+                    )
+
+        from model_hub.services.gateway_provider_keys import (
+            lookup_gateway_provider_credential,
+        )
+
+        gw_plain_key, _gw_cfg = lookup_gateway_provider_credential(
+            organization_id, provider, workspace_id=workspace_id
+        )
+        if isinstance(gw_plain_key, str) and gw_plain_key.strip():
+            try:
+                refuse_platform_values(gw_plain_key)
+                return gw_plain_key.strip()
+            except ValueError as exc:
+                logger.debug(
+                    "synthetic_gateway_byok_key_rejected",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
     except (
         DatabaseError,
         ImproperlyConfigured,

@@ -204,7 +204,18 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
       // CreateNewPrompt opens an unsaved prompt; WorkbenchProvider creates the draft
       // on the first rename, edit, save or run, so opening one creates nothing.
       await expect(page).toHaveURL(/\/dashboard\/workbench\/create\/new(?:[?#]|$)/, { timeout: UI_READY });
+      // PromptCard/PromptEditor uses Quill. The default cards are system, user.
+      await expect(page.locator('.ql-editor[contenteditable="true"]')).toHaveCount(2, { timeout: UI_READY });
       expect(requests.filter(r => r.path === `${PROMPTS}create-draft/`)).toHaveLength(0);
+      // Prompt loads (GET prompt-templates/<id>/) and the rename, in the order they land.
+      const loads: string[] = [];
+      const trackLoads = (r: import('@playwright/test').Response) => {
+        const path = new URL(r.url()).pathname;
+        if (path.startsWith(PROMPTS) && path.endsWith('/save-name/')) loads.push('save-name');
+        else if (r.request().method() === 'GET' && r.status() === 200 &&
+          /^[^/]+\/$/.test(path.slice(PROMPTS.length))) loads.push(path);
+      };
+      page.on('response', trackLoads);
       // PromptActions.jsx: the pencil next to the prompt name in the breadcrumb.
       await page.getByRole('button', { name: 'Rename prompt', exact: true }).click();
       await page.locator('input:focus').fill(promptName);
@@ -223,8 +234,14 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
       expect(nameResponse.status()).toBe(200);
       expect(requests.filter(r => r.path === `${PROMPTS}create-draft/`)).toHaveLength(1);
       await expect(page).toHaveURL(new RegExp(`/dashboard/workbench/create/${ids.promptId}`), { timeout: UI_READY });
-      // PromptCard/PromptEditor uses Quill. The default cards are system, user.
-      await expect(page.locator('.ql-editor[contenteditable="true"]')).toHaveCount(2, { timeout: UI_READY });
+      // save-name onSuccess invalidates ["prompt-latest-version"]; wait for that reload
+      // before selecting MODEL so WorkbenchProvider's [data] effect cannot overwrite
+      // the newly chosen model back to "".
+      await expect.poll(() => {
+        const renamed = loads.indexOf('save-name');
+        return renamed >= 0 && loads.slice(renamed + 1).includes(`${PROMPTS}${ids.promptId}/`);
+      }, { timeout: UI_READY }).toBe(true);
+      page.off('response', trackLoads);
       await page.locator('.ql-editor[contenteditable="true"]').nth(1).fill(input);
       await assertMockOnly();
       const isModelSave = (r: import('@playwright/test').Request) =>
@@ -234,7 +251,7 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
       const modelSave = page.waitForRequest(isModelSave, { timeout: UI_READY });
       const modelSaved = page.waitForResponse(r => isModelSave(r.request()), { timeout: UI_READY });
       await page.getByText('Select Model', { exact: true }).click();
-      await page.getByPlaceholder('Select model', { exact: true }).fill(MODEL);
+      await page.getByPlaceholder('Search models', { exact: true }).fill(MODEL);
       await page.getByText(MODEL, { exact: true }).click();
       // ModelContainer applies selection after model-params resolves; this is local state, not persistence.
       await expect(page.getByText('Select Model', { exact: true })).toHaveCount(0, { timeout: UI_READY });

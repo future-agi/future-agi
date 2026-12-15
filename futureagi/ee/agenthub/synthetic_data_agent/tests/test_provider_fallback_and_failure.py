@@ -168,9 +168,8 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
     fake_dataset.id = ds_id
     fake_dataset.workspace_id = None
     fake_dataset.dataset_config = {}
+    fake_dataset.status = StatusType.RUNNING.value
 
-    ds_qs = MagicMock()
-    ds_qs.first.return_value = fake_dataset
     col_qs = MagicMock()
     cell_qs = MagicMock()
 
@@ -181,13 +180,10 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
         patch.object(develop_dataset, "_dataset_knowledge_base_id", return_value=None),
         patch.object(develop_dataset.Dataset.objects, "get", return_value=fake_dataset),
         patch.object(
-            develop_dataset.Dataset.no_workspace_objects, "filter", return_value=ds_qs
-        ),
-        patch.object(
-            develop_dataset.Column.no_workspace_objects, "filter", return_value=col_qs
+            develop_dataset.Column.objects, "filter", return_value=col_qs
         ) as col_filter,
         patch.object(
-            develop_dataset.Cell.no_workspace_objects, "filter", return_value=cell_qs
+            develop_dataset.Cell.objects, "filter", return_value=cell_qs
         ) as cell_filter,
         patch.object(
             develop_dataset,
@@ -216,17 +212,18 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
                 request_uuid=req_id,
             )
 
+    assert fake_dataset.status == StatusType.FAILED.value
     assert fake_dataset.dataset_config["synthetic_generation_status"] == "failed"
     assert (
         fake_dataset.dataset_config["synthetic_generation_error"]
         == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE
     )
     col_filter.assert_called_once_with(
-        dataset_id=ds_id, status=StatusType.RUNNING.value, deleted=False
+        dataset=fake_dataset, status=StatusType.RUNNING.value, deleted=False
     )
     col_qs.update.assert_called_once_with(status=StatusType.FAILED.value)
     cell_filter.assert_called_once_with(
-        dataset_id=ds_id, status=CellStatus.RUNNING.value, deleted=False
+        dataset=fake_dataset, status=CellStatus.RUNNING.value, deleted=False
     )
     cell_qs.update.assert_called_once_with(
         status=CellStatus.ERROR.value,

@@ -307,30 +307,26 @@ def render_jinja_bounded(
     max_render_chars: int = DEFAULT_MAX_JINJA_RENDER_CHARS,
     timeout_seconds: float | None = None,
     max_memory_bytes: int | None = None,
-    max_render_seconds: float | None = None,
 ) -> str:
     """Render a Jinja2 template in an isolated, bounded 1-shot worker subprocess."""
-    if max_render_seconds is not None and max_render_seconds <= 0:
-        raise PromptRenderLimitError(max_render_chars)
     encoded_vars = normalize_variables_for_worker(variables)
     eff_timeout = _configured_timeout() if timeout_seconds is None else timeout_seconds
+    if eff_timeout <= 0:
+        raise PromptRenderLimitError(max_render_chars)
     eff_mem = (
         _configured_memory_bytes() if max_memory_bytes is None else max_memory_bytes
     )
     max_cpu = max(2, math.ceil(eff_timeout) + 1)
     max_output_bytes = max_render_chars * 4 + 65536
 
-    payload_dict: dict[str, Any] = {
-        "template": template_str,
-        "variables": encoded_vars,
-        "max_render_chars": max_render_chars,
-        "max_memory_bytes": eff_mem,
-        "max_cpu_seconds": max_cpu,
-    }
-    if max_render_seconds is not None:
-        payload_dict["max_render_seconds"] = max_render_seconds
     request_bytes = json.dumps(
-        payload_dict,
+        {
+            "template": template_str,
+            "variables": encoded_vars,
+            "max_render_chars": max_render_chars,
+            "max_memory_bytes": eff_mem,
+            "max_cpu_seconds": max_cpu,
+        },
         ensure_ascii=False,
     ).encode("utf-8")
 

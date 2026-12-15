@@ -551,16 +551,11 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
-        dataset.dataset_config = (
-            dict(dataset.dataset_config)
-            if isinstance(dataset.dataset_config, dict)
-            else {}
-        )
-        dataset.dataset_config.pop("synthetic_generation_error", None)
         dataset.dataset_config.update(
             {
                 "eval_recommendations": recommend_evals,
                 "synthetic_generation_status": "completed",
+                "synthetic_generation_error": None,
             }
         )
         dataset.save()
@@ -653,7 +648,31 @@ def create_synthetic_dataset(
                     dataset_id=str(dataset_id),
                     error=str(task_err),
                 )
-        mark_synthetic_dataset_failed(dataset_id, user_error)
+        try:
+            dataset = Dataset.objects.get(id=dataset_id)
+            dataset.status = StatusType.FAILED.value
+            cfg = (
+                dict(dataset.dataset_config)
+                if isinstance(dataset.dataset_config, dict)
+                else {}
+            )
+            cfg["synthetic_generation_status"] = "failed"
+            cfg["synthetic_generation_error"] = user_error[:1000]
+            dataset.dataset_config = cfg
+            dataset.save()
+            Column.objects.filter(
+                dataset=dataset, status=StatusType.RUNNING.value, deleted=False
+            ).update(status=StatusType.FAILED.value)
+            Cell.objects.filter(
+                dataset=dataset, status=CellStatus.RUNNING.value, deleted=False
+            ).update(
+                status=CellStatus.ERROR.value,
+                value_infos={"reason": user_error[:1000]},
+            )
+        except Exception:
+            logger.exception(
+                "synthetic_dataset_status_update_failed", dataset_id=str(dataset_id)
+            )
         raise e
 
 

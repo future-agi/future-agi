@@ -1,0 +1,594 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://argos-ci.com/docs/api",
+    "sha256": "2ffa3be2c4c769c959e62bb6495e43766f73e23dd2116dee030c77a310b66bd3"
+  },
+  "tools": [
+    {
+      "name": "list_argos_projects",
+      "title": "List Argos CI argos projects",
+      "description": "Retrieve a paginated list of argos projects from Argos CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum argos projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_argos_project",
+      "title": "Get Argos CI argos project",
+      "description": "Fetch full details for one Argos CI argos project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Argos CI argos project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_argos_project",
+      "title": "Update Argos CI argos project",
+      "description": "Update fields on an existing Argos CI argos project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Argos CI argos project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "defaultBaseBranch": {
+            "type": "string",
+            "description": "Reference branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_argos_builds",
+      "title": "List Argos CI argos builds",
+      "description": "Retrieve a paginated list of argos builds from Argos CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum argos builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_argos_build",
+      "title": "Get Argos CI argos build",
+      "description": "Fetch full details for one Argos CI argos build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Argos CI argos build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_argos_build",
+      "title": "Create Argos CI argos build",
+      "description": "Create a new argos build record in Argos CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Git commit SHA"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch"
+          },
+          "name": {
+            "type": "string",
+            "description": "Build name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "commit",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_argos_diffs",
+      "title": "List Argos CI argos diffs",
+      "description": "Retrieve a paginated list of argos diffs from Argos CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/builds/{build_id}/diffs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Argos build ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum argos diffs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_argos_diff",
+      "title": "Get Argos CI argos diff",
+      "description": "Fetch full details for one Argos CI argos diff by diff_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/builds/{build_id}/diffs/{diff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Argos build ID"
+          },
+          "diff_id": {
+            "type": "string",
+            "description": "Argos CI argos diff identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "build_id",
+          "diff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_argos_tokens",
+      "title": "List Argos CI argos tokens",
+      "description": "Retrieve a paginated list of argos tokens from Argos CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum argos tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_argos_token",
+      "title": "Create Argos CI argos token",
+      "description": "Create a new argos token record in Argos CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project_id}/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "CI upload token name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_argos_token",
+      "title": "Delete Argos CI argos token",
+      "description": "Permanently delete a argos token from Argos CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project_id}/tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "Argos CI argos token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "project_id",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "finalize_argos_build",
+      "title": "Finalize Argos CI visual build",
+      "description": "Finalize parallel shard uploads and compute screenshot pixel diffs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/builds/{build_id}/finalize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_argos_build",
+      "title": "Approve Argos CI build diffs",
+      "description": "Mark all visual changes in an Argos CI build as approved.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/builds/{build_id}/review"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          },
+          "state": {
+            "type": "string",
+            "description": "approved or rejected"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "build_id",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_argos_build",
+      "title": "Delete Argos CI visual build",
+      "description": "Delete a temporary visual build and its screenshot artifacts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_argos_build_status",
+      "title": "Check Argos CI build diff status",
+      "description": "Retrieve aggregated screenshot match and failure counts for a build.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/builds/{build_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upload_argos_screenshot",
+      "title": "Request Argos screenshot upload URL",
+      "description": "Create a pre-signed upload URL for a Playwright or Storybook screenshot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/builds/{build_id}/screenshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Screenshot file name"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Image content hash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.argos-ci.com",
+        "required": [
+          "build_id",
+          "name",
+          "sha256"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -384,6 +384,10 @@ const EvalPickerDrawer = ({
       onClose={onClose}
       PaperProps={{
         sx: (theme) => ({
+          // The config and create steps need more room than the DS "lg" width.
+          ...(currentStep === "config" || currentStep === "create"
+            ? { width: "min(1120px, 90vw)", maxWidth: "min(1120px, 95vw)" }
+            : {}),
           height: "100vh",
           position: "fixed",
           zIndex: 10,

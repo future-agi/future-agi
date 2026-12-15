@@ -133,7 +133,7 @@ test(
           expect(typeof label).toBe('string');
           const cell = page.locator(`.ag-row[row-id="${session.trace_session_id}"] [col-id="total_cost"]:visible`);
           await expect(cell).toHaveText(members[0].key.startsWith('copilot')
-            ? `Observed-only · ${cost === null ? 'Unknown' : label}` : label, { timeout: UI_READY });
+            ? `${cost === null ? 'Unknown' : label}*` : label, { timeout: UI_READY });
           const row = sessionList.table.find((s) => s.session_id === session.trace_session_id)!;
           if (cost === null) expect(row.total_cost).toBeNull();
           else expect(row.total_cost).toBeCloseTo(cost, 8);

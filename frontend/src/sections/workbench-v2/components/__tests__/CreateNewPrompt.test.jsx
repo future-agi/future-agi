@@ -141,4 +141,17 @@ describe("CreateNewPrompt — lazy draft creation (OME-1652 AC3)", () => {
       },
     );
   });
+
+  it("renders with ClosableDialog accessible Close button and opens template drawer without posting a draft (OME-1652)", () => {
+    const onClose = vi.fn();
+    renderModal({ onClose });
+
+    const closeBtn = screen.getByRole("button", { name: "Close" });
+    fireEvent.click(closeBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText("Start with a template"));
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(mocks.setSelectTemplateDrawerOpen).toHaveBeenCalledWith(true);
+  });
 });

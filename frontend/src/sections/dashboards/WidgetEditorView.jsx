@@ -302,7 +302,7 @@ const CHART_TYPES = [
   {
     label: "Distribution",
     value: "distribution",
-    icon: "mdi:chart-histogram",
+    icon: "solar:chart-2-linear",
     group: "other",
   },
 ];

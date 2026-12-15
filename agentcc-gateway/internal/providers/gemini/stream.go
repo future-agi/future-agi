@@ -107,10 +107,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 					sig = s.pendingThoughtSig
 				}
 				s.pendingThoughtSig = ""
-				toolCallID := models.NewToolCallID()
-				if sig != "" {
-					toolCallID = toolCallID + toolCallIDDelim + sig
-				}
+				toolCallID := packToolCallID(models.NewToolCallID(), sig)
 				delta.ToolCalls = append(delta.ToolCalls, models.ToolCallDelta{
 					Index: s.toolCallIdx,
 					ID:    toolCallID,
@@ -154,9 +151,17 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		}
 
 		chunk.Choices = []models.StreamChoice{sc}
+	} else if resp.promptBlocked() {
+		// The blocked prompt's only frame finishes the stream, so its usage
+		// is metered and the stream closes as a finished, empty answer.
+		reason := promptBlockedFinish
+		chunk.Choices = []models.StreamChoice{{Index: 0, FinishReason: &reason}}
 	}
 
-	chunk.Usage = usageFromMetadata(resp.UsageMetadata)
+	if resp.UsageMetadata != nil {
+		chunk.Usage = resp.UsageMetadata.toUsage(resp.terminal())
+	}
 
+	attachMedia(&chunk.Usage, &resp, true)
 	return chunk, nil
 }

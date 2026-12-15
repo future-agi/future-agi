@@ -6,8 +6,8 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import SvgColor from "src/components/svg-color";
 import { CREATE_PROMPT_OPTIONS } from "../common";
 import { useNavigate, useParams } from "react-router";
@@ -134,15 +134,13 @@ export default function CreateNewPrompt({ open, onClose, isLoading }) {
       }}
     >
       <DialogTitle sx={{ padding: 0, lineHeight: 0 }}>
-        <Stack>
-          <Typography
-            typography={"m3"}
-            color={"text.primary"}
-            fontWeight={"fontWeightSemiBold"}
-          >
-            Create a new prompt
-          </Typography>
-        </Stack>
+        <Typography
+          typography={"m3"}
+          color={"text.primary"}
+          fontWeight={"fontWeightSemiBold"}
+        >
+          Create a new prompt
+        </Typography>
       </DialogTitle>
       <DialogContent sx={{ padding: 0, lineHeight: 0 }}>
         <Stack direction={"column"} gap={1.5}>
