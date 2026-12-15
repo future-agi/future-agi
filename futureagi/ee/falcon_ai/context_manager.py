@@ -20,6 +20,10 @@ from ee.falcon_ai.saved_key_masking import mask_history
 logger = structlog.get_logger(__name__)
 
 
+class PromptBudgetExceededError(ValueError):
+    """Raised when required prompt content exceeds the configured token budget."""
+
+
 class ContextManager:
     # Token estimation
     CHARS_PER_TOKEN = 3.5
@@ -341,6 +345,26 @@ class ContextManager:
         # Final safety: drop oldest messages if over hard token cap
         return self._enforce_token_budget(messages)
 
+    def memory_char_budget(
+        self, base_system_prompt, history, user_message, context_summary=""
+    ):
+        """Return available character budget for workspace memories.
+
+        Reserves space for the base system prompt, optional compacted summary,
+        the latest exchange (up to 2 messages), and the current user message so
+        stored workspace memories cannot evict recent chat context or push the
+        prompt over MAX_HISTORY_TOKENS.
+        """
+        total_chars = int(self.MAX_HISTORY_TOKENS * self.CHARS_PER_TOKEN)
+        reserved_chars = len(base_system_prompt or "") + len(user_message or "")
+        if context_summary:
+            reserved_chars += len(context_summary) + 200
+        recent_history = self._enrich_history((history or [])[-2:])
+        for msg in recent_history:
+            reserved_chars += len(self._truncate_content(msg.get("content", "")))
+        # Leave a small buffer for section separators and token rounding.
+        return max(0, total_chars - reserved_chars - 64)
+
     def _enforce_token_budget(self, messages):
         """Drop oldest non-system messages if total tokens exceed hard cap."""
         total = sum(self._estimate_tokens(m.get("content", "")) for m in messages)
@@ -355,6 +379,13 @@ class ContextManager:
         while total > self.MAX_HISTORY_TOKENS and middle:
             dropped = middle.pop(0)
             total -= self._estimate_tokens(dropped.get("content", ""))
+
+        if total > self.MAX_HISTORY_TOKENS:
+            raise PromptBudgetExceededError(
+                f"Prompt exceeds the configured context budget "
+                f"({total} estimated tokens > {self.MAX_HISTORY_TOKENS} max) "
+                "even after trimming conversation history."
+            )
 
         return system_msgs + middle + [user_msg]
 
