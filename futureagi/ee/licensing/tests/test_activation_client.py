@@ -605,8 +605,8 @@ class TestActivationBackoff:
         assert exc.value.code == "ACTIVATION_FAILED"
         if change == "key":
             assert (
-                post.call_args.kwargs["json"]["license_key_hash"]
-                != first_request.kwargs["json"]["license_key_hash"]
+                post.call_args.kwargs["json"]["license_key"]
+                != first_request.kwargs["json"]["license_key"]
             )
         else:
             assert post.call_args.args[0] != first_request.args[0]

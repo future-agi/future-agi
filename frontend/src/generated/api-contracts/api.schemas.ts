@@ -480,12 +480,19 @@ export interface UserIdsRequestApi {
   user_ids: string[];
 }
 
+export interface CreatedGatewayKeyRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface AccountsBulkUserMutationItemApi {
   user_id: string;
   /** @minLength 1 */
   message?: string;
   /** @minLength 1 */
   error?: string;
+  created_gateway_keys?: CreatedGatewayKeyRefApi[];
 }
 
 export interface UserChecksResultApi {
@@ -930,6 +937,7 @@ export interface MemberUserMutationResultApi {
   /** @minLength 1 */
   message: string;
   user_id: string;
+  created_gateway_keys?: CreatedGatewayKeyRefApi[];
 }
 
 export interface MemberUserMutationResponseApi {
@@ -4556,6 +4564,8 @@ export const CapabilityFeatureApiReasonCode = {
   FEATURE_NOT_IN_GRACE: "FEATURE_NOT_IN_GRACE",
   EE_CODE_UNAVAILABLE: "EE_CODE_UNAVAILABLE",
   RESOLVER_UNAVAILABLE: "RESOLVER_UNAVAILABLE",
+  PRODUCT_NOT_ADMITTED: "PRODUCT_NOT_ADMITTED",
+  PRODUCT_PAUSED: "PRODUCT_PAUSED",
   QUOTA_EXCEEDED: "QUOTA_EXCEEDED",
   SERVICE_UNAVAILABLE: "SERVICE_UNAVAILABLE",
   NETWORK_REQUIRED: "NETWORK_REQUIRED",
@@ -26690,13 +26700,12 @@ export type AgentVersionCheckFailureApi = {
   files?: string[];
   calls?: number;
   limit?: number;
+  provider_failure?: "provider_busy" | "provider_refused";
 } | null;
 
 export type AgentVersionReadingEnvironmentApi = {
-  /** @minLength 1 */
-  readonly id?: string;
-  /** @minLength 1 */
-  readonly name?: string;
+  id?: string | null;
+  name?: string | null;
 } | null;
 
 export type AgentVersionSourceApi = {
@@ -26774,6 +26783,7 @@ export interface AgentVersionListResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   source?: AgentVersionSourceApi | null;
   readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   readonly created_at?: string;
@@ -26956,6 +26966,7 @@ export interface AgentVersionResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -27129,6 +27140,7 @@ export interface AgentVersionDetailResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly participants?: readonly HarnessEnvironmentWorkerApi[];
@@ -45187,14 +45199,40 @@ export interface RlUiCompareRunApi {
   training_pass_rate: number;
 }
 
+/**
+ * A change of 10 points or more with 3 or more scored on each side is a call.
+ */
+export type RlUiCompareTrainingApiVerdict =
+  (typeof RlUiCompareTrainingApiVerdict)[keyof typeof RlUiCompareTrainingApiVerdict];
+
+export const RlUiCompareTrainingApiVerdict = {
+  improved: "improved",
+  worse: "worse",
+  not_enough_to_tell: "not enough to tell",
+} as const;
+
+/**
+ * The training change and its own call, whichever basis the headline takes.
+ */
+export interface RlUiCompareTrainingApi {
+  /** Last run's training pass rate minus the first's; null when either has none scored. */
+  delta: number;
+  /** A change of 10 points or more with 3 or more scored on each side is a call. */
+  verdict: RlUiCompareTrainingApiVerdict;
+}
+
 export interface RlUiCompareHeadlineApi {
   /** @minLength 1 */
   basis: string;
   /** @minLength 1 */
   baseline: string;
   delta: number;
-  /** @minLength 1 */
+  /**
+   * The call on ``delta``: "no_held_out" when the basis is training.
+   * @minLength 1
+   */
   verdict: string;
+  training: RlUiCompareTrainingApi;
 }
 
 export interface RlUiCompareCountsApi {
@@ -45228,6 +45266,7 @@ export interface RlUiCompareApi {
 
 export interface RlUiHeldOutApi {
   evaluation_id: string;
+  lock: string;
   /** @minLength 1 */
   checkpoint: string;
   /** @minLength 1 */
@@ -45313,8 +45352,20 @@ export interface RlUiPassRuleListApi {
   results: RlUiPassRuleRowApi[];
 }
 
+/**
+ * The lock the run's first attempt was played on; null before any attempt.
+ */
+export interface RlUiLockRefApi {
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  locked_at: string;
+  unlocked_at: string;
+}
+
 export interface RlUiHeldOutSummaryApi {
   evaluation_id: string;
+  lock: string;
   /** @minLength 1 */
   state: string;
   /** @minLength 1 */
@@ -45335,6 +45386,7 @@ export interface RlUiRunRowApi {
   name: string;
   /** @minLength 1 */
   state: string;
+  lock: RlUiLockRefApi;
   rounds: number;
   /** @minLength 1 */
   last_checkpoint: string;
@@ -45353,7 +45405,10 @@ export interface RlUiRunRowApi {
 }
 
 export interface RlUiRunListApi {
+  /** Every row, the untagged bucket included when there is one. */
   count: number;
+  /** The named runs only: ``count`` without the untagged bucket. */
+  named_count: number;
   page: number;
   page_size: number;
   results: RlUiRunRowApi[];
@@ -45382,6 +45437,7 @@ export interface RlUiByRoundApi {
 
 export interface RlUiRunHeldOutItemApi {
   evaluation_id: string;
+  lock: string;
   /** @minLength 1 */
   checkpoint: string;
   /** @minLength 1 */
@@ -45402,6 +45458,7 @@ export interface RlUiRunDetailApi {
   name: string;
   /** @minLength 1 */
   state: string;
+  lock: RlUiLockRefApi;
   tiles: RlUiRunTilesApi;
   by_round: RlUiByRoundApi[];
   held_out: RlUiRunHeldOutItemApi[];
@@ -45510,6 +45567,37 @@ export interface RlUiSupportApi {
   outside_agent: RlUiOutsideAgentSupportApi;
   hosted_agent: RlUiHostedAgentSupportApi;
   held_out: RlUiHeldOutSupportApi;
+}
+
+export interface RlUiWorkspaceRunRowApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  active_lock: RlUiLockRefApi;
+  run: RlUiRunRowApi;
+}
+
+export interface RlUiWorkspaceRunListApi {
+  count: number;
+  page: number;
+  page_size: number;
+  results: RlUiWorkspaceRunRowApi[];
+}
+
+export interface RlUiLockListItemApi {
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  locked_at: string;
+  unlocked_at: string;
+  /** The environment's scenario or environment version is no longer the one this lock froze. */
+  stale: boolean;
+  /** When the environment's current versions became its default (or last changed their default agent), if after the lock; else null. */
+  changed_at: string;
+}
+
+export interface RlUiLockListApi {
+  results: RlUiLockListItemApi[];
 }
 
 export type RlEvaluationRequestApiMode =
@@ -60635,6 +60723,75 @@ export interface ObserveMediaUrlResponseApi {
   expires_in: number;
 }
 
+export interface OmegaDeploymentObserveRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[a-z][a-z0-9-]{0,39}$
+   */
+  name: string;
+}
+
+export type OmegaDeploymentObserveAlertApiKind =
+  (typeof OmegaDeploymentObserveAlertApiKind)[keyof typeof OmegaDeploymentObserveAlertApiKind];
+
+export const OmegaDeploymentObserveAlertApiKind = {
+  errors_spike: "errors_spike",
+  daily_tokens: "daily_tokens",
+} as const;
+
+export interface OmegaDeploymentObserveAlertApi {
+  id: string;
+  kind: OmegaDeploymentObserveAlertApiKind;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  metricType: string;
+  /** @minLength 1 */
+  thresholdType: string;
+  criticalThreshold: number;
+  warningThreshold: number;
+  /** @minimum 1 */
+  alertFrequencyMinutes: number;
+  isMuted: boolean;
+}
+
+export interface OmegaDeploymentObserveUpgradeCtaApi {
+  /** @minLength 1 */
+  text: string;
+  /** @minLength 1 */
+  plan: string;
+}
+
+export interface OmegaDeploymentObserveAlertsDeferredApi {
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  message: string;
+  /** @minimum 1 */
+  needed: number;
+  limit: number;
+  /** @minimum 0 */
+  currentUsage: number;
+  upgradeCta: OmegaDeploymentObserveUpgradeCtaApi;
+}
+
+export interface OmegaDeploymentObserveResultApi {
+  projectId: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  projectName: string;
+  alerts: OmegaDeploymentObserveAlertApi[];
+  alertsDeferred: OmegaDeploymentObserveAlertsDeferredApi;
+}
+
+export interface OmegaDeploymentObserveResponseApi {
+  status?: boolean;
+  result: OmegaDeploymentObserveResultApi;
+}
+
 export type ProjectVersionApiMetadata = { [key: string]: unknown };
 
 export type ProjectVersionApiError = { [key: string]: unknown };
@@ -72614,6 +72771,10 @@ export type SimulateApiRlUiReadyRunsListParams = {
    * @maximum 200
    */
   page_size?: number;
+  /**
+   * Keep only the attempts played on this lock and the runs that have any.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiReadyRunsLogsListParams = {
@@ -72640,6 +72801,18 @@ export type SimulateApiRlUiReadyScenariosListParams = {
   page_size?: number;
   run?: string;
   checkpoint?: string;
+};
+
+export type SimulateApiRlUiWorkspaceRunsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
 };
 
 export type SimulateApiRlUiAttemptsListParams = {
@@ -72692,6 +72865,10 @@ export type SimulateApiRlUiRunsListParams = {
    * @maximum 200
    */
   page_size?: number;
+  /**
+   * Keep only the attempts played on this lock and the runs that have any.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiRunsLogsListParams = {

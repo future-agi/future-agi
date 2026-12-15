@@ -152,6 +152,13 @@ _TRIGGER_LABELS = {
     Trigger.SYNC: "Synced",
     Trigger.SKILLS: "Skills changed",
 }
+_TRIGGER_LABELS_BY_NAME: dict[str, str] = {
+    str(trigger): label for trigger, label in _TRIGGER_LABELS.items()
+}
+
+
+def trigger_label(trigger: str) -> str:
+    return _TRIGGER_LABELS_BY_NAME.get(trigger, trigger)
 
 
 @dataclass(frozen=True)
@@ -1580,6 +1587,7 @@ def create_agent_version(
             parent_runtime = legacy_side_row(env, parent)
         parent_facts = effective_runtime(env, parent_runtime)
         base = dict(parent_facts.agent_payload or {}) if parent_facts else {}
+        base.pop("no_code_changes_from", None)
         payload = copy.deepcopy(dict(agent_payload) if agent_payload else base)
         connector = str(payload.get("connector") or "")
         if env is not None and not scope_matches(
@@ -4946,14 +4954,20 @@ def _require_ready(
     reader = reading_environment(
         runtime.agent_version_id,
         organization_id=runtime.organization_id,
+        workspace_id=runtime.workspace_id,
         exclude_job_id=job_id,
     )
     if reader is not None:
+        where = (
+            f'the environment "{reader["name"]}"'
+            if reader["name"]
+            else "another environment in your organization"
+        )
         raise HostedHarnessError(
             "version_not_ready",
-            f"{_runtime_label(runtime)} is still being read for the environment"
-            f' "{reader["name"]}", so nothing was built. Build again once the read'
-            " finishes; it usually takes a few minutes.",
+            f"{_runtime_label(runtime)} is still being read for {where}, so nothing"
+            " was built. Build again once the read finishes; it usually takes a few"
+            " minutes.",
             status_code=409,
             details={
                 "preflight_status": runtime.preflight_status,
