@@ -132,6 +132,9 @@ class EvalLLMClient(FalconLLMClient):
                     error=str(exc),
                     error_type=type(exc).__name__,
                 )
+        from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
+
+        messages = sanitize_judge_messages(messages)
         # Closing this wrapper closes the parent stream at once, in the task
         # that opened it, instead of leaving it to the loop's finalizer.
         async with aclosing(super().stream_completion(messages, tools)) as stream:
