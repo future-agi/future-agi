@@ -575,8 +575,6 @@ export default function ProviderList({
           <Typography typography="s2" color="text.secondary">
             {providerStatusRule({ managedOffered })}
           </Typography>
-          {/* The rows say these keys are shared with Evals and Prompts; those
-              calls go straight to the provider, outside the gateway. */}
           <Typography
             typography="s2"
             color="text.secondary"
