@@ -7,6 +7,7 @@ that use prompts as the agent source instead of SDK-based agent definitions.
 
 import structlog
 from django.db import transaction
+from django.db.models import Max
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_yasg.utils import swagger_auto_schema
@@ -109,14 +110,18 @@ class PromptSimulationListCreateView(APIView):
             page = query_data["page"]
 
             # Filter run tests by prompt_template and source_type='prompt'
-            run_tests = _run_test_read_queryset(
-                RunTest.objects.filter(
-                    prompt_template=prompt_template,
-                    source_type="prompt",
-                    organization=user_organization,
-                    deleted=False,
+            run_tests = (
+                _run_test_read_queryset(
+                    RunTest.objects.filter(
+                        prompt_template=prompt_template,
+                        source_type="prompt",
+                        organization=user_organization,
+                        deleted=False,
+                    )
                 )
-            ).order_by("-created_at")
+                .annotate(last_run_at=Max("executions__created_at"))
+                .order_by("-created_at")
+            )
 
             # Filter by version if specified
             if version_id:
