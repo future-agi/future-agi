@@ -40,6 +40,7 @@ import {
   NEVER_TRIGGERS_WARNING,
 } from "./storedCheckSummary";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
+import { PII_REMEDIATION_FIELD } from "./guardrailChecks";
 import { isStoredChecksMap } from "../hooks/useConfigPatch";
 import {
   NOT_OFFERED_CHECKS,
@@ -80,6 +81,10 @@ export const GUARDRAIL_CHECKS = [
     label: "PII detection",
     icon: "solar:shield-user-linear",
     ...builtInSettings("pii-detection"),
+    fields: [
+      ...(builtInSettings("pii-detection").fields || []),
+      PII_REMEDIATION_FIELD,
+    ],
   },
   {
     name: "content-moderation",
@@ -266,9 +271,9 @@ export const MODEL_GUARDRAIL_CHECKS = [
         key: "base_url",
         label: "Base URL",
         type: "text",
-        placeholder: "https://api.futureagi.com",
+        placeholder: "http://localhost:8000",
         helperText:
-          "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
+          "Leave empty to use this platform. Enter a custom URL only when evaluating against a separate Future AGI API instance.",
       },
     ],
   },

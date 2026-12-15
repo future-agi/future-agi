@@ -4,9 +4,12 @@ import structlog
 from django.db.models import DecimalField, OuterRef, Subquery, Sum, TextField, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.permissions import BasePermission
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
+from accounts.authentication import APIKeyAuthentication
 from agentcc.models import AgentccAPIKey, AgentccRequestLog
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
@@ -18,6 +21,42 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+class _IsAdminTokenOrConsoleOrg(BasePermission):
+    """Allow gateway admin token (all orgs) or authenticated console user (own org only)."""
+
+    def has_permission(self, request, view):
+        if IsAdminToken().has_permission(request, view):
+            request._spend_summary_admin = True
+            return True
+        request._spend_summary_admin = False
+        raw_req = getattr(request, "_request", request)
+        user = getattr(request, "user", None)
+        if not user or not getattr(user, "is_authenticated", False):
+            user = getattr(raw_req, "user", None)
+        if not user or not getattr(user, "is_authenticated", False):
+            # The view has no authentication classes, so the gateway's admin
+            # token is never decoded as a JWT. A console user's Bearer JWT is
+            # authenticated here instead, once the admin-token check failed.
+            try:
+                authenticated = APIKeyAuthentication().authenticate(request)
+            except AuthenticationFailed:
+                return False
+            if not authenticated:
+                return False
+            user = authenticated[0]
+        if not user or not getattr(user, "is_authenticated", False):
+            return False
+        org = (
+            getattr(request, "organization", None)
+            or getattr(raw_req, "organization", None)
+            or getattr(user, "organization", None)
+        )
+        if org is None:
+            return False
+        request._spend_summary_org_id = org.id
+        return True
 
 
 def _period_start(period):
@@ -63,7 +102,7 @@ class SpendSummaryView(APIView):
     """
 
     authentication_classes = []
-    permission_classes = [IsAdminToken]
+    permission_classes = [_IsAdminTokenOrConsoleOrg]
     renderer_classes = [JSONRenderer]
     _gm = GeneralMethods()
 
@@ -84,6 +123,11 @@ class SpendSummaryView(APIView):
                 started_at__gte=start,
                 deleted=False,
             )
+            if not getattr(request, "_spend_summary_admin", False):
+                org_id = getattr(request, "_spend_summary_org_id", None)
+                if org_id is None:
+                    return self._gm.forbidden_response("Organization required")
+                logs = logs.filter(organization_id=org_id)
 
             cost_sum = Coalesce(Sum("cost"), Value(0), output_field=DecimalField())
 
