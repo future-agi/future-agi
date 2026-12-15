@@ -458,64 +458,80 @@ export default function AlertsSheetView() {
                 gap={1.5}
                 sx={{ flexWrap: { xs: "wrap", md: "nowrap" } }}
               >
-                <Tooltip title={!canManageAlerts ? VIEWER_CANT_CREATE_ALERTS : ""}>
-                  <span>
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      data-alert-sheet-action={alertIsMuted ? "unmute" : "mute"}
-                      startIcon={
-                        alertIsMuted ? (
-                          <SvgColor src="/assets/icons/ic_mute.svg" />
-                        ) : (
-                          <SvgColor src="/assets/icons/ic_unmute.svg" />
-                        )
-                      }
-                      disabled={isMutingAlerts || !canManageAlerts}
-                      onClick={handleToggleMute}
-                    >
-                      {alertIsMuted ? "Unmute" : "Mute"}
-                    </Button>
-                  </span>
-                </Tooltip>
-                <Tooltip title={!canManageAlerts ? VIEWER_CANT_CREATE_ALERTS : ""}>
-                  <span>
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      data-alert-sheet-action="duplicate"
-                      startIcon={<SvgColor src="/assets/icons/ic_duplicate.svg" />}
-                      disabled={!canManageAlerts}
-                      onClick={() => setDuplicateModal(true)}
-                    >
-                      Duplicate
-                    </Button>
-                  </span>
-                </Tooltip>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  data-alert-sheet-action="view-trace"
-                  startIcon={<SvgColor src="/assets/icons/custom/eye.svg" />}
-                  disabled={!canViewTrace}
-                  onClick={handleViewTraceClick}
-                >
-                  View Trace
-                </Button>
-                <Tooltip title={!canManageAlerts ? VIEWER_CANT_CREATE_ALERTS : ""}>
-                  <span>
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      data-alert-sheet-action="edit"
-                      startIcon={<SvgColor src="/assets/icons/ic_edit.svg" />}
-                      disabled={!hasLoadedAlertDetails || !canManageAlerts}
-                      onClick={handleEditClick}
-                    >
-                      Edit Rule
-                    </Button>
-                  </span>
-                </Tooltip>
+                {(() => {
+                  const wrapViewerAction = (node) =>
+                    canManageAlerts ? (
+                      node
+                    ) : (
+                      <Tooltip title={VIEWER_CANT_CREATE_ALERTS}>
+                        <span>{node}</span>
+                      </Tooltip>
+                    );
+                  return (
+                    <>
+                      {wrapViewerAction(
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          data-alert-sheet-action={
+                            alertIsMuted ? "unmute" : "mute"
+                          }
+                          startIcon={
+                            alertIsMuted ? (
+                              <SvgColor src="/assets/icons/ic_mute.svg" />
+                            ) : (
+                              <SvgColor src="/assets/icons/ic_unmute.svg" />
+                            )
+                          }
+                          disabled={isMutingAlerts || !canManageAlerts}
+                          onClick={handleToggleMute}
+                        >
+                          {alertIsMuted ? "Unmute" : "Mute"}
+                        </Button>,
+                      )}
+                      {wrapViewerAction(
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          data-alert-sheet-action="duplicate"
+                          startIcon={
+                            <SvgColor src="/assets/icons/ic_duplicate.svg" />
+                          }
+                          disabled={!canManageAlerts}
+                          onClick={() => setDuplicateModal(true)}
+                        >
+                          Duplicate
+                        </Button>,
+                      )}
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        data-alert-sheet-action="view-trace"
+                        startIcon={
+                          <SvgColor src="/assets/icons/custom/eye.svg" />
+                        }
+                        disabled={!canViewTrace}
+                        onClick={handleViewTraceClick}
+                      >
+                        View Trace
+                      </Button>
+                      {wrapViewerAction(
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          data-alert-sheet-action="edit"
+                          startIcon={
+                            <SvgColor src="/assets/icons/ic_edit.svg" />
+                          }
+                          disabled={!hasLoadedAlertDetails || !canManageAlerts}
+                          onClick={handleEditClick}
+                        >
+                          Edit Rule
+                        </Button>,
+                      )}
+                    </>
+                  );
+                })()}
               </Stack>
             </Stack>
           </Stack>
