@@ -1,12 +1,12 @@
 import PropTypes from "prop-types";
 import { Box, IconButton, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import MetricStrip from "src/components/metric-strip";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { TextLink } from "../RlTrainingGuide";
 import { RlCreditsPartial } from "../RlRunsTable";
 import { RL_RUNS_COPY, RL_RUN_VIEW_COPY, pct, runTitle } from "../rl.constants";
+import RlMetricLine from "./RlMetricLine";
 
 const COPY = RL_RUN_VIEW_COPY;
 const bar = { bgcolor: "divider" };
@@ -155,7 +155,7 @@ export default function RlRunHeader({ env, run = null, onBack }) {
         </Box>
       </Stack>
 
-      <MetricStrip items={items} dense />
+      <RlMetricLine items={items} />
     </Stack>
   );
 }

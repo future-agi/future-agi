@@ -77,7 +77,7 @@ export const runLogsFromApi = (data = {}) => ({
   })),
 });
 
-// Before #9036 a customer line is the speech tool's raw JSON output: keep its `customer` text.
+// On older attempts a customer line is the speech tool's raw JSON output: keep its `customer` text.
 const customerText = (text) => {
   if (typeof text !== "string" || !text.trimStart().startsWith("{"))
     return text;
@@ -94,7 +94,7 @@ export const replayItemFromApi = (item) => {
     return {
       role: "tool",
       tool: item.tool ?? "",
-      // Before #9036: arguments {} and output a string.
+      // Older attempts send arguments {} and the output as a string.
       arguments: item.arguments ?? {},
       ok: item.ok ?? null,
       output: item.output ?? null,
@@ -122,7 +122,7 @@ export const attemptFromApi = (data = {}) => ({
     held: rule.held ?? null,
   })),
   replay: (data.replay ?? []).map(replayItemFromApi),
-  // Absent before #9036: unknown, so the log is read and its 404 read as no log.
+  // Older attempts send none: unknown, so the log is read and its 404 read as no log.
   hasLog: data.has_log ?? null,
 });
 

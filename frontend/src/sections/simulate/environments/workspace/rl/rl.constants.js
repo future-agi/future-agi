@@ -685,7 +685,7 @@ export const compareIds = (value) => {
   return ids.length >= 2 ? ids : null;
 };
 
-// A tool's output is any JSON (a string before #9036); text shows as sent.
+// A tool's output is any JSON (a plain string on older attempts); text shows as sent.
 export const toolOutput = (output) =>
   output == null || typeof output === "string"
     ? output ?? ""

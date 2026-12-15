@@ -414,8 +414,8 @@ export default function RlAttemptDrawer({ envId, attempt, open, onClose }) {
   const [picked, setPicked] = useState({ id: null, tab: "replay" });
   const query = useAttempt(envId, attempt?.id, { enabled: open });
   const data = query.data;
-  // Shown only once the read says, never shown then taken away. Before #9036 hasLog is
-  // absent, so the tab stays and its read may say no log.
+  // Shown only once the read says, never shown then taken away. Older attempts send
+  // no hasLog, so the tab stays and its read may say no log.
   const withLog = data !== undefined && data.hasLog !== false;
   const asked = picked.id === attempt?.id ? picked.tab : "replay";
   const tab = asked === "logs" && withLog ? "logs" : "replay";
