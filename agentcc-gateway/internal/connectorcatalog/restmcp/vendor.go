@@ -170,7 +170,7 @@ func (vc *vendorClient) do(ctx context.Context, t *Tool, r *request, cred *crede
 	if cred != nil && cred.host != nil {
 		origin, host = cred.host.origin, cred.host.host
 	}
-	if isBlockedDemoOrPlaceholderHost(host) {
+	if isBlockedRuntimeNonCustomerHost(host) {
 		return vendorAnswer{
 			outcome: outcomeTransport,
 			failure: "refused: connector origin targets a public demo, sandbox, or placeholder host and cannot receive credentials",
@@ -309,4 +309,21 @@ func isBlockedDemoOrPlaceholderHost(host string) bool {
 		}
 	}
 	return false
+}
+
+// isPublicSharedProjectHost matches public community/project instances whose
+// fixed-origin catalog sunset ships independently; refused at runtime before
+// sending credentials and whenever a caller configures a self_hosted host.
+func isPublicSharedProjectHost(host string) bool {
+	switch normalizeDemoCheckHost(host) {
+	case "ci.woodpecker-ci.org", "gerrit-review.googlesource.com":
+		return true
+	}
+	return false
+}
+
+// isBlockedRuntimeNonCustomerHost applies all demo/sandbox/placeholder blocks
+// plus shared public project hosts at request execution and self-hosted host selection.
+func isBlockedRuntimeNonCustomerHost(host string) bool {
+	return isBlockedDemoOrPlaceholderHost(host) || isPublicSharedProjectHost(host)
 }

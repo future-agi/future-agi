@@ -11,6 +11,7 @@ from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.permissions import (
     CanManageGatewayAPIKeys,
     GatewaySettingsWritePermissionMixin,
+    is_gateway_admin,
 )
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
@@ -21,6 +22,7 @@ from agentcc.services import auth_bridge
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
+from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
@@ -140,9 +142,12 @@ class AgentccAPIKeyViewSet(
                 project=project,
                 models=data.get("allowed_models"),
                 providers=data.get("allowed_providers"),
+                allowed_ips=data.get("allowed_ips"),
                 metadata=data.get("metadata"),
                 metadata_enforcement=data["metadata_enforcement"],
                 organization=org,
+                workspace=getattr(request, "workspace", None)
+                or get_current_workspace(),
             )
 
             from accounts.models.audit_log import AuditAction, AuditScope
@@ -176,6 +181,36 @@ class AgentccAPIKeyViewSet(
 
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
+
+    _ADMIN_ONLY_LIMIT_FIELDS = frozenset(
+        {
+            "allowed_models",
+            "allowed_providers",
+            "budget_limit",
+            "budget_duration",
+            "rate_limit_rpm",
+            "rate_limit_tpm",
+            "metadata_enforcement",
+            "expires_at",
+            "project_id",
+        }
+    )
+
+    def _forbid_non_admin_key_change(self, request, api_key, *, updated_fields=None):
+        """Return a 403 Response if a non-admin tries to modify/revoke a key
+        they do not own or alter key limits/ACLs; otherwise None."""
+        if is_gateway_admin(request):
+            return None
+        user_id = getattr(getattr(request, "user", None), "id", None)
+        if api_key.user_id is not None and api_key.user_id != user_id:
+            return self._gm.forbidden_response(
+                "Only an organization Owner or Admin can modify or revoke another user's gateway API key."
+            )
+        if updated_fields and (set(updated_fields) & self._ADMIN_ONLY_LIMIT_FIELDS):
+            return self._gm.forbidden_response(
+                "Only an organization Owner or Admin can modify gateway API key limits or model access."
+            )
+        return None
 
     def partial_update(self, request, *args, **kwargs):
         try:

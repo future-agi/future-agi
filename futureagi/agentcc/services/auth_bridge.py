@@ -15,10 +15,13 @@ from agentcc.services.gateway_client import (
     get_gateway_client,
 )
 from agentcc.services.key_metadata import (
+    PLATFORM_ALLOWED_IPS,
     PLATFORM_SPEECH_RELAY,
+    key_allowed_ips,
     platform_key_metadata,
     platform_speech_relay,
 )
+from agentcc.validators import RESERVED_KEY_METADATA
 
 if TYPE_CHECKING:
     from accounts.models import Organization
@@ -258,7 +261,7 @@ def gateway_key_payload(key):
             speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
         )
     )
-    return {
+    payload = {
         "id": key.gateway_key_id,
         "name": key.name,
         "owner": key.owner,
@@ -270,6 +273,10 @@ def gateway_key_payload(key):
         "metadata_enforcement": key.metadata_enforcement,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
     }
+    allowed_ips = key_allowed_ips(key.metadata)
+    if allowed_ips:
+        payload["allowed_ips"] = allowed_ips
+    return payload
 
 
 def _is_same_key(local_key, key_hash="", key_prefix=""):
@@ -293,8 +300,10 @@ def provision_key(
     project=None,
     models=None,
     providers=None,
+    allowed_ips=None,
     metadata=None,
     organization=None,
+    workspace=None,
     metadata_enforcement="off",
 ):
     """
@@ -315,16 +324,19 @@ def provision_key(
     # metadata is dropped with the other reserved names. The row keeps the
     # person in its user field, not in its metadata.
     client = get_gateway_client()
-    result = client.create_key(
-        name=name,
-        owner=owner,
-        models=models,
-        providers=providers,
-        metadata=platform_key_metadata(
+    ck_kwargs = {
+        "name": name,
+        "owner": owner,
+        "models": models,
+        "providers": providers,
+        "metadata": platform_key_metadata(
             metadata, org.id if org else None, user_id=user.pk if user else None
         ),
-        metadata_enforcement=metadata_enforcement,
-    )
+        "metadata_enforcement": metadata_enforcement,
+    }
+    if allowed_ips is not None:
+        ck_kwargs["allowed_ips"] = allowed_ips
+    result = client.create_key(**ck_kwargs)
 
     raw_key = result.get("key", "")
     gateway_key_id = str(result.get("id") or "")
@@ -367,7 +379,7 @@ def provision_key(
                     "project": project,
                     "user": user,
                     "organization": org,
-                    "workspace": None,
+                    "workspace": workspace,
                     "key_prefix": result.get("key_prefix", ""),
                     "key_hash": computed_hash,
                     "name": name,
@@ -375,7 +387,9 @@ def provision_key(
                     "status": AgentccAPIKey.ACTIVE,
                     "allowed_models": result.get("models") or [],
                     "allowed_providers": result.get("providers") or [],
-                    "metadata": gw_metadata,
+                    "metadata": {**gw_metadata, PLATFORM_ALLOWED_IPS: list(allowed_ips)}
+                    if allowed_ips
+                    else gw_metadata,
                     "metadata_enforcement": metadata_enforcement,
                     "deleted": False,
                 },
@@ -391,8 +405,9 @@ def provision_key(
 def update_key(api_key, **kwargs):
     """
     Update an API key on the Go gateway and update the local record.
-    Accepted kwargs: name, owner, models, providers, metadata.
+    Accepted kwargs: name, owner, models, providers, allowed_ips, metadata.
     """
+    existing_allowed_ips = key_allowed_ips(api_key.metadata)
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
         # the key's own org_id and never a reserved name: the person a key
@@ -404,6 +419,7 @@ def update_key(api_key, **kwargs):
         gw_metadata = platform_key_metadata(
             kwargs["metadata"], api_key.organization_id, speech_relay=marked
         )
+        gw_metadata.pop(PLATFORM_ALLOWED_IPS, None)
         kwargs["metadata"] = platform_key_metadata(
             kwargs["metadata"], api_key.organization_id
         )
@@ -411,6 +427,19 @@ def update_key(api_key, **kwargs):
             kwargs["metadata"][PLATFORM_SPEECH_RELAY] = api_key.metadata[
                 PLATFORM_SPEECH_RELAY
             ]
+        if existing_allowed_ips and "allowed_ips" not in kwargs:
+            kwargs["metadata"][PLATFORM_ALLOWED_IPS] = existing_allowed_ips
+    if "allowed_ips" in kwargs:
+        target_meta = dict(kwargs.get("metadata") or api_key.metadata or {})
+        if kwargs["allowed_ips"]:
+            target_meta[PLATFORM_ALLOWED_IPS] = list(kwargs["allowed_ips"])
+        else:
+            target_meta.pop(PLATFORM_ALLOWED_IPS, None)
+        marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
+        org_id = api_key.organization_id
+        gw_metadata = platform_key_metadata(target_meta, org_id, speech_relay=marked)
+        gw_metadata.pop(PLATFORM_ALLOWED_IPS, None)
+        kwargs["metadata"] = target_meta
     client = get_gateway_client()
     gw_kwargs = {}
     field_map = {
@@ -418,6 +447,7 @@ def update_key(api_key, **kwargs):
         "owner": "owner",
         "allowed_models": "models",
         "allowed_providers": "providers",
+        "allowed_ips": "allowed_ips",
         "metadata": "metadata",
         "metadata_enforcement": "metadata_enforcement",
     }
@@ -781,3 +811,63 @@ def _restore_missing_keys(client, org, gateway_key_ids):
         return 0
     logger.info("sync_keys_restored", pushed=len(payload), loaded=loaded)
     return loaded
+
+
+# --- Gateway V2 additive helpers ---
+
+
+def bound_key_metadata(metadata, organization_id):
+    """Key metadata as the gateway may hold it, bound to ``organization_id``.
+
+    org_id is always the key's own organization, never a stored or supplied
+    value, and the other reserved entries are dropped: the gateway reads them
+    as authority (see ``RESERVED_KEY_METADATA``), so none may come from a
+    tenant, including metadata stored before they were rejected.
+    """
+    bound = {
+        key: value
+        for key, value in (metadata if isinstance(metadata, dict) else {}).items()
+        if key not in RESERVED_KEY_METADATA
+    }
+    if organization_id:
+        bound["org_id"] = str(organization_id)
+    return bound
+
+
+def revoke_keys_with_readback(keys):
+    """Revoke locally even on a failed push; never report confirmation without GET.
+
+    An absent key in a successful complete GET /-/keys list is also confirmed:
+    a negative sync may have removed it before readback. Unknown/unreadable state
+    is pending, not success. No raw key or hash is returned in the report.
+    """
+    ids = []
+    for key in keys:
+        revoke_key(key)
+        ids.append(key.gateway_key_id)
+    if not ids:
+        return {"revoked": [], "pending": [], "message": ""}
+    try:
+        body = get_gateway_client().list_keys()
+        data = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(data, list) or any(
+            not isinstance(row, dict)
+            or not isinstance(row.get("id"), str)
+            or not row["id"]
+            or row.get("status") not in ("active", "revoked", "expired")
+            for row in data
+        ):
+            raise ValueError("Incomplete gateway key readback")
+        states = {row["id"]: row["status"] for row in data}
+        if len(states) != len(data):
+            raise ValueError("Ambiguous gateway key readback")
+        pending = [
+            key_id for key_id in ids if states.get(key_id, "revoked") != "revoked"
+        ]
+    except (GatewayClientError, ValueError, TypeError):
+        pending = ids
+    return {
+        "revoked": [key_id for key_id in ids if key_id not in pending],
+        "pending": pending,
+        "message": "gateway revocation pending" if pending else "",
+    }

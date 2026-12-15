@@ -112,6 +112,7 @@ type Manager struct {
 	refreshClient                *http.Client
 	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
 	onAccountChanged             func(workspaceID, accountID string)
+	onCredentialsRefreshed       func(workspaceID, accountID string, mat CredentialMaterial)
 	stopOnce                     sync.Once
 	stopCh                       chan struct{}
 }
@@ -398,6 +399,133 @@ func (m *Manager) notifyAccountChanged(workspaceID, accountID string) {
 	if fn != nil {
 		fn(workspaceID, accountID)
 	}
+}
+
+// SetOnCredentialsRefreshed registers a hook called whenever an OAuth account's
+// credentials are rotated via background or explicit token refresh.
+func (m *Manager) SetOnCredentialsRefreshed(fn func(workspaceID, accountID string, mat CredentialMaterial)) {
+	m.mu.Lock()
+	m.onCredentialsRefreshed = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyCredentialsRefreshed(workspaceID, accountID string, mat CredentialMaterial) {
+	if m == nil || workspaceID == "" || accountID == "" {
+		return
+	}
+	m.mu.RLock()
+	fn := m.onCredentialsRefreshed
+	m.mu.RUnlock()
+	if fn != nil {
+		fn(workspaceID, accountID, mat)
+	}
+}
+
+// RehydrateAccountPayload holds the decrypted durable mirror of an OAuth account
+// fetched from the Django control plane during gateway startup rehydration.
+type RehydrateAccountPayload struct {
+	ID            string             `json:"id"`
+	Provider      string             `json:"provider"`
+	Label         string             `json:"label"`
+	AuthType      AuthType           `json:"auth_type"`
+	Scope         Scope              `json:"scope"`
+	Models        []string           `json:"models,omitempty"`
+	Paused        bool               `json:"paused"`
+	OAuthProvider string             `json:"oauth_provider,omitempty"`
+	Priority      int                `json:"priority,omitempty"`
+	Weight        int                `json:"weight,omitempty"`
+	DailyTokenCap int64              `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap float64            `json:"monthly_usd_cap,omitempty"`
+	Credentials   CredentialMaterial `json:"credentials"`
+}
+
+// RehydratePolicy restores a durable pool policy from the control plane at startup
+// without requiring an interactive UI visit first.
+func (m *Manager) RehydratePolicy(workspaceID string, policy PoolPolicy) error {
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return ErrInvalidInput
+	}
+	def := DefaultPoolPolicy()
+	if policy.Strategy == "" {
+		policy.Strategy = def.Strategy
+	}
+	if policy.SoftBalanceCapPct <= 0 {
+		policy.SoftBalanceCapPct = def.SoftBalanceCapPct
+	}
+	if policy.StickyAffinityTTLSec <= 0 {
+		policy.StickyAffinityTTLSec = def.StickyAffinityTTLSec
+	}
+	m.mu.Lock()
+	m.policies[ws] = policy
+	m.mu.Unlock()
+	if ps, ok := m.store.(PolicyStore); ok {
+		if err := ps.PutPolicy(ws, policy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RehydrateAccount restores a durable mirrored account from the control plane at
+// startup when the local/Redis pool store does not already hold it.
+func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req RehydrateAccountPayload) error {
+	ws := strings.TrimSpace(workspaceID)
+	id := strings.TrimSpace(req.ID)
+	if ws == "" || id == "" {
+		return ErrInvalidInput
+	}
+	if _, exists := m.store.Get(id); exists {
+		return nil
+	}
+	provider := strings.ToLower(strings.TrimSpace(req.Provider))
+	if provider == "" || IsDisallowedOAuthProvider(provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
+		return ErrInvalidInput
+	}
+	ct, err := m.vault.Encrypt(ws, id, req.Credentials)
+	if err != nil {
+		return err
+	}
+	weight := req.Weight
+	if weight <= 0 {
+		weight = 1
+	}
+	scope := req.Scope
+	if scope == "" {
+		scope = ScopePersonal
+	}
+	authType := req.AuthType
+	if authType == "" {
+		authType = AuthTypeOAuth
+	}
+	now := m.now()
+	acct := &Account{
+		ID:             id,
+		WorkspaceID:    ws,
+		OwnerUserID:    strings.TrimSpace(ownerUserID),
+		Provider:       provider,
+		Label:          strings.TrimSpace(req.Label),
+		AuthType:       authType,
+		Scope:          scope,
+		Models:         sanitizeModels(req.Models),
+		Priority:       req.Priority,
+		Weight:         weight,
+		DailyTokenCap:  req.DailyTokenCap,
+		MonthlyUSDCap:  req.MonthlyUSDCap,
+		Strategy:       StrategyCacheStickyBalanced,
+		Paused:         req.Paused,
+		OAuthProvider:  strings.TrimSpace(req.OAuthProvider),
+		KeyFingerprint: MaskSecret(req.Credentials.ActiveSecret()),
+		TokenExpiresAt: req.Credentials.ExpiresAt,
+		Ciphertext:     ct,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if err := m.store.Put(acct); err != nil {
+		return err
+	}
+	m.notifyAccountChanged(ws, id)
+	return nil
 }
 
 // GetPolicy returns the workspace's active balancing & managed prompt-cache policy.
@@ -1084,6 +1212,7 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 				return updErr
 			}
 			m.notifyAccountChanged(wsID, acctID)
+			m.notifyCredentialsRefreshed(wsID, acctID, updated)
 			return nil
 		})
 		if err == nil {
@@ -1106,29 +1235,36 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 
 // RefreshAccountOAuth forces an immediate single-flight OAuth token refresh for an account.
 func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id string) (*AccountView, error) {
+	view, _, err := m.RefreshAccountOAuthWithMaterial(ctx, caller, id)
+	return view, err
+}
+
+// RefreshAccountOAuthWithMaterial forces an immediate single-flight OAuth token
+// refresh and also returns the updated CredentialMaterial for trusted control-plane mirroring.
+func (m *Manager) RefreshAccountOAuthWithMaterial(ctx context.Context, caller Caller, id string) (*AccountView, CredentialMaterial, error) {
 	if !caller.Valid() {
-		return nil, ErrUnauthenticated
+		return nil, CredentialMaterial{}, ErrUnauthenticated
 	}
 	acct, ok := m.store.Get(id)
 	if !ok || acct.WorkspaceID != caller.WorkspaceID {
-		return nil, ErrNotFound
+		return nil, CredentialMaterial{}, ErrNotFound
 	}
 	if !CanMutate(caller, acct) {
-		return nil, ErrForbidden
+		return nil, CredentialMaterial{}, ErrForbidden
 	}
 	if !IsOAuthAuthType(acct.AuthType) {
-		return nil, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
 	}
 	if IsDisallowedOAuthProvider(acct.Provider) || IsDisallowedOAuthProvider(acct.OAuthProvider) {
 		quarantined := *acct
 		quarantined.Paused = true
 		quarantined.UpdatedAt = time.Now().UTC()
 		_ = m.store.Put(&quarantined)
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
 	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
 	if err != nil {
-		return nil, err
+		return nil, CredentialMaterial{}, err
 	}
 	if acct.OAuthProvider != "" {
 		provKey := NormalizeOAuthProviderID(acct.OAuthProvider)
@@ -1139,7 +1275,7 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 		}
 	}
 	var updatedAcct *Account
-	_, err = m.oauth.ForceRefreshTokenLatest(ctx, acct.ID, func() (CredentialMaterial, error) {
+	refreshedMat, err := m.oauth.ForceRefreshTokenLatest(ctx, acct.ID, func() (CredentialMaterial, error) {
 		latest, ok := m.store.Get(acct.ID)
 		if !ok || latest.WorkspaceID != caller.WorkspaceID {
 			return CredentialMaterial{}, ErrNotFound
@@ -1176,16 +1312,17 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 			return updErr
 		}
 		m.notifyAccountChanged(saved.WorkspaceID, saved.ID)
+		m.notifyCredentialsRefreshed(saved.WorkspaceID, saved.ID, updated)
 		updatedAcct = saved
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, CredentialMaterial{}, err
 	}
 	if updatedAcct == nil {
 		updatedAcct = acct
 	}
-	return m.toView(updatedAcct), nil
+	return m.toView(updatedAcct), refreshedMat, nil
 }
 
 // SaveOAuthClientConfig encrypts and stores workspace-scoped OAuth app credentials for a provider (admin only).
@@ -1396,15 +1533,19 @@ func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) 
 	if req.MonthlyUSDCap < 0 {
 		return nil, fmt.Errorf("%w: monthly_usd_cap must be >= 0", ErrInvalidInput)
 	}
+	provKey := NormalizeOAuthProviderID(req.Provider)
+	spec, hasSpec := m.oauth.SpecFor(provKey)
 	if len(req.Models) > 0 {
-		validated, err := validateModelsForProvider("", req.Provider, req.Models)
+		targetProv := ""
+		if hasSpec {
+			targetProv = spec.TargetProvider
+		}
+		validated, err := validateModelsForProvider(targetProv, req.Provider, req.Models)
 		if err != nil {
 			return nil, err
 		}
 		req.Models = validated
 	}
-	provKey := NormalizeOAuthProviderID(req.Provider)
-	spec, hasSpec := m.oauth.SpecFor(provKey)
 	if provKey != "custom-oidc" && hasSpec {
 		// Reject custom auth_url/token_url overrides on built-in providers BEFORE
 		// decrypting any saved workspace client_secret.
@@ -1849,6 +1990,7 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 
 	raw := m.store.List(caller.WorkspaceID)
 	targets := make([]*Account, 0, len(raw))
+	skippedUnauthorized := 0
 	connectedProviders := make(map[string]bool)
 	for _, a := range raw {
 		if a == nil || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || a.Paused {
@@ -1861,6 +2003,8 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 		// Only refresh and persist models for accounts the caller is authorized to mutate (P1-4).
 		if CanMutate(caller, a) {
 			targets = append(targets, a)
+		} else {
+			skippedUnauthorized++
 		}
 	}
 
@@ -1954,6 +2098,7 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 		ConnectedProviderCount: len(connectedProviders),
 		LiveSynced:             liveSynced,
 		LiveFailed:             liveFailed,
+		SkippedCount:           skippedUnauthorized,
 		Errors:                 refreshErrors,
 		Providers:              catalog,
 		Models:                 pooledModels,

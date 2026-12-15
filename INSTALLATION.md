@@ -36,6 +36,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
 - [Telemetry and outbound connections](#telemetry-and-outbound-connections)
 - [Services and what they do](#services-and-what-they-do)
 - [Sandboxes on Omega EE (optional)](#sandboxes-on-omega-ee-optional)
+- [Provision the dedicated deployments engine (optional)](#provision-the-dedicated-deployments-engine-optional)
 - [Configuring LLM providers](#configuring-llm-providers)
 - [Email](#email)
 - [Upgrading](#upgrading)
@@ -1086,6 +1087,55 @@ organization can create a sandbox only when both of these are on:
      key (`OMEGA_WORKSPACE_SANDBOX_REMOTE_KEY_FILE`).
 
 `futureagi/omega_rollout/readiness.py` states the same rule.
+
+---
+
+## Provision the dedicated deployments engine (optional)
+
+The Omega **Deployments** product runs on Omega EE (a separate deployment, not
+in this repository) and executes user deployments only on a **dedicated
+deployment engine** host — never locally on the Omega EE host or the Future AGI
+control plane. Until a dedicated engine is configured, Omega EE refuses every
+deployment call with `deployments_unavailable` (`reason: dedicated_engine_required`).
+
+> **Preview security boundary:** Self-hosted Deployments is a preview. Run it
+> only on a dedicated deploy-engine host you own, not shared with other
+> workloads or tenants. Until a separate control daemon ships, the Omega EE
+> server and its deploy engine are root-equivalent on that engine host. Each
+> deployment's outbound network is isolated in its own network namespace by
+> default.
+
+### Steps to provision the dedicated engine
+
+1. **Provision a dedicated Docker engine host** separate from the Future AGI
+   control-plane host and expose its Docker daemon over mutual TLS (for
+   example on TCP port `2376`) with dedicated CA, server, and client
+   certificates.
+2. **Reserve a host port range** on the dedicated engine host for deployed
+   containers and allow inbound TLS traffic only from the Omega EE server.
+3. **Configure Omega EE's environment** with:
+   - `OMEGA_WORKSPACE_DEPLOY_ENGINE_ADDRESS`: hostname or IP address of the
+     dedicated deployment engine host as reachable by Omega EE.
+   - `OMEGA_WORKSPACE_DEPLOY_PORT_RANGE`: port range allocated on the
+     dedicated engine host (matching the ports allowed through the engine
+     host's firewall).
+   - `DOCKER_HOST`: TLS endpoint of the dedicated engine daemon (for example
+     `tcp://<engine-host>:2376`).
+   - `DOCKER_TLS_VERIFY=1`: requires TLS verification against your CA.
+   - `DOCKER_CERT_PATH`: directory mounted into Omega EE containing `ca.pem`,
+     `cert.pem`, and `key.pem`.
+4. **Mount the certificate directory and restart Omega EE** so it reloads the
+   environment variables and connects to the dedicated engine over TLS.
+
+### Permissions and troubleshooting
+
+- Workspace **owners** and **admins** see these exact configuration steps under
+  the `deployments_unavailable` state (`reason: dedicated_engine_required`);
+  non-admin workspace members see a prompt to ask a workspace owner or admin to
+  enable Deployments.
+- Verify from the Omega EE container/host that `DOCKER_CERT_PATH` is readable
+  and `DOCKER_HOST` is reachable over TLS if `deployments_unavailable` persists
+  after restarting Omega EE.
 
 ---
 

@@ -2333,12 +2333,56 @@ class TestPreviewRunEvalView:
         input_cell,
         organization,
         workspace,
-        settings,
+        monkeypatch,
     ):
         """Preview should pass function params to code eval kwargs."""
-        # No code-executor runs under pytest; let the eval use the local runner.
-        settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-        settings.CLOUD_DEPLOYMENT = ""
+        import builtins as _builtins
+        import inspect as _inspect
+        import json as _json
+        import urllib.request as _urllib_request
+
+        from agentic_eval.core_evals.fi_utils import sandbox as _sandbox
+
+        class _ExecutorResponse:
+            def __init__(self, body: bytes):
+                self._body = body
+
+            def read(self, amt: int = -1) -> bytes:
+                return self._body if amt < 0 else self._body[:amt]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def _fake_urlopen(req, timeout=None):
+            req_payload = _json.loads(req.data)
+            ns = {}
+            _builtins.exec(compile(req_payload["code"], "<code-executor>", "exec"), ns)
+            fn = ns.get("evaluate") or ns.get("main")
+            inp = req_payload.get("input_data") or {}
+            sig_args = {}
+            std = {
+                "input": None,
+                "output": None,
+                "expected": None,
+                "context": {"row": dict(inp)},
+            }
+            for name in _inspect.signature(fn).parameters:
+                if name != "kwargs":
+                    sig_args[name] = inp.get(name, std.get(name))
+            for k, v in inp.items():
+                if k not in sig_args:
+                    sig_args[k] = v
+            return _ExecutorResponse(
+                _json.dumps({"status": "success", "data": fn(**sig_args)}).encode()
+            )
+
+        monkeypatch.setattr(
+            _sandbox, "CODE_EXECUTOR_URL", "http://code-executor.test:8060"
+        )
+        monkeypatch.setattr(_urllib_request, "urlopen", _fake_urlopen)
         template = EvalTemplate.objects.create(
             name="word_count_preview_test",
             organization=organization,

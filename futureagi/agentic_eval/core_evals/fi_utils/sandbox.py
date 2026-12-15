@@ -23,6 +23,7 @@ import errno
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -30,14 +31,17 @@ import sys
 import tempfile
 import textwrap
 import time
+import urllib.error
+import urllib.request
 from typing import Any
 
 import structlog
-import urllib.error
-import urllib.request
-from django.conf import settings
 
-from tfc.ee_loader import is_cloud_env
+from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+    PAUSED_MESSAGE,
+    paused_code_refusal,
+)
+from agentic_eval.core_evals.fi_utils.exceptions import validated_network_failure
 
 logger = structlog.get_logger(__name__)
 
@@ -67,6 +71,43 @@ EXECUTOR_NO_NODE_MESSAGE = (
 )
 # The local JavaScript runner's (CODE_EXECUTOR_LOCAL_FALLBACK) without Node.js.
 LOCAL_NO_NODE_MESSAGE = "Node.js is not available for JavaScript execution"
+# code-executor/server.py's SANDBOX_UNAVAILABLE_MESSAGE, word for word
+# (model_hub/tests/test_code_eval_setup_error.py compares the two): nsjail
+# cannot build a run's jail on this host, so no code eval runs there.
+EXECUTOR_SANDBOX_UNAVAILABLE_MESSAGE = (
+    "The code sandbox could not start a run on this host: nsjail could not "
+    "create the run's isolated environment (its Linux namespaces). See "
+    "INSTALLATION.md, Code evals and the sandbox."
+)
+EXECUTOR_SANDBOX_REMAP_CAUSE = (
+    "Docker on this host runs with userns-remap, which puts every container inside "
+    "a remapped user namespace, and code evaluations do not run there."
+)
+EXECUTOR_SANDBOX_RESTRICT_CAUSE = (
+    "This host restricts unprivileged user namespaces "
+    "(kernel.apparmor_restrict_unprivileged_userns=1, the default on Ubuntu 23.10 "
+    "and later): load the fa-code-executor AppArmor profile on the Docker host and "
+    "set CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor."
+)
+
+
+def _executor_sandbox_sentence(cause: str) -> str:
+    """The sentence as code-executor/server.py's _sandbox_unavailable() builds
+    it with the host cause it can see."""
+    return (
+        "The code sandbox could not start a run on this host: nsjail could not "
+        f"create the run's isolated environment (its Linux namespaces). {cause} "
+        "See INSTALLATION.md, Code evals and the sandbox."
+    )
+
+
+EXECUTOR_SANDBOX_REMAP_MESSAGE = _executor_sandbox_sentence(
+    EXECUTOR_SANDBOX_REMAP_CAUSE
+)
+EXECUTOR_SANDBOX_RESTRICT_MESSAGE = _executor_sandbox_sentence(
+    EXECUTOR_SANDBOX_RESTRICT_CAUSE
+)
+
 # The executor refused the call: 401 executor_token_invalid, or 503
 # executor_token_unconfigured (code-executor/server.py).
 EXECUTOR_TOKEN_INVALID_MESSAGE = (
@@ -80,15 +121,109 @@ EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE = (
     "backend, the workers and code-executor (./bin/install writes one), then "
     "restart them."
 )
+# Shared constants expected by code_sandbox_cause.py
+EXECUTOR_TOKEN_UNSET_CODE = "API_TOKEN_UNSET"
+EXECUTOR_TOKEN_UNSET_MESSAGE = EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE
+EXECUTOR_TOKEN_REFUSED = EXECUTOR_TOKEN_INVALID_MESSAGE
+EXECUTOR_TOKEN_SHORT_MESSAGE = (
+    "This app's CODE_EXECUTOR_API_TOKEN is under 32 characters, so code evals are "
+    "not sent to the code executor. Set the code-executor service's token, at least "
+    "32 characters, on every backend service. See INSTALLATION.md, Code evals and "
+    "the sandbox."
+)
+
 SETUP_ERROR_MESSAGES = frozenset(
     {
         EXECUTOR_UNAVAILABLE_MESSAGE,
         EXECUTOR_NO_NODE_MESSAGE,
+        EXECUTOR_SANDBOX_UNAVAILABLE_MESSAGE,
+        EXECUTOR_SANDBOX_REMAP_MESSAGE,
+        EXECUTOR_SANDBOX_RESTRICT_MESSAGE,
         LOCAL_NO_NODE_MESSAGE,
+        PAUSED_MESSAGE,
         EXECUTOR_TOKEN_INVALID_MESSAGE,
         EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE,
+        EXECUTOR_TOKEN_SHORT_MESSAGE,
     }
 )
+
+# ---------------------------------------------------------------------------
+# Sandbox policy refusals
+# ---------------------------------------------------------------------------
+SANDBOX_POLICY_FILE_WRITE = "file_write"
+SANDBOX_POLICY_FILE_ACCESS = "file_access"
+SANDBOX_POLICY_NETWORK = "network"
+_CODE_ERROR_PREFIXES = ("Runtime error: ", "Compilation error: ")
+_POLICY_DETAIL_CHARS = 2000
+_NETWORK_REFUSAL = re.compile(
+    r"Temporary failure in name resolution"
+    r"|Name or service not known"
+    r"|Non-recoverable failure in name resolution"
+    r"|Network is unreachable"
+    r"|\[Errno \d+\] (?:Connection refused|No route to host|Connect call failed)"
+    r"|Tunnel connection failed: \d{3}"
+    r"|Unable to connect to proxy"
+    r"|(?:urlopen error|Failed to establish a new connection)[^\n]*?"
+    r"(?:Operation not permitted|Permission denied)"
+    r"|\bgetaddrinfo (?:EAI_AGAIN|EAI_FAIL|EAI_NONAME|ENOTFOUND)\b"
+    r"|\bconnect (?:ENETUNREACH|ECONNREFUSED|EHOSTUNREACH|EACCES|EPERM)\b"
+)
+_FILE_WRITE_REFUSAL = re.compile(r"Read-only file system|\bEROFS\b")
+_FILE_ACCESS_REFUSAL = re.compile(
+    r"(?:Permission denied|Operation not permitted): '"
+    r"|\bE(?:ACCES|PERM): [^,\n]*, \w+ '"
+)
+
+SANDBOX_POLICY_KEY = "sandbox_policy"
+NETWORK_FAILURE_KEY = "network_failure"
+_SANDBOX_POLICY_KINDS = frozenset(
+    {SANDBOX_POLICY_FILE_WRITE, SANDBOX_POLICY_FILE_ACCESS, SANDBOX_POLICY_NETWORK}
+)
+
+
+def _typed_policy_refusal(result: dict) -> dict:
+    """``result``, an executor answer, with SANDBOX_POLICY_KEY set by this client."""
+    result.pop(SANDBOX_POLICY_KEY, None)
+    claimed = result.pop(NETWORK_FAILURE_KEY, None)
+    if result.get("status") == "error":
+        result[SANDBOX_POLICY_KEY] = _policy_refusal_in_error(result)
+        if result[SANDBOX_POLICY_KEY] == SANDBOX_POLICY_NETWORK:
+            failure = validated_network_failure(claimed)
+            if failure is not None:
+                result[NETWORK_FAILURE_KEY] = failure
+    return result
+
+
+def sandbox_network_failure(result: object) -> dict | None:
+    """The runner's classification of a network failure on an executor answer, or None."""
+    if not isinstance(result, dict):
+        return None
+    return validated_network_failure(result.get(NETWORK_FAILURE_KEY))
+
+
+def sandbox_policy_refusal(result: object) -> str | None:
+    """What the code sandbox refused, from an executor result."""
+    if not isinstance(result, dict) or result.get("status") != "error":
+        return None
+    if SANDBOX_POLICY_KEY in result:
+        kind = result[SANDBOX_POLICY_KEY]
+        return kind if kind in _SANDBOX_POLICY_KINDS else None
+    return _policy_refusal_in_error(result)
+
+
+def _policy_refusal_in_error(result: dict) -> str | None:
+    data = result.get("data")
+    if not isinstance(data, str) or not data.startswith(_CODE_ERROR_PREFIXES):
+        return None
+    detail = data[:_POLICY_DETAIL_CHARS]
+    if _NETWORK_REFUSAL.search(detail):
+        return SANDBOX_POLICY_NETWORK
+    if _FILE_WRITE_REFUSAL.search(detail):
+        return SANDBOX_POLICY_FILE_WRITE
+    if _FILE_ACCESS_REFUSAL.search(detail):
+        return SANDBOX_POLICY_FILE_ACCESS
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -1307,28 +1442,36 @@ def _executor_token() -> str:
     return (os.environ.get(CODE_EXECUTOR_TOKEN_ENV) or "").strip()
 
 
-def _executor_refusal(error: urllib.error.HTTPError) -> str | None:
-    """The executor's own error code for a refused call, if it sent one."""
+def _executor_refusal_fields(
+    error: urllib.error.HTTPError,
+) -> tuple[str | None, str | None]:
+    """Read (error, error_code) from the executor's JSON error answer once."""
     try:
         body = json.loads(error.read(4096).decode("utf-8"))
     except (OSError, ValueError, RecursionError, http.client.HTTPException):
-        # Unreadable, not UTF-8, or not JSON: not the executor's own refusal.
-        return None
-    return body.get("error") if isinstance(body, dict) else None
+        return None, None
+    if not isinstance(body, dict):
+        return None, None
+    err = body.get("error")
+    code = body.get("error_code")
+    return (err if isinstance(err, str) else None), (
+        code if isinstance(code, str) else None
+    )
 
 
 def _token_refusal(language: str, error: urllib.error.HTTPError) -> dict | None:
-    """A setup error for an executor that refused the call over its token.
-
-    401 is always the token; a 503 only when the executor says so, since a
-    proxy in front of it may answer 503 for other reasons.
-    """
+    """A setup error for an executor that refused the call over its token."""
     if error.code == 401:
         message = EXECUTOR_TOKEN_INVALID_MESSAGE
-    elif (
-        error.code == 503 and _executor_refusal(error) == "executor_token_unconfigured"
-    ):
-        message = EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE
+    elif error.code == 503:
+        err, err_code = _executor_refusal_fields(error)
+        if (
+            err == "executor_token_unconfigured"
+            or err_code == EXECUTOR_TOKEN_UNSET_CODE
+        ):
+            message = EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE
+        else:
+            return None
     else:
         return None
     logger.warning(
@@ -1341,7 +1484,12 @@ def _token_refusal(language: str, error: urllib.error.HTTPError) -> dict | None:
 
 
 def _call_executor_service(
-    code: str, input_data: dict, language: str, timeout: int
+    code: str,
+    input_data: dict,
+    language: str,
+    timeout: int,
+    *,
+    response_timeout: float | None = None,
 ) -> dict | None:
     """Call the nsjail code-executor service via HTTP.
 
@@ -1351,6 +1499,9 @@ def _call_executor_service(
     or an unusable body, is returned as a result. Sends CODE_EXECUTOR_API_TOKEN
     as a bearer token; a refusal over it comes back as a setup error.
     """
+    refusal = paused_code_refusal(code)
+    if refusal is not None:
+        return refusal
     if not CODE_EXECUTOR_URL.strip():
         # Not deployed (the Helm chart with codeExecutor.enabled=false): the
         # same as an executor that cannot be reached.
@@ -1385,7 +1536,8 @@ def _call_executor_service(
             headers=headers,
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=timeout + 10) as resp:
+        wait = timeout + 10 if response_timeout is None else response_timeout
+        with urllib.request.urlopen(req, timeout=wait) as resp:
             body = resp.read(MAX_EXECUTOR_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as e:
         refused = _token_refusal(language, e)
@@ -1420,28 +1572,21 @@ def _call_executor_service(
     logger.info(
         "code_executor_service_used", language=language, status=result.get("status")
     )
-    return result
+    return _typed_policy_refusal(result)
 
 
 def _local_fallback_allowed(language: str) -> bool:
-    """Whether eval code may run in this worker because the executor is unreachable.
+    """A setting cannot attest to a separately provisioned kernel boundary.
 
-    Only self-hosted installs that set CODE_EXECUTOR_LOCAL_FALLBACK get the
-    local runner. Future AGI Cloud always runs the code executor, so it
-    refuses it whatever CODE_EXECUTOR_LOCAL_FALLBACK says.
+    The worker has no verified executor egress policy. Never run eval code
+    here, even for self-hosted installs with CODE_EXECUTOR_LOCAL_FALLBACK set.
     """
-    if not getattr(settings, "CODE_EXECUTOR_LOCAL_FALLBACK", False):
-        return False
-    deployment = str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
-    if is_cloud_env(deployment):
-        logger.warning(
-            "code_executor_local_fallback_refused",
-            language=language,
-            cloud_deployment=deployment,
-        )
-        return False
-    logger.warning("code_executor_local_fallback", language=language)
-    return True
+    logger.warning(
+        "code_executor_local_fallback_refused",
+        language=language,
+        error_code="EGRESS_POLICY_UNAVAILABLE",
+    )
+    return False
 
 
 def execute_sandboxed_python(
@@ -1462,6 +1607,7 @@ def execute_sandboxed_python(
             "status": "error",
             "data": EXECUTOR_UNAVAILABLE_MESSAGE,
             "setup_error": True,
+            "error_code": "EGRESS_POLICY_UNAVAILABLE",
         }
     script = _build_python_sandbox_script(code, input_data)
 
@@ -1557,6 +1703,7 @@ def execute_sandboxed_javascript(
             "status": "error",
             "data": EXECUTOR_UNAVAILABLE_MESSAGE,
             "setup_error": True,
+            "error_code": "EGRESS_POLICY_UNAVAILABLE",
         }
 
     # Fallback: local sandbox

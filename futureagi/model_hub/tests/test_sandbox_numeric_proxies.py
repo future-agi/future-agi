@@ -1,5 +1,10 @@
 """Verify read-only numpy/pandas proxies inside the local Python code-eval sandbox."""
 
+import json
+import subprocess
+import sys
+import tempfile
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -11,12 +16,63 @@ from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 
 
+class _MockResponse:
+    def __init__(self, body: bytes):
+        self._body = body
+
+    def read(self, amt: int = -1) -> bytes:
+        return self._body if amt < 0 else self._body[:amt]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _run_restricted_subprocess(code: str, input_data: dict, timeout: int = 15) -> dict:
+    script = sandbox._build_python_sandbox_script(code, input_data)
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
+        f.write(script)
+        script_path = f.name
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", script_path],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env={
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "OPENBLAS_NUM_THREADS": "1",
+                "OMP_NUM_THREADS": "1",
+                "MKL_NUM_THREADS": "1",
+                "NUMEXPR_NUM_THREADS": "1",
+            },
+            cwd="/tmp",
+        )
+        stdout = proc.stdout.strip()
+        if not stdout:
+            return {"status": "error", "data": f"No output: {proc.returncode}"}
+        return json.loads(stdout)
+    finally:
+        Path(script_path).unlink(missing_ok=True)
+
+
 @pytest.fixture
-def local_python_sandbox(monkeypatch, settings):
-    """Run Python code evals in the real local RestrictedPython subprocess."""
-    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
-    settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    settings.CLOUD_DEPLOYMENT = ""
+def local_python_sandbox(monkeypatch):
+    """Run Python code evals via mocked executor HTTP executing the RestrictedPython script."""
+    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor.test:8060")
+
+    def fake_urlopen(req, timeout=None):
+        payload = json.loads(req.data)
+        res = _run_restricted_subprocess(
+            payload["code"],
+            payload.get("input_data") or {},
+            timeout=int(payload.get("timeout") or 15),
+        )
+        return _MockResponse(json.dumps(res).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
 
 def _py_code_eval(user, workspace, code: str) -> EvalTemplate:

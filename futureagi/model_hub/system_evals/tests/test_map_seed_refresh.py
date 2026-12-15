@@ -42,7 +42,7 @@ def test_catalog_version_advances_past_previous_map_install():
 
 @pytest.mark.django_db
 def test_map_upgrade_preserves_catalog_and_repeat_seed_is_idempotent(
-    monkeypatch, settings
+    monkeypatch,
 ):
     previous_cache = cache.get("system_evals_version")
     definitions = seeder.load_yaml_evals()
@@ -54,10 +54,46 @@ def test_map_upgrade_preserves_catalog_and_repeat_seed_is_idempotent(
                 "_track": definition["_track"],
                 "_source_file": definition["_source_file"],
             }
-    # Use the actual local subprocess executor, not a mocked evaluator result.
-    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
-    settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    settings.CLOUD_DEPLOYMENT = ""
+    import json as _json
+    import subprocess as _subprocess
+    import sys as _sys
+    import tempfile as _tempfile
+
+    class _Resp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self, amt: int = -1) -> bytes:
+            return self._body if amt < 0 else self._body[:amt]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        payload = _json.loads(req.data)
+        script = sandbox._build_python_sandbox_script(
+            payload["code"], payload.get("input_data") or {}
+        )
+        with _tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
+            f.write(script)
+            script_path = f.name
+        try:
+            proc = _subprocess.run(
+                [_sys.executable, "-I", script_path],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                cwd="/tmp",
+            )
+            return _Resp(proc.stdout.strip().encode())
+        finally:
+            Path(script_path).unlink(missing_ok=True)
+
+    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor.test:8060")
+    monkeypatch.setattr(sandbox.urllib.request, "urlopen", fake_urlopen)
     try:
         with monkeypatch.context() as old_install:
             old_install.setattr(seeder, "SYSTEM_EVALS_VERSION", PREVIOUS_VERSION)

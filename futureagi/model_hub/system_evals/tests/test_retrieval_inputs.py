@@ -27,12 +27,53 @@ def _eval_code(name):
     return yaml.safe_load((YAML_DIR / f"{name}.yaml").read_text())["config"]["code"]
 
 
+@pytest.fixture
+def local_sandbox(monkeypatch):
+    import json
+    import subprocess
+    import sys
+    import tempfile
+
+    class _Response:
+        def __init__(self, body: bytes):
+            self.body = body
+
+        def read(self, limit: int = -1) -> bytes:
+            return self.body if limit < 0 else self.body[:limit]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def urlopen(request, timeout=None):
+        payload = json.loads(request.data)
+        script = sandbox._build_python_sandbox_script(
+            payload["code"], payload.get("input_data") or {}
+        )
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
+            f.write(script)
+            script_path = f.name
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", script_path],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                cwd="/tmp",
+            )
+            return _Response(proc.stdout.strip().encode())
+        finally:
+            Path(script_path).unlink(missing_ok=True)
+
+    monkeypatch.setattr(sandbox.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor.test:8060")
+
+
 @pytest.mark.parametrize("eval_name", RETRIEVAL_EVALS)
 @pytest.mark.parametrize("reference", ["'doc1'", "['doc1']", "doc1"])
-def test_local_fallback_inputs(eval_name, reference, monkeypatch, settings):
-    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
-    settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    settings.CLOUD_DEPLOYMENT = ""
+def test_code_executor_inputs(eval_name, reference, local_sandbox):
     code = _eval_code(eval_name)
     if reference == "doc1":
         assert (

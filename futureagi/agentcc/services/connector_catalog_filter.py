@@ -543,3 +543,84 @@ def search_and_paginate_catalog(
         "previous": safe_page - 1 if safe_page > 1 else None,
         "summary": summarize_catalog_counts(normalized),
     }
+
+
+# --- Gateway V2 additive helpers ---
+
+UNVALIDATED_REST_SPEC_REASON = "unvalidated_rest_spec"
+SUNSET_REASON = "connector_sunset"
+_DOUBLED_WORD_RE = re.compile(r"\b([A-Za-z]{2,})\s+\1\b", re.IGNORECASE)
+_ENGLISH_DOUBLED_WORDS = frozenset({"that", "had", "is", "in", "to"})
+
+
+def is_sunset_provider(provider: Mapping[str, Any]) -> bool:
+    """Return True when a provider record has lifecycle.status == 'sunset'."""
+    lifecycle = provider.get("lifecycle")
+    if isinstance(lifecycle, Mapping):
+        return str(lifecycle.get("status") or "").strip().lower() == "sunset"
+    return str(provider.get("lifecycle_status") or "").strip().lower() == "sunset"
+
+
+def _is_likely_html_docs_url(raw_url: str | None) -> bool:
+    """Return True if ``raw_url`` looks like a docs site root or HTML page."""
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return False
+    cleaned = raw_url.strip()
+    if "://" not in cleaned:
+        return False
+    after_scheme = cleaned.split("://", 1)[1]
+    if "?" in after_scheme:
+        path_part, query_part = after_scheme.split("?", 1)
+    else:
+        path_part, query_part = after_scheme, ""
+    if "/" not in path_part:
+        return not query_part
+    path = "/" + path_part.split("/", 1)[1]
+    lowered = path.lower().strip()
+    if lowered.endswith((".html", ".htm")):
+        return True
+    return lowered in ("", "/") and not query_part
+
+
+def _has_template_doubled_word(text: str | None) -> bool:
+    if not isinstance(text, str) or not text:
+        return False
+    for match in _DOUBLED_WORD_RE.finditer(text):
+        if match.group(1).lower() not in _ENGLISH_DOUBLED_WORDS:
+            return True
+    return False
+
+
+def is_unvalidated_rest_provider(provider: Mapping[str, Any]) -> bool:
+    """Return True if a REST provider lacks a machine-readable spec or reviewed tools.
+
+    Catches template-generated long-tail REST providers whose ``upstream.spec.url``
+    is a bare docs root / HTML page or whose inline tool titles repeat words
+    (e.g. ``"List Abacum abacum datasets"``). Verified/optimized providers with
+    reviewed ``tools.yaml`` or spec fixtures are always allowed.
+    """
+    kind = str(provider.get("kind") or "").strip().lower()
+    if kind not in _REST_PROVIDER_KINDS:
+        return False
+    quality = provider.get("quality")
+    tier = ""
+    if isinstance(quality, Mapping):
+        tier = str(quality.get("tier") or "").strip().lower()
+    if not tier:
+        tier = str(provider.get("tier") or "").strip().lower()
+    if tier in _VERIFIED_TIERS:
+        return False
+    upstream = provider.get("upstream")
+    if isinstance(upstream, Mapping):
+        spec = upstream.get("spec")
+        if isinstance(spec, Mapping) and _is_likely_html_docs_url(spec.get("url")):
+            return True
+    tools = provider.get("tools")
+    items = tools.get("items") if isinstance(tools, Mapping) else tools
+    if isinstance(items, list):
+        for tool in items:
+            if isinstance(tool, Mapping) and _has_template_doubled_word(
+                tool.get("title")
+            ):
+                return True
+    return False

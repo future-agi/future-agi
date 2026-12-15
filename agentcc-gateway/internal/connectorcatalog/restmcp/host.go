@@ -84,7 +84,7 @@ func selectHostWithMode(value string, domains []string, ports []int, selfHosted 
 		if !strings.Contains(host, ".") {
 			return selectedHost{}, "must name a fully qualified domain name for a self-hosted instance"
 		}
-		if isBlockedDemoOrPlaceholderHost(host) {
+		if isBlockedRuntimeNonCustomerHost(host) {
 			return selectedHost{}, "targets a public demo, sandbox, or placeholder host and cannot receive credentials"
 		}
 	} else if !slices.ContainsFunc(domains, func(d string) bool { return host == d || strings.HasSuffix(host, "."+d) }) {

@@ -218,3 +218,44 @@ class AccountPoolsAnalyticsResponseSerializer(serializers.Serializer):
     by_user = AccountPoolsAnalyticsByUserSerializer(many=True)
     by_api_key = AccountPoolsAnalyticsByApiKeySerializer(many=True)
     recent_logs = AccountPoolsAnalyticsLogSerializer(many=True)
+
+
+class AccountPoolsModelsResponseSerializer(serializers.Serializer):
+    models = serializers.ListField(child=serializers.DictField(), required=False)
+    accounts = serializers.ListField(child=serializers.DictField(), required=False)
+    count = serializers.IntegerField(required=False)
+
+
+class AccountPoolsModelsRefreshResponseSerializer(serializers.Serializer):
+    status = serializers.CharField(required=False)
+    refreshed = serializers.IntegerField(required=False)
+    live_model_count = serializers.IntegerField(required=False)
+    static_model_count = serializers.IntegerField(required=False)
+    failed = serializers.IntegerField(required=False)
+    skipped = serializers.IntegerField(required=False)
+    model_count = serializers.IntegerField(required=False)
+    models = serializers.ListField(child=serializers.DictField(), required=False)
+    accounts = serializers.ListField(child=serializers.DictField(), required=False)
+
+
+class AccountPoolsTestRequestSerializer(serializers.Serializer):
+    model = serializers.CharField(required=False, allow_blank=True)
+    account_id = serializers.CharField(required=False, allow_blank=True)
+    provider = serializers.CharField(required=False, allow_blank=True)
+    prompt = serializers.CharField(required=False, allow_blank=True)
+    max_tokens = serializers.IntegerField(required=False, min_value=1, max_value=4096)
+
+
+class AccountPoolsTestResponseSerializer(serializers.Serializer):
+    status = serializers.CharField(required=False)
+    ok = serializers.BooleanField(required=False)
+    model = serializers.CharField(required=False, allow_blank=True)
+    account_id = serializers.CharField(required=False, allow_blank=True)
+    provider = serializers.CharField(required=False, allow_blank=True)
+    latency_ms = serializers.FloatField(required=False)
+    content = serializers.CharField(required=False, allow_blank=True)
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
+class AccountPoolsModelsRefreshRequestSerializer(serializers.Serializer):
+    account_ids = serializers.ListField(child=serializers.CharField(), required=False)

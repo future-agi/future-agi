@@ -8,13 +8,28 @@ from agentcc.views.account_pools import (
     AccountPoolsCollectionView,
     AccountPoolsDetailView,
     AccountPoolsHealthView,
+    AccountPoolsModelsRefreshView,
+    AccountPoolsModelsView,
     AccountPoolsOAuthClientConfigView,
     AccountPoolsOAuthRefreshView,
     AccountPoolsOAuthStartView,
     AccountPoolsPolicyView,
+    AccountPoolsTestView,
+    account_pools_internal_mirror,
+    account_pools_internal_state,
 )
 
 urlpatterns = [
+    re_path(
+        r"^account-pools/internal/state/?$",
+        account_pools_internal_state,
+        name="agentcc-account-pools-internal-state",
+    ),
+    re_path(
+        r"^account-pools/internal/mirror/?$",
+        account_pools_internal_mirror,
+        name="agentcc-account-pools-internal-mirror",
+    ),
     re_path(
         r"^account-pools/?$",
         AccountPoolsCollectionView.as_view(),
@@ -29,6 +44,21 @@ urlpatterns = [
         r"^account-pools/health/?$",
         AccountPoolsHealthView.as_view(),
         name="agentcc-account-pools-health",
+    ),
+    re_path(
+        r"^account-pools/models/refresh/?$",
+        AccountPoolsModelsRefreshView.as_view(),
+        name="agentcc-account-pools-models-refresh",
+    ),
+    re_path(
+        r"^account-pools/models/?$",
+        AccountPoolsModelsView.as_view(),
+        name="agentcc-account-pools-models",
+    ),
+    re_path(
+        r"^account-pools/test/?$",
+        AccountPoolsTestView.as_view(),
+        name="agentcc-account-pools-test",
     ),
     re_path(
         r"^account-pools/policy/?$",
