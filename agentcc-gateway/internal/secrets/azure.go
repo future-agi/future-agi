@@ -9,11 +9,13 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // AzureConfig configures the Azure Key Vault backend.
 type AzureConfig struct {
-	VaultURL     string `yaml:"vault_url" json:"vault_url"`         // default vault URL
+	VaultURL     string `yaml:"vault_url" json:"vault_url"` // default vault URL
 	TenantID     string `yaml:"tenant_id" json:"-"`
 	ClientID     string `yaml:"client_id" json:"-"`
 	ClientSecret string `yaml:"client_secret" json:"-"`
@@ -99,7 +101,7 @@ func (a *AzureBackend) Resolve(uri string) (string, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", fmt.Errorf("azure: HTTP %d: %s", resp.StatusCode, string(body))
+		return "", fmt.Errorf("azure: HTTP %d: %s", resp.StatusCode, models.RedactSecrets(string(body)))
 	}
 
 	var result struct {
@@ -131,7 +133,7 @@ func azureGetToken(tenantID, clientID, clientSecret string) (string, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(body))
+		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, models.RedactSecrets(string(body)))
 	}
 
 	var tokenResp struct {

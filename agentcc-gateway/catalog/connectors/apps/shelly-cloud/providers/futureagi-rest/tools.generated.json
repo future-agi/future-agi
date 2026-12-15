@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://shelly-api-docs.shelly.cloud/",
+    "sha256": "2f5761d8c65889dda51c6e5827ecfd675ee61ed964b73c4423dfe4a7439f1f75"
+  },
+  "tools": [
+    {
+      "name": "list_shelly_relays",
+      "title": "List Shelly Cloud shelly relays",
+      "description": "Retrieve a paginated list of shelly relays from Shelly Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/devices/api/get"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shelly relays per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shelly_relay",
+      "title": "Get Shelly Cloud shelly relay",
+      "description": "Fetch full details for one Shelly Cloud shelly relay by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/devices/api/get/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Shelly Cloud shelly relay identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shelly_relay",
+      "title": "Update Shelly Cloud shelly relay",
+      "description": "Update fields on an existing Shelly Cloud shelly relay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/devices/api/get/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Shelly Cloud shelly relay identifier"
+          },
+          "channel": {
+            "type": "integer",
+            "description": "Relay output channel index"
+          },
+          "turn": {
+            "type": "string",
+            "description": "on or off"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_energy_meters",
+      "title": "List Shelly Cloud energy meters",
+      "description": "Retrieve a paginated list of energy meters from Shelly Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/statistics/emeter"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum energy meters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_energy_meter",
+      "title": "Get Shelly Cloud energy meter",
+      "description": "Fetch full details for one Shelly Cloud energy meter by meter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/statistics/emeter/{meter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meter_id": {
+            "type": "string",
+            "description": "Shelly Cloud energy meter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "meter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_energy_meters",
+      "title": "Search Shelly Cloud energy meters",
+      "description": "Search and filter Shelly Cloud energy meters by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/statistics/emeter/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for energy meters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shelly_groups",
+      "title": "List Shelly Cloud shelly groups",
+      "description": "Retrieve a paginated list of shelly groups from Shelly Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shelly groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shelly_group",
+      "title": "Get Shelly Cloud shelly group",
+      "description": "Fetch full details for one Shelly Cloud shelly group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Shelly Cloud shelly group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shelly_group",
+      "title": "Create Shelly Cloud shelly group",
+      "description": "Create a new shelly group record in Shelly Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Circuit or room group name"
+          },
+          "device_ids": {
+            "type": "array",
+            "description": "Shelly device IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "name",
+          "device_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shelly_group",
+      "title": "Update Shelly Cloud shelly group",
+      "description": "Update fields on an existing Shelly Cloud shelly group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Shelly Cloud shelly group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Circuit or room group name"
+          },
+          "device_ids": {
+            "type": "array",
+            "description": "Shelly device IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shelly_group",
+      "title": "Delete Shelly Cloud shelly group",
+      "description": "Permanently delete a shelly group from Shelly Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Shelly Cloud shelly group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shelly_scenes",
+      "title": "List Shelly Cloud shelly scenes",
+      "description": "Retrieve a paginated list of shelly scenes from Shelly Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/scenes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shelly scenes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shelly_scene",
+      "title": "Get Shelly Cloud shelly scene",
+      "description": "Fetch full details for one Shelly Cloud shelly scene by scene_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/scenes/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Shelly Cloud shelly scene identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shelly_scene",
+      "title": "Create Shelly Cloud shelly scene",
+      "description": "Create a new shelly scene record in Shelly Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/scenes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Load-shedding or lighting scene name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active automation flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "name",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shelly_scene",
+      "title": "Update Shelly Cloud shelly scene",
+      "description": "Update fields on an existing Shelly Cloud shelly scene.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/scenes/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Shelly Cloud shelly scene identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Load-shedding or lighting scene name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active automation flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shelly_scene",
+      "title": "Delete Shelly Cloud shelly scene",
+      "description": "Permanently delete a shelly scene from Shelly Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/scenes/{scene_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "description": "Shelly Cloud shelly scene identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "scene_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "toggle_shelly_switch",
+      "title": "Toggle Shelly smart relay",
+      "description": "Turn a Shelly relay circuit on, off, or timed auto-off remotely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/device/relay/control"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Shelly device ID"
+          },
+          "channel": {
+            "type": "integer",
+            "description": "Relay channel 0-3"
+          },
+          "turn": {
+            "type": "string",
+            "description": "on or off"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "id",
+          "channel",
+          "turn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_shutter_position",
+      "title": "Position Shelly roller shutter",
+      "description": "Move a motorized blind or garage shutter to a target percentage open.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/device/relay/roller/control"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Shelly device ID"
+          },
+          "pos": {
+            "type": "integer",
+            "description": "Target open percentage 0-100"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://shelly-api-eu.shelly.cloud",
+        "required": [
+          "id",
+          "pos"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

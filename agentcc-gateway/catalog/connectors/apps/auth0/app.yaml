@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "auth0"
+version: "1.0.0"
+name: "Auth0"
+description: "Manage customer identity users, RBAC roles, and authentication logs via the Auth0 Management."
+vendor:
+  name: "Auth0"
+  domains:
+    - "auth0.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "identity"
+  - "security"
+tags:
+  - "hr-security"
+  - "identity"
+  - "security"
+docsUrl: "https://auth0.com/docs/api/management/v2"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://auth0.com/docs/api/management/v2"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://auth0.com/docs/api/management/v2"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

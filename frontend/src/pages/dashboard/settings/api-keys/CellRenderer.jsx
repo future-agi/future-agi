@@ -2,7 +2,6 @@ import {
   Avatar,
   Box,
   Button,
-  Chip,
   ListItemIcon,
   ListItemText,
   Menu,
@@ -10,16 +9,18 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import stringAvatar from "src/utils/stringAvatar";
 import SvgColor from "src/components/svg-color";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
-import CellMarkdown from "src/sections/common/CellMarkdown";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
 import { LoadingButton } from "@mui/lab";
+import { fDate } from "src/utils/format-time";
+import { isKeyExpired, parseExpiry } from "src/sections/keys/view/keyExpiry";
 import CustomTooltip from "src/components/tooltip";
 import {
   KEY_SWITCH_DENIED,
@@ -28,31 +29,36 @@ import {
 
 const allMenuItems = [
   {
-    id: 1,
     title: "Disable Key",
     icon: "solar:forbidden-circle-linear",
-    iconColor: "status.danger.fg",
-    titleColor: "status.danger.fg",
+    iconColor: "action.active",
+    titleColor: "text.primary",
     iconType: "iconify",
     actionType: "disable",
+    effect:
+      "Its API key and secret key will stop working. You can re-enable the key later.",
+    pastTense: "disabled",
   },
   {
-    id: 2,
     title: "Re-enable key",
     icon: "/assets/icons/re_enable.svg",
     iconColor: "text.disabled",
     titleColor: "text.primary",
     iconType: "svg",
     actionType: "enable",
+    effect: "Its API key and secret key will work again.",
+    pastTense: "re-enabled",
   },
   {
-    id: 3,
     title: "Delete Key",
     icon: "/assets/icons/ic_delete.svg",
-    iconColor: "status.danger.fg",
-    titleColor: "status.danger.fg",
+    iconColor: "action.active",
+    titleColor: "text.primary",
     iconType: "svg",
     actionType: "delete",
+    effect:
+      "Code that uses its API key and secret key will stop working. This can't be undone.",
+    pastTense: "deleted",
   },
 ];
 
@@ -61,6 +67,8 @@ const getKeyName = (data) => data?.key_name || data?.keyName || "this key";
 const ActionMenu = (props) => {
   const data = props.data;
   const keyName = getKeyName(data);
+  const buttonId = useId();
+  const menuId = `${buttonId}-menu`;
 
   const [anchorEl, setAnchorEl] = useState(null);
   const [menuItems, setMenuItems] = useState([...allMenuItems]);
@@ -71,9 +79,12 @@ const ActionMenu = (props) => {
     event.stopPropagation();
     setAnchorEl(event.currentTarget);
     setMenuItems(
-      allMenuItems.filter((item) =>
-        data.enabled ? item.id !== 2 : item.id !== 1,
-      ),
+      allMenuItems.filter(({ actionType }) => {
+        if (actionType === "enable")
+          return !data.enabled && !isKeyExpired(data);
+        if (actionType === "disable") return data.enabled;
+        return true;
+      }),
     );
   };
 
@@ -81,7 +92,10 @@ const ActionMenu = (props) => {
     setAnchorEl(null);
   };
 
+  // The menu closes as its action's confirmation opens, so it does not stay
+  // open behind the dialog.
   const handleMenuItemClick = (action) => {
+    handleClose();
     setOpenConfirmation(action);
   };
   const handledialogClose = () => {
@@ -127,10 +141,14 @@ const ActionMenu = (props) => {
         }}
       >
         <Button
+          id={buttonId}
           size="small"
           variant="outlined"
           color="inherit"
-          aria-label="Actions"
+          aria-label={`Actions for ${keyName}`}
+          aria-haspopup="menu"
+          aria-controls={open ? menuId : undefined}
+          aria-expanded={open ? "true" : undefined}
           onClick={handleClick}
           startIcon={
             <SvgColor
@@ -148,7 +166,9 @@ const ActionMenu = (props) => {
             />
           }
           sx={{ borderColor: "divider" }}
-        />
+        >
+          {props.showLabel ? "Actions" : null}
+        </Button>
       </Box>
 
       <Menu
@@ -156,7 +176,8 @@ const ActionMenu = (props) => {
         open={open}
         onClose={handleClose}
         MenuListProps={{
-          "aria-labelledby": "actions-button",
+          id: menuId,
+          "aria-labelledby": buttonId,
         }}
         anchorOrigin={{
           vertical: "bottom",
@@ -175,9 +196,9 @@ const ActionMenu = (props) => {
           },
         }}
       >
-        {menuItems.map((item, index) => (
+        {menuItems.map((item) => (
           <CustomTooltip
-            key={index}
+            key={item.actionType}
             show={switchLocked(data, item.actionType)}
             title={KEY_SWITCH_DENIED}
             placement="left"
@@ -224,119 +245,60 @@ const ActionMenu = (props) => {
           </CustomTooltip>
         ))}
       </Menu>
-      <ConfirmDialog
-        fullWidth
-        content={
-          <Box>
-            <Typography typography={"s1"} fontWeight={"fontWeightRegular"}>
-              <CellMarkdown
-                text={`Are you sure you want to delete **${keyName}**? `}
-              />
-            </Typography>
-            <Typography typography={"s1"} fontWeight={"fontWeightRegular"}>
-              Both the API key and secret Key will be permanently deleted and
-              cannot be undone.
-            </Typography>
-          </Box>
-        }
-        action={
-          <LoadingButton
-            loading={loading}
-            size="small"
-            variant="contained"
-            color="error"
-            onClick={() =>
-              handleMutate({
-                action: "delete",
-                successMessage: `${keyName} has been deleted`,
-              })
-            }
-            sx={{ color: "common.white" }}
-            startIcon={
-              <SvgColor
-                src={"/assets/icons/ic_delete.svg"}
-                sx={{
-                  color: (theme) => theme.palette.background.paper,
-                  mb: 0.25,
-                }}
-              />
-            }
-          >
-            Delete Key
-          </LoadingButton>
-        }
-        open={openConfirmation?.actionType === "delete"}
-        onClose={handledialogClose}
-        title="Delete Key?"
-      />
-      <ConfirmDialog
-        fullWidth
-        content={
-          <Box>
-            <Typography typography={"s1"} fontWeight={"fontWeightRegular"}>
-              <CellMarkdown
-                text={`Are you sure you want to disable **${keyName}**?`}
-              />
-            </Typography>
-            <Typography typography={"s1"} fontWeight={"fontWeightRegular"}>
-              Both the API key and Secret Key will be disabled
-            </Typography>
-          </Box>
-        }
-        action={
-          <LoadingButton
-            loading={loading}
-            size="small"
-            variant="contained"
-            color="error"
-            onClick={() =>
-              handleMutate({
-                action: "disable",
-                successMessage: `${keyName} has been disabled`,
-              })
-            }
-          >
-            Disable Key
-          </LoadingButton>
-        }
-        open={openConfirmation?.actionType === "disable"}
-        onClose={handledialogClose}
-        title="Disable Key?"
-      />
-      <ConfirmDialog
-        fullWidth
-        content={
-          <Box>
-            <Typography typography={"s1"} fontWeight={"fontWeightRegular"}>
-              <CellMarkdown
-                text={`Are you sure you want to re-enable **${keyName}**?`}
-              />
-            </Typography>
-            <Typography typography={"s1"} fontWeight={"fontWeightRegular"}>
-              Both the API key and Secret Key will be re-enabled again
-            </Typography>
-          </Box>
-        }
-        action={
-          <LoadingButton
-            loading={loading}
-            size="small"
-            variant="contained"
-            color="primary"
-            onClick={() =>
-              handleMutate({
-                action: "enable",
-                successMessage: `${keyName} has been enabled`,
-              })
-            }
-          >
-            Re-enable
-          </LoadingButton>
-        }
-        open={openConfirmation?.actionType === "enable"}
-        onClose={handledialogClose}
-        title="Re-Enable API Key"
-      />
+      {openConfirmation && (
+        <ConfirmDialog
+          fullWidth
+          content={
+            <Box>
+              <Typography typography="s1" fontWeight="fontWeightRegular">
+                Key: <strong>{keyName}</strong>
+              </Typography>
+              <Typography typography="s1" fontWeight="fontWeightRegular">
+                {openConfirmation.actionType === "disable" && isKeyExpired(data)
+                  ? "The key has expired and can't be re-enabled."
+                  : openConfirmation.effect}
+              </Typography>
+            </Box>
+          }
+          action={
+            <LoadingButton
+              loading={loading}
+              size="small"
+              variant="contained"
+              color={
+                openConfirmation.actionType === "enable" ? "primary" : "error"
+              }
+              onClick={() =>
+                handleMutate({
+                  action: openConfirmation.actionType,
+                  successMessage: `${keyName} has been ${openConfirmation.pastTense}`,
+                })
+              }
+              sx={
+                openConfirmation.actionType === "delete"
+                  ? { color: "common.white" }
+                  : undefined
+              }
+              startIcon={
+                openConfirmation.actionType === "delete" ? (
+                  <SvgColor
+                    src="/assets/icons/ic_delete.svg"
+                    sx={{
+                      color: (theme) => theme.palette.background.paper,
+                      mb: 0.25,
+                    }}
+                  />
+                ) : undefined
+              }
+            >
+              {openConfirmation.title}
+            </LoadingButton>
+          }
+          open
+          onClose={handledialogClose}
+          title={`${openConfirmation.title}?`}
+        />
+      )}
     </>
   );
 };
@@ -345,6 +307,7 @@ ActionMenu.propTypes = {
   value: PropTypes.string,
   data: PropTypes.object,
   api: PropTypes.object,
+  showLabel: PropTypes.bool,
 };
 
 const CellRenderer = (props) => {
@@ -383,6 +346,17 @@ const CellRenderer = (props) => {
     return <ActionMenu {...props} />;
   }
 
+  if (columnKey === "expires_at") {
+    const expiresAt = parseExpiry(value);
+    return (
+      <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+        <Typography component="span" noWrap typography="s2">
+          {expiresAt ? fDate(expiresAt) : "No expiry date"}
+        </Typography>
+      </Box>
+    );
+  }
+
   if (columnKey === "keyName" || columnKey === "key_name") {
     return (
       <Box
@@ -394,28 +368,16 @@ const CellRenderer = (props) => {
           width: "100%",
         }}
       >
-        <Typography
-          component="span"
-          noWrap
-          typography="s2"
-          sx={{ minWidth: 0, flex: "0 1 auto" }}
-        >
-          {value}
-        </Typography>
-        {!props?.data?.enabled && (
-          <Chip
-            label="Disabled"
-            sx={{
-              ml: 1,
-              flexShrink: 0,
-              color: "text.primary",
-              backgroundColor: "background.neutral",
-              "&:hover": {
-                backgroundColor: "action.hover",
-              },
-            }}
-          />
-        )}
+        <OverflowTooltip title={value}>
+          <Typography
+            component="span"
+            noWrap
+            typography="s2"
+            sx={{ minWidth: 0, flex: "0 1 auto" }}
+          >
+            {value}
+          </Typography>
+        </OverflowTooltip>
       </Box>
     );
   }
@@ -433,4 +395,5 @@ CellRenderer.propTypes = {
   value: PropTypes.string,
   column: PropTypes.object,
   data: PropTypes.object,
+  showLabel: PropTypes.bool,
 };

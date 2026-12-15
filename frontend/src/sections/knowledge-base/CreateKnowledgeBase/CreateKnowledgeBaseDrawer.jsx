@@ -1,6 +1,5 @@
 import SideDrawer from "src/components/side-drawer";
 import {
-  Alert,
   Box,
   Button,
   IconButton,
@@ -25,12 +24,12 @@ import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import SdkInfoDialog from "./SdkInfoDialog";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
-import { useKnowledgeBaseReadiness } from "src/api/knowledge-base/readiness";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useDebounce } from "src/hooks/use-debounce";
 import { RESPONSE_CODES } from "src/utils/constants";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
+import { isPrototypeMode } from "src/utils/prototype";
 
 const tabItems = [
   { label: "Upload", value: "Upload", disabled: false },
@@ -65,8 +64,6 @@ const CreateKnowledgeBaseDrawerChild = ({
   const navigate = useNavigate();
   const [currentTab, setCurrentTab] = useState("Upload");
   const { refetch: refetchKnowledgeBaseList } = useKnowledgeBaseList();
-  const { data: readiness } = useKnowledgeBaseReadiness();
-  const indexingUnavailable = readiness && readiness.ready === false;
 
   const [showSdkInfo, setShowSdkInfo] = useState(false);
 
@@ -82,7 +79,7 @@ const CreateKnowledgeBaseDrawerChild = ({
   });
 
   const deleteFile = (index, status) => {
-    if (status === "success") {
+    if (status === "success" && files?.file?.[index]?.id) {
       // @ts-ignore
       handleDelete({ ids: files?.file[index]?.id, index });
     } else {
@@ -129,7 +126,7 @@ const CreateKnowledgeBaseDrawerChild = ({
     onError: (data) => {
       if (data?.statusCode == RESPONSE_CODES.LIMIT_REACHED) return;
 
-      // Handle file upload errors - update file statuses and don't show generic error
+      // The whole batch was rejected before persistence; all files remain local.
       if (data?.result?.not_uploaded || data?.result?.notUploaded) {
         const file = data?.result?.files ?? [];
         setValue("file", {
@@ -144,7 +141,8 @@ const CreateKnowledgeBaseDrawerChild = ({
                     statusReason: result?.error,
                   }
                 : {
-                    status: "success",
+                    status: "not_started",
+                    statusReason: "",
                   }),
             };
           }),
@@ -193,11 +191,16 @@ const CreateKnowledgeBaseDrawerChild = ({
     setShowSdkInfo(false);
   };
 
+  // L7b absent-sweep (absent:sdk-doors): prototype builds have no SDK, so
+  // an oversized file only gets the `File size is too large` toast; no SDK
+  // dialog, no Python tab.
   const handleShowSdkInfo = () => {
+    if (isPrototypeMode()) return;
     setShowSdkInfo(true);
   };
 
   const handleOpenSDKTab = () => {
+    if (isPrototypeMode()) return;
     setCurrentTab("ImprortfromSDK");
     handleCloseSdkInfo();
   };
@@ -218,6 +221,7 @@ const CreateKnowledgeBaseDrawerChild = ({
         },
       }),
     select: (d) => d?.data?.result,
+    enabled: !isPrototypeMode(),
   });
 
   return (
@@ -294,14 +298,6 @@ const CreateKnowledgeBaseDrawerChild = ({
               gap: "16px",
             }}
           >
-            {indexingUnavailable && (
-              <Alert
-                severity="warning"
-                data-testid="kb-indexing-readiness-notice"
-              >
-                {readiness.message}
-              </Alert>
-            )}
             <Box sx={{ display: "flex", gap: "16px", flexDirection: "column" }}>
               {!knowledgeId && (
                 // All fields Here
@@ -334,16 +330,26 @@ const CreateKnowledgeBaseDrawerChild = ({
                   onChange={(e, value) => {
                     setCurrentTab(value);
                   }}
-                  sx={{ boxShadow: "none", borderBottom: "1px solid", borderColor: "divider" }}
+                  sx={{
+                    boxShadow: "none",
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
                 >
-                  {tabItems.map((tab) => (
-                    <Tab
-                      disabled={tab.disabled}
-                      key={tab.value}
-                      label={tab.label}
-                      value={tab.value}
-                    />
-                  ))}
+                  {/* Prototype builds have no SDK: its import tab is absent. */}
+                  {tabItems
+                    .filter(
+                      (tab) =>
+                        !isPrototypeMode() || tab.value !== "ImprortfromSDK",
+                    )
+                    .map((tab) => (
+                      <Tab
+                        disabled={tab.disabled}
+                        key={tab.value}
+                        label={tab.label}
+                        value={tab.value}
+                      />
+                    ))}
                 </Tabs>
               </Box>
             </Box>
@@ -356,7 +362,7 @@ const CreateKnowledgeBaseDrawerChild = ({
                     control={control}
                   />
                 )}
-                {currentTab === "ImprortfromSDK" && (
+                {currentTab === "ImprortfromSDK" && !isPrototypeMode() && (
                   <UploadKnowledgeBaseSDK
                     pythonCode={sdkCode?.code}
                     action={knowledgeId ? "update" : "add"}
@@ -369,11 +375,7 @@ const CreateKnowledgeBaseDrawerChild = ({
                   fontWeight={"fontWeightMedium"}
                   color="text.disabled"
                 >
-                  Files uploaded:{" "}
-                  {files?.file?.length -
-                    (files?.file?.filter((file) => file?.status === "error")
-                      ?.length || 0)}
-                  /{files?.file?.length}
+                  Files selected: {files?.file?.length}
                 </Typography>
               )}
             </Box>
@@ -446,11 +448,13 @@ const CreateKnowledgeBaseDrawerChild = ({
           </Box>
         )}
       </Box>
-      <SdkInfoDialog
-        onSubmit={handleOpenSDKTab}
-        open={showSdkInfo}
-        onClose={handleCloseSdkInfo}
-      />
+      {!isPrototypeMode() && (
+        <SdkInfoDialog
+          onSubmit={handleOpenSDKTab}
+          open={showSdkInfo}
+          onClose={handleCloseSdkInfo}
+        />
+      )}
       <ConfirmDialog
         content="Are you sure you want to close? Your work will be lost"
         action={
@@ -535,6 +539,7 @@ const CreateKnowledgeBaseDrawer = ({
       handleClose();
     }
   };
+
   return (
     <SideDrawer
       size="md"
@@ -545,6 +550,7 @@ const CreateKnowledgeBaseDrawer = ({
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
+          width: "640px",
           borderRadius: "8px",
           backgroundColor: "background.paper",
         },

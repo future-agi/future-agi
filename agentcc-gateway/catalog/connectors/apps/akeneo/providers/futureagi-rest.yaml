@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "akeneo"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/akeneo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Akeneo PIM API key"
+      help: "API credential from your Akeneo PIM developer settings."
+      helpUrl: "https://api.akeneo.com/api-reference-index.html"
+    - in: "header"
+      name: "X-Akeneo-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "akeneo.com"
+      hostMatch: "self_hosted"
+      placeholder: "https://pim.your-company.com"
+      label: "Akeneo PIM URL"
+      help: "Your Akeneo PIM instance URL, e.g. https://pim.your-company.com."
+      helpUrl: "https://api.akeneo.com/api-reference-index.html"
+  verify:
+    tool: "list_pim_products"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.akeneo.com/api-reference-index.html"
+    format: "openapi-3"
+    sha256: "fdd954ce5d339faacd1129bd70c26b5dcfb05101249226ac0c960de300030fbf"
+    licence: "Vendor API specification at akeneo.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.akeneo.com/api-reference-index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

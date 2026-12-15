@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mercado-pago"
+version: "1.0.0"
+name: "Mercado Pago"
+description: "Leading Latin American payment platform supporting Pix, Boleto, installments, and QR checkout."
+vendor:
+  name: "Mercado Libre"
+  domains:
+    - "mercadopago.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "latam"
+  - "checkout"
+tags:
+  - "mercado-pago"
+  - "pix"
+  - "boleto"
+  - "latam"
+docsUrl: "https://www.mercadopago.com/developers/en/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.mercadopago.com/developers/en/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

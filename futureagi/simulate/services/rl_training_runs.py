@@ -1,0 +1,326 @@
+"""Attempt label parsing, ``RlTrainingRun`` grouping, and the finish endpoint."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from simulate.models import RlEvaluation, RlTrainingRun
+from simulate.services.hosted_harness import HostedHarnessError
+
+
+def _label_invalid(message: str) -> HostedHarnessError:
+    return HostedHarnessError("label_invalid", message, status_code=400)
+
+
+def parse_attempt_labels(
+    *,
+    training_run: Any = None,
+    round_value: Any = None,
+    checkpoint: Any = None,
+    training_run_present: bool = False,
+    round_present: bool = False,
+    checkpoint_present: bool = False,
+) -> tuple[str | None, int | None, str]:
+    """Validate optional attempt labels from headers or JSON body."""
+    parsed_run: str | None = None
+    if training_run_present or training_run is not None:
+        if not isinstance(training_run, str):
+            raise _label_invalid("training_run must be a 1 to 128 character string.")
+        stripped = training_run.strip()
+        if not stripped or len(stripped) > 128:
+            raise _label_invalid("training_run must be 1 to 128 characters.")
+        parsed_run = stripped
+
+    parsed_round: int | None = None
+    if round_present or round_value is not None:
+        if isinstance(round_value, bool):
+            raise _label_invalid("round must be an integer >= 0.")
+        if isinstance(round_value, int):
+            parsed_round = round_value
+        elif isinstance(round_value, str):
+            raw = round_value.strip()
+            if not raw or not raw.isdigit():
+                raise _label_invalid("round must be an integer >= 0.")
+            parsed_round = int(raw)
+        else:
+            raise _label_invalid("round must be an integer >= 0.")
+        if parsed_round < 0:
+            raise _label_invalid("round must be an integer >= 0.")
+
+    parsed_checkpoint = ""
+    if checkpoint_present or checkpoint is not None:
+        if not isinstance(checkpoint, str):
+            raise _label_invalid("checkpoint must be a 1 to 128 character string.")
+        stripped = checkpoint.strip()
+        if not stripped or len(stripped) > 128:
+            raise _label_invalid("checkpoint must be 1 to 128 characters.")
+        parsed_checkpoint = stripped
+
+    return parsed_run, parsed_round, parsed_checkpoint
+
+
+def resolve_key_workspace(api_key, *, organization=None):
+    """Return the API key's workspace, or the organization's default workspace."""
+    workspace = getattr(api_key, "workspace", None)
+    if workspace is not None:
+        return workspace
+    org = organization or getattr(api_key, "organization", None)
+    if org is None:
+        return None
+    from accounts.models.workspace import Workspace
+    from accounts.services.default_workspace import get_or_create_default_workspace
+
+    default = Workspace.objects.filter(
+        organization=org, is_default=True, is_active=True
+    ).first()
+    if default is not None:
+        return default
+    created_by = getattr(api_key, "user", None) or getattr(api_key, "created_by", None)
+    if created_by is not None:
+        default, _ = get_or_create_default_workspace(org, created_by=created_by)
+        return default
+    return None
+
+
+def join_or_create_training_run(
+    *,
+    organization,
+    workspace,
+    environment=None,
+    suite_release=None,
+    name: str,
+    trains: str,
+    api_key=None,
+    round_value: int | None = None,
+    checkpoint: str = "",
+) -> RlTrainingRun:
+    """Join an existing ``RlTrainingRun`` or create one; refuse cross-kind mixing."""
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
+    resolved_workspace = (
+        workspace
+        if workspace is not None
+        else resolve_key_workspace(api_key, organization=organization)
+    )
+    if environment is not None:
+        target_key = f"env:{environment.id}"
+    elif suite_release is not None:
+        target_key = f"release:{suite_release.id}"
+    else:
+        raise ValueError("environment or suite_release is required")
+
+    with transaction.atomic():
+        ws_key = str(getattr(resolved_workspace, "id", "") or "")
+        advisory_xact_lock(
+            f"rl-training-run:{organization.id}:{ws_key}:{target_key}:{name}"
+        )
+        run = RlTrainingRun.no_workspace_objects.filter(
+            organization=organization,
+            workspace=resolved_workspace,
+            target_key=target_key,
+            name=name,
+            deleted=False,
+        ).first()
+        if run is not None:
+            if run.trains != trains:
+                kind_label = (
+                    "a model"
+                    if run.trains == RlTrainingRun.Trains.MODEL
+                    else "an agent"
+                )
+                raise HostedHarnessError(
+                    "training_run_kind_mismatch",
+                    f"This training run trains {kind_label}; use another name.",
+                    status_code=409,
+                )
+            if run.state == RlTrainingRun.State.CANCELLED:
+                raise HostedHarnessError(
+                    "training_run_cancelled",
+                    "This training run was cancelled; use another name.",
+                    status_code=409,
+                )
+            update_fields: list[str] = []
+            if run.state == RlTrainingRun.State.FINISHED:
+                run.state = RlTrainingRun.State.RUNNING
+                run.finished_at = None
+                update_fields.extend(["state", "finished_at"])
+            if round_value is not None and (
+                run.last_round is None or round_value >= run.last_round
+            ):
+                run.last_round = round_value
+                update_fields.append("last_round")
+            if checkpoint and checkpoint != run.last_checkpoint:
+                run.last_checkpoint = checkpoint
+                update_fields.append("last_checkpoint")
+            if run.api_key_id is None and api_key is not None:
+                run.api_key = api_key
+                update_fields.append("api_key")
+            if run.workspace_id is None and resolved_workspace is not None:
+                run.workspace = resolved_workspace
+                update_fields.append("workspace")
+            if update_fields:
+                run.save(update_fields=[*update_fields, "updated_at"])
+            return run
+
+        return RlTrainingRun.no_workspace_objects.create(
+            organization=organization,
+            workspace=resolved_workspace,
+            environment=environment,
+            suite_release=suite_release,
+            target_key=target_key,
+            name=name,
+            trains=trains,
+            api_key=api_key,
+            state=RlTrainingRun.State.RUNNING,
+            last_round=round_value,
+            last_checkpoint=checkpoint,
+        )
+
+
+def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
+    """Mark a labelled training run finished and optionally start its held-out evaluation."""
+    from simulate.services import rl_evaluations, rl_sessions
+    from simulate.services.harness_environment import environment_name
+
+    name = str(body.get("training_run") or "").strip()
+    if not name or len(name) > 128:
+        raise _label_invalid("training_run must be 1 to 128 characters.")
+
+    checkpoint_raw = body.get("checkpoint")
+    checkpoint = ""
+    if checkpoint_raw is not None:
+        checkpoint = str(checkpoint_raw).strip()
+        if len(checkpoint) > 128:
+            raise _label_invalid("checkpoint must be 1 to 128 characters.")
+
+    organization = rl_sessions.request_organization(request)
+    key = getattr(request, "org_api_key", None)
+    key_workspace = resolve_key_workspace(key, organization=organization)
+    env_name = body.get("env_name") or request.headers.get("X-Deployment")
+
+    qs = rl_sessions.rl_scope(
+        request,
+        RlTrainingRun.no_workspace_objects.select_related(
+            "environment", "suite_release__environment"
+        ).filter(name=name, deleted=False),
+        "environment_id",
+    )
+    if env_name:
+        playable = rl_sessions.resolve_playable(request, env_name)
+        target_key = (
+            f"env:{playable.lock.environment_id}"
+            if playable.lock is not None
+            else f"release:{playable.suite_release.id}"
+        )
+        qs = qs.filter(target_key=target_key)
+    elif key_workspace is not None:
+        qs = qs.filter(Q(workspace=key_workspace) | Q(workspace__isnull=True))
+
+    run = qs.order_by("-created_at").first()
+    if run is None:
+        raise HostedHarnessError(
+            "training_run_not_found",
+            f"No training run named '{name}'.",
+            status_code=404,
+        )
+
+    policy = body.get("policy")
+    checkpoint_id = checkpoint or run.last_checkpoint
+    resolved_env_name = ""
+    if policy is not None:
+        if not checkpoint_id:
+            raise _label_invalid("checkpoint is required when policy is provided.")
+        if run.environment is not None:
+            active_lock = (
+                rl_sessions.active_locks(request)
+                .filter(environment=run.environment)
+                .select_related("environment", "environment_version", "suite_version")
+                .first()
+            )
+            if active_lock is not None:
+                resolved_env_name = rl_sessions.Playable.of(
+                    active_lock
+                ).public_name or environment_name(run.environment)
+            else:
+                resolved_env_name = environment_name(run.environment)
+        elif run.suite_release is not None:
+            resolved_env_name = (
+                f"{run.suite_release.environment.name}"
+                f"{rl_sessions.READY_NAME_SEPARATOR}"
+                f"{run.suite_release.name}"
+            )
+        else:
+            raise HostedHarnessError(
+                "training_run_not_found",
+                f"Training run '{name}' has no environment.",
+                status_code=404,
+            )
+
+    target_state = (
+        RlTrainingRun.State.CANCELLED
+        if str(body.get("state") or "").strip().lower() == "cancelled"
+        else RlTrainingRun.State.FINISHED
+    )
+
+    with transaction.atomic():
+        update_fields: list[str] = []
+        if checkpoint and checkpoint != run.last_checkpoint:
+            run.last_checkpoint = checkpoint
+            update_fields.append("last_checkpoint")
+        if run.state != target_state:
+            run.state = target_state
+            if run.finished_at is None:
+                run.finished_at = timezone.now()
+                update_fields.append("finished_at")
+            update_fields.append("state")
+        if update_fields:
+            run.save(update_fields=[*update_fields, "updated_at"])
+
+        if policy is None:
+            existing_eval = (
+                RlEvaluation.no_workspace_objects.filter(training_run=run)
+                .order_by("-created_at")
+                .first()
+            )
+            return {
+                "training_run": run.name,
+                "state": run.state,
+                "evaluation_id": str(existing_eval.id)
+                if existing_eval is not None
+                else None,
+            }
+
+        evaluation, _ = rl_evaluations.start_evaluation(
+            {
+                "env_name": resolved_env_name,
+                "checkpoint_id": checkpoint_id,
+                "mode": rl_evaluations.POLICY_ONLY,
+                "policy": policy,
+                "trials": body.get("trials", 1),
+            },
+            organization=organization,
+            workspace=key_workspace,
+            api_key=key,
+            training_run=run,
+            auto_started=True,
+            idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
+            env_name=resolved_env_name,
+            request=request,
+        )
+        return {
+            "training_run": run.name,
+            "state": run.state,
+            "evaluation_id": str(evaluation.id),
+        }
+
+
+__all__ = [
+    "finish_training_run",
+    "join_or_create_training_run",
+    "parse_attempt_labels",
+]

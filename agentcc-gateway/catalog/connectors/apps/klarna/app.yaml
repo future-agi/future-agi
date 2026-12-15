@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "klarna"
+version: "1.0.0"
+name: "Klarna Payments"
+description: "Global BNPL and pay-in-installments network with order capture, refunds, and settlement APIs."
+vendor:
+  name: "Klarna"
+  domains:
+    - "klarna.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "bnpl"
+  - "checkout"
+tags:
+  - "klarna"
+  - "pay-in-4"
+  - "order-management"
+  - "settlements"
+docsUrl: "https://docs.klarna.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.klarna.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

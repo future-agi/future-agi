@@ -233,7 +233,10 @@ def test_direct_processing_uses_only_the_linked_agent(connection, monkeypatch):
     monkeypatch.setattr(poll, "normalize_vapi_data", normalize)
     poll.process_and_store_logs([{}], target)
     normalize.assert_called_once_with(
-        {}, api_key="definition-key", project_id=str(target.project_id)
+        {},
+        api_key="definition-key",
+        project_id=str(target.project_id),
+        organization_id=str(target.organization_id),
     )
     normalize.reset_mock()
     with pytest.raises(ValueError, match="Vapi API key"):
