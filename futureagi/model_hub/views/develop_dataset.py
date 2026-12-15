@@ -12009,7 +12009,14 @@ class AddVectorDBColumnView(APIView):
             raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         try:
             # 1. Set up the embedding model based on config
-            embedding_config = config.get("embedding_config", {})
+            from model_hub.views.dynamic_columns import _invalid_embedding_config
+
+            raw_embedding_config = (
+                config.get("embedding_config") if isinstance(config, dict) else None
+            )
+            if _invalid_embedding_config(raw_embedding_config):
+                raise ValueError("Invalid embedding_config")
+            embedding_config = raw_embedding_config or {}
             embedding_type = embedding_config.get("type", "")
             if embedding_type == "openai":
                 embedding_vector = model_manager.get_embeddings(
@@ -12255,7 +12262,14 @@ class AddVectorDBColumnView(APIView):
         weaviate = load_extra("weaviate", "vectordb")
         AuthApiKey = weaviate.AuthApiKey
 
-        embedding_config = config.get("embedding_config", {})
+        from model_hub.views.dynamic_columns import _invalid_embedding_config
+
+        raw_embedding_config = (
+            config.get("embedding_config") if isinstance(config, dict) else None
+        )
+        if _invalid_embedding_config(raw_embedding_config):
+            raise ValueError("Invalid embedding_config")
+        embedding_config = raw_embedding_config or {}
         embedding_type = embedding_config.get("type", "")
         key = None
         if embedding_type:
