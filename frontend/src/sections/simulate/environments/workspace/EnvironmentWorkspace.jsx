@@ -797,7 +797,7 @@ export default function EnvironmentWorkspace() {
           job={designJob.job}
           conversation={designJob.conversation}
           stage={designJob.status?.stage}
-          failure={designJob.status?.failure}
+          failure={designJob.status?.failure ?? designJob.status?.public_failure}
         />
       </Box>
     ) : null;

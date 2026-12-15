@@ -215,6 +215,16 @@ COPY: Mapping[str, str] = {
     "source_folder_unusable": "The folder you picked doesn't contain an agent we can build.",
     "question_unanswered": "The build waited 7 days for your answer and stopped. Start it again any time.",
     "tool_not_bound": "The test world couldn't bind {count} of your agent's tools: {items}.",
+    "dependency_install_failed": (
+        "Installing your agent's dependencies failed. Check the package versions "
+        "your project pins, then try again."
+    ),
+    "design_waiting": (
+        "The design is waiting for your answer. Continue it to answer and carry on."
+    ),
+    "design_unfinished": (
+        "The design ran out of time. Continue it from where it stopped."
+    ),
     "internal_error": "",
 }
 
@@ -297,6 +307,10 @@ _PREFLIGHT_REASON_MAP: Mapping[str, tuple[Attribution, str]] = {
     "python_extra_missing": (Attribution.USER_ACTIONABLE, "python_extra_missing"),
     "question_unanswered": (Attribution.USER_ACTIONABLE, "question_unanswered"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
+    "dependency_install_failed": (
+        Attribution.USER_ACTIONABLE,
+        "dependency_install_failed",
+    ),
 }
 
 # Platform FailureCause / platform-set code with a fixed mapping (Precedence 3).
@@ -344,6 +358,8 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
+    "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
+    "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
@@ -369,6 +385,8 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
+    "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
+    "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
@@ -389,6 +407,89 @@ _PROVIDER_REQUEST_RE = re.compile(
 _REJECTED_STATUS_RE = re.compile(
     r"\b(?:returned HTTP|http error|HTTP) (401|403)\b", re.IGNORECASE
 )
+
+# Processes added and owned by ALK itself (from ALK bundle_v2.DOOR_PROCESSES).
+_HARNESS_OWNED_PROCESSES: frozenset[str] = frozenset(
+    {"tool-proxy", "world-door", "mcp-toolbox"}
+)
+_SPAWN_FAILED_PROCESS_RE = re.compile(r"\bspawn_failed \(([^)]+)\)")
+_PERMISSION_DENIED_RE = re.compile(
+    r"\[Errno 13\] Permission denied|Permission denied \(os error 13\)|\bEACCES\b"
+)
+_HARNESS_MANAGED_PATH_RE = re.compile(
+    r"(?:(?<![\w/])(?:/work/runtime-validation-[^/\s'\"`)\]]+/|/work/authoring/|/opt/alk-venv/)|(?<![A-Za-z0-9_])\.alk-runtime/)"
+)
+_BUILD_FAILED_PROCESS_RE = re.compile(r"\bbuild/build_failed \(([^)]+)\): ")
+_SANDBOX_NETWORK_ERROR_RE = re.compile(
+    r"NewConnectionError|Max retries exceeded|Temporary failure in name resolution|"
+    r"ConnectTimeout|ProxyError|\bEAI_AGAIN\b|\bETIMEDOUT\b|\bECONNREFUSED\b|\bENOTFOUND\b",
+    re.IGNORECASE,
+)
+
+
+def _has_harness_permission_denied(text: str) -> bool:
+    for line in text.splitlines():
+        if _PERMISSION_DENIED_RE.search(line) and _HARNESS_MANAGED_PATH_RE.search(line):
+            return True
+    return False
+
+
+def harness_owned_failure(failure: Mapping[str, Any] | None) -> bool:
+    """Return True when ``failure`` shows a harness-owned process failure or a
+    permission error on a harness-managed sandbox path."""
+    if not isinstance(failure, Mapping) or not failure:
+        return False
+    from simulate.services.harness_versioning.validation import _OWNED_PROCESSES
+
+    owned_processes = _HARNESS_OWNED_PROCESSES | _OWNED_PROCESSES
+    details_raw = failure.get("details")
+    details: Mapping[str, Any] = details_raw if isinstance(details_raw, Mapping) else {}
+    harness_failure_raw = details.get("harness_failure")
+    harness_failure: Mapping[str, Any] = (
+        harness_failure_raw if isinstance(harness_failure_raw, Mapping) else {}
+    )
+    process = str(harness_failure.get("process") or "").strip()
+    if process in _HARNESS_OWNED_PROCESSES:
+        return True
+    if (
+        process in _OWNED_PROCESSES
+        and str(harness_failure.get("code") or "").strip() != "seed_failed"
+    ):
+        return True
+
+    message = str(failure.get("message") or "")
+    if message:
+        for match in _SPAWN_FAILED_PROCESS_RE.finditer(message):
+            if match.group(1).strip() in owned_processes:
+                return True
+
+    texts: list[str] = [message]
+    for key in ("guest_log_tail", "process_logs"):
+        val = details.get(key)
+        if isinstance(val, str) and val:
+            texts.append(val)
+        elif isinstance(val, Mapping):
+            texts.extend(str(item) for item in val.values() if isinstance(item, str))
+    return any(_has_harness_permission_denied(text) for text in texts if text)
+
+
+def agent_build_failure(message: str, log_tail: str | None = None) -> bool:
+    """Return True when ``message`` reports a customer-process dependency install failure
+    without sandbox network/DNS errors in ``message`` or ``log_tail``."""
+    if not message:
+        return False
+    match = _BUILD_FAILED_PROCESS_RE.search(message)
+    if match is None:
+        return False
+    process = match.group(1).strip()
+    if not process:
+        return False
+    from simulate.services.harness_versioning.validation import _OWNED_PROCESSES
+
+    if process in _OWNED_PROCESSES or process in _HARNESS_OWNED_PROCESSES:
+        return False
+    combined = f"{message}\n{log_tail}" if log_tail else message
+    return _SANDBOX_NETWORK_ERROR_RE.search(combined) is None
 
 
 def provider_config_failure(message: str) -> tuple[str, dict[str, Any]] | None:
@@ -823,10 +924,13 @@ def attribute(
     preflight_reason: str | None,
     fields: Mapping[str, Any] | None = None,
     message: str | None = None,
+    log_tail: str | None = None,
+    harness_owned: bool = False,
 ) -> FailureVerdict:
     """Compute a deterministic FailureVerdict following D1/D3 precedence.
-    ``message`` is an authoring validation failure's text, read for provider
-    configuration errors ALK only reports there."""
+    ``message`` (and optional ``log_tail``) is an authoring validation failure's
+    text, read for provider configuration and dependency install errors ALK only
+    reports there."""
     reason_code = guest.reason_code if guest is not None else None
     kit_version = guest.kit_version if guest is not None else None
     signature = _compute_signature(
@@ -898,10 +1002,26 @@ def attribute(
             signature=signature,
         )
 
-    # 3b. A provider configuration error is the user's to fix. Never waived, so a
-    # guest-written message cannot earn a free build (D3).
+    # 3a. Harness-owned process or sandbox-path permission failure -> PI with guest
+    # evidence (D1: never misblame user; D3: still not auto-waived since evidence is guest).
+    if harness_owned:
+        return FailureVerdict(
+            attribution=Attribution.PLATFORM_INTERNAL,
+            code="internal_error",
+            fields={},
+            evidence_source="guest",
+            signature=signature,
+        )
+
+    # 3b. A provider configuration error or customer dependency install failure is
+    # the user's to fix. Never waived, so a guest-written message cannot earn a
+    # free build (D3).
     if message and (guest is None or guest.reason_code in (None, "repair_exhausted")):
-        config = provider_config_failure(message)
+        config = provider_config_failure(message) or (
+            ("dependency_install_failed", {})
+            if agent_build_failure(message, log_tail)
+            else None
+        )
         if config is not None:
             return FailureVerdict(
                 attribution=Attribution.USER_ACTIONABLE,
@@ -1075,14 +1195,26 @@ def _format_public_failure(
         }
 
     if attribution == Attribution.USER_ACTIONABLE:
+        from simulate.services.harness_designs import CONTINUABLE
+
         sentence = render_code_sentence(code, clean_fields, language=language)
         message = sentence or "Check your agent repository and try again."
-        if has_open_question:
-            actions = ["answer"]
-        elif can_retry:
-            actions = ["edit_source", "retry"]
+        if code in CONTINUABLE:
+            title = (
+                "Waiting for your answer"
+                if code == "design_waiting"
+                else "Paused before it finished"
+            )
+            actions = ["continue"]
+            retryable_flag = False
         else:
-            actions = ["edit_source"]
+            if has_open_question:
+                actions = ["answer"]
+            elif can_retry:
+                actions = ["edit_source", "retry"]
+            else:
+                actions = ["edit_source"]
+            retryable_flag = bool(can_retry)
         return {
             "attribution": str(attribution),
             "code": code,
@@ -1092,7 +1224,7 @@ def _format_public_failure(
             "actions": actions,
             "incident_ref": None,
             "charge_waived": False,
-            "retryable": bool(can_retry),
+            "retryable": retryable_flag,
         }
 
     # PLATFORM_INTERNAL
@@ -1131,6 +1263,10 @@ def _verdict_from_failure_dict(
     raw_preflight = str(safe_failure.get("preflight_reason") or "").strip() or None
     raw_fields = safe_failure.get("fields")
     fields = raw_fields if isinstance(raw_fields, Mapping) else None
+    raw_details = safe_failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    is_harness_owned = harness_owned_failure(safe_failure)
+    is_authoring_validation = raw_code == AUTHORING_VALIDATION_FAILED
 
     guest: GuestFailureRecord | None = None
     reason_code = str(safe_failure.get("reason_code") or "").strip() or None
@@ -1140,8 +1276,11 @@ def _verdict_from_failure_dict(
             reason_code=reason_code,
         )
     elif raw_cause and raw_cause != "unknown":
-        # Treat cause on a failure dict as a platform cause when it matches a fixed mapping.
-        if raw_cause in _PLATFORM_CAUSE_MAP:
+        # Treat cause on a failure dict as a platform cause when it matches a fixed mapping,
+        # unless it is a guest-reported cause overridden by a harness-owned failure.
+        if raw_cause in _PLATFORM_CAUSE_MAP and not (
+            is_harness_owned and raw_cause in _GUEST_V1_CAUSE_MAP
+        ):
             return attribute(
                 exit_code=exit_code,
                 platform_cause=raw_cause,
@@ -1152,11 +1291,18 @@ def _verdict_from_failure_dict(
         guest = GuestFailureRecord(cause=raw_cause)
 
     platform_cause: str | None = None
-    if raw_code in _PLATFORM_INFRA_CAUSES or raw_code in _PLATFORM_CAUSE_MAP:
+    if raw_code in _PLATFORM_INFRA_CAUSES or (
+        raw_code in _PLATFORM_CAUSE_MAP
+        and not (is_harness_owned and raw_code in _GUEST_V1_CAUSE_MAP)
+    ):
         platform_cause = raw_code
     elif raw_code in REASON_ATTRIBUTION and guest is None:
         guest = GuestFailureRecord(cause=raw_cause or "unknown", reason_code=raw_code)
-    elif raw_code in COPY and raw_code != "internal_error":
+    elif (
+        raw_code in COPY
+        and raw_code != "internal_error"
+        and not (is_harness_owned and raw_code in _GUEST_V1_CAUSE_MAP)
+    ):
         # Direct PublicFailureCode stored on failure dict (e.g. from preflight or adaptation).
         return attribute(
             exit_code=exit_code,
@@ -1175,10 +1321,14 @@ def _verdict_from_failure_dict(
         preflight_reason=raw_preflight,
         fields=fields,
         message=(
-            str(safe_failure.get("message") or "")
-            if raw_code == AUTHORING_VALIDATION_FAILED
+            str(safe_failure.get("message") or "") if is_authoring_validation else None
+        ),
+        log_tail=(
+            str(details.get("guest_log_tail") or "")
+            if is_authoring_validation
             else None
         ),
+        harness_owned=is_harness_owned,
     )
 
 
