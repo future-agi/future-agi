@@ -241,12 +241,20 @@ function Container({ children }) {
     const initial = localStorage.getItem("initial-render");
 
     if (initial !== "done") {
-      // If user has an organization_role, they're already part of an org (invited or owner)
-      // Skip onboarding and go straight to dashboard
-      if (user?.organization_role) {
-        router.replace(postLoginPath);
-      } else {
-        router.replace("/dashboard/get-started");
+      const currentPathname = window.location.pathname;
+      const isLandingRoute =
+        currentPathname === "/" ||
+        currentPathname === "/dashboard" ||
+        currentPathname === "/dashboard/" ||
+        currentPathname === "/dashboard/get-started";
+      if (isLandingRoute) {
+        // If user has an organization_role, they're already part of an org (invited or owner)
+        // Skip onboarding and go straight to dashboard
+        if (user?.organization_role) {
+          router.replace(postLoginPath);
+        } else {
+          router.replace("/dashboard/get-started");
+        }
       }
       localStorage.setItem("initial-render", "done");
       localStorage.removeItem("redirectUrl");

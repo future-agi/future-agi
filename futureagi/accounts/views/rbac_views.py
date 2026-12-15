@@ -1080,6 +1080,11 @@ class InviteCancelAPIView(APIView):
                         user=user,
                         organization=organization,
                     ).update(is_active=False, deleted=True, deleted_at=now)
+                    from mcp_server.oauth_revocation import revoke_mcp_oauth_grants
+
+                    revoke_mcp_oauth_grants(
+                        user_id=user.id, organization_id=organization.id
+                    )
                     WorkspaceMembership._base_manager.filter(
                         user=user,
                         workspace__organization=organization,
@@ -2077,10 +2082,19 @@ class MemberReactivateAPIView(APIView):
 
         # D1: Wrap DB operations in transaction.atomic()
         with transaction.atomic():
-            # Decide on the account under a lock, so a deactivation or
-            # reactivation running alongside is seen.
-            locked_users = User.objects.select_for_update(no_key=True)
-            target_user = locked_users.filter(id=user_id).first()
+            # Canonical lock order: accounts in pk order -> pending invites ->
+            # organization memberships in pk order. Re-check caller rank under
+            # lock so a demotion landing before the transaction is refused.
+            locked_user_map = {
+                u.pk: u
+                for u in User.objects.select_for_update(no_key=True)
+                .filter(pk__in=[request.user.id, user_id])
+                .order_by("pk")
+            }
+            target_user = locked_user_map.get(user_id)
+            locked_actor_user = locked_user_map.get(request.user.id)
+            if locked_actor_user is None or not locked_actor_user.is_active:
+                return gm.forbidden_response(get_error_message("NOT_ORG_MEMBER"))
             restores_account = False
             if target_user:
                 pending_invites = _offers_for_account(target_user, organization)
@@ -2113,6 +2127,49 @@ class MemberReactivateAPIView(APIView):
                             get_error_message("NO_DEACTIVATED_MEMBERSHIP")
                         )
                     restores_account = True
+
+            # Lock both organization memberships in pk order and re-verify
+            # caller authority and target state under the lock.
+            locked_org_rows = list(
+                OrganizationMembership.all_objects.select_for_update()
+                .filter(
+                    organization=organization,
+                    user_id__in=[request.user.id, user_id],
+                )
+                .order_by("pk")
+            )
+            locked_actor_membership = next(
+                (
+                    row
+                    for row in locked_org_rows
+                    if row.user_id == request.user.id
+                    and row.is_active
+                    and not row.deleted
+                ),
+                None,
+            )
+            if locked_actor_membership is None:
+                return gm.forbidden_response(get_error_message("NOT_ORG_MEMBER"))
+            locked_target_membership = next(
+                (
+                    row
+                    for row in locked_org_rows
+                    if row.user_id == user_id and not row.is_active and not row.deleted
+                ),
+                None,
+            )
+            if locked_target_membership is None:
+                return gm.bad_request(get_error_message("NO_DEACTIVATED_MEMBERSHIP"))
+            locked_actor_level = locked_actor_membership.level_or_legacy
+            locked_target_level = locked_target_membership.level_or_legacy
+            if locked_actor_level < Level.ADMIN or (
+                locked_actor_level < Level.OWNER
+                and locked_actor_level <= locked_target_level
+            ):
+                return gm.forbidden_response(
+                    get_error_message("REACTIVATE_LEVEL_FORBIDDEN")
+                )
+            target_membership = locked_target_membership
 
             # Re-activate org membership
             target_membership.is_active = True

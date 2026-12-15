@@ -109,7 +109,9 @@ def test_workspace_delete_refuses_when_member_would_be_stranded():
     org, ws_default, ws_extra, _ws_inactive, owner, _ws_admin, member = (
         _make_org_and_users()
     )
-    # Member only belongs to ws_extra (no seat in ws_default).
+    # Member only belongs to ws_extra and org has no active default workspace fallback.
+    ws_default.is_default = False
+    ws_default.save(update_fields=["is_default"])
     WorkspaceMembership.no_workspace_objects.create(
         user=member,
         workspace=ws_extra,
@@ -123,7 +125,7 @@ def test_workspace_delete_refuses_when_member_would_be_stranded():
         clear_workspace_context()
 
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    assert get_error_message("CANNOT_REMOVE_LAST_WS") in str(resp.data)
+    assert "no default workspace" in str(resp.data).lower()
     ws_extra.refresh_from_db()
     assert ws_extra.is_active is True
 

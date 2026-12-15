@@ -914,61 +914,107 @@ class WorkspaceManagementView(APIView):
         # removal or delete never strands a member with zero active workspaces.
         with transaction.atomic():
             member_user_ids = list(
-                WorkspaceMembership._base_manager.filter(
-                    workspace_id=workspace.id,
+                WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace,
                     is_active=True,
-                    deleted=False,
                 )
                 .order_by("user_id")
                 .values_list("user_id", flat=True)
                 .distinct()
             )
-            active_org_user_ids = []
             if member_user_ids:
-                for target_user in User.objects.filter(id__in=member_user_ids).order_by(
-                    "id"
-                ):
-                    target_membership = lock_account_and_membership(
-                        organization, target_user
-                    )
-                    if target_membership is None or target_membership.is_active:
-                        active_org_user_ids.append(target_user.id)
+                # Canonical batched PK-ordered locks: ALL User -> ALL OrganizationMembership
+                # before locking Workspace and WorkspaceMembership rows.
+                list(
+                    User.objects.select_for_update(no_key=True)
+                    .filter(pk__in=member_user_ids)
+                    .order_by("pk")
+                )
+                list(
+                    OrganizationMembership.all_objects.select_for_update()
+                    .filter(organization=organization, user_id__in=member_user_ids)
+                    .order_by("pk")
+                )
 
             locked_workspace = (
-                Workspace.objects.select_for_update()
-                .filter(id=workspace.id, organization=organization, is_active=True)
+                Workspace.no_workspace_objects.select_for_update()
+                .filter(pk=workspace.pk, organization=organization, is_active=True)
                 .first()
             )
             if locked_workspace is None:
                 return self._gm.not_found("Workspace not found")
             if locked_workspace.is_default:
                 return self._gm.bad_request("Cannot delete default workspace")
+            workspace = locked_workspace
 
-            if active_org_user_ids:
-                active_rows = list(
-                    WorkspaceMembership._base_manager.select_for_update(of=("self",))
+            all_active_seats = (
+                list(
+                    WorkspaceMembership.no_workspace_objects.select_for_update(
+                        of=("self",)
+                    )
                     .filter(
-                        user_id__in=active_org_user_ids,
+                        user_id__in=member_user_ids,
                         workspace__organization=organization,
                         workspace__is_active=True,
+                        workspace__deleted=False,
+                        is_active=True,
+                    )
+                    .select_related("user", "organization_membership")
+                    .order_by("pk")
+                )
+                if member_user_ids
+                else []
+            )
+            active_seats = [
+                seat for seat in all_active_seats if seat.workspace_id == workspace.pk
+            ]
+            other_ws_user_ids = {
+                seat.user_id
+                for seat in all_active_seats
+                if seat.workspace_id != workspace.pk
+            }
+            sole_seats = [
+                seat for seat in active_seats if seat.user_id not in other_ws_user_ids
+            ]
+            if sole_seats:
+                default_ws = (
+                    Workspace.no_workspace_objects.filter(
+                        organization=organization,
+                        is_default=True,
                         is_active=True,
                         deleted=False,
                     )
-                    .order_by("pk")
-                    .values_list("user_id", "workspace_id")
+                    .exclude(pk=workspace.pk)
+                    .first()
                 )
-                seats_by_user = {}
-                for uid, wid in active_rows:
-                    seats_by_user.setdefault(uid, set()).add(wid)
-                for uid in active_org_user_ids:
-                    seats = seats_by_user.get(uid, set())
-                    if (
-                        locked_workspace.id in seats
-                        and len(seats - {locked_workspace.id}) == 0
-                    ):
-                        return self._gm.bad_request(
-                            get_error_message("CANNOT_REMOVE_LAST_WS")
+                if default_ws is None:
+                    affected = ", ".join(
+                        sorted(
+                            {
+                                seat.user.email or str(seat.user_id)
+                                for seat in sole_seats
+                            }
                         )
+                    )
+                    return self._gm.bad_request(
+                        "Cannot delete workspace because the organization has no "
+                        f"default workspace for sole-workspace members: {affected}"
+                    )
+                for seat in sole_seats:
+                    capped_level = min(seat.level_or_legacy, Level.WORKSPACE_MEMBER)
+                    WorkspaceMembership._base_manager.update_or_create(
+                        workspace=default_ws,
+                        user_id=seat.user_id,
+                        defaults={
+                            "organization_membership": seat.organization_membership,
+                            "level": capped_level,
+                            "role": Level.to_ws_role(capped_level),
+                            "is_active": True,
+                            "deleted": False,
+                            "deleted_at": None,
+                            "invited_by": user,
+                        },
+                    )
 
             # Soft delete workspace
             locked_workspace.is_active = False
