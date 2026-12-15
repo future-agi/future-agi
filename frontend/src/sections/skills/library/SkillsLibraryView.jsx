@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
@@ -361,6 +361,12 @@ function ScopedLibrary({ canWrite = false }) {
   // The chip or "+" the panel opens next to, as on Tracing; null opens it
   // under the Filter button.
   const [panelAnchor, setPanelAnchor] = useState(null);
+  // A panel whose anchor node has left the page (its chip went when a value
+  // was cleared in the panel) moves under the Filter button before the
+  // browser paints, instead of staying anchored to a removed element.
+  useLayoutEffect(() => {
+    if (panelAnchor && !panelAnchor.isConnected) setPanelAnchor(null);
+  });
   // What the Used by row's value list searches for, once its typing pauses.
   const [agentSearch, setAgentSearch] = useState("");
   // The last { id, name } seen for the filtered agent, so its row and chip
