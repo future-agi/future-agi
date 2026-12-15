@@ -39,7 +39,7 @@ def test_feedback_and_replay_require_live_access(
     replay = {"type": "text_delta", "data": {"delta": "private replay"}}
     buffer = Mock(
         get_status=Mock(return_value="streaming"),
-        get_events_after=Mock(return_value=[replay]),
+        get_all_events=Mock(return_value=[replay]),
     )
     factory = Mock(return_value=buffer)
     monkeypatch.setattr(consumers, "StreamBuffer", factory)
@@ -98,7 +98,7 @@ def test_feedback_and_replay_require_live_access(
                 assert await socket.receive_json_from(timeout=5) == replay
                 consumer._owns_conversation.assert_awaited_once()
                 factory.assert_called_once_with(str(harness.conversation.pk))
-                buffer.get_events_after.assert_called_once_with(0)
+                buffer.get_all_events.assert_called_once()
             assert consumer._agent_task is None
             harness.billed.assert_not_called()
             harness.quota.assert_not_called()
