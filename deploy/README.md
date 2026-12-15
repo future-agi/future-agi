@@ -769,13 +769,14 @@ starts an Omega gateway. With no upstream configured, nginx answers
 with HTTP 404 JSON.
 
 > **Not usable end to end on this release yet.** This release ships the nginx
-> routes, the Compose overlays and the runtime `VITE_OMEGA_CONSOLE` /
-> `VITE_OMEGA_CONSOLE_URL` injection only. It does not ship the Omega UI
-> (the **Agent infrastructure** sidebar group that reads `VITE_OMEGA_CONSOLE`),
-> the `/accounts/omega/session-exchange/` endpoint the gateway calls, a
+> routes, the Compose overlays, the runtime `VITE_OMEGA_CONSOLE` /
+> `VITE_OMEGA_CONSOLE_URL` injection and the Omega pages (the **Agent
+> infrastructure** sidebar group that reads `VITE_OMEGA_CONSOLE`). It does not
+> ship the `/accounts/omega/session-exchange/` endpoint the gateway calls, a
 > published `omega-gateway` image, or Omega EE. Until those ship, the overlay
-> below only starts a gateway you built yourself, and the Omega pages stay
-> hidden.
+> below only starts a gateway you built yourself. Without a gateway that
+> answers, the sidebar group stays hidden and the Omega pages say they aren't
+> turned on for this deployment.
 
 To run an Omega gateway alongside a self-hosted install, layer the matching
 Compose overlay and enable the `omega` profile:
@@ -821,7 +822,8 @@ Set `OMEGA_REMOTE_BASE_URL` to your Omega EE endpoint (default
 `/config.js` at container start by `frontend/docker-entrypoint.sh`, so changing
 them needs a restart of `app` or `frontend`, not an image rebuild. Leave
 `VITE_OMEGA_CONSOLE` empty to follow `GET /omega/api/healthz`, or set `1`/`true`
-(on) or `0`/`false` (off). They take effect once the Omega UI ships.
+(on) or `0`/`false` (off). They turn the Omega pages and the **Agent
+infrastructure** sidebar group on or off.
 
 ## Resource sizing
 

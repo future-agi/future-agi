@@ -812,6 +812,9 @@ jobs:
     # every shard, for the full list of failures.
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
+      # Cap per-PR shard fan-out via vars.PR_MATRIX_MAX_PARALLEL without dropping
+      # legs or capping merge-group, push, dispatch, base=main, or release-PR runs.
+      max-parallel: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'main' && !startsWith(github.head_ref, 'release-please--') && vars.PR_MATRIX_MAX_PARALLEL != '' && vars.PR_MATRIX_MAX_PARALLEL != '0' && vars.PR_MATRIX_MAX_PARALLEL || '256') }}
       matrix: ${{ fromJSON(needs.changes.outputs.shards) }}
     defaults:
       run:
@@ -1752,6 +1755,18 @@ jobs:
           path: ${{ runner.temp }}/dependency-lock.patch
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Audit ee/requirements.txt for fixable CRITICAL/HIGH CVEs (pip-audit)
+        # Fails on any new fixable CRITICAL/HIGH CVE in ee/requirements.txt or
+        # any occurrence of banned python-jose (OME-1919 AC3). Unfixed upstream
+        # pins (e.g. chromadb) warn without blocking; explicitly documented
+        # upstream-blocked legacy pins live in ee/pip-audit-exceptions.json.
+        run: |
+          set -euo pipefail
+          python3 scripts/check_ee_pip_audit.py \
+            --requirements ee/requirements.txt \
+            --exceptions ee/pip-audit-exceptions.json \
+            --pip-audit-bin "uvx pip-audit"
 
       - name: Boot Django, load URLconf and temporal registry
         run: |
