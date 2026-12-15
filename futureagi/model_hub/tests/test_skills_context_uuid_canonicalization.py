@@ -51,7 +51,9 @@ def test_context_auth_accepts_noncanonical_same_org_and_workspace_uuids(formatte
     assert auth_token is principal
 
 
-@pytest.mark.parametrize("bad_org", [str(uuid4()), "not-a-uuid"])
+@pytest.mark.parametrize(
+    "bad_org", ["11111111-1111-4111-8111-111111111111", "not-a-uuid"]
+)
 def test_context_auth_still_rejects_different_or_malformed_org_uuid(bad_org):
     """A genuinely different or malformed organization UUID is still refused with 403."""
     org_id = uuid4()
