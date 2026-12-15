@@ -18,6 +18,11 @@ import (
 const (
 	redisOpTimeout       = 5 * time.Second
 	defaultRedisCacheTTL = 15 * time.Second
+	// redisIndexBackfillTimeout bounds the one-time walk that rebuilds the
+	// per-workspace indexes for accounts written before those indexes existed.
+	redisIndexBackfillTimeout = 60 * time.Second
+	// redisIndexBackfillRetries bounds WATCH retries for one workspace hash.
+	redisIndexBackfillRetries = 10
 )
 
 // AccountLimits describes per-workspace, per-user, and optional global caps
@@ -175,6 +180,12 @@ type RedisStore struct {
 	prefix         string
 	legacyMigrated atomic.Bool
 
+	// indexesBackfilled is set once this process has seen the backfill marker
+	// (or written it), so the workspaces set and the per-workspace and per-user
+	// unverified sets also cover accounts stored before those sets existed.
+	indexesBackfilled atomic.Bool
+	backfillMu        sync.Mutex
+
 	cacheTTL time.Duration
 	cacheMu  sync.RWMutex
 	wsCache  map[string]wsCacheEntry
@@ -269,6 +280,7 @@ func (s *RedisStore) userUnverifiedSetKey(ws, u string) string {
 }
 func (s *RedisStore) invalidationChannel() string         { return s.prefix + "events:ws_changed" }
 func (s *RedisStore) refreshLeaderKey() string            { return s.prefix + "refresh_leader" }
+func (s *RedisStore) indexesBackfillMarkerKey() string    { return s.prefix + "schema:ws_indexes_v1" }
 func (s *RedisStore) policiesHashKey() string             { return s.prefix + "policies" }
 func (s *RedisStore) oauthConfigHashKey(ws string) string { return s.prefix + "oauth_cfg:" + ws }
 func (s *RedisStore) pendingKey(state string) string      { return s.prefix + "pending:" + state }
@@ -451,6 +463,109 @@ func (s *RedisStore) migrateLegacyAccountsOnce() {
 	_ = s.migrateLegacyAccountsOnceErr()
 }
 
+// ensureWorkspaceIndexesErr runs the legacy-hash migration and then, once per
+// deployment, backfills the workspaces set and the per-workspace and per-user
+// unverified sets from the per-workspace hashes. Accounts written by the
+// earlier per-workspace store sit only in accounts:ws:<ws>, accounts_idx and
+// accounts_unverified; without this backfill they would not count toward the
+// unverified caps and their workspaces would drop out of leader refreshes.
+// Only the paths that read those sets call it, so request-path reads
+// (HasWorkspaceAccounts, List, Get) never wait on the walk. Errors are
+// returned so quota checks fail closed.
+func (s *RedisStore) ensureWorkspaceIndexesErr() error {
+	if err := s.migrateLegacyAccountsOnceErr(); err != nil {
+		return err
+	}
+	if s.indexesBackfilled.Load() {
+		return nil
+	}
+	s.backfillMu.Lock()
+	defer s.backfillMu.Unlock()
+	if s.indexesBackfilled.Load() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), redisIndexBackfillTimeout)
+	defer cancel()
+	done, err := s.rdb.Exists(ctx, s.indexesBackfillMarkerKey()).Result()
+	if err != nil {
+		return fmt.Errorf("checking account index backfill marker: %w", err)
+	}
+	if done > 0 {
+		s.indexesBackfilled.Store(true)
+		return nil
+	}
+	idx, err := s.rdb.HGetAll(ctx, s.accountsIndexHashKey()).Result()
+	if err != nil {
+		return fmt.Errorf("reading account index for backfill: %w", err)
+	}
+	seen := make(map[string]struct{}, len(idx))
+	wss := make([]string, 0, len(idx))
+	for _, ws := range idx {
+		if ws == "" {
+			continue
+		}
+		if _, ok := seen[ws]; ok {
+			continue
+		}
+		seen[ws] = struct{}{}
+		wss = append(wss, ws)
+	}
+	sort.Strings(wss)
+	for _, ws := range wss {
+		if err := s.backfillWorkspaceIndexes(ctx, ws); err != nil {
+			return fmt.Errorf("backfilling account indexes for workspace %s: %w", ws, err)
+		}
+	}
+	if err := s.rdb.Set(ctx, s.indexesBackfillMarkerKey(), time.Now().UTC().Format(time.RFC3339), 0).Err(); err != nil {
+		return fmt.Errorf("writing account index backfill marker: %w", err)
+	}
+	s.indexesBackfilled.Store(true)
+	return nil
+}
+
+// backfillWorkspaceIndexes adds ws to the workspaces set and each unverified
+// account in its hash to the per-workspace, per-user and global unverified
+// sets. It WATCHes the workspace hash, so a concurrent create, update or
+// delete makes it retry instead of re-adding a verified or deleted account.
+func (s *RedisStore) backfillWorkspaceIndexes(ctx context.Context, ws string) error {
+	hashKey := s.wsAccountsHashKey(ws)
+	for attempt := 0; attempt < redisIndexBackfillRetries; attempt++ {
+		err := s.rdb.Watch(ctx, func(tx *redis.Tx) error {
+			vals, err := tx.HGetAll(ctx, hashKey).Result()
+			if err != nil {
+				return err
+			}
+			if len(vals) == 0 {
+				return nil
+			}
+			_, err = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
+				p.SAdd(ctx, s.workspacesSetKey(), ws)
+				for id, raw := range vals {
+					var a Account
+					if uErr := json.Unmarshal([]byte(raw), &a); uErr != nil || a.ID == "" || a.ID != id {
+						continue
+					}
+					if a.ModelsVerified {
+						continue
+					}
+					p.SAdd(ctx, s.unverifiedSetKey(), id)
+					p.SAdd(ctx, s.wsUnverifiedSetKey(ws), id)
+					if a.OwnerUserID != "" {
+						p.SAdd(ctx, s.userUnverifiedSetKey(ws, a.OwnerUserID), id)
+					}
+				}
+				return nil
+			})
+			return err
+		}, hashKey)
+		if errors.Is(err, redis.TxFailedErr) {
+			continue
+		}
+		return err
+	}
+	return fmt.Errorf("concurrent writes kept changing workspace %s during index backfill", ws)
+}
+
 // HasWorkspaceAccounts reports whether workspaceID has at least one stored
 // account, serving zero-account orgs from the in-process TTL cache with zero
 // Redis reads on repeat traffic and failing closed on backend errors.
@@ -511,7 +626,7 @@ func (s *RedisStore) Count(workspaceID string) int {
 // CountUnverifiedErr returns the number of unverified accounts for workspaceID
 // (or global when empty) in O(1), surfacing any Redis error to fail closed.
 func (s *RedisStore) CountUnverifiedErr(workspaceID string) (int, error) {
-	if err := s.migrateLegacyAccountsOnceErr(); err != nil {
+	if err := s.ensureWorkspaceIndexesErr(); err != nil {
 		return 0, err
 	}
 	ctx, cancel := s.ctx()
@@ -536,7 +651,7 @@ func (s *RedisStore) CountUnverifiedByUserErr(workspaceID, ownerUserID string) (
 	if workspaceID == "" || ownerUserID == "" {
 		return 0, nil
 	}
-	if err := s.migrateLegacyAccountsOnceErr(); err != nil {
+	if err := s.ensureWorkspaceIndexesErr(); err != nil {
 		return 0, err
 	}
 	ctx, cancel := s.ctx()
@@ -560,7 +675,7 @@ func (s *RedisStore) CountUnverified(workspaceID string) int {
 // ListWorkspaces returns the set of workspace IDs that currently hold at least
 // one connected account so background refreshes iterate strictly per workspace.
 func (s *RedisStore) ListWorkspaces(ctx context.Context) ([]string, error) {
-	if err := s.migrateLegacyAccountsOnceErr(); err != nil {
+	if err := s.ensureWorkspaceIndexesErr(); err != nil {
 		return nil, err
 	}
 	if ctx == nil {
@@ -727,7 +842,7 @@ func (s *RedisStore) PutWithLimits(acct *Account, limits AccountLimits) error {
 	if acct == nil || acct.ID == "" {
 		return ErrInvalidInput
 	}
-	if err := s.migrateLegacyAccountsOnceErr(); err != nil {
+	if err := s.ensureWorkspaceIndexesErr(); err != nil {
 		return fmt.Errorf("storing account in redis: %w", err)
 	}
 	raw, err := json.Marshal(acct)
@@ -842,6 +957,9 @@ func (s *RedisStore) Update(id string, fn func(*Account) error) (*Account, error
 			}
 			_, err = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
 				p.HSet(ctx, hashKey, id, encoded)
+				if ws != "" {
+					p.SAdd(ctx, s.workspacesSetKey(), ws)
+				}
 				if cur.OwnerUserID != "" && cur.OwnerUserID != cp.OwnerUserID {
 					p.SRem(ctx, s.userUnverifiedSetKey(ws, cur.OwnerUserID), id)
 				}
