@@ -141,6 +141,7 @@ def test_api_request_groups_use_authenticated_scope(outcome, workspace_org, stat
         patch.object(
             APIKeyAuthentication, "_get_user_default_workspace", return_value=None
         ),
+        patch("accounts.authentication._enforce_org_api_rate_limit"),
         patch("tfc.deployment_telemetry.events.record_request_event"),
         patch("analytics.posthog_util.posthog_tracker", is_enabled=True) as tracker,
     ):

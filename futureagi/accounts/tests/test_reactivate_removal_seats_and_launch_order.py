@@ -63,7 +63,12 @@ def test_retry_fix_run_refuses_disconnected_installation_before_usage_or_tree():
         status_code=422,
     )
     failed = SimpleNamespace(
+        id="fix-1",
         state="failed",
+        retried_from=None,
+        retried_from_id=None,
+        started_at=None,
+        retry_taken=False,
         source_run=SimpleNamespace(deleted=False),
         organization_id="org-1",
         request={},
@@ -96,7 +101,10 @@ def test_continue_fix_run_refuses_disconnected_installation_before_usage_or_tree
     )
     original = SimpleNamespace(
         id="run-1",
-        state="completed",
+        state="out_of_time",
+        closed_as="",
+        source_run_id="src-1",
+        continuation_taken=False,
         source_run=SimpleNamespace(deleted=False),
         organization_id="org-1",
         request={},
@@ -112,7 +120,9 @@ def test_continue_fix_run_refuses_disconnected_installation_before_usage_or_tree
         ) as mock_tree,
     ):
         with pytest.raises(HostedHarnessError) as exc_info:
-            continue_fix_run(original, user=SimpleNamespace(id="user-1"))
+            continue_fix_run(
+                original, budget_credits=100, user=SimpleNamespace(id="user-1")
+            )
 
     assert exc_info.value.status_code == 422
     assert exc_info.value.code == "github_installation_not_connected"
@@ -127,10 +137,20 @@ def test_reactivate_filters_workspace_seats_by_removal_timestamp():
 
     removal_ts = datetime(2026, 12, 15, 2, 0, 0, tzinfo=UTC)
     target_membership = SimpleNamespace(
+        user_id="user-2",
         is_active=False,
+        deleted=False,
         updated_at=removal_ts,
+        role="Member",
+        level=3,
         level_or_legacy=3,
         save=MagicMock(),
+    )
+    actor_membership = SimpleNamespace(
+        user_id="admin-1",
+        is_active=True,
+        deleted=False,
+        level_or_legacy=8,
     )
     ws_qs = MagicMock()
     ws_qs.filter.return_value = ws_qs
@@ -144,29 +164,38 @@ def test_reactivate_filters_workspace_seats_by_removal_timestamp():
 
     with (
         patch.object(rbac_views, "resolve_org", return_value=org),
+        patch.object(rbac_views, "_revocable_workspace_ids", return_value=None),
         patch.object(
-            rbac_views.OrganizationMembership.objects,
+            rbac_views.OrganizationMembership.all_objects,
             "get",
             return_value=target_membership,
         ),
         patch.object(
             rbac_views,
             "get_org_membership",
-            return_value=SimpleNamespace(level_or_legacy=8),
+            return_value=actor_membership,
         ),
         patch.object(rbac_views.transaction, "atomic") as mock_atomic,
         patch.object(rbac_views.User.objects, "select_for_update") as mock_user_lock,
+        patch.object(
+            rbac_views.OrganizationMembership.all_objects, "select_for_update"
+        ) as mock_org_lock,
         patch.object(
             rbac_views.WorkspaceMembership._base_manager,
             "filter",
             return_value=ws_qs,
         ),
-        patch.object(rbac_views.AuditLog, "objects") as mock_audit,
+        patch.object(rbac_views, "log_audit"),
     ):
         mock_atomic.return_value.__enter__.return_value = None
         mock_atomic.return_value.__exit__.return_value = False
-        mock_user_lock.return_value.filter.return_value.first.return_value = None
-        mock_audit.create.return_value = None
+        mock_user_lock.return_value.filter.return_value.order_by.return_value = [
+            SimpleNamespace(pk="admin-1", is_active=True)
+        ]
+        mock_org_lock.return_value.filter.return_value.order_by.return_value = [
+            actor_membership,
+            target_membership,
+        ]
 
         view = rbac_views.MemberReactivateAPIView()
         resp = view.post.__wrapped__(view, request)
