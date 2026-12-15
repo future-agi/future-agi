@@ -531,6 +531,7 @@ func (p *Plugin) processKeyOnlyLimits(ctx context.Context, rc *models.RequestCon
 			Limit:         keyOwnTPM,
 			Cost:          estimate,
 			WindowSeconds: redisstate.RPMWindowSeconds,
+			Strict:        true,
 		})
 		metas = append(metas, checkMeta{
 			name:         limitKeyOwnTPM,
@@ -591,6 +592,7 @@ func (p *Plugin) processMultiScope(
 			Limit:         limit,
 			Cost:          cost,
 			WindowSeconds: windowSec,
+			Strict:        meta.dimension == dimTPM,
 		})
 		metas = append(metas, meta)
 	}
