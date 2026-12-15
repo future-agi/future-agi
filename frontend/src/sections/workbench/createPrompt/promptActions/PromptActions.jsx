@@ -444,7 +444,7 @@ const PromptActions = () => {
                   typography="s3"
                   fontWeight={"fontWeightRegular"}
                   color={
-                    currentTab === "Metrics" ? "text.primary" : "text.disabled"
+                    currentTab === "Metrics" ? "text.primary" : "text.tertiary"
                   }
                 >
                   {currentTab === "Metrics"

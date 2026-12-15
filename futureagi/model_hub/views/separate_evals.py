@@ -158,13 +158,15 @@ from model_hub.utils.eval_playground_call_context import (
     build_eval_playground_scenario_context,
 )
 from model_hub.utils.eval_playground_span_context import (
-    build_span_context as _build_span_context,
-)
-from model_hub.utils.eval_playground_span_context import (
+    TraceSpansUnavailable,
+    read_trace_context_evidence,
     read_trace_spans,
     span_for_run,
     span_recordings_withheld,
     trace_context_for_run,
+)
+from model_hub.utils.eval_playground_span_context import (
+    build_span_context as _build_span_context,
 )
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
@@ -173,6 +175,7 @@ from model_hub.utils.function_eval_params import (
 )
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views.utils.evals import (
+    EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
     run_eval_func,
     run_eval_func_task,
@@ -2147,7 +2150,7 @@ class GetAPICallLogView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             try:
-                _get_accessible_eval_template(eval_id, organization)
+                _get_accessible_eval_template(eval_id, organization, request=request)
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found(get_error_message("EVAL_TEMP_NOT_FOUND"))
 
@@ -3202,23 +3205,44 @@ class EvalTemplateBulkDeleteView(APIView):
 
             from model_hub.models.develop_dataset import Cell, Column, Dataset
 
+            deletable_qs = EvalTemplate.no_workspace_objects.filter(
+                id__in=req.template_ids,
+                organization=organization,
+                owner=OwnerChoices.USER.value,
+                deleted=False,
+            ).filter(_request_workspace_filter(request))
+
+            if deletable_qs.filter(workspace__isnull=True).exists() and not (
+                _caller_may_delete_org_level_eval_template(request, organization)
+            ):
+                return self._gm.forbidden_response(
+                    "Only organization Admins and Owners may delete organization-level evaluation templates"
+                )
+
             with transaction.atomic():
                 delete_ts = timezone.now()
-                deleted_count = EvalTemplate.objects.filter(
-                    id__in=req.template_ids,
-                    organization=organization,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
-                ).update(deleted=True, deleted_at=delete_ts)
-
-                # Fetch all UserEvalMetrics bound to these templates
-                # Scoped to the requesting org to prevent cross-tenant cascade
-                metrics = list(
-                    UserEvalMetric.objects.filter(
-                        template_id__in=req.template_ids,
-                        organization=organization,
+                deleted_template_ids = list(deletable_qs.values_list("id", flat=True))
+                deleted_count = (
+                    EvalTemplate.no_workspace_objects.filter(
+                        id__in=deleted_template_ids,
                         deleted=False,
-                    ).values_list("id", "dataset_id")
+                    ).update(deleted=True, deleted_at=delete_ts)
+                    if deleted_template_ids
+                    else 0
+                )
+
+                # Fetch all UserEvalMetrics bound to the templates actually deleted
+                # Scoped to the requesting org to prevent cross-tenant cascade
+                metrics = (
+                    list(
+                        UserEvalMetric.objects.filter(
+                            template_id__in=deleted_template_ids,
+                            organization=organization,
+                            deleted=False,
+                        ).values_list("id", "dataset_id")
+                    )
+                    if deleted_template_ids
+                    else []
                 )
 
                 if metrics:
@@ -3673,6 +3697,27 @@ class EvalTemplateCreateV2View(APIView):
             if jev_error is not None:
                 return jev_error
 
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_config_knowledge_bases,
+                validate_eval_knowledge_base_ids,
+            )
+
+            try:
+                if req.knowledge_bases:
+                    validate_eval_knowledge_base_ids(
+                        req.knowledge_bases,
+                        organization=organization,
+                        workspace=workspace,
+                    )
+                validate_eval_config_knowledge_bases(
+                    config,
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
+
             # Build eval_tags — category tags only (not type)
             eval_tags = list(req.tags) if req.tags else []
 
@@ -3758,22 +3803,13 @@ class EvalTemplateDetailView(APIView):
         )
 
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-
+            # System evals are visible to all; user evals only to the caller's
+            # organization and active workspace.
             try:
-                template = EvalTemplate.no_workspace_objects.get(
-                    id=template_id, deleted=False
+                template: EvalTemplate = _get_accessible_eval_template_for_request(
+                    template_id, request
                 )
             except EvalTemplate.DoesNotExist:
-                return self._gm.not_found("Eval template not found.")
-
-            # Check access: system evals are visible to all, user evals only to their org
-            if (
-                template.owner == OwnerChoices.USER.value
-                and template.organization_id != organization.id
-            ):
                 return self._gm.not_found("Eval template not found.")
 
             # Get actual version info
@@ -4329,6 +4365,59 @@ class EvalTemplateUpdateView(APIView):
                     if template.config is None:
                         template.config = {}
                     template.config["messages"] = req.messages
+                    if req.instructions is None:
+                        # Recompute required_keys when only messages changed,
+                        # combining existing instructions with the new messages.
+                        _AUTO_CTX_ROOTS = {"row", "span", "trace", "session", "call"}
+                        _AUTO_CTX_ROOT_TO_FLAG = {
+                            "row": "full_row",
+                            "span": "span_context",
+                            "trace": "trace_context",
+                            "session": "session_context",
+                            "call": "call_context",
+                        }
+                        existing_instructions = (
+                            template.config.get("rule_prompt")
+                            or template.criteria
+                            or ""
+                        )
+                        _all_text = [existing_instructions]
+                        for msg in req.messages:
+                            if isinstance(msg, dict) and isinstance(
+                                msg.get("content"), str
+                            ):
+                                _all_text.append(msg["content"])
+                        _combined_text = "\n".join(t for t in _all_text if t)
+                        if template_format == "jinja":
+                            from model_hub.utils.jinja_variables import (
+                                extract_jinja_variables,
+                            )
+
+                            _raw_vars = []
+                            for t in _all_text:
+                                if t.strip():
+                                    _raw_vars.extend(extract_jinja_variables(t))
+                            _raw_vars = list(set(_raw_vars))
+                        else:
+                            _raw_vars = re.findall(
+                                r"\{\{\s*([^{}]+?)\s*\}\}", _combined_text
+                            )
+                            _raw_vars = [v.strip() for v in _raw_vars]
+                        _auto_flags = {}
+                        _filtered = []
+                        for v in _raw_vars:
+                            head = v.split(".", 1)[0].strip()
+                            if head in _AUTO_CTX_ROOTS:
+                                _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
+                            else:
+                                _filtered.append(v)
+                        template.config["required_keys"] = sorted(set(_filtered))
+                        if _auto_flags:
+                            di = template.config.get("data_injection") or {}
+                            di.update(_auto_flags)
+                            di.pop("variables_only", None)
+                            di.pop("variablesOnly", None)
+                            template.config["data_injection"] = di
 
                 if req.few_shot_examples is not None:
                     if template.config is None:
@@ -4415,6 +4504,23 @@ class EvalTemplateUpdateView(APIView):
                 if jev_error is not None:
                     return jev_error
 
+                if req.knowledge_bases is not None:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_eval_knowledge_base_ids,
+                    )
+
+                    try:
+                        validate_eval_knowledge_base_ids(
+                            req.knowledge_bases,
+                            organization=organization,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
+
                 # Publish draft → make visible in UI
                 if req.publish:
                     template.visible_ui = True
@@ -4475,24 +4581,11 @@ class EvalTemplateVersionListView(APIView):
         from model_hub.types import EvalVersionItem, EvalVersionListResponse
 
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-
-            # Verify template exists and user has access
+            # Verify template exists and the caller's organization and active
+            # workspace can see it
             try:
-                template = EvalTemplate.no_workspace_objects.get(
-                    id=template_id, deleted=False
-                )
+                _get_accessible_eval_template_for_request(template_id, request)
             except EvalTemplate.DoesNotExist:
-                return self._gm.not_found("Eval template not found.")
-
-            # Check org access for user evals
-            if (
-                template.owner == OwnerChoices.USER.value
-                and template.organization_id
-                and template.organization_id != organization.id
-            ):
                 return self._gm.not_found("Eval template not found.")
 
             versions = (
@@ -4878,7 +4971,24 @@ class RestoreVersionView(APIView):
             )
 
 
-def _get_accessible_eval_template(template_id, organization, template_type=None):
+def _caller_may_delete_org_level_eval_template(request, organization) -> bool:
+    """Only organization Admins and Owners may delete organization-level eval templates."""
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    has_global_workspace_access = getattr(user, "has_global_workspace_access", None)
+    if has_global_workspace_access is None or organization is None:
+        return False
+    return bool(has_global_workspace_access(organization))
+
+
+def _get_accessible_eval_template(
+    template_id, organization, template_type=None, *, request=None
+):
+    if request is not None:
+        return _get_accessible_eval_template_for_request(
+            template_id, request, template_type=template_type
+        )
     queryset = EvalTemplate.no_workspace_objects.filter(id=template_id, deleted=False)
     if template_type:
         queryset = queryset.filter(template_type=template_type)
@@ -7394,7 +7504,9 @@ class EvalFeedbackListView(APIView):
             try:
                 if APICallLog is None:
                     return self._gm.success_response([])
-                _get_accessible_eval_template(template_id, organization)
+                _get_accessible_eval_template(
+                    template_id, organization, request=request
+                )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found.")
 
@@ -7441,10 +7553,15 @@ class EvalFeedbackListView(APIView):
                         "id": str(fb.id),
                         "value": str(fb.value),
                         "explanation": fb.explanation or "",
+                        # Trace feedback keeps the person's note here and the
+                        # eval's own explanation in `explanation`.
+                        "feedback_improvement": fb.feedback_improvement or "",
                         "source": fb.source or "",
                         "source_id": fb.source_id or "",
                         "action_type": fb.action_type or "",
                         "user_name": user_name,
+                        # Trace feedback is editable only by its author.
+                        "user_id": str(fb.user_id) if fb.user_id else "",
                         "created_at": (
                             fb.created_at.isoformat() if fb.created_at else ""
                         ),
@@ -7496,8 +7613,8 @@ class TraceEvalView(APIView):
                 return self._gm.bad_request(format_request_error(e))
 
             try:
-                template = EvalTemplate.no_workspace_objects.get(
-                    id=template_id, deleted=False
+                template = _get_accessible_eval_template_for_request(
+                    template_id, request
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found.")
@@ -7740,6 +7857,28 @@ def _playground_trace_and_spans(trace_id, org):
     return trace, spans
 
 
+def _additive_trace_usage_spans(spans: list[Any]) -> list[Any]:
+    """Return spans whose usage contributes to trace totals."""
+    from tracer.services.clickhouse.query_builders.trace_usage import (
+        repeated_usage_summary_ids,
+    )
+
+    repeated_ids = repeated_usage_summary_ids([vars(s) for s in spans])
+    additive: list[Any] = []
+    for span in spans:
+        attrs = (
+            getattr(span, "span_attributes", None)
+            or getattr(span, "attrs_string", None)
+            or {}
+        )
+        if attrs.get("fi.usage.contribution") == "none":
+            continue
+        if span.observation_type != "llm" and span.id in repeated_ids:
+            continue
+        additive.append(span)
+    return additive
+
+
 def _chspan_to_eval_playground_view(ch_span):
     """Build a span-shaped namespace that `_build_span_context` can consume.
 
@@ -7930,8 +8069,9 @@ class EvalPlayGroundAPIView(APIView):
                         # Aggregate all live spans; only the inline list is capped.
                         _span_count = len(_ch_spans)
                         _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
-                        _total_tokens = sum((s.total_tokens or 0) for s in _ch_spans)
-                        _total_cost = sum((s.cost or 0.0) for s in _ch_spans)
+                        _additive = _additive_trace_usage_spans(_ch_spans)
+                        _total_tokens = sum((s.total_tokens or 0) for s in _additive)
+                        _total_cost = sum((s.cost or 0.0) for s in _additive)
                         _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
                         _start_times = [s.start_time for s in _ch_spans if s.start_time]
                         _end_times = [s.end_time for s in _ch_spans if s.end_time]
@@ -7992,13 +8132,30 @@ class EvalPlayGroundAPIView(APIView):
                         # handed over without them, as its spans are. Set
                         # only once checked, so a failed check hands over no
                         # trace context at all.
+                        _trace_span_views = [
+                            _chspan_to_eval_playground_view(s) for s in _ch_spans
+                        ]
+                        _trace_memo: dict = {}
+                        _trace_evidence = read_trace_context_evidence(
+                            _t.id,
+                            _t.project_id,
+                            org,
+                            spans=_trace_span_views,
+                            trace_metadata=_built_trace_context.get("metadata"),
+                            memo=_trace_memo,
+                        )
                         trace_context = trace_context_for_run(
                             _built_trace_context,
-                            [_chspan_to_eval_playground_view(s) for s in _ch_spans],
+                            _trace_span_views,
                             org,
+                            memo=_trace_memo,
+                            span_evidence=_trace_evidence,
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")
+                except Exception as _e:  # noqa: BLE001 - no trace context then
+                    logger.warning(
+                        "playground_trace_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
             if session_context is None and _session_id:
                 try:
                     from tracer.models.project import Project
@@ -8082,7 +8239,9 @@ class EvalPlayGroundAPIView(APIView):
             )
             # Checked before the session mapping, which reads the template.
             try:
-                eval_template = _get_accessible_eval_template(template_id, org)
+                eval_template = _get_accessible_eval_template(
+                    template_id, org, request=request
+                )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
@@ -8146,10 +8305,12 @@ class EvalPlayGroundAPIView(APIView):
                     # whose run keeps no recordings, or of a trace another span
                     # of which is, are read without them and with no URL at
                     # all: a path to one of their recordings reads as not
-                    # found. The decision here comes from the spans; unlike
-                    # the span id path above (``span_for_run``), a link held
-                    # only in the trace row's own metadata is not read, and
-                    # the trace row's own fields are served as they are.
+                    # found. Each trace is decided by its spans, by every
+                    # stored row of it (superseded and deleted versions
+                    # included) and by the trace row's own metadata, as the
+                    # trace id path above decides its trace context; the
+                    # trace row's own fields are served as they are. A failed
+                    # evidence read hands nothing over.
                     with span_recordings_withheld(org):
                         resolved_session_mapping = _process_session_mapping(
                             dict(mapping_paths),
@@ -8158,6 +8319,14 @@ class EvalPlayGroundAPIView(APIView):
                         )
                 except ValueError as ve:
                     return self._gm.bad_request(str(ve))
+                except TraceSpansUnavailable as _unavailable:
+                    logger.warning(
+                        "playground_session_mapping_recordings_unavailable",
+                        error_type=type(_unavailable).__name__,
+                    )
+                    return self._gm.bad_request(
+                        f"Session {_session_id} could not be read"
+                    )
                 logger.info(
                     "eval_playground_session_mapping_resolved",
                     extra={
@@ -8292,7 +8461,7 @@ class EvalPlayGroundAPIView(APIView):
                     error_localizer=error_localizer,
                     source=SourceChoices.EVAL_PLAYGROUND.value,
                     kb_id=kb_id,
-                    workspace=request.workspace,
+                    workspace=getattr(request, "workspace", None),
                     input_data_types=input_data_types,
                     row_context=row_context,
                     span_context=span_context,
@@ -8337,9 +8506,21 @@ class EvalPlayGroundAPIView(APIView):
                 if jev_error is not None:
                     return jev_error
                 # Bring-your-own-key models: say which key to add, from a fixed
-                # template rather than the exception text.
-                return self._gm.bad_request(exc.user_message)
+                # template rather than the exception text, pointing to AI Gateway
+                # > Providers as well as Settings > AI Providers.
+                msg = exc.user_message.replace(
+                    "in settings.",
+                    "in AI Gateway > Providers or Settings > AI Providers.",
+                )
+                return self._gm.bad_request(msg)
             except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
+                from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
+
+                if isinstance(exc, ProviderKeyMissingError):
+                    return self._gm.bad_request(
+                        f"No API key configured for provider '{exc.provider}'. "
+                        "Add a key in AI Gateway > Providers or Settings > AI Providers."
+                    )
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
                         "eval_playground_usage_limit",
@@ -8356,14 +8537,21 @@ class EvalPlayGroundAPIView(APIView):
                         "eval_playground_jev_error", code=jev_error.data["code"]
                     )
                     return jev_error
+                status_code = getattr(exc, "status_code", None)
+                if status_code in (401, 403):
+                    return self._gm.bad_request(
+                        "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
+                    )
+                if status_code == 429:
+                    return self._gm.bad_request(
+                        "Provider rate limit or quota exceeded. Check your provider account and retry."
+                    )
                 logger.error(
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
                     exception_traceback=sanitized_exception_traceback(exc),
                 )
-                return self._gm.bad_request(
-                    "Evaluation could not be completed. Please retry."
-                )
+                return self._gm.bad_request(EVALUATION_FAILED_REASON)
 
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
             logger.error(
@@ -8399,7 +8587,9 @@ class EvalCodeSnippetAPIView(APIView):
                 return self._gm.bad_request({"error": "template_id is required"})
 
             try:
-                eval_template = _get_accessible_eval_template(template_id, org)
+                eval_template = _get_accessible_eval_template(
+                    template_id, org, request=request
+                )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
@@ -8530,6 +8720,7 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                         log.source_id,
                         getattr(request, "organization", None)
                         or request.user.organization,
+                        request=request,
                     )
                 except Exception:
                     pass
@@ -8764,6 +8955,24 @@ class UpdateEvalTemplateView(APIView):
                     )
                     config = configuration
 
+                if function_eval or "config" in raw_data:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_added_eval_config_knowledge_bases,
+                    )
+
+                    try:
+                        validate_added_eval_config_knowledge_bases(
+                            validated_data.get("config"),
+                            eval_template.config,
+                            organization=org,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
+
                 if "eval_type_id" in raw_data:
                     config["eval_type_id"] = eval_type_id
 
@@ -8823,14 +9032,25 @@ class DeleteEvalTemplateView(APIView):
             eval_template_id = validated_data.get("eval_template_id", None)
 
             try:
-                eval_template = EvalTemplate.objects.get(
-                    id=eval_template_id,
-                    organization=org,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
+                eval_template = (
+                    EvalTemplate.no_workspace_objects.filter(
+                        id=eval_template_id,
+                        organization=org,
+                        owner=OwnerChoices.USER.value,
+                        deleted=False,
+                    )
+                    .filter(_request_workspace_filter(request))
+                    .get()
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
+
+            if eval_template.workspace_id is None and not (
+                _caller_may_delete_org_level_eval_template(request, org)
+            ):
+                return self._gm.forbidden_response(
+                    "Only organization Admins and Owners may delete organization-level evaluation templates"
+                )
 
             # Use transaction to ensure all operations are atomic
             with transaction.atomic():
@@ -8986,21 +9206,35 @@ class TestEvaluationTemplateAPIView(APIView):
         from tfc.ee_gates import ee_model_gate_for_template
 
         validated_data = request.validated_data
+        template_type = validated_data.get("template_type", None)
+        gate_eval_type = (
+            "code"
+            if template_type == EvalTemplateType.FUNCTION.value
+            else validated_data.get("eval_type")
+        )
         gate = ee_model_gate_for_template(
             validated_data.get("model"),
             template_id=validated_data.get("template_id"),
-            eval_type=validated_data.get("eval_type"),
+            eval_type=gate_eval_type,
         )
         if gate is not None:
             return gate
 
         try:
-            template_type = validated_data.get("template_type", None)
-            mappings = validated_data["config"].get("mapping", {})
+            raw_config = validated_data.get("config")
+            if not isinstance(raw_config, dict):
+                return self._gm.bad_request("config must be a JSON object.")
+            mappings = raw_config.get("mapping", {})
+            if not isinstance(mappings, dict):
+                mappings = {}
             input_data_types = validated_data.get("input_data_types", {})
             model = validated_data.get("model", None)
-            config = validated_data.get("config", {})
-            org = getattr(request, "organization", None) or request.user.organization
+            config = raw_config
+            org = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            if org is None:
+                return self._gm.bad_request("Organization is required.")
             workspace = getattr(request, "workspace", None)
             eval_template = None
 
@@ -9042,7 +9276,9 @@ class TestEvaluationTemplateAPIView(APIView):
 
                 template_id = validated_data.get("template_id")
                 if template_id:
-                    function_template = _get_accessible_eval_template(template_id, org)
+                    function_template = _get_accessible_eval_template(
+                        template_id, org, request=request
+                    )
                     template_config = function_template.config or {}
                     template_config_eval_id = template_config.get("eval_type_id")
                     if template_config_eval_id and str(template_config_eval_id) != str(

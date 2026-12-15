@@ -1,0 +1,115 @@
+# Curated read-only overlay for the Printify tools (connector-gen/rest-overlay/v1).
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/printify-openapi.json.gz
+tools:
+  - name: list_shops
+    title: List shops
+    description: >-
+      List the shops connected to the Printify account, with their ids, titles and sales channels. Call it first: other tools need a shop_id.
+    operation: { operationId: retrieveListOfShopsInAPrintifyAccount }
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_blueprints
+    title: List catalog blueprints
+    description: >-
+      List the product blueprints (base products such as t-shirts and mugs) in the Printify catalog, with ids, titles, brands and models.
+    operation: { operationId: retrievesListOfBlueprintsInTheCatalog }
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: get_blueprint
+    title: Get a blueprint
+    description: >-
+      Get one catalog blueprint by id, with its description, images and brand.
+    operation: { operationId: retrieveASpecificBlueprint }
+    params:
+      describe:
+        blueprint_id: The catalog blueprint id, from list_blueprints.
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_blueprint_print_providers
+    title: List print providers for a blueprint
+    description: >-
+      List the print providers that can produce a blueprint, for example blueprint_id 6.
+    operation: { operationId: retrieveAListOfAllPrintProvidersThatFulfillOrdersForASpecificBlueprint }
+    params:
+      describe:
+        blueprint_id: The catalog blueprint id, from list_blueprints.
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_blueprint_variants
+    title: List variants of a blueprint
+    description: >-
+      List the colour and size variants of a blueprint from one print provider, with variant ids and placeholders.
+    operation: { operationId: retrieveAListOfVariantsOfABlueprintFromASpecificPrintProvider }
+    params:
+      describe:
+        blueprint_id: The catalog blueprint id, from list_blueprints.
+        print_provider_id: The print provider id, from list_blueprint_print_providers.
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_print_providers
+    title: List print providers
+    description: >-
+      List all print providers in the Printify catalog, with ids, titles and locations.
+    operation: { operationId: retrieveAListOfAvailablePrintProviders }
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_products
+    title: List products
+    description: >-
+      List the products in a shop, paginated. Use page and limit to move through results.
+    operation: { operationId: retrieveAListOfProducts }
+    params:
+      describe:
+        shop_id: The shop id, from list_shops.
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: get_product
+    title: Get a product
+    description: >-
+      Get one product in a shop by id, with its variants, print areas, images and publish state.
+    operation: { operationId: retrieveAProduct }
+    params:
+      describe:
+        shop_id: The shop id, from list_shops.
+        product_id: The product id, from list_products.
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_orders
+    title: List orders
+    description: >-
+      List the orders in a shop, paginated, optionally filtered by status or SKU.
+    operation: { operationId: retrieveAListOfOrders }
+    params:
+      describe:
+        shop_id: The shop id, from list_shops.
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: get_order
+    title: Get an order
+    description: >-
+      Get one order in a shop by id, with its line items, shipping address, status and shipments.
+    operation: { operationId: getOrderDetailsById }
+    params:
+      describe:
+        shop_id: The shop id, from list_shops.
+        order_id: The order id, from list_orders.
+    annotations: { openWorldHint: false }
+    posture: auto
+
+  - name: list_uploads
+    title: List uploaded images
+    description: >-
+      List the images uploaded to the account's media library, paginated.
+    operation: { operationId: retrieveAListOfUploadedImages }
+    annotations: { openWorldHint: false }
+    posture: auto

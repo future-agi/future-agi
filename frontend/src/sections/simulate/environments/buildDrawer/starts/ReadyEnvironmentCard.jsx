@@ -115,7 +115,7 @@ export default function ReadyEnvironmentCard({ world, onOpen }) {
           onClick={() => onOpen(world, "customize")}
           sx={{ ...BTN_SX, borderColor: "divider" }}
         >
-          Customize
+          {world.benchmarkRelease?.isLocked ? "Copy to edit" : "Customize"}
         </Button>
       </Stack>
     </Box>

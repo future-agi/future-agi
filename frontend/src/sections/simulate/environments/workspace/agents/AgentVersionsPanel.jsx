@@ -296,6 +296,7 @@ export default function AgentVersionsPanel({ env }) {
     nudges?.list.find(
       (nudge) =>
         nudge.target === "environment" &&
+        !nudge.facts?.firstBuild &&
         nudge.triggerAgentVersion?.id === version.id,
     );
   const close = () => setConfirming(null);

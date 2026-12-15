@@ -1,0 +1,826 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.hashnode.com/",
+    "sha256": "456e618df4d34e95e912caf8f864a463ae35cc6a5f3bd0a6532031057eeae8d6"
+  },
+  "tools": [
+    {
+      "name": "list_hn_posts",
+      "title": "List Hashnode hn posts",
+      "description": "Retrieve a paginated list of hn posts from Hashnode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/publications/{publication_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hn posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hn_post",
+      "title": "Get Hashnode hn post",
+      "description": "Fetch full details for one Hashnode hn post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/publications/{publication_id}/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Hashnode hn post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hn_post",
+      "title": "Create Hashnode hn post",
+      "description": "Create a new hn post record in Hashnode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/publications/{publication_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Engineering blog title"
+          },
+          "content_markdown": {
+            "type": "string",
+            "description": "Markdown content"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Topic tag slugs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "title",
+          "content_markdown"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hn_post",
+      "title": "Update Hashnode hn post",
+      "description": "Update fields on an existing Hashnode hn post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/publications/{publication_id}/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Hashnode hn post identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Engineering blog title"
+          },
+          "content_markdown": {
+            "type": "string",
+            "description": "Markdown content"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Topic tag slugs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hn_post",
+      "title": "Delete Hashnode hn post",
+      "description": "Permanently delete a hn post from Hashnode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/publications/{publication_id}/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Hashnode hn post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hn_drafts",
+      "title": "List Hashnode hn drafts",
+      "description": "Retrieve a paginated list of hn drafts from Hashnode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/publications/{publication_id}/drafts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hn drafts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hn_draft",
+      "title": "Get Hashnode hn draft",
+      "description": "Fetch full details for one Hashnode hn draft by draft_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/publications/{publication_id}/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "draft_id": {
+            "type": "string",
+            "description": "Hashnode hn draft identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hn_draft",
+      "title": "Create Hashnode hn draft",
+      "description": "Create a new hn draft record in Hashnode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/publications/{publication_id}/drafts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Draft headline"
+          },
+          "content_markdown": {
+            "type": "string",
+            "description": "Draft Markdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "title",
+          "content_markdown"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hn_draft",
+      "title": "Update Hashnode hn draft",
+      "description": "Update fields on an existing Hashnode hn draft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/publications/{publication_id}/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "draft_id": {
+            "type": "string",
+            "description": "Hashnode hn draft identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Draft headline"
+          },
+          "content_markdown": {
+            "type": "string",
+            "description": "Draft Markdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hn_draft",
+      "title": "Delete Hashnode hn draft",
+      "description": "Permanently delete a hn draft from Hashnode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/publications/{publication_id}/drafts/{draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "draft_id": {
+            "type": "string",
+            "description": "Hashnode hn draft identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_article_series",
+      "title": "List Hashnode article series",
+      "description": "Retrieve a paginated list of article series from Hashnode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/publications/{publication_id}/series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum article series per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_article_series_item",
+      "title": "Get Hashnode article series item",
+      "description": "Fetch full details for one Hashnode article series item by series_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/publications/{publication_id}/series/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "series_id": {
+            "type": "string",
+            "description": "Hashnode article series item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_article_series_item",
+      "title": "Create Hashnode article series item",
+      "description": "Create a new article series item record in Hashnode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/publications/{publication_id}/series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Multi-part tutorial series title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Series URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "name",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_article_series_item",
+      "title": "Update Hashnode article series item",
+      "description": "Update fields on an existing Hashnode article series item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/publications/{publication_id}/series/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "series_id": {
+            "type": "string",
+            "description": "Hashnode article series item identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Multi-part tutorial series title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Series URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_static_pages",
+      "title": "List Hashnode static pages",
+      "description": "Retrieve a paginated list of static pages from Hashnode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/publications/{publication_id}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum static pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_static_page",
+      "title": "Get Hashnode static page",
+      "description": "Fetch full details for one Hashnode static page by page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/publications/{publication_id}/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "page_id": {
+            "type": "string",
+            "description": "Hashnode static page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_static_page",
+      "title": "Create Hashnode static page",
+      "description": "Create a new static page record in Hashnode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/publications/{publication_id}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Static page title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Page path slug"
+          },
+          "content_markdown": {
+            "type": "string",
+            "description": "Page Markdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "title",
+          "slug",
+          "content_markdown"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_static_page",
+      "title": "Delete Hashnode static page",
+      "description": "Permanently delete a static page from Hashnode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/publications/{publication_id}/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Hashnode publication id parameter"
+          },
+          "page_id": {
+            "type": "string",
+            "description": "Hashnode static page identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id",
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_hashnode_draft",
+      "title": "Publish Hashnode article draft",
+      "description": "Promote a collaborative Hashnode draft into a live engineering blog post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/drafts/{draft_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "description": "Draft ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hashnode_publication_views",
+      "title": "Get Hashnode publication stats",
+      "description": "Fetch pageviews, unique readers, and top articles for a Hashnode blog.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/publications/{publication_id}/analytics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Publication ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gql.hashnode.com",
+        "required": [
+          "publication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

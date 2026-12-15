@@ -1,0 +1,611 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.airbrake.io/docs/api/",
+    "sha256": "3e22630dc48bd7e77a59ba8f8b1ea78781663a04ab496f7944bfa31cac4d0f6b"
+  },
+  "tools": [
+    {
+      "name": "list_airbrake_projects",
+      "title": "List Airbrake airbrake projects",
+      "description": "Retrieve a paginated list of airbrake projects from Airbrake.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airbrake projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airbrake_project",
+      "title": "Get Airbrake airbrake project",
+      "description": "Fetch full details for one Airbrake airbrake project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Airbrake airbrake project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_airbrake_project",
+      "title": "Create Airbrake airbrake project",
+      "description": "Create a new airbrake project record in Airbrake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Airbrake project name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_airbrake_project",
+      "title": "Delete Airbrake airbrake project",
+      "description": "Permanently delete a airbrake project from Airbrake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Airbrake airbrake project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airbrake_groups",
+      "title": "List Airbrake airbrake groups",
+      "description": "Retrieve a paginated list of airbrake groups from Airbrake.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/projects/{project_id}/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airbrake groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airbrake_group",
+      "title": "Get Airbrake airbrake group",
+      "description": "Fetch full details for one Airbrake airbrake group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/projects/{project_id}/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Airbrake airbrake group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_airbrake_group",
+      "title": "Update Airbrake airbrake group",
+      "description": "Update fields on an existing Airbrake airbrake group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/projects/{project_id}/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Airbrake airbrake group identifier"
+          },
+          "resolved": {
+            "type": "boolean",
+            "description": "Mark group resolved"
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "Mute alert notifications"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_airbrake_group",
+      "title": "Delete Airbrake airbrake group",
+      "description": "Permanently delete a airbrake group from Airbrake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/projects/{project_id}/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Airbrake airbrake group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airbrake_deploys",
+      "title": "List Airbrake airbrake deploys",
+      "description": "Retrieve a paginated list of airbrake deploys from Airbrake.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/projects/{project_id}/deploys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airbrake deploys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airbrake_deploy",
+      "title": "Get Airbrake airbrake deploy",
+      "description": "Fetch full details for one Airbrake airbrake deploy by deploy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/projects/{project_id}/deploys/{deploy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "deploy_id": {
+            "type": "string",
+            "description": "Airbrake airbrake deploy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id",
+          "deploy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_airbrake_deploy",
+      "title": "Create Airbrake airbrake deploy",
+      "description": "Create a new airbrake deploy record in Airbrake.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/projects/{project_id}/deploys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Deployment environment"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Git SHA"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Repo URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id",
+          "environment",
+          "revision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airbrake_routes",
+      "title": "List Airbrake airbrake routes",
+      "description": "Retrieve a paginated list of airbrake routes from Airbrake.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/projects/{project_id}/routes-stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airbrake routes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airbrake_route",
+      "title": "Get Airbrake airbrake route",
+      "description": "Fetch full details for one Airbrake airbrake route by route_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/projects/{project_id}/routes-stats/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "route_id": {
+            "type": "string",
+            "description": "Airbrake airbrake route identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id",
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_airbrake_group",
+      "title": "Resolve Airbrake error group",
+      "description": "Mark an Airbrake exception group resolved across environments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v4/projects/{project_id}/groups/{group_id}/resolved"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Error group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_airbrake_queries",
+      "title": "Fetch Airbrake slow SQL queries",
+      "description": "Inspect slow database query timings captured by Airbrake APM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/projects/{project_id}/queries-stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mute_airbrake_group",
+      "title": "Mute Airbrake error group",
+      "description": "Silence outbound alert rules for a noisy Airbrake exception group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v4/projects/{project_id}/groups/{group_id}/muted"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Error group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.airbrake.io",
+        "required": [
+          "project_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

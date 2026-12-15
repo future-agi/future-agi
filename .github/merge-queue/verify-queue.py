@@ -18,11 +18,11 @@ RULE = {
     "type": "merge_queue",
     "parameters": {
         "merge_method": "MERGE",
-        "max_entries_to_build": 16,
+        "max_entries_to_build": 32,
         "min_entries_to_merge": 1,
-        "max_entries_to_merge": 16,
+        "max_entries_to_merge": 32,
         "min_entries_to_merge_wait_minutes": 0,
-        "grouping_strategy": "ALLGREEN",
+        "grouping_strategy": "HEADGREEN",
         "check_response_timeout_minutes": 120,
     },
 }

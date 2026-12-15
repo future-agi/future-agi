@@ -188,6 +188,7 @@ def temporal():
     with (
         patch(f"{runs}.start_agent_fix_workflow") as start,
         patch(f"{runs}.cancel_agent_fix_workflow") as cancel,
+        patch(f"{runs}.signal_agent_fix_ended") as ended,
         patch(f"{runs}.cancel_hosted_harness_gateway_workflow") as cancel_run,
         patch(f"{fix_engine}.start_hosted_harness_gateway_workflow") as start_run,
         patch(f"{fix_engine}.require_harness_call_usage") as usage,
@@ -199,6 +200,7 @@ def temporal():
         yield SimpleNamespace(
             start=start,
             cancel=cancel,
+            ended=ended,
             cancel_run=cancel_run,
             start_run=start_run,
             usage=usage,
@@ -377,23 +379,30 @@ def _measured_by_the_sandbox(source_run, instrumentation="none"):
     ensure_simulation_project(agent_of_run(execution))
 
 
-def _tree(files=AGENT):
+def _tree(files=AGENT, *, links=None):
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as archive:
         for path, data in files.items():
             member = tarfile.TarInfo(f"source/{path}")
             member.size = len(data)
             archive.addfile(member, io.BytesIO(data))
+        for path, target in (links or {}).items():
+            member = tarfile.TarInfo(f"source/{path}")
+            member.type = tarfile.SYMTYPE
+            member.linkname = target
+            archive.addfile(member)
     return out.getvalue()
 
 
-def _candidate(fix_run, attempt=1, *, tree=None, base=BASE_AGENT):
+def _candidate(fix_run, attempt=1, *, tree=None, base=BASE_AGENT, base_links=None):
     """A candidate added the engine's way on ``base``, with a preflight that passes."""
     with ExitStack() as stack:
         for one in _passing():
             stack.enter_context(one)
         stack.enter_context(
-            patch.object(engine, "source_archive", return_value=_tree(base))
+            patch.object(
+                engine, "source_archive", return_value=_tree(base, links=base_links)
+            )
         )
         return engine.add_candidate(
             fix_run, attempt=attempt, summary=f"attempt {attempt}", tree=tree or _tree()
@@ -624,13 +633,18 @@ class TestHeldBackSplit:
 def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
     from itertools import product
 
+    from simulate.pydantic_schemas.agent_fix import (
+        VARIATIONS_PER_CASE_MAX,
+        variations_per_case_for,
+    )
     from simulate.selectors.agent_fix import verified_cases_min
 
-    def most_held_cases(count):
+    def most_held_cases(count, *, cap=None):
         """The most distinct cases any split holds back, over every way the count's
         cases can keep their variations, at the default floor of twelve."""
         best = 0
-        for kept in product(range(4), repeat=count):
+        per_case = cap if cap is not None else variations_per_case_for(count, 12)
+        for kept in product(range(per_case + 1), repeat=count):
             failing, parents = {}, {}
             for case, variations in enumerate(kept):
                 failing[f"s{case}"] = ["refunded"]
@@ -645,7 +659,7 @@ def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
         return best
 
     assert verified_cases_min() == 6
-    assert most_held_cases(5) < 4
+    assert most_held_cases(5, cap=VARIATIONS_PER_CASE_MAX) < 4
     assert most_held_cases(6) == 4
 
 
@@ -1303,6 +1317,27 @@ class TestLaunchTreeLimits:
         assert options.blocked is None
         assert fix_run.state == State.QUEUED
         github.archive.assert_not_called()
+
+    def test_linked_tree_at_the_byte_cap_launches_and_accepts_a_same_size_edit(
+        self, source_run, user, settings
+    ):
+        base = {"agent.py": b"answer = 1\n"}
+        edited = {"agent.py": b"answer = 2\n"}
+        links = {"alias.py": "agent.py"}
+        settings.AGENT_FIX_MAX_TREE_BYTES = len(base["agent.py"])
+        _pin_github(source_run)
+        with _github_lists(
+            _listing(1, size=len(base["agent.py"]), links=1),
+            stored=_tree(base, links=links),
+        ) as github:
+            fix_run = _launch(source_run, user)
+
+        github.archive.assert_called_once()
+        assert fix_run.state == State.QUEUED
+        fix_run.state = State.RUNNING
+        fix_run.save(update_fields=["state"])
+        candidate = _candidate(fix_run, tree=_tree(edited), base=base, base_links=links)
+        assert engine._checked_tree(candidate) == engine.ArchiveTree(edited, links)
 
     def test_a_tree_at_the_entry_cap_with_its_source_folder_launches(
         self, source_run, user, settings
@@ -2264,6 +2299,73 @@ class TestAddCandidate:
         ]
         assert _read(source) == {"source/agent.py": AGENT["agent.py"]}
 
+    @pytest.mark.parametrize(
+        "include_link", [True, False], ids=["linked", "files-only"]
+    )
+    def test_checked_archive_preserves_unchanged_github_symlink(
+        self, source_run, storage, include_link
+    ):
+        fix_run = _fix_run(source_run)
+        links = {"active.py": "./agent.py"}
+        candidate = _candidate(
+            fix_run, tree=_tree(links=links if include_link else {}), base_links=links
+        )
+
+        runtime = _runtime(candidate.agent_version_id)
+        source = storage.objects[
+            _source_object_key(
+                fix_run.organization_id, runtime.source["archive_artifact_id"]
+            )
+        ]
+        with tarfile.open(fileobj=io.BytesIO(source), mode="r:gz") as archive:
+            alias = archive.getmember("source/active.py")
+            assert alias.issym()
+            assert alias.linkname == "./agent.py"
+            assert archive.extractfile("source/agent.py").read() == AGENT["agent.py"]
+        assert storage.objects[candidate.patch_object_key] == PATCH
+        digest = hashlib.sha256()
+        for name, data in (
+            (b"active.py", b"\0symlink\0./agent.py"),
+            (b"agent.py", AGENT["agent.py"]),
+        ):
+            digest.update(len(name).to_bytes(8, "big"))
+            digest.update(name)
+            digest.update(data)
+        assert runtime.source_fingerprint == digest.hexdigest()
+
+    @pytest.mark.parametrize(
+        ("base_links", "tree"),
+        [
+            ({}, _tree(links={"alias": "agent.py"})),
+            ({"alias": "agent.py"}, _tree(links={"alias": "other.py"})),
+            ({"alias": "../agent.py"}, _tree()),
+            ({"alias": "/agent.py"}, _tree()),
+            ({"alias": "agent.py"}, _tree({**AGENT, "alias": b"replacement"})),
+            ({"alias": "pkg"}, _tree({**AGENT, "alias/file": b"replacement"})),
+            ({"pkg/alias": "../agent.py"}, _tree({**AGENT, "pkg": b"replacement"})),
+            ({"pkg/up": "..", "alias": "pkg/up/../agent.py"}, _tree()),
+        ],
+        ids=["new", "edit", "escape", "absolute", "file", "child", "parent", "chain"],
+    )
+    def test_refuses_changed_or_unsafe_symlinks(self, source_run, base_links, tree):
+        fix_run = _fix_run(source_run)
+        assert _refusal(_candidate, fix_run, tree=tree, base_links=base_links) == (
+            "fix_tree_invalid",
+            400,
+        )
+        assert not fix_run.candidates.exists()
+
+    def test_inherited_links_count_toward_the_candidate_entry_limit(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 2
+        assert _refusal(
+            _candidate,
+            _fix_run(source_run),
+            tree=_tree({**AGENT, "new.py": b""}),
+            base_links=dict.fromkeys(["one", "two", "three"], "agent.py"),
+        ) == ("fix_tree_too_large", 413)
+
     def test_candidate_binds_the_checked_patch_to_its_content(
         self, source_run, storage
     ):
@@ -2280,8 +2382,27 @@ class TestAddCandidate:
         assert _candidate(fix_run).id == first.id
         assert AgentVersion.no_workspace_objects.count() == versions
 
+    def test_digest_replay_requires_the_pinned_links(self, source_run):
+        fix_run = _fix_run(source_run)
+        links = {"alias.py": "agent.py"}
+        # Earlier writers stored a regular-file digest but omitted the pinned links.
+        linkless = _candidate(fix_run)
+        assert hashlib.sha256(PATCH).hexdigest() in linkless.patch_object_key
+        assert _refusal(_candidate, fix_run, base_links=links) == (
+            "fix_candidate_conflict",
+            409,
+        )
+
+        linked = _candidate(fix_run, attempt=2, base_links=links)
+        assert _candidate(fix_run, attempt=2, base_links=links).id == linked.id
+
+    @pytest.mark.parametrize(
+        ("tree", "base_links"),
+        [(_tree({"other.py": b"sample\n"}), None), (_tree(), {"alias.py": "agent.py"})],
+        ids=["different-patch", "missing-link"],
+    )
     def test_stale_candidate_lookup_rechecks_the_winning_patch_under_lock(
-        self, source_run, storage
+        self, source_run, storage, tree, base_links
     ):
         fix_run = _fix_run(source_run)
         winner = _candidate(fix_run)
@@ -2297,9 +2418,7 @@ class TestAddCandidate:
             return rows.none() if reads == 1 else rows
 
         with patch.object(manager, "filter", filter_attempt):
-            refusal = _refusal(
-                _candidate, fix_run, tree=_tree({"other.py": b"sample\n"})
-            )
+            refusal = _refusal(_candidate, fix_run, tree=tree, base_links=base_links)
 
         assert refusal == ("fix_candidate_conflict", 409)
         assert storage.objects[winner.patch_object_key] == PATCH
@@ -4204,6 +4323,89 @@ class TestStop:
             assert request_stop(fix_run).state == State.READY
 
         temporal.cancel.assert_not_called()
+
+    @pytest.mark.parametrize("state", [State.QUEUED, State.RUNNING])
+    def test_deleting_the_environment_stops_its_active_fix(
+        self, source_run, temporal, django_capture_on_commit_callbacks, state
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=state)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.STOPPING
+        temporal.cancel.assert_called_once_with(str(fix_run.id))
+
+    def test_deleting_the_environment_leaves_an_ended_fix_as_it_is(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=State.READY)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.READY
+        temporal.cancel.assert_not_called()
+
+    def test_a_refused_delete_leaves_an_active_fix_running(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=State.RUNNING)
+
+        with (
+            patch(
+                "simulate.services.harness_versioning.locked_versions.require_no_locked_version",
+                side_effect=HostedHarnessError(
+                    "environment_has_locked_version", "locked", status_code=409
+                ),
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            delete_environment(source_run.environment)
+
+        assert refused.value.code == "environment_has_locked_version"
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.RUNNING
+        temporal.cancel.assert_not_called()
+
+    def test_closing_the_stopped_fix_preserves_delete_reason_on_its_check_run(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import (
+            DELETE_CANCEL_REASON,
+            delete_environment,
+            finish_deferred_delete,
+        )
+
+        fix_run = _fix_run(source_run, state=State.RUNNING)
+        check_run = _check(fix_run)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+            close_fix_run(fix_run.id, State.STOPPED)
+
+        check_run.refresh_from_db()
+        assert check_run.cancel_reason == DELETE_CANCEL_REASON
+        assert finish_deferred_delete(check_run) == ["deleted", "deleted_at"]
+        assert check_run.deleted is True
 
 
 class TestMakeDefault:
@@ -6631,3 +6833,87 @@ def test_relaunched_candidates_use_sequential_display_numbers_in_notes_and_refus
         )
     assert "This version is Candidate 2 of Epoch 1" in exc.value.message
     assert "Candidate 102" not in exc.value.message
+
+
+class TestDynamicVariationOversampling:
+    @pytest.mark.parametrize(
+        ("failing_cases", "floor", "expected"),
+        [
+            (-1, 12, 0),
+            (0, 12, 0),
+            (1, 12, 6),
+            (2, 12, 6),
+            (3, 12, 6),
+            (4, 12, 5),
+            (5, 12, 4),
+            (6, 12, 3),
+            (7, 12, 3),
+            (8, 12, 3),
+            (9, 12, 3),
+            (10, 12, 3),
+            (11, 12, 3),
+            (12, 12, 0),
+            (15, 12, 0),
+            (1, 4, 6),
+            (2, 4, 3),
+            (3, 4, 3),
+            (4, 4, 0),
+            (1, 2, 3),
+            (1, 1, 0),
+        ],
+    )
+    def test_variations_per_case_for_formula(self, failing_cases, floor, expected):
+        from simulate.pydantic_schemas.agent_fix import variations_per_case_for
+
+        assert variations_per_case_for(failing_cases, floor) == expected
+
+    def test_scenarios_min_and_verified_min_remain_unchanged_at_default_floor(
+        self, settings
+    ):
+        from simulate.selectors.agent_fix import (
+            fewest_failing_cases,
+            verified_cases_min,
+        )
+
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        assert fewest_failing_cases() == 3
+        assert verified_cases_min() == 6
+
+    @pytest.mark.parametrize(
+        ("failing_cases", "expected_added", "expected_total"),
+        [
+            (3, 18, 21),
+            (4, 20, 24),
+            (5, 20, 25),
+            (6, 18, 24),
+        ],
+    )
+    def test_require_variation_room_accounts_for_oversampling(
+        self, settings, failing_cases, expected_added, expected_total
+    ):
+        from simulate.services.agent_fix_runs import require_variation_room
+
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        settings.HARNESS_MAX_EXECUTIONS_PER_RUN = expected_total
+        largest = 10
+
+        with (
+            patch(
+                "simulate.services.agent_fix_runs.CHAT_CHECKPOINT_MAX_SCENARIOS",
+                largest + expected_added - 1,
+            ),
+            pytest.raises(HostedHarnessError) as too_many,
+        ):
+            require_variation_room(largest, failing_cases)
+        assert too_many.value.code == "scenario_limit_exceeded"
+
+        with patch(
+            "simulate.services.agent_fix_runs.CHAT_CHECKPOINT_MAX_SCENARIOS",
+            largest + expected_added,
+        ):
+            require_variation_room(largest, failing_cases)
+
+            settings.HARNESS_MAX_EXECUTIONS_PER_RUN = expected_total - 1
+            with pytest.raises(HostedHarnessError) as too_large:
+                require_variation_room(largest, failing_cases)
+            assert too_large.value.code == "run_too_large"

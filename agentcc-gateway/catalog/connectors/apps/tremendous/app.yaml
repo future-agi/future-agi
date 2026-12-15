@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tremendous"
+version: "1.0.0"
+name: "Tremendous"
+description: "Global payouts and rewards API supporting prepaid cards, bank transfers, and gift cards."
+vendor:
+  name: "Tremendous"
+  domains:
+    - "tremendous.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payouts"
+  - "rewards"
+  - "fintech"
+tags:
+  - "tremendous"
+  - "gift-cards"
+  - "incentives"
+  - "disbursements"
+docsUrl: "https://developers.tremendous.com/reference/core-introduction"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.tremendous.com/reference/core-introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -7,6 +7,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -81,6 +82,10 @@ type Authenticator struct {
 	pii       piiStore
 	piiReader piiSettingsReader
 	piiLog    LogLimiter
+
+	// Auth refusals of the HTTP middleware and the gRPC interceptor, by
+	// transport and reason (AuthSnapshot).
+	refusals authRefusals
 }
 
 // OnProjectInvalidate registers a callback invoked whenever a project ID is
@@ -248,10 +253,76 @@ func (a *Authenticator) InvalidateKey(cacheKey string) {
 	}
 }
 
+// projectInvalidationMessage is the structured JSON wire payload published on
+// fi:project:invalidate. Legacy single-ID plain-string payloads are also
+// accepted by parseProjectInvalidation for rolling-upgrade compatibility.
+type projectInvalidationMessage struct {
+	ProjectID      string   `json:"project_id,omitempty"`
+	ProjectIDs     []string `json:"project_ids,omitempty"`
+	OrganizationID string   `json:"organization_id,omitempty"`
+	WorkspaceID    string   `json:"workspace_id,omitempty"`
+}
+
+func parseProjectInvalidation(payload string) (orgID, workspaceID string, projectIDs []string, ok bool) {
+	trimmed := strings.TrimSpace(payload)
+	if trimmed == "" {
+		return "", "", nil, false
+	}
+	if !strings.HasPrefix(trimmed, "{") {
+		return "", "", []string{trimmed}, true
+	}
+	var msg projectInvalidationMessage
+	if err := json.Unmarshal([]byte(trimmed), &msg); err != nil {
+		return "", "", nil, false
+	}
+	seen := make(map[string]struct{}, len(msg.ProjectIDs)+1)
+	appendID := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		projectIDs = append(projectIDs, id)
+	}
+	appendID(msg.ProjectID)
+	for _, id := range msg.ProjectIDs {
+		appendID(id)
+	}
+	orgID = strings.TrimSpace(msg.OrganizationID)
+	workspaceID = strings.TrimSpace(msg.WorkspaceID)
+	if len(projectIDs) == 0 && orgID == "" {
+		return "", "", nil, false
+	}
+	return orgID, workspaceID, projectIDs, true
+}
+
+func (a *Authenticator) invalidateProjects(orgID string, projectIDs []string) int {
+	if a == nil {
+		return 0
+	}
+	touched := a.cache.invalidateProjectIDs(orgID, projectIDs)
+	if touched > 0 {
+		a.logger().Debug("deleted projects evicted from cache",
+			"org_id", orgID, "project_count", len(projectIDs), "entries", touched)
+	}
+	if a.onProjectInvalidate != nil {
+		for _, pid := range projectIDs {
+			if pid != "" {
+				a.onProjectInvalidate(pid)
+			}
+		}
+	}
+	return touched
+}
+
 // WatchRevocations evicts cache entries on two Redis channels: fi:auth:revoke
-// (payload = cache key) drops the whole entry; fi:project:invalidate
-// (payload = project_id) drops that mapping from every entry. Blocks until ctx
-// is cancelled; no-op if Redis is unconfigured.
+// (payload = cache key) drops the whole entry; fi:project:invalidate (JSON
+// batch carrying organization_id, optional workspace_id and project_ids, or a
+// legacy plain project_id) advances the org's project generation and drops
+// those mappings. Blocks until ctx is cancelled; no-op if Redis is unconfigured.
 func (a *Authenticator) WatchRevocations(ctx context.Context) {
 	if a == nil || a.rdb == nil {
 		return
@@ -270,13 +341,12 @@ func (a *Authenticator) WatchRevocations(ctx context.Context) {
 				a.InvalidateKey(msg.Payload)
 				a.log.Debug("revoked key evicted from cache", "cache_key", msg.Payload[:min(len(msg.Payload), 8)]+"…")
 			case projectInvalidateChannel:
-				if n := a.cache.evictProjectID(msg.Payload); n > 0 {
-					a.log.Debug("deleted project evicted from cache",
-						"project_id", msg.Payload, "entries", n)
+				orgID, _, projectIDs, valid := parseProjectInvalidation(msg.Payload)
+				if !valid {
+					a.logger().Warn("ignoring malformed project invalidation payload")
+					continue
 				}
-				if a.onProjectInvalidate != nil {
-					a.onProjectInvalidate(msg.Payload)
-				}
+				a.invalidateProjects(orgID, projectIDs)
 			}
 		case <-ctx.Done():
 			return
@@ -438,12 +508,17 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 		}
 	}
 
+	// Capture the organization's project generation before querying PG so an
+	// invalidation for this org fences stale in-flight lookups without disturbing
+	// unrelated organizations.
+	epoch := a.cache.projectEpoch(result.OrgID)
+
 	// Batch resolve from PG read pool
 	lookup, err := resolveProjectsTyped(ctx, resolver, result.OrgID, result.WorkspaceID, missing)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProjectResolutionUnavailable, err)
 	}
-	if !a.publishProjectLookup(cacheKey, result, lookup) {
+	if !a.publishProjectLookup(cacheKey, result, lookup, epoch) {
 		return &ProjectAuthChangedError{}
 	}
 
@@ -467,7 +542,7 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 		if err != nil {
 			return fmt.Errorf("%w: typed project lookup on the writer: %w", ErrProjectResolutionUnavailable, err)
 		}
-		if !a.publishProjectLookup(cacheKey, result, lookupFromTyped(found, foundByType)) {
+		if !a.publishProjectLookup(cacheKey, result, lookupFromTyped(found, foundByType), epoch) {
 			return &ProjectAuthChangedError{}
 		}
 		_, typeScoped := resolver.(typeScopedProjectResolver)
@@ -498,17 +573,26 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 		if isReservedProjectName(name) {
 			continue
 		}
-		// Deduplicate only within this authenticated result. A fresh request
-		// must not inherit an old in-flight create after same-scope replacement.
+		// Deduplicate only within this authenticated result and project generation.
+		// A fresh request must not inherit an old in-flight create after same-scope
+		// replacement or a project invalidation for this organization.
 		sfKey := strings.Join(
-			[]string{cacheKey, fmt.Sprintf("%p", result), result.OrgID, result.WorkspaceID, name, ProjectTypeObserve}, "\x00",
+			[]string{
+				cacheKey,
+				fmt.Sprintf("%p", result),
+				fmt.Sprintf("%d:%d", epoch.org, epoch.global),
+				result.OrgID,
+				result.WorkspaceID,
+				name,
+				ProjectTypeObserve,
+			}, "\x00",
 		)
 		val, err, _ := a.sfProj.Do(sfKey, func() (any, error) {
 			return getOrCreateObserveProject(ctx, resolver, result.OrgID, result.WorkspaceID, name)
 		})
-		// A stale authentication result must not acknowledge a permanent drop
-		// either. Retry under the current key scope before classifying the name.
-		if a.cache.projectEntry(cacheKey, result) == nil {
+		// A stale authentication result or invalidated project generation must not
+		// acknowledge a permanent drop either. Retry under the current scope.
+		if a.cache.projectEntry(cacheKey, result) == nil || !a.cache.projectEpochMatches(result.OrgID, epoch) {
 			return &ProjectAuthChangedError{}
 		}
 		if err != nil {
@@ -526,15 +610,17 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 		}
 		project := val.(createdProject)
 		id := project.id
-		if project.piiKnown && !a.recordProjectPIIRedaction(cacheKey, result, map[string]bool{id: project.piiRedaction}) {
-			return &ProjectAuthChangedError{}
-		}
 		// GetOrCreateProject returns the Observe project of that name, new
-		// or existing. Its type goes in before its name, so a project id
-		// found through the map already has its type.
-		a.recordProjectTypes(cacheKey, result, map[string]string{id: ProjectTypeObserve})
+		// or existing. Record PII settings and type before the name atomically
+		// under the project generation fence.
 		created := map[string]string{name: id}
-		if !a.cache.addProjectsScoped(cacheKey, result, created) {
+		if !a.cache.publishForProjectEpoch(cacheKey, result, epoch, func() bool {
+			if project.piiKnown && !result.SetProjectPIIRedactionInWorkspace(result.WorkspaceID, map[string]bool{id: project.piiRedaction}) {
+				return false
+			}
+			result.SetProjectTypesInWorkspace(result.WorkspaceID, map[string]string{id: ProjectTypeObserve})
+			return result.SetProjectsInWorkspace(result.WorkspaceID, created)
+		}) {
 			return &ProjectAuthChangedError{}
 		}
 	}
@@ -570,16 +656,20 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 // cache entry: settings, then types, then the projects by type, then the
 // names, so a project id found through the map already has its setting and
 // type. A false answer means the authenticated cache entry disappeared or was
-// replaced meanwhile.
-func (a *Authenticator) publishProjectLookup(cacheKey string, result *ResolveResult, l projectLookup) bool {
-	if !a.recordProjectPIIRedaction(cacheKey, result, l.piiRedaction) {
-		return false
-	}
-	a.recordProjectTypes(cacheKey, result, l.types)
-	if len(l.byType) > 0 && !a.cache.addTypedProjectsScoped(cacheKey, result, l.byType) {
-		return false
-	}
-	return a.cache.addProjectsScoped(cacheKey, result, l.ids)
+// replaced, or the organization's project generation advanced meanwhile.
+func (a *Authenticator) publishProjectLookup(cacheKey string, result *ResolveResult, l projectLookup, epoch projectEpoch) bool {
+	return a.cache.publishForProjectEpoch(cacheKey, result, epoch, func() bool {
+		if len(l.piiRedaction) > 0 && !result.SetProjectPIIRedactionInWorkspace(result.WorkspaceID, l.piiRedaction) {
+			return false
+		}
+		if len(l.types) > 0 {
+			result.SetProjectTypesInWorkspace(result.WorkspaceID, l.types)
+		}
+		if len(l.byType) > 0 && !result.SetTypedProjectsInWorkspace(result.WorkspaceID, l.byType) {
+			return false
+		}
+		return result.SetProjectsInWorkspace(result.WorkspaceID, l.ids)
+	})
 }
 
 // createdProject is the project an auto-create returned, new or existing, and
