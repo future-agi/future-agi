@@ -204,7 +204,8 @@ def test_rejects_raw_secret_in_target_ref():
 def test_rejects_raw_secret_in_free_text():
     case = _enabled_case()
     case["notes"] = "debug token sk-abcdef1234567890 do not ship"
-    _err(lambda: validate_manifest(_doc([case])), "raw_secret_material")
+    err = _err(lambda: validate_manifest(_doc([case])), "raw_secret_material")
+    assert "sk-abc" not in err.message
 
 
 def test_rejects_api_key_in_secret_ref_key():

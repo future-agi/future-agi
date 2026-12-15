@@ -10,9 +10,9 @@
 # (config_ref + config_sha256), declared secret_ref_set, and an
 # authorization block with automated_production_calls: approved.
 #
-# Note: the plan names this a 25-agent campaign; the matrix lists 26 rows.
-# All 26 are recorded here so the count discrepancy is explicit rather than
-# silently dropped — confirm the intended 25th entry when materializing.
+# Note: the plan names this a 25-agent campaign and the matrix lists 26 rows,
+# but this suite records 23 entries. Reconcile the missing rows against the
+# matrix when materializing; do not assume the counts agree.
 
 version: 1
 suite_key: production_agents_v1

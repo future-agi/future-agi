@@ -201,12 +201,13 @@ def _iter_strings(value: Any, path: str) -> Iterator[tuple[str, str]]:
 
 def _assert_no_secret_material(value: Any, where: str) -> None:
     for path, s in _iter_strings(value, where):
-        m = _SECRET_MATERIAL_RE.search(s)
-        if m:
+        # Never echo the match: it would copy part of the credential into
+        # logs and API error bodies.
+        if _SECRET_MATERIAL_RE.search(s):
             _fail(
                 "raw_secret_material",
                 path,
-                f"string contains credential-like material ({m.group(0)[:16]}...); "
+                "string contains credential-like material; "
                 "use platform-vault secret_ref_set entries",
             )
 
