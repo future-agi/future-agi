@@ -39,6 +39,7 @@ from simulate.services.agent_contracts import (
 from simulate.services.agent_setup import AgentStoreError, store_agent
 from simulate.services.alk_simulate_ingestion import (
     HOSTED_HARNESS_RESULT_SINK,
+    RESULT_SINK_KEY,
     ALKSimulateIngestionError,
     append_alk_sim_scenarios,
     create_alk_sim_call_execution_batch,
@@ -762,6 +763,12 @@ def create_selected_harness_run(
             )
 
     with transaction.atomic():
+        from simulate.services.harness_usage import (
+            admit_harness_call_run,
+            lock_org_usage_admission,
+        )
+
+        lock_org_usage_admission(str(environment.organization_id))
         try:
             environment = HostedHarnessJob.no_workspace_objects.select_for_update().get(
                 id=environment.id
@@ -791,6 +798,9 @@ def create_selected_harness_run(
         existing = same_key.first()
         if existing is not None and _replayed_run(existing, environment, request):
             return existing, False
+        admit_harness_call_run(
+            environment, as_harness_error=True, lock_already_held=True
+        )
         idempotency_digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
         resolved = resolve_run_pins(
             environment,
@@ -3114,7 +3124,18 @@ def rerun_calls_in_run(
         # The re-run keeps its run's versions, so this needs no lock.
         values_gate(effective_runtime(pinned, _side_row(pinned.agent_version_id)))
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
+        from simulate.services.harness_usage import (
+            admit_harness_call_run,
+            is_cloud_billing_active,
+            lock_org_usage_admission,
+        )
+
+        lock_org_usage_admission(str(test_execution.run_test.organization_id))
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+            .select_related("environment")
+            .get(id=job_id)
+        )
         execution = TestExecution.no_workspace_objects.select_for_update().get(
             id=test_execution.id
         )
@@ -3130,7 +3151,12 @@ def rerun_calls_in_run(
                 "this run is still running or grading; re-run its calls once it finishes",
                 status_code=409,
             )
-        from simulate.services.harness_usage import is_cloud_billing_active
+        admit_harness_call_run(
+            job.environment or job,
+            as_harness_error=True,
+            exclude_job_id=job.id,
+            lock_already_held=True,
+        )
 
         # An in-run rerun of chosen calls at or over the limit is refused.
         if job.max_credits is not None and is_cloud_billing_active():
@@ -3369,9 +3395,16 @@ def resume_run(
         )
 
     with transaction.atomic():
+        from simulate.services.harness_usage import (
+            admit_harness_call_run,
+            lock_org_usage_admission,
+        )
+
+        lock_org_usage_admission(str(initial_job.organization_id))
         job = (
             HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
             .select_related(
+                "environment",
                 "agent_version",
                 "environment_version",
                 "suite_version",
@@ -3385,6 +3418,12 @@ def resume_run(
         check = check_resume(execution, job)
         if isinstance(check, ResumeRefused):
             raise HostedHarnessError(check.code, check.message, status_code=409)
+        admit_harness_call_run(
+            job.environment or job,
+            as_harness_error=True,
+            exclude_job_id=job.id,
+            lock_already_held=True,
+        )
 
         # A resume runs on the versions the run used, never on others.
         gone = [
@@ -4413,11 +4452,27 @@ def _register_attempt(
             ]
         )
         if job.test_execution_id:
-            TestExecution.no_workspace_objects.filter(id=job.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.RUNNING,
-                completed_at=None,
-                error_reason=None,
+            execution = (
+                TestExecution.no_workspace_objects.select_for_update()
+                .filter(id=job.test_execution_id)
+                .first()
             )
+            if execution is not None:
+                execution.status = TestExecution.ExecutionStatus.RUNNING
+                execution.completed_at = None
+                execution.error_reason = None
+                execution.execution_metadata = with_result_sink(
+                    execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+                )
+                execution.save(
+                    update_fields=[
+                        "status",
+                        "completed_at",
+                        "error_reason",
+                        "execution_metadata",
+                        "updated_at",
+                    ]
+                )
 
     base = endpoint_base_url.rstrip("/")
     prefix = f"{base}/simulate/api/harness/attempts/{attempt.id}"
@@ -5805,6 +5860,17 @@ def begin_scenarios(
     if job.test_execution_id:
         unlinked = [item for item in registrations if item.call_execution_id is None]
         if not unlinked:
+            with transaction.atomic():
+                execution = TestExecution.no_workspace_objects.select_for_update().get(
+                    id=job.test_execution_id
+                )
+                if (execution.execution_metadata or {}).get(
+                    RESULT_SINK_KEY
+                ) != HOSTED_HARNESS_RESULT_SINK:
+                    execution.execution_metadata = with_result_sink(
+                        execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+                    )
+                    execution.save(update_fields=["execution_metadata", "updated_at"])
             return _begin_response(job, registrations)
         # A chat "add scenarios" follow-up appends the new personas' calls to the existing
         # execution: extend its scenario set, create only the missing calls (the batch is

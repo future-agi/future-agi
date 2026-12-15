@@ -182,6 +182,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    limit_to_readable_workspace,
     reads_no_workspace_rows,
 )
 from tfc.utils.db_deadlock import DEADLOCK_PARTIAL_RETRY_MESSAGE, is_deadlock
@@ -1474,6 +1475,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             # Get UI data if provided
             prompt_config = request.data.get("prompt_config", [])
+            if not isinstance(prompt_config, list) or not prompt_config:
+                return self._gm.bad_request(
+                    "prompt_config is required and must be a non-empty list."
+                )
             prompt_name = request.data.get("name", "")
             is_draft = request.data.get("is_draft", True)
             variable_names = request.data.get("variable_names", {})
@@ -2062,12 +2067,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         Get the current status and results of a template run
         """
         try:
+            organization = getattr(request, "organization", None)
             template = get_object_or_404(
-                PromptTemplate.objects.filter(
-                    id=pk,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
+                limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        id=pk,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
                 )
             )
 
@@ -2080,10 +2089,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             executions = list(
                 PromptVersion.objects.filter(
                     original_template=parent_template,
-                    original_template__organization=getattr(
-                        request, "organization", None
-                    )
-                    or request.user.organization,
+                    original_template__organization=organization,
                     deleted=False,
                 ).order_by("-is_default", "-created_at")
             )
@@ -5019,10 +5025,9 @@ class PromptHistoryExecutionViewSet(
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        organization = (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return PromptVersion.no_workspace_objects.none()
         queryset = (
             PromptVersion.no_workspace_objects.select_related(
                 "original_template",
@@ -5108,13 +5113,17 @@ class PromptHistoryExecutionViewSet(
             queryset = self.filter_queryset(self.get_queryset())
             template_id = request.query_params.get("template_id")
 
+            organization = getattr(request, "organization", None)
             if (
                 template_id
-                and not PromptTemplate.objects.filter(
-                    id=template_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
+                and not limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        id=template_id,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
                 ).exists()
             ):
                 return self._gm.bad_request(get_error_message("TEMPLATE_NOT_EXISTS"))

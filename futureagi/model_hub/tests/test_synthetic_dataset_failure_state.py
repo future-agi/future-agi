@@ -121,10 +121,11 @@ def test_create_synthetic_dataset_marks_columns_and_cells_failed_on_error(
 
 
 def test_create_synthetic_dataset_view_does_not_swallow_dispatch_failure(
-    auth_client, organization, workspace, user
+    auth_client, organization, workspace, user, monkeypatch
 ):
     """If task dispatch raises, the create endpoint returns 500 and marks the
     dataset's running columns and cells as failed instead of returning 200."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     payload = {
         "dataset": {
             "name": f"synth-dispatch-fail-{uuid.uuid4().hex[:8]}",

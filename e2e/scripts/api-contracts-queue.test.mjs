@@ -340,7 +340,10 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
   const regen = jobs['frontend-contracts-regen'];
   const generate = backend.steps.find(step => step.id === 'swagger');
   const check = backend.steps.find(step => step.name === 'Check generated Swagger schema');
-  assert.equal(check.run.trim(), 'git diff --exit-code api_contracts/openapi/swagger.json');
+  assert.match(check.run, /git diff --exit-code api_contracts\/openapi\/swagger\.json/);
+  assert.equal(check.env.STRICT_CONTRACT_CHECK, '${{ needs.changes.outputs.strict_swagger_check }}');
+  const mcpCheck = backend.steps.find(step => step.name === 'Check generated MCP tool manifest');
+  assert.equal(mcpCheck.env.STRICT_CONTRACT_CHECK, '${{ needs.changes.outputs.strict_mcp_check }}');
   assert.equal(backend.steps.indexOf(check), backend.steps.indexOf(generate) + 1);
   assert.equal(backend.outputs.swagger_stale, '${{ steps.swagger.outputs.stale }}');
 
@@ -391,7 +394,7 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
 
   // The regen job runs only then, after the backend job, and never decides the verdict.
   assert.deepEqual(regen.needs, ['changes', 'backend-contracts']);
-  assert.equal(regen.if, "always() && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository");
+  assert.equal(regen.if, "always() && needs.backend-contracts.result == 'failure' && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository");
   assert.ok(!jobs['contracts-pass'].needs.includes('frontend-contracts-regen'));
   const download = regen.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
   assert.match(download.uses, /@[a-f0-9]{40} *$/);
@@ -413,4 +416,111 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
   // A failed generation fails the job instead of publishing an empty patch.
   assert.doesNotMatch(regenerate.run, /contracts:generate[^\n]*\|\| true/);
   assert.match(regenerate.run, /if ! yarn contracts:generate [^\n]*; then\n[^\n]*::error::[^\n]*\n\s*exit 1/);
+});
+
+test("pure backend PRs targeting dev relax committed-contract drift while swagger and mcp checks stay independently strict", t => {
+  const strict = jobs.changes.steps.find(step => step.id === "strict");
+  assert.ok(strict, "missing id: strict step in changes job");
+  assert.equal(jobs.changes.outputs.strict_contract_check, "${{ steps.strict.outputs.strict || 'true' }}");
+  assert.equal(jobs.changes.outputs.strict_swagger_check, "${{ steps.strict.outputs.strict_swagger || 'true' }}");
+  assert.equal(jobs.changes.outputs.strict_mcp_check, "${{ steps.strict.outputs.strict_mcp || 'true' }}");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "contract-strict-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const runGit = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  runGit("init", "-q");
+  runGit("config", "user.email", "test@example.com");
+  runGit("config", "user.name", "Test");
+  mkdirSync(path.join(dir, "futureagi/accounts/views"), { recursive: true });
+  mkdirSync(path.join(dir, "futureagi/mcp_server/catalog"), { recursive: true });
+  mkdirSync(path.join(dir, "api_contracts/openapi"), { recursive: true });
+  writeFileSync(path.join(dir, "futureagi/accounts/views/demo.py"), "x = 1\n");
+  writeFileSync(path.join(dir, "futureagi/mcp_server/catalog/tools.yaml"), "tools: []\n");
+  writeFileSync(path.join(dir, "api_contracts/openapi/swagger.json"), "{}\n");
+  runGit("add", ".");
+  runGit("commit", "-q", "-m", "base");
+  const baseSha = runGit("rev-parse", "HEAD");
+
+  writeFileSync(path.join(dir, "futureagi/accounts/views/demo.py"), "x = 2\n");
+  runGit("commit", "-q", "-am", "backend only");
+  const backendOnlySha = runGit("rev-parse", "HEAD");
+
+  runGit("checkout", "-q", "-b", "mcp-only", baseSha);
+  writeFileSync(path.join(dir, "futureagi/mcp_server/catalog/tools.yaml"), "tools: [a]\n");
+  runGit("commit", "-q", "-am", "mcp catalog only");
+  const mcpOnlySha = runGit("rev-parse", "HEAD");
+
+  runGit("checkout", "-q", "-b", "swagger-only", baseSha);
+  writeFileSync(path.join(dir, "api_contracts/openapi/swagger.json"), "{\"v\":2}\n");
+  runGit("commit", "-q", "-am", "touches swagger");
+  const contractSha = runGit("rev-parse", "HEAD");
+
+  const runStrict = (eventName, baseRef, headSha) => {
+    const out = path.join(dir, `out-${eventName}-${baseRef}-${headSha.slice(0, 7)}`);
+    writeFileSync(out, "");
+    const res = spawnSync("bash", ["-c", strict.run], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: eventName,
+        BASE_REF: baseRef,
+        BASE_SHA: baseSha,
+        HEAD_SHA: headSha,
+        GITHUB_OUTPUT: out,
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return Object.fromEntries(
+      readFileSync(out, "utf8")
+        .trim()
+        .split("\n")
+        .map(line => line.split("=")),
+    );
+  };
+
+  assert.deepEqual(runStrict("pull_request", "dev", backendOnlySha), {
+    strict: "false",
+    strict_swagger: "false",
+    strict_mcp: "false",
+  });
+  assert.deepEqual(runStrict("pull_request", "dev", mcpOnlySha), {
+    strict: "true",
+    strict_swagger: "false",
+    strict_mcp: "true",
+  });
+  assert.deepEqual(runStrict("pull_request", "dev", contractSha), {
+    strict: "true",
+    strict_swagger: "true",
+    strict_mcp: "false",
+  });
+  assert.deepEqual(runStrict("pull_request", "main", backendOnlySha), {
+    strict: "true",
+    strict_swagger: "true",
+    strict_mcp: "true",
+  });
+  assert.deepEqual(runStrict("merge_group", "dev", backendOnlySha), {
+    strict: "true",
+    strict_swagger: "true",
+    strict_mcp: "true",
+  });
+});
+
+test("api-contracts-sync.yml runs serialized on push to dev with pinned EE checkout and minimal permissions", () => {
+  const syncPath = ".github/workflows/api-contracts-sync.yml";
+  const syncSource = readFileSync(new URL(`../../${syncPath}`, import.meta.url), "utf8");
+  const syncWf = parse(syncSource);
+  assert.deepEqual(syncWf.on.push.branches, ["dev"]);
+  assert.equal(syncWf.concurrency.group, "api-contracts-sync-dev");
+  assert.equal(syncWf.concurrency["cancel-in-progress"], false);
+  assert.deepEqual(syncWf.permissions, { contents: "read" });
+  assert.deepEqual(syncWf.jobs.sync.permissions, { contents: "write", "pull-requests": "write" });
+  const apiEe = jobs["backend-contracts"].steps.find(step => step.uses?.includes("/.github/actions/checkout-ee@"));
+  const syncEe = syncWf.jobs.sync.steps.find(step => step.uses?.includes("/.github/actions/checkout-ee@"));
+  assert.equal(syncEe.uses, apiEe.uses);
+  for (const step of syncWf.jobs.sync.steps) {
+    if (typeof step.run === "string") {
+      assert.doesNotMatch(step.run, /\$\{\{/, `unsafe expression interpolation in step ${step.name}`);
+    }
+  }
 });

@@ -20,8 +20,9 @@ SUBPROTOCOL_PATHS = [
 @pytest.mark.parametrize("root_path", ["", "/api", "/api/"])
 @pytest.mark.parametrize("path", SUBPROTOCOL_PATHS)
 async def test_new_and_legacy_handshakes_deliver_the_same_scope(
-    path, root_path, monkeypatch
+    path, root_path, settings, monkeypatch
 ):
+    settings.WS_ALLOW_QUERY_TOKEN_AUTH = True
     user = object()
     identity = SimpleNamespace(token_id="id")
     scopes = []
@@ -63,8 +64,9 @@ async def test_new_and_legacy_handshakes_deliver_the_same_scope(
 @pytest.mark.parametrize("offer", [[], ["bearer.invalid"]], ids=["missing", "rejected"])
 @pytest.mark.parametrize("path", SUBPROTOCOL_PATHS)
 async def test_rejected_handshake_selects_the_protocol_then_closes(
-    path, offer, root_path, monkeypatch
+    path, offer, root_path, settings, monkeypatch
 ):
+    settings.WS_ALLOW_QUERY_TOKEN_AUTH = True
     inner = AsyncMock()
     middleware = JWTAuthMiddleware(inner)
     validate = AsyncMock(return_value=None)

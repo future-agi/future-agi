@@ -166,7 +166,13 @@ def update_persisted_account(org_id, gateway_account_id, patch):
         "strategy",
     ):
         if field in patch:
-            setattr(rec, field, patch[field])
+            if field == "scope":
+                raw_scope = patch[field]
+                if raw_scope is None or not str(raw_scope).strip():
+                    continue
+                setattr(rec, field, str(raw_scope).strip())
+            else:
+                setattr(rec, field, patch[field])
     models_changed = False
     if isinstance(patch.get("user_models"), list):
         rec.user_models = _normalize_model_ids(patch["user_models"])
@@ -412,7 +418,7 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "provider": rec.provider,
             "label": rec.label,
             "auth_type": rec.auth_type,
-            "scope": rec.scope,
+            "scope": (rec.scope or "").strip() or "personal",
             "owner_user_id": rec.owner_user_id,
             "models": effective_models,
             "user_models": user_models,

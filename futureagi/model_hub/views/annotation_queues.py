@@ -173,6 +173,7 @@ from tfc.utils.api_serializers import (
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     for_request_organization,
+    reads_every_workspace_of,
     reads_no_workspace_rows,
     withholds_workspace_rows,
     workspace_q,
@@ -3621,7 +3622,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         """
         request = getattr(self, "request", None)
         org = getattr(request, "organization", None)
-        if request is None or org is None:
+        if request is None or org is None or not hasattr(request, "workspace"):
             return queryset.none()
         workspace = getattr(request, "workspace", None)
         if workspace:
@@ -3641,11 +3642,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
             else:
                 queryset = queryset.filter(workspace=workspace)
-        elif not (
-            self._no_workspace_read_allowed(request)
-            and request.user.can_access_organization(org)
-        ):
-            # A legacy role on User is not an active organization membership.
+        elif not reads_every_workspace_of(request, org):
             return queryset.none()
 
         return queryset.filter(organization=org)
@@ -3823,6 +3820,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         below.
         """
         instance = self.get_object()
+        if not _can_configure_queue(instance, request):
+            return self._gm.forbidden_response(
+                "Only queue managers can archive a queue."
+            )
         self.perform_destroy(instance)
         return self._gm.success_response(
             {"deleted": True, "archived": True, "queue_id": str(instance.pk)}
@@ -3840,6 +3841,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             ).get(pk=pk)
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found or not archived.")
+
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response(
+                "Only queue managers can restore a queue."
+            )
 
         # Resets rule cadence so users don't get a flood of fires on the
         # first scheduler tick after restoring a long-archived queue.
@@ -3862,6 +3868,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         a typo'd request.
         """
         queue = self.get_object()
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response(
+                "Only queue managers can permanently delete a queue."
+            )
         data = request.validated_data
         if data.get("force") is not True:
             return self._gm.bad_request(
@@ -4004,7 +4014,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     @action(detail=True, methods=["post"], url_path="update-status")
     def update_status(self, request, pk=None):
         queue = self.get_object()
-        if not _is_queue_manager(queue, request.user):
+        if not _can_configure_queue(queue, request):
             return self._gm.forbidden_response(
                 "Only queue managers can change queue status."
             )
@@ -6034,7 +6044,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 code="add_items_deadline_exceeded",
             )
 
-    def _add_items_enumerated(self, request, queue, items_data, project_id=None):
+    def _add_items_enumerated(
+        self, request, queue, items_data, project_id=None, resolved=None
+    ):
         """Add QueueItems from an explicit list of (source_type, source_id) dicts.
 
         Resolves every source in one batched read per kind — scoped by *project_id* for
@@ -6048,12 +6060,25 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         organization = request.organization
         workspace = getattr(request, "workspace", None)
 
-        resolved = resolve_source_objects_bulk(
-            items_data,
-            project_id=project_id,
-            organization=organization,
-            workspace=workspace,
-        )
+        failed_types: set[str] = set()
+        if resolved is None:
+            resolved = resolve_source_objects_bulk(
+                items_data,
+                project_id=project_id,
+                organization=organization,
+                workspace=workspace,
+                failed_types=failed_types,
+            )
+
+        if failed_types:
+            return self._gm.custom_error_response(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                result=(
+                    "Could not resolve the selection right now — the source store "
+                    "is temporarily unavailable. Please retry."
+                ),
+                code="source_resolve_unavailable",
+            )
 
         duplicates = 0
         errors = []
