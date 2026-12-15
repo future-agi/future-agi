@@ -2021,9 +2021,37 @@ def _logged_call(row_id, organization_id, template_id):
 
 def _finish(ask_id) -> None:
     if not _results().filter(ask_id=ask_id, state=RESULT.PENDING).exists():
-        _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING).update(
+        updated = _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING).update(
             status=SimulateAsk.Status.FINISHED
         )
+        if updated:
+            _notify_ask_status(ask_id, SimulateAsk.Status.FINISHED)
+
+
+def _notify_ask_status(ask_id, status_value: str) -> None:
+    row = (
+        _asks()
+        .filter(id=ask_id)
+        .values("organization_id", "workspace_id", "selection")
+        .first()
+    )
+    if row is None:
+        return
+    selection = row["selection"] if isinstance(row["selection"], dict) else {}
+    run_ids = selection.get("run_ids") or []
+    from simulate.utils.websocket_notifications import (
+        EnvironmentUpdateResource,
+        schedule_environment_update,
+    )
+
+    schedule_environment_update(
+        organization_id=row["organization_id"],
+        workspace_id=row["workspace_id"],
+        resource=EnvironmentUpdateResource.RUN_ASK,
+        ask_id=ask_id,
+        test_execution_id=run_ids[0] if run_ids else None,
+        state=status_value,
+    )
 
 
 # --- stopping ---------------------------------------------------------------------------
@@ -2048,9 +2076,11 @@ def _stop_ask(ask_id, cause: str) -> str:
     """Stop a running ask with ``cause``, and return the cause it now stands on.
     Only a running ask changes: a stopped ask keeps its first cause, and a finished
     ask stays finished."""
-    _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING).update(
+    updated = _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING).update(
         status=SimulateAsk.Status.STOPPED, stop_cause=cause
     )
+    if updated:
+        _notify_ask_status(ask_id, SimulateAsk.Status.STOPPED)
     return _asks().filter(id=ask_id).values_list("stop_cause", flat=True).first() or ""
 
 

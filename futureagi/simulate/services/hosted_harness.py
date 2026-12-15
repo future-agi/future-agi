@@ -64,6 +64,10 @@ from simulate.services.scoring_status import (
 )
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import is_worker_subject
+from simulate.utils.websocket_notifications import (
+    EnvironmentUpdateResource,
+    schedule_environment_update,
+)
 from tracer.services.observability_switch import (
     ObservabilityRefused,
     refusal_body,
@@ -3659,6 +3663,28 @@ def fail_unscheduled_run(run: HostedHarnessJob) -> bool:
                 completed_at=timezone.now(),
                 error_reason=failure["message"],
             )
+        if failed and run.fix_run_id is None and run.verify_of_id is None:
+            schedule_environment_update(
+                organization_id=run.organization_id,
+                workspace_id=run.workspace_id,
+                resource=EnvironmentUpdateResource.HARNESS_JOB,
+                environment_id=run.environment_id or run.id,
+                job_id=run.id,
+                run_test_id=run.run_test_id,
+                test_execution_id=run.test_execution_id,
+                state=HostedHarnessJob.State.FAILED,
+                stage="failed",
+            )
+            if run.test_execution_id:
+                schedule_environment_update(
+                    organization_id=run.organization_id,
+                    workspace_id=run.workspace_id,
+                    resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                    environment_id=run.environment_id or run.id,
+                    run_test_id=run.run_test_id,
+                    test_execution_id=run.test_execution_id,
+                    state=TestExecution.ExecutionStatus.FAILED,
+                )
     return bool(failed)
 
 
@@ -6335,6 +6361,18 @@ def fail_unscheduled(job: HostedHarnessJob, message: str) -> datetime | None:
             "message": message,
         },
     )
+    if marked and job.fix_run_id is None and job.verify_of_id is None:
+        schedule_environment_update(
+            organization_id=job.organization_id,
+            workspace_id=job.workspace_id,
+            resource=EnvironmentUpdateResource.HARNESS_JOB,
+            environment_id=job.environment_id or job.id,
+            job_id=job.id,
+            run_test_id=job.run_test_id,
+            test_execution_id=job.test_execution_id,
+            state=HostedHarnessJob.State.FAILED,
+            stage="failed",
+        )
     return now if marked else None
 
 
@@ -6436,10 +6474,30 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
                 status=TestExecution.ExecutionStatus.EVALUATING, error_reason=None
             )
             settle_run_after_commit(job.test_execution_id)
+            if job.fix_run_id is None and job.verify_of_id is None:
+                schedule_environment_update(
+                    organization_id=job.organization_id,
+                    workspace_id=job.workspace_id,
+                    resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                    environment_id=job.environment_id or job.id,
+                    run_test_id=job.run_test_id,
+                    test_execution_id=job.test_execution_id,
+                    state=TestExecution.ExecutionStatus.EVALUATING,
+                )
         else:
             in_transport.update(
                 status=execution_status, completed_at=now, error_reason=None
             )
+            if job.fix_run_id is None and job.verify_of_id is None:
+                schedule_environment_update(
+                    organization_id=job.organization_id,
+                    workspace_id=job.workspace_id,
+                    resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                    environment_id=job.environment_id or job.id,
+                    run_test_id=job.run_test_id,
+                    test_execution_id=job.test_execution_id,
+                    state=execution_status,
+                )
             from simulate.services.harness_usage import finalize_run_cost
 
             transaction.on_commit(partial(finalize_run_cost, job.id), robust=True)
@@ -6449,6 +6507,16 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
         completed_at=now,
         error_reason=message if job.state == HostedHarnessJob.State.FAILED else None,
     )
+    if job.fix_run_id is None and job.verify_of_id is None:
+        schedule_environment_update(
+            organization_id=job.organization_id,
+            workspace_id=job.workspace_id,
+            resource=EnvironmentUpdateResource.SIMULATION_RUN,
+            environment_id=job.environment_id or job.id,
+            run_test_id=job.run_test_id,
+            test_execution_id=job.test_execution_id,
+            state=execution_status,
+        )
     from simulate.services.harness_usage import finalize_run_cost
 
     transaction.on_commit(partial(finalize_run_cost, job.id), robust=True)
@@ -6561,13 +6629,45 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
         # A queryset update bypasses ``auto_now``, so the content timestamp is set
         # explicitly here: scenarios finishing is exactly the kind of progress the
         # environments list means by "last updated".
-        HostedHarnessJob.no_workspace_objects.filter(id=locked_job.id).exclude(
+        moved_job = HostedHarnessJob.no_workspace_objects.filter(id=locked_job.id).exclude(
             completed_count=scenario_completed, failed_count=scenario_failed
         ).update(
             completed_count=scenario_completed,
             failed_count=scenario_failed,
             content_updated_at=timezone.now(),
         )
+        if locked_job.fix_run_id is None and locked_job.verify_of_id is None:
+            schedule_environment_update(
+                organization_id=locked_job.organization_id,
+                workspace_id=locked_job.workspace_id,
+                resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                environment_id=locked_job.environment_id or locked_job.id,
+                run_test_id=locked_job.run_test_id,
+                test_execution_id=locked_job.test_execution_id,
+                state=(
+                    TestExecution.ExecutionStatus.EVALUATING
+                    if (
+                        execution_state is not None
+                        and execution_state["status"] in TRANSPORT_RUN_STATUSES
+                        and calls_completed > 0
+                        and (execution_state["total_calls"] or 0) > 0
+                        and terminal_calls >= int(execution_state["total_calls"])
+                    )
+                    else (execution_state["status"] if execution_state else None)
+                ),
+            )
+            if moved_job:
+                schedule_environment_update(
+                    organization_id=locked_job.organization_id,
+                    workspace_id=locked_job.workspace_id,
+                    resource=EnvironmentUpdateResource.HARNESS_JOB,
+                    environment_id=locked_job.environment_id or locked_job.id,
+                    job_id=locked_job.id,
+                    run_test_id=locked_job.run_test_id,
+                    test_execution_id=locked_job.test_execution_id,
+                    state=locked_job.state,
+                    stage=locked_job.current_stage,
+                )
 
 
 def _keep_accepted_cancel(attempt: HostedHarnessAttempt) -> bool:

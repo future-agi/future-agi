@@ -92,8 +92,18 @@ class FitProgress:
     so the page can read it (`fit_progress`) while the fit request is still running. Without an
     id nothing is kept."""
 
-    def __init__(self, key: str | None):
+    def __init__(
+        self,
+        key: str | None,
+        *,
+        organization_id: Any = None,
+        workspace_id: Any = None,
+        progress_id: str | None = None,
+    ):
         self.key = key
+        self.organization_id = organization_id
+        self.workspace_id = workspace_id
+        self.progress_id = progress_id
         self.steps = [
             {"key": step, "label": label, "state": "pending", "detail": None}
             for step, label in FIT_STEPS
@@ -106,9 +116,20 @@ class FitProgress:
 
     @classmethod
     def for_request(
-        cls, organization: Organization, progress_id: str | None
+        cls,
+        organization: Organization,
+        progress_id: str | None,
+        *,
+        workspace: Any = None,
     ) -> "FitProgress":
-        return cls(_progress_key(organization, progress_id) if progress_id else None)
+        if not progress_id:
+            return cls(None)
+        return cls(
+            _progress_key(organization, progress_id),
+            organization_id=organization.id,
+            workspace_id=getattr(workspace, "id", None),
+            progress_id=progress_id,
+        )
 
     def state(self) -> dict[str, Any]:
         running = next((s for s in self.steps if s["state"] == "running"), None)
@@ -122,7 +143,22 @@ class FitProgress:
 
     def _save(self) -> None:
         if self.key:
-            cache.set(self.key, self.state(), _PROGRESS_SECONDS)
+            current_state = self.state()
+            cache.set(self.key, current_state, _PROGRESS_SECONDS)
+            if self.organization_id is not None and self.progress_id:
+                from simulate.utils.websocket_notifications import (
+                    EnvironmentUpdateResource,
+                    notify_environment_update,
+                )
+
+                notify_environment_update(
+                    organization_id=self.organization_id,
+                    workspace_id=self.workspace_id,
+                    resource=EnvironmentUpdateResource.RELEASE_FIT,
+                    progress_id=self.progress_id,
+                    state="failed" if current_state["failed"] else "running",
+                    stage=current_state["current"],
+                )
 
     def _mark(self, step: str, state: str, detail: str | None) -> None:
         for one in self.steps:

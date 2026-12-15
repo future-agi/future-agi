@@ -1311,6 +1311,9 @@ def create_alk_sim_test_execution(
             organization_id=str(run_test.organization_id),
             run_test_id=str(run_test.id),
             test_execution_id=str(test_execution.id),
+            workspace_id=run_test.workspace_id,
+            status=str(test_execution.status),
+            publish_environment=True,
         )
     except Exception:
         logger.exception(
@@ -1684,6 +1687,10 @@ def ingest_alk_sim_result(
             organization_id=str(organization.id),
             run_test_id=str(call_execution.test_execution.run_test_id),
             test_execution_id=str(call_execution.test_execution_id),
+            workspace_id=call_execution.test_execution.run_test.workspace_id,
+            call_execution_id=str(call_execution.id),
+            status=str(call_execution.status),
+            publish_environment=True,
         )
     except Exception:
         logger.exception(

@@ -118,3 +118,15 @@ def epoch_updates_group(organization_id) -> str:
     """Return the Channels group name carrying Epoch updates for ``organization_id``."""
 
     return f"epoch_updates_{organization_id}"
+
+
+def environment_updates_group(organization_id, workspace_id=None) -> str:
+    """Return the Channels group name carrying Environment status updates.
+
+    Scoped to ``(organization_id, workspace_id)`` when ``workspace_id`` is set;
+    unscoped rows (``workspace_id is None``) publish to the organization group.
+    """
+
+    if workspace_id is not None:
+        return f"env_updates_{organization_id}_{workspace_id}"
+    return f"env_updates_{organization_id}"

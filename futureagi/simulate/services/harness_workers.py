@@ -536,9 +536,9 @@ def record_call_workers(
 ) -> WorkerTimeline | None:
     """Keep one call's worker timeline on the call and return it; None when it has no worker or hand-off to keep.
     `attempt` is the reset time of the attempt the read was scheduled for, read before anything else."""
-    call = CallExecution.objects.select_related("test_execution").get(
-        id=call_execution_id
-    )
+    call = CallExecution.objects.select_related(
+        "test_execution", "test_execution__run_test"
+    ).get(id=call_execution_id)
     # The attempt this read is for, fixed before any read: a rerun during the trace or span read is never this one.
     reset = (
         attempt_reset(call.id)
@@ -674,4 +674,19 @@ def record_call_workers(
 
     if locked_call_metadata_update(call.id, keep) is None:
         return None
+    from simulate.utils.websocket_notifications import (
+        EnvironmentUpdateResource,
+        schedule_environment_update,
+    )
+
+    run_test = call.test_execution.run_test
+    schedule_environment_update(
+        organization_id=run_test.organization_id,
+        workspace_id=run_test.workspace_id,
+        resource=EnvironmentUpdateResource.SIMULATION_RUN,
+        run_test_id=run_test.id,
+        test_execution_id=call.test_execution_id,
+        call_execution_id=call.id,
+        state=str(call.status),
+    )
     return kept[-1] if kept else timeline
