@@ -43,6 +43,9 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     files = serializers.ListField(child=serializers.CharField(), required=False)
     calls = serializers.IntegerField(required=False)
     limit = serializers.IntegerField(required=False)
+    provider_failure = serializers.ChoiceField(
+        choices=("provider_busy", "provider_refused"), required=False
+    )
 
 
 class AgentVersionSkillSelectorResponseSerializer(serializers.Serializer):
@@ -84,6 +87,7 @@ class VersionCheckFields(serializers.Serializer):
     check_started_at = serializers.SerializerMethodField()
     environments_count = serializers.SerializerMethodField()
     reading_environment = serializers.SerializerMethodField()
+    no_code_changes_from = serializers.SerializerMethodField()
 
     def _runtime(self, obj):
         return (self.context.get("runtimes") or {}).get(obj.id)
@@ -129,6 +133,22 @@ class VersionCheckFields(serializers.Serializer):
         from simulate.services.agent_version_steps import check_failure
 
         return check_failure(self._runtime(obj))
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_no_code_changes_from(self, obj) -> int | None:
+        runtime = self._runtime(obj)
+        found = (
+            (runtime.agent_payload or {}).get("no_code_changes_from")
+            if runtime
+            else None
+        )
+        return (
+            int(found)
+            if isinstance(found, int) and not isinstance(found, bool)
+            else None
+        )
 
     def get_environments_count(self, obj) -> int:
         return int((self.context.get("environments_count") or {}).get(obj.id, 0))
@@ -188,6 +208,7 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
             "check_started_at",
             "environments_count",
             "reading_environment",
+            "no_code_changes_from",
             "created_at",
             "updated_at",
         ]
@@ -334,6 +355,7 @@ class AgentVersionListResponseSerializer(
             "check_started_at",
             "environments_count",
             "reading_environment",
+            "no_code_changes_from",
             "source",
             "library_skills",
             "created_at",
