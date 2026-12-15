@@ -253,8 +253,16 @@ def call_recording_urls(call_execution: Any) -> set[str]:
     The call's own recording fields, and any URL held under a recording key
     of its provider data (``<provider>.recording``, ``recordings``,
     ``artifact.recording``, ``recordingUrl`` ...) or its metadata (hosted and
-    ALK recording artifacts, stereo recording URLs). Non-empty strings only.
+    ALK recording artifacts, stereo recording URLs), including JSON objects or
+    lists stored as strings. Non-empty strings only.
     """
+    from simulate.utils.recording_visibility import (
+        _MAX_TEXT_DEPTH,
+        _UNPARSABLE,
+        _URL_IN_TEXT,
+        _parsed_json_text,
+    )
+
     urls = {
         url.strip()
         for url in (
@@ -263,20 +271,28 @@ def call_recording_urls(call_execution: Any) -> set[str]:
         )
         if isinstance(url, str) and url.strip()
     }
-    stack = [
-        (getattr(call_execution, "provider_call_data", None), False),
-        (getattr(call_execution, "call_metadata", None), False),
+    stack: list[tuple[Any, bool, int]] = [
+        (getattr(call_execution, "provider_call_data", None), False, 0),
+        (getattr(call_execution, "call_metadata", None), False, 0),
     ]
     while stack:
-        item, under_recording = stack.pop()
+        item, under_recording, depth = stack.pop()
         if isinstance(item, str):
-            if under_recording and "://" in item and item.strip():
+            parsed = _parsed_json_text(item) if depth < _MAX_TEXT_DEPTH else _UNPARSABLE
+            if parsed is _UNPARSABLE:
+                if under_recording:
+                    urls.update(
+                        url.strip() for url in _URL_IN_TEXT.findall(item) if url.strip()
+                    )
+            elif parsed is not None:
+                stack.append((parsed, under_recording, depth + 1))
+            elif under_recording and "://" in item and item.strip():
                 urls.add(item.strip())
         elif isinstance(item, dict):
             for key, child in item.items():
-                stack.append((child, under_recording or _is_recording_key(key)))
+                stack.append((child, under_recording or _is_recording_key(key), depth))
         elif isinstance(item, (list, tuple)):
-            stack.extend((child, under_recording) for child in item)
+            stack.extend((child, under_recording, depth) for child in item)
     return urls
 
 
