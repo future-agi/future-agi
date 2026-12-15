@@ -137,6 +137,18 @@ def test_when_label_says_when_the_runtime_brings_the_actor_in(trigger, channel, 
 
 
 @pytest.mark.parametrize(
+    "channel",
+    [None, "audio_mix", "audio_handoff", "chat_message", "ivr"],
+)
+def test_trigger_options_always_label_matches_when_label(channel):
+    options = labels.trigger_options(["always"], channel)
+
+    assert options == [
+        {"value": "always", "label": labels.when_label({"kind": "always"}, channel)}
+    ]
+
+
+@pytest.mark.parametrize(
     "activation, said, kind",
     [
         ({"timeout_seconds": 5}, "Waits 5 s, then nothing is sent", "silent"),

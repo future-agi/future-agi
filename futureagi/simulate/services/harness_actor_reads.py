@@ -251,7 +251,7 @@ def _channel_options(
             "required_fields": required_fields(rules, channel),
             "cap_field": cap_field(channel),
             "label": channel_label(channel),
-            "trigger_options": trigger_options(trigger_kinds(rules, channel)),
+            "trigger_options": trigger_options(trigger_kinds(rules, channel), channel),
         }
         for channel, about in ways
     ]

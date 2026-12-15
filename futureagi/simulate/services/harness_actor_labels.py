@@ -114,10 +114,17 @@ class TriggerOption(TypedDict):
     label: str
 
 
-def trigger_options(kinds: list[str]) -> list[TriggerOption]:
+def trigger_options(
+    kinds: list[str], channel: str | None = None
+) -> list[TriggerOption]:
     """Each trigger kind with its label; a kind a later release adds reads by its name."""
     return [
-        {"value": kind, "label": TRIGGER_KIND_LABELS.get(kind, _kind_words(kind))}
+        {
+            "value": kind,
+            "label": when_label({"kind": "always"}, channel)
+            if kind == "always"
+            else TRIGGER_KIND_LABELS.get(kind, _kind_words(kind)),
+        }
         for kind in kinds
     ]
 
