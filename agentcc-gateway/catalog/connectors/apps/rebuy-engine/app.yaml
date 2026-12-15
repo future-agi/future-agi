@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rebuy-engine"
+version: "1.0.0"
+name: "Rebuy"
+description: "AI ecommerce personalization platform powering Smart Cart, post-purchase upsells, and rules."
+vendor:
+  name: "Rebuy Engine"
+  domains:
+    - "rebuyengine.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-personalization"
+  - "upsell"
+  - "smart-cart"
+tags:
+  - "smart-cart"
+  - "upsells"
+  - "recommendations"
+  - "dtc"
+docsUrl: "https://docs.rebuyengine.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rebuyengine.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

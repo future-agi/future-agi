@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stringdb-mcp"
+version: "1.0.0"
+name: "STRING Protein Network MCP"
+description: "Retrieve protein-protein interaction scores and GO functional enrichment via STRING MCP."
+vendor:
+  name: "STRING Consortium"
+  domains:
+    - "string-db.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "proteomics"
+  - "network-biology"
+  - "mcp"
+tags:
+  - "stringdb"
+  - "ppi"
+  - "enrichment"
+  - "mcp"
+docsUrl: "https://string-db.org/help/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://string-db.org/help/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

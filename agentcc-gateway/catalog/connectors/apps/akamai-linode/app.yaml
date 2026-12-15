@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "akamai-linode"
+version: "1.0.0"
+name: "Akamai Linode"
+description: "Manage Akamai Linode compute instances, LKE clusters, NodeBalancers, and StackScripts."
+vendor:
+  name: "Akamai Technologies"
+  domains:
+    - "linode.com"
+    - "akamai.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "kubernetes"
+  - "infrastructure"
+tags:
+  - "linode"
+  - "akamai"
+  - "lke"
+  - "nodebalancers"
+docsUrl: "https://techdocs.akamai.com/linode-api/reference/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://techdocs.akamai.com/linode-api/reference/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

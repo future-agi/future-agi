@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "power-bi"
+version: "1.0.0"
+name: "Microsoft Power BI"
+description: "Enterprise business intelligence reports, semantic models, and embedded capacity."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "powerbi.microsoft.com"
+    - "powerbi.com"
+    - "microsoft.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "reporting"
+  - "dashboards"
+tags:
+  - "power-bi"
+  - "dax"
+  - "semantic-models"
+  - "microsoft"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/power-bi"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/power-bi"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

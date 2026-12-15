@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.writer.com",
+    "sha256": "310d7fd42f70815e4acc81ae1b438687c34002d390d886b529d4cacc5673067d"
+  },
+  "tools": [
+    {
+      "name": "list_knowledge_graphs",
+      "title": "List Writer knowledge graphs",
+      "description": "Retrieve a paginated list of knowledge graphs from Writer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/graphs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum knowledge graphs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_knowledge_graph",
+      "title": "Get Writer knowledge graph",
+      "description": "Fetch full details for one Writer knowledge graph by knowledge_graph_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/graphs/{knowledge_graph_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "knowledge_graph_id": {
+            "type": "string",
+            "description": "Writer knowledge graph identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "knowledge_graph_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_knowledge_graph",
+      "title": "Create Writer knowledge graph",
+      "description": "Create a new knowledge graph record in Writer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/graphs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Knowledge Graph name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Graph purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_knowledge_graph",
+      "title": "Update Writer knowledge graph",
+      "description": "Update fields on an existing Writer knowledge graph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/graphs/{knowledge_graph_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "knowledge_graph_id": {
+            "type": "string",
+            "description": "Writer knowledge graph identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Knowledge Graph name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Graph purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "knowledge_graph_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_knowledge_graph",
+      "title": "Delete Writer knowledge graph",
+      "description": "Permanently delete a knowledge graph from Writer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/graphs/{knowledge_graph_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "knowledge_graph_id": {
+            "type": "string",
+            "description": "Writer knowledge graph identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "knowledge_graph_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_graph_files",
+      "title": "List Writer graph files",
+      "description": "Retrieve a paginated list of graph files from Writer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum graph files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_graph_file",
+      "title": "Get Writer graph file",
+      "description": "Fetch full details for one Writer graph file by graph_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{graph_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "graph_file_id": {
+            "type": "string",
+            "description": "Writer graph file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "graph_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_graph_file",
+      "title": "Create Writer graph file",
+      "description": "Create a new graph file record in Writer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "Document filename"
+          },
+          "content_type": {
+            "type": "string",
+            "description": "MIME type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "filename",
+          "content_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_graph_file",
+      "title": "Delete Writer graph file",
+      "description": "Permanently delete a graph file from Writer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/files/{graph_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "graph_file_id": {
+            "type": "string",
+            "description": "Writer graph file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "graph_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_writer_applications",
+      "title": "List Writer writer applications",
+      "description": "Retrieve a paginated list of writer applications from Writer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum writer applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_writer_application",
+      "title": "Get Writer writer application",
+      "description": "Fetch full details for one Writer writer application by writer_application_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/applications/{writer_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "writer_application_id": {
+            "type": "string",
+            "description": "Writer writer application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "writer_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_writer_application",
+      "title": "Create Writer writer application",
+      "description": "Create a new writer application record in Writer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "AI Studio app name"
+          },
+          "graph_id": {
+            "type": "string",
+            "description": "Attached Knowledge Graph ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_writer_application",
+      "title": "Update Writer writer application",
+      "description": "Update fields on an existing Writer writer application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/applications/{writer_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "writer_application_id": {
+            "type": "string",
+            "description": "Writer writer application identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "AI Studio app name"
+          },
+          "graph_id": {
+            "type": "string",
+            "description": "Attached Knowledge Graph ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "writer_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_style_snippets",
+      "title": "List Writer style snippets",
+      "description": "Retrieve a paginated list of style snippets from Writer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/snippets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum style snippets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_style_snippet",
+      "title": "Get Writer style snippet",
+      "description": "Fetch full details for one Writer style snippet by style_snippet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/snippets/{style_snippet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "style_snippet_id": {
+            "type": "string",
+            "description": "Writer style snippet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "style_snippet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_style_snippet",
+      "title": "Create Writer style snippet",
+      "description": "Create a new style snippet record in Writer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/snippets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shortcut": {
+            "type": "string",
+            "description": "Snippet key"
+          },
+          "snippet": {
+            "type": "string",
+            "description": "Approved brand copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "shortcut",
+          "snippet"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_style_snippet",
+      "title": "Update Writer style snippet",
+      "description": "Update fields on an existing Writer style snippet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/snippets/{style_snippet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "style_snippet_id": {
+            "type": "string",
+            "description": "Writer style snippet identifier"
+          },
+          "shortcut": {
+            "type": "string",
+            "description": "Snippet key"
+          },
+          "snippet": {
+            "type": "string",
+            "description": "Approved brand copy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "style_snippet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_palmyra_chat",
+      "title": "Run Writer Palmyra chat",
+      "description": "Execute enterprise chat completion with Palmyra X models and tools.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chat"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "palmyra-x-004 or palmyra-med"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Chat messages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_knowledge_graph",
+      "title": "Query Writer Knowledge Graph",
+      "description": "Ask a grounded question against an indexed Writer Knowledge Graph.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/graphs/question"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "graph_ids": {
+            "type": "array",
+            "description": "Knowledge Graph UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "question": {
+            "type": "string",
+            "description": "Natural language question"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.writer.com",
+        "required": [
+          "graph_ids",
+          "question"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

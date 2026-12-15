@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ai21-labs"
+version: "1.0.0"
+name: "AI21 Labs"
+description: "Enterprise Jamba LLMs, Maestro planning API, and grounded contextual answers."
+vendor:
+  name: "AI21 Labs"
+  domains:
+    - "ai21.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "enterprise-rag"
+  - "generative-ai"
+tags:
+  - "ai21"
+  - "jamba"
+  - "maestro"
+  - "rag"
+docsUrl: "https://docs.ai21.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ai21.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

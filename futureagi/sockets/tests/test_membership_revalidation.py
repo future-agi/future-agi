@@ -8,6 +8,7 @@ views; only synthetic account setup uses the ORM directly.
 import asyncio
 import json
 import types
+from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
@@ -175,7 +176,9 @@ def deactivate_member(owner, member):
 async def open_socket(user, org, target=None):
     token = await sync_to_async(lambda: issue_tokens(user)["access"])()
     socket = WebsocketCommunicator(
-        APPLICATION, f"/ws/connect/?token={token}&organization_id={org.pk}"
+        APPLICATION,
+        f"/ws/connect/?organization_id={org.pk}",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
     )
     connected, code = await socket.connect(timeout=10)
     assert connected, code
@@ -717,8 +720,8 @@ async def open_simulation_socket(user, org, test_id):
     token = await sync_to_async(lambda: issue_tokens(user)["access"])()
     socket = WebsocketCommunicator(
         APPLICATION,
-        f"/ws/simulation-updates/?token={token}&test_id={test_id}"
-        f"&organization_id={org.pk}",
+        f"/ws/simulation-updates/?test_id={test_id}&organization_id={org.pk}",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
     )
     connected, code = await socket.connect(timeout=10)
     assert connected, code

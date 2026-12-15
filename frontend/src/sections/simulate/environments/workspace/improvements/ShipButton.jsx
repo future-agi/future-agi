@@ -181,6 +181,7 @@ export default function ShipButton({ fix }) {
       <Button
         size="small"
         variant="contained"
+        color="primary"
         href={shipped.pull_request_url}
         target="_blank"
         rel="noopener noreferrer"

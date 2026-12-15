@@ -122,6 +122,7 @@ def northwind(organization, workspace, monkeypatch):
         source_kind="archive",
         trigger="connect",
         source={"archive_artifact_id": "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e"},
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
     )
     setup = AgentVersionSetup.no_workspace_objects.create(
         agent_version=version,
@@ -198,6 +199,64 @@ class TestCodeAgentFit:
         assert check["parameters"]["required"] == ["order_id", "items"]
         assert "Northwind" in agent["instructions"]
 
+    def test_a_tool_whose_reading_records_no_required_argument_requires_none(
+        self, organization, northwind, monkeypatch
+    ):
+        from simulate.services import agent_contracts
+
+        setup = AgentVersionSetup.no_workspace_objects.get(agent_version=northwind)
+        AgentTool.no_workspace_objects.create(
+            setup=setup,
+            position=1,
+            name="search_threads",
+            description="Search support email threads.",
+            kind="builtin",
+            parameters={
+                "type": "object",
+                "required": ["query", "pageSize"],
+                "properties": {"query": {}, "pageSize": {}},
+            },
+        )
+        contract = copy.deepcopy(CONTRACT)
+        contract["tools"].append(
+            {
+                "name": "search_threads",
+                "description": "Search support email threads.",
+                "args": ["query", "pageSize"],
+                "arg_types": {"query": "string", "pageSize": "int"},
+            }
+        )
+        monkeypatch.setattr(
+            agent_contracts,
+            "stored_version_contract",
+            lambda version_id: (
+                copy.deepcopy(contract)
+                if str(version_id) == str(northwind.id)
+                else None
+            ),
+        )
+
+        expected = {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "pageSize": {"type": "integer"},
+            },
+        }
+        fit_tools = {tool["name"]: tool for tool in agent_of(northwind)["tools"]}
+        assert "required" not in fit_tools["search_threads"]["parameters"]
+        assert fit_tools["search_threads"]["parameters"] == expected
+
+        declared = harness_code_agents.declaration(northwind)
+        declared_tools = {tool["name"]: tool for tool in declared["tools"]}
+        assert "required" not in declared_tools["search_threads"]["parameters"]
+        assert declared_tools["search_threads"]["parameters"] == expected
+
+        connection, *_ = harness_code_agents.code_agent_connection(
+            organization, northwind
+        )
+        assert connection["config"] == declared
+
     def test_a_code_agent_not_read_yet_says_so(self, northwind, monkeypatch):
         from simulate.services import agent_contracts
         from simulate.tasks import harness_agent_versions as version_tasks
@@ -219,7 +278,12 @@ class TestCodeAgentFit:
         assert started == [northwind.id]
 
     def test_fit_check_on_stored_document_without_contract_starts_reading(
-        self, auth_client, suite, northwind, monkeypatch
+        self,
+        auth_client,
+        suite,
+        northwind,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
     ):
         from simulate.services import agent_contracts
         from simulate.tasks import harness_agent_versions as version_tasks
@@ -231,19 +295,20 @@ class TestCodeAgentFit:
         monkeypatch.setattr(
             version_tasks,
             "schedule_agent_contract_reading",
-            lambda version_id: started.append(version_id),
+            lambda version_id, **_kw: started.append(str(version_id)),
         )
-        response = auth_client.post(
-            "/simulate/api/harness-releases/fit/",
-            {"suite_id": str(suite.id), "agent_version_id": str(northwind.id)},
-            format="json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/simulate/api/harness-releases/fit/",
+                {"suite_id": str(suite.id), "agent_version_id": str(northwind.id)},
+                format="json",
+            )
         assert response.status_code == 409, response.content
         body = response.json()
-        assert body["error"] == "agent_tools_unavailable"
+        assert body["error"] == "agent_reading_pending"
         assert "reading" in body["message"].lower()
         assert "definition tab" not in body["message"].lower()
-        assert started == [northwind.id]
+        assert started == [str(northwind.id)]
 
     def test_fit_check_with_stored_contract_having_no_tools_does_not_restart_reading(
         self, northwind, monkeypatch
@@ -262,9 +327,7 @@ class TestCodeAgentFit:
             "schedule_agent_contract_reading",
             lambda version_id: started.append(version_id),
         )
-        with pytest.raises(HostedHarnessError) as refused:
-            agent_of(northwind)
-        assert refused.value.code == "agent_tools_unavailable"
+        assert agent_of(northwind)["tools"] == []
         assert started == []
 
     def test_stored_document_without_contract_counts_as_unread_for_code_version(
