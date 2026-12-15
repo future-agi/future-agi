@@ -64,12 +64,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     reason: "Agent workspace session-exchange endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
-  "/omega-rollout/early-access/": Object.freeze({
-    group: "omega-rollout",
-    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-    reason: "Agent workspace early-access enrollment endpoint; backend PR pending.",
-    next: NEXT_WORKSPACE_API_STEP,
-  }),
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,
