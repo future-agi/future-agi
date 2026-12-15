@@ -1473,15 +1473,15 @@ class WorkspaceMembershipView(APIView):
             # read after these locks, so a removal of the same member running
             # alongside is seen before anything is decided.
             lock_account_and_membership(organization, target_user)
-            # The member's row here and every active Workspace Admin row of
-            # this workspace, in one statement in id order, so two removals of
-            # different admins wait on each other and the second counts what
-            # the first left, and neither holds a row the other needs first.
+            # The member's active rows across the organization and every active
+            # Workspace Admin row of this workspace, in one statement in id
+            # order, so concurrent removals serialize and count what landed
+            # first without AB-BA deadlocks.
             list(
-                WorkspaceMembership.no_workspace_objects.select_for_update()
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
                 .filter(
-                    Q(user_id=member_id) | Q(role=OrganizationRoles.WORKSPACE_ADMIN),
-                    workspace=workspace,
+                    Q(user_id=member_id, workspace__organization=organization)
+                    | Q(workspace=workspace, role=OrganizationRoles.WORKSPACE_ADMIN),
                     is_active=True,
                 )
                 .order_by("pk")
@@ -1494,9 +1494,8 @@ class WorkspaceMembershipView(APIView):
             except WorkspaceMembership.DoesNotExist:
                 return self._gm.not_found("User not found in workspace")
 
-            # Below org Admin, the rules of WorkspaceMemberRemoveAPIView,
-            # checked before any write: org Admins and Owners and other
-            # Workspace Admins stay, and so does a member's last workspace.
+            # Below org Admin, org Admins and Owners and other Workspace Admins
+            # stay.
             if not has_org_permission:
                 refusal = self._sub_admin_removal_refusal(
                     organization, workspace, member_id
@@ -1515,6 +1514,17 @@ class WorkspaceMembershipView(APIView):
                     return self._gm.bad_request(
                         "Cannot remove the last admin from workspace"
                     )
+
+            # Every org member keeps at least one workspace, regardless of the
+            # caller's role; removing the member from the organization is the
+            # path to remove their access entirely.
+            active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
+                user_id=member_id,
+                workspace__organization=organization,
+                is_active=True,
+            ).count()
+            if active_ws_count <= 1:
+                return self._gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
 
             # Soft delete membership
             membership.is_active = False
@@ -1543,15 +1553,6 @@ class WorkspaceMembershipView(APIView):
             _refuse_peer_workspace_admin_rows(member_id, [workspace.id])
         except MemberRoleUpdateError as exc:
             return self._gm.forbidden_response(get_error_message(exc.code))
-        # Every org member keeps at least one workspace. Counted across all
-        # of them, not only the request's.
-        active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
-            user_id=member_id,
-            workspace__organization=organization,
-            is_active=True,
-        ).count()
-        if active_ws_count <= 1:
-            return self._gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
         return None
 
     def _sub_admin_grant_refusal(self, organization, workspace, users_data):

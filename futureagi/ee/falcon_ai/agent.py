@@ -99,6 +99,7 @@ class AgentLoop:
         tool_context: ToolContext,
         conversation,
         workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
+        usage_check: Callable[[], Coroutine[Any, Any, Any]] | None = None,
     ):
         self.tool_context = tool_context
         self.conversation = conversation
@@ -106,9 +107,11 @@ class AgentLoop:
         # call, so a turn admitted before its workspace was deleted, or before
         # access ended, cannot start a tool there afterwards.
         self.workspace_check = workspace_check
+        self.usage_check = usage_check
         # Set once the check refuses a tool call: the reply ends there, with no
         # further model call.
         self.workspace_ended = False
+        self._budget_paused = False
         self.model_used = ""
         self.llm_client = FalconLLMClient()
         self.prompt_builder = PromptBuilder()
@@ -343,7 +346,18 @@ class AgentLoop:
             mcp_tools = await self._load_mcp_tools()
             if mcp_tools:
                 seen = {t.name for t in self.tools}
+                # Fail closed on any colliding MCP wrapper names instead of
+                # silently letting the newest connector win.
+                mcp_name_counts: dict[str, int] = {}
                 for mt in mcp_tools:
+                    mcp_name_counts[mt.name] = mcp_name_counts.get(mt.name, 0) + 1
+                for mt in mcp_tools:
+                    if mcp_name_counts.get(mt.name, 0) > 1:
+                        logger.warning(
+                            "falcon_ai_mcp_tool_name_collision",
+                            tool_name=mt.name,
+                        )
+                        continue
                     if mt.name not in seen:
                         self.tools.append(mt)
                         seen.add(mt.name)
@@ -428,6 +442,14 @@ class AgentLoop:
             self.llm_client,
             pending_updates=pending_updates,
         )
+        # Fold summary completion token usage into turn totals exactly once.
+        summary_in = int(getattr(self.llm_client, "_simple_input_tokens", 0) or 0)
+        summary_out = int(getattr(self.llm_client, "_simple_output_tokens", 0) or 0)
+        if summary_in or summary_out:
+            self.total_input_tokens += summary_in
+            self.total_output_tokens += summary_out
+            self.llm_client._simple_input_tokens = 0
+            self.llm_client._simple_output_tokens = 0
 
         # 4. Build messages with context management
         messages = self.context_manager.prepare_messages(
@@ -458,6 +480,23 @@ class AgentLoop:
 
         finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
+            if iteration > 0 and self.usage_check is not None:
+                check = await self.usage_check()
+                if check is not None and not getattr(check, "allowed", True):
+                    self._budget_paused = True
+                    finish_reason = "budget_paused"
+                    await send_callback(
+                        {
+                            "type": "error",
+                            "data": {
+                                "error": getattr(check, "reason", None)
+                                or "Usage limit exceeded",
+                                "error_code": getattr(check, "error_code", ""),
+                                "conversation_id": str(self.conversation.id),
+                            },
+                        }
+                    )
+                    break
             if background_guard is not None:
                 self.tool_context = await background_guard.checkpoint()
             # Force wrap-up when approaching the limit
@@ -498,6 +537,54 @@ class AgentLoop:
 
             # Truncate tool results in messages to manage context window
             messages = self.context_manager.truncate_messages(messages)
+
+            # Account for serialized tool definitions alongside messages in the
+            # prompt budget; refuse oversized MCP connector definitions rather
+            # than submitting an over-budget request.
+            openai_tools = self._tools_as_openai_format()
+            if openai_tools:
+                combined_tokens = self.context_manager.estimate_messages_tokens(
+                    messages
+                ) + self.context_manager.estimate_tools_tokens(openai_tools)
+                max_ctx = getattr(self.context_manager, "MAX_CONTEXT_TOKENS", 150000)
+                if combined_tokens > max_ctx:
+                    oversized_mcp = [
+                        t
+                        for t in self.tools
+                        if getattr(t, "category", "") == "mcp_external"
+                    ]
+                    if oversized_mcp:
+                        offender = max(
+                            oversized_mcp,
+                            key=lambda t: (
+                                len(str(getattr(t, "description", "")))
+                                + len(
+                                    json.dumps(
+                                        getattr(t, "input_schema", {}), default=str
+                                    )
+                                )
+                            ),
+                        )
+                        connector = getattr(offender, "_connector", None)
+                        conn_name = getattr(connector, "name", "external connector")
+                        remote_name = getattr(
+                            offender, "_remote_tool_name", offender.name
+                        )
+                        err_msg = (
+                            f"Connector '{conn_name}' tool '{remote_name}' definition "
+                            f"exceeds the chat prompt budget ({combined_tokens} > {max_ctx} tokens)."
+                        )
+                        await send_callback(
+                            {
+                                "type": "error",
+                                "data": {
+                                    "error": err_msg,
+                                    "conversation_id": str(self.conversation.id),
+                                },
+                            }
+                        )
+                        finish_reason = "tool_budget_exceeded"
+                        break
 
             # Stream LLM response with retry
             tool_calls_accumulator = {}
@@ -1119,15 +1206,23 @@ class AgentLoop:
             )
 
         # Auto-generate title for new conversations. A title is a model call,
-        # so none once the workspace check has ended the reply.
+        # so none once the workspace check or credit budget pause has ended the reply.
         title = None
-        if not self.workspace_ended:
-            title = await self._maybe_generate_title(
-                user_message,
-                full_content,
-                send_callback,
-                pending_updates=pending_updates,
-            )
+        if not self.workspace_ended and not self._budget_paused:
+            title_allowed = True
+            if self.usage_check is not None:
+                title_check = await self.usage_check()
+                if title_check is not None and not getattr(
+                    title_check, "allowed", True
+                ):
+                    title_allowed = False
+            if title_allowed:
+                title = await self._maybe_generate_title(
+                    user_message,
+                    full_content,
+                    send_callback,
+                    pending_updates=pending_updates,
+                )
 
         # Return data for saving
         return {

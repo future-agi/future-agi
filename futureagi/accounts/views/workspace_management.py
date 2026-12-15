@@ -1343,7 +1343,9 @@ class UserRoleUpdateAPIView(APIView):
                     get_error_message("UNAUTHORIZED_ACCESS")
                 )
 
-            actor_level = locked_org_level(user, organization, locked.org_memberships)
+            actor_level = locked_org_level(
+                user, organization, locked.org_memberships
+            )
             has_org_permission = actor_level >= Level.MEMBER
 
             actor_ws_seat = (
@@ -1497,21 +1499,26 @@ class UserRoleUpdateAPIView(APIView):
                         if ws_row.level_or_legacy > workspace_level:
                             ws_row.level = workspace_level
                             ws_row.role = workspace_role
-                            ws_row.save(update_fields=["level", "role", "updated_at"])
+                            ws_row.save(
+                                update_fields=["level", "role", "updated_at"]
+                            )
                 # A pending invite would otherwise restore its old levels
                 # when accepted. This workspace gets the new role's
                 # workspace level. Leaving Admin/Owner, which listed every
                 # workspace as workspace admin, also lowers the other
                 # entries to that level; otherwise they are kept.
-                current_ws_id = str(current_workspace.id) if current_workspace else None
+                current_ws_id = (
+                    str(current_workspace.id) if current_workspace else None
+                )
+                locked_invite_ids = list(locked.checked_invite_levels)
                 for invite in (
-                    OrganizationInvite.objects.select_for_update()
-                    .filter(
+                    OrganizationInvite.objects.filter(
+                        pk__in=locked_invite_ids,
                         organization=organization,
-                        target_email__iexact=target_user.email,
                         status=InviteStatus.PENDING,
-                    )
-                    .order_by("pk")
+                    ).order_by("pk")
+                    if locked_invite_ids
+                    else ()
                 ):
                     old_invite_level = invite.level or 0
                     clamp_other_entries = (
@@ -1612,7 +1619,10 @@ class UserRoleUpdateAPIView(APIView):
                 # Below org Admin, only an admin of this workspace may change
                 # its roles, as on the members endpoint, and only to a role
                 # below workspace admin.
-                if actor_level < Level.ADMIN and actor_ws_level < Level.WORKSPACE_ADMIN:
+                if (
+                    actor_level < Level.ADMIN
+                    and actor_ws_level < Level.WORKSPACE_ADMIN
+                ):
                     return self._gm.forbidden_response(
                         get_error_message("WS_ADMIN_REQUIRED")
                     )
@@ -1709,14 +1719,15 @@ class UserRoleUpdateAPIView(APIView):
 
                 # A pending invite would otherwise restore its old level for
                 # this workspace when accepted. Other workspaces keep theirs.
+                locked_invite_ids = list(locked.checked_invite_levels)
                 for invite in (
-                    OrganizationInvite.objects.select_for_update()
-                    .filter(
+                    OrganizationInvite.objects.filter(
+                        pk__in=locked_invite_ids,
                         organization=organization,
-                        target_email__iexact=target_user.email,
                         status=InviteStatus.PENDING,
-                    )
-                    .order_by("pk")
+                    ).order_by("pk")
+                    if locked_invite_ids
+                    else ()
                 ):
                     invite.workspace_access = _merge_invite_workspace_access(
                         existing=invite.workspace_access,
