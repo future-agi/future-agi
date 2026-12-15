@@ -70,7 +70,7 @@
         "event_type": "tracing_event",
         "timestamp": "2026-11-28T12:00:00Z",
         "amount": "4",
-        "properties": "{\"traces\":4,\"source\":\"fi-collector\"}"
+        "properties": "{\"traces\":4,\"source\":\"fi-collector\",\"payload_bytes\":10000,\"raw_bytes\":10000,\"stored_bytes\":10000}"
       }
     }
   ]

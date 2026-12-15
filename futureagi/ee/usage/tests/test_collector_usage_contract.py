@@ -9,7 +9,9 @@ wire contract from both sides:
 - every storage entry parses into a ``UsageEvent`` and its amount follows its
   billing basis (stored bytes only for ``deduped_storage``, raw bytes for every
   other basis), never above the raw bytes;
-- the events-mode entry has dev's shape, with no storage keys;
+- the events-mode entry has dev's shape: traces and source plus dev's byte
+  telemetry (payload_bytes, raw_bytes, stored_bytes), with no other storage
+  key;
 - event ids are UUIDv5 of the request's trace key, so a re-poll repeats its id;
 - the ledger keeps one row per event id, and the consumer bills a repeated id
   once, whichever of two amounts arrives first.
@@ -107,8 +109,16 @@ def test_collector_storage_entries_parse_and_amount_matches_basis():
 def test_collector_events_entry_unchanged_shape():
     (entry,) = [e for e in _entries() if e["fields"]["event_type"] == "tracing_event"]
     event = _parse(entry["fields"])
-    assert event.properties == {"traces": 4, "source": "fi-collector"}
-    assert not STORAGE_KEYS & set(event.properties)
+    # dev records the accepted body size as byte telemetry on events-mode
+    # entries too; nothing is deduplicated, so the three sizes are equal.
+    assert event.properties == {
+        "traces": 4,
+        "source": "fi-collector",
+        "payload_bytes": 10000,
+        "raw_bytes": 10000,
+        "stored_bytes": 10000,
+    }
+    assert not (STORAGE_KEYS - {"raw_bytes", "stored_bytes"}) & set(event.properties)
     # dev's events amount: traces + spans.
     assert event.amount == event.properties["traces"]
     assert event.event_id == str(uuid.uuid5(BILLING_NAMESPACE, entry["dedup_key"]))
