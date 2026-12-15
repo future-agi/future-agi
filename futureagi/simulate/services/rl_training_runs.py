@@ -167,8 +167,7 @@ def join_or_create_training_run(
             if run.workspace_id is None and resolved_workspace is not None:
                 run.workspace = resolved_workspace
                 update_fields.append("workspace")
-            if update_fields or run.state == RlTrainingRun.State.RUNNING:
-                run.save(update_fields=[*update_fields, "updated_at"])
+            run.save(update_fields=[*update_fields, "updated_at"])
             return run
 
         return RlTrainingRun.no_workspace_objects.create(

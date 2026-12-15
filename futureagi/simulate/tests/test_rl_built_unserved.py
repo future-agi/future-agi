@@ -1916,15 +1916,24 @@ def test_validation_unserved_keeps_validation_unavailable_and_raises_on_unreadab
     assert "s_unavail" not in found
     assert found["s_other"] == "not_proved"
 
-    for temp_reason in ("storage_unreadable", "proofs_unread"):
-        monkeypatch.setattr(
-            harness_scenario_lifecycle,
-            "scenario_lifecycle",
-            lambda *_a, _r=temp_reason, **_kw: {
-                "s_temp": {"state": "draft", "reason": _r},
-            },
-        )
-        with pytest.raises(rl_built.HostedHarnessError) as exc_info:
-            rl_built._validation_unserved(job, env_v, suite_v)
-        assert exc_info.value.status_code == 503
-        assert exc_info.value.retryable is True
+    monkeypatch.setattr(
+        harness_scenario_lifecycle,
+        "scenario_lifecycle",
+        lambda *_a, **_kw: {
+            "s_temp": {"state": "draft", "reason": "storage_unreadable"},
+        },
+    )
+    with pytest.raises(rl_built.HostedHarnessError) as exc_info:
+        rl_built._validation_unserved(job, env_v, suite_v)
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.retryable is True
+
+    monkeypatch.setattr(
+        harness_scenario_lifecycle,
+        "scenario_lifecycle",
+        lambda *_a, **_kw: {
+            "s_unread": {"state": "draft", "reason": "proofs_unread"},
+        },
+    )
+    unread = rl_built._validation_unserved(job, env_v, suite_v)
+    assert unread["s_unread"] == "proofs_unread"

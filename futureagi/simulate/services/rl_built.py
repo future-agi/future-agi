@@ -401,9 +401,9 @@ def _validation_unserved(
     ``HarnessSuiteValidation`` row exists for the pair.
 
     Proved scenarios (``active``), judged-only scenarios (``kept_as_written``), and
-    ``validation_unavailable`` stay servable. Temporary read failures
-    (``storage_unreadable`` / ``proofs_unread``) raise a retryable 503 instead of
-    dropping scenarios into unserved.
+    ``validation_unavailable`` stay servable. Temporary ``storage_unreadable``
+    failures raise a retryable 503 instead of dropping scenarios into unserved.
+    ``proofs_unread`` falls through to ``not runnable(view)`` with its own reason.
     """
     from simulate.models.harness_versioning import HarnessSuiteValidation
 
@@ -426,7 +426,7 @@ def _validation_unserved(
     )
     unserved: dict[str, str] = {}
     for key, view in views.items():
-        if view.get("reason") in ("storage_unreadable", "proofs_unread"):
+        if view.get("reason") == "storage_unreadable":
             raise HostedHarnessError(
                 "environment_unavailable",
                 "Could not read validation state right now; retry.",

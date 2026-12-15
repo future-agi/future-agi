@@ -676,3 +676,37 @@ def test_sweep_rl_sessions_calls_sweep_idle_training_runs(
     tr.refresh_from_db()
     assert tr.state == RlTrainingRun.State.FINISHED
     assert tr.finished_at is not None
+
+
+def test_join_running_run_bumps_updated_at_and_prevents_idle_sweep(
+    trainer, lock, provider
+):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import (
+        join_or_create_training_run,
+        sweep_idle_training_runs,
+    )
+
+    resp = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="join-touch-run")
+    assert resp.status_code == 200
+    sid = _events(_content(resp))[0][1]
+
+    stale = timezone.now() - timedelta(hours=25)
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.EXPIRED, last_seen_at=stale
+    )
+    tr = RlTrainingRun.no_workspace_objects.get(name="join-touch-run")
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=stale)
+
+    join_or_create_training_run(
+        organization=lock.environment.organization,
+        workspace=lock.environment.workspace,
+        environment=lock.environment,
+        name="join-touch-run",
+        trains=tr.trains,
+    )
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.updated_at > timezone.now() - timedelta(minutes=1)
+    assert sweep_idle_training_runs() == 0

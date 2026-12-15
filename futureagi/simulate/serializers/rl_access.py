@@ -61,7 +61,7 @@ class RlAccessResponseSerializer(serializers.Serializer):
     surface = serializers.DictField(required=False, allow_null=True)
     trainer_key = RlAccessTrainerKeySerializer(allow_null=True)
     rl_available = serializers.BooleanField(
-        help_text="Whether trainer sessions can run (voice, CUA, and built-lock bundle refusals)."
+        help_text="Whether trainer sessions can run (voice, CUA, and built-lock bundle refusals). Hosted runs are not gated by this."
     )
     reason = serializers.CharField(allow_null=True)
     sessions = RlAccessSessionSerializer(many=True)
