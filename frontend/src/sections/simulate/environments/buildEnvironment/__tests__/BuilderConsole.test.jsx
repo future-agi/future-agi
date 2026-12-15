@@ -12,6 +12,7 @@ import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
 import BuilderConsole from "../console/BuilderConsole";
 import { CONSOLE_COPY } from "../build.constants";
+import { SOURCES_COPY } from "../../workspace/sources/sources.constants";
 import { injectComposerScaffold } from "../console/composerScaffoldBus";
 import { focusBuilderChat } from "../console/builderChatFocusBus";
 import { getBuilderMode, setBuilderMode } from "../console/builderModeBus";
@@ -42,7 +43,44 @@ const builderTurn = {
 
 const userTurn = { id: "u1", role: "user", text: "make it harder" };
 
+const KB_LIMITS = {
+  formats: ["pdf", "txt"],
+  max_file_bytes: 10 * 1024 * 1024,
+  max_files: 5,
+  max_total_bytes: 25 * 1024 * 1024,
+};
+
 describe("BuilderConsole", () => {
+  it("offers the Knowledge base from the paperclip when the source menu allows it", () => {
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        canAttach
+        sourceMenu={{ envId: "env-1", limits: KB_LIMITS, knowledgeBase: true }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: CONSOLE_COPY.attach }));
+    expect(
+      screen.getByRole("menuitem", { name: SOURCES_COPY.menu.kb }),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves the Knowledge base out of the paperclip menu when it isn't on", () => {
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        canAttach
+        sourceMenu={{ envId: "env-1", limits: KB_LIMITS, knowledgeBase: false }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: CONSOLE_COPY.attach }));
+    expect(
+      screen.queryByRole("menuitem", { name: SOURCES_COPY.menu.kb }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the idle header and empty state when there are no turns", () => {
     render(<BuilderConsole turns={[]} running={false} />);
     expect(screen.getByText(CONSOLE_COPY.idle)).toBeInTheDocument();
