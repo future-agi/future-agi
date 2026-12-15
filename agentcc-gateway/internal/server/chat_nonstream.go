@@ -437,7 +437,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		if of != nil {
 			// A customer key over its org's own providers: target ids map to
 			// the org's instances, whose breakers are the org failover's.
-			foResult, err = fo.Execute(ctx, key, func(ctx context.Context, targetID string, modelOverride string) error {
+			foResult, err = h.executeOrgFailover(ctx, rc, fo, of, key, func(ctx context.Context, targetID string, modelOverride string) error {
 				model := modelFor(modelOverride)
 				p, providerID, err := of.target(h, targetID, model)
 				if err != nil {

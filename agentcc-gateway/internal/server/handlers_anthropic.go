@@ -662,7 +662,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	postComplete := false
 	defer func() {
 		h.endNativeAttempt(nativeAttempt, capbudget.NativeAborted)
-		if nativeAttempt != nil && !postComplete {
+		if !postComplete {
 			h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
 		}
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
@@ -722,6 +722,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	}
 
 	if rc.Flags.ShortCircuited && rc.Response != nil {
+		postComplete = true
 		// JSON even though a stream was asked for, as the chat handler does.
 		h.writeAnthropicShortCircuit(w, rc)
 		return

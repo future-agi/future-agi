@@ -454,7 +454,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	postComplete := false
 	defer func() {
 		h.endNativeAttempt(nativeAttempt, capbudget.NativeAborted)
-		if nativeAttempt != nil && !postComplete {
+		if !postComplete {
 			h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
 		}
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
@@ -514,6 +514,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	}
 
 	if rc.Flags.ShortCircuited && rc.Response != nil {
+		postComplete = true
 		h.writeGenAIShortCircuit(w, rc)
 		return
 	}

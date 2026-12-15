@@ -126,6 +126,12 @@ func (h *Handlers) beforeNativeDispatch(ctx context.Context, rc *models.RequestC
 		if nativeControlRequired(rc, cfg) {
 			return nil, nil, nil, nativeHooksUnavailable()
 		}
+		hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider)
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return nil, nil, nil, rlErr
+		}
+		hold.Attach(rc)
 		return ctx, view.Body(), nil, nil
 	}
 	provider, ok := actual.(providers.Provider)
@@ -151,6 +157,13 @@ func (h *Handlers) beforeNativeDispatch(ctx context.Context, rc *models.RequestC
 	if attempt == nil || attempt.Context() == nil || attempt.FinancialID() == "" || len(attempt.Body()) == 0 {
 		return nil, nil, nil, nativeHooksUnavailable()
 	}
+	hold, rlErr := h.admitProviderRateLimit(attempt.Context(), rc, rc.Provider)
+	if rlErr != nil {
+		h.nativeCaps.End(attempt, capbudget.NativeAborted)
+		h.recordProviderRateLimitRejection(rc, rlErr)
+		return nil, nil, nil, rlErr
+	}
+	hold.Attach(rc)
 	rc.AddFinalizer(func() { h.nativeCaps.End(attempt, capbudget.NativeAborted) })
 	return attempt.Context(), attempt.Body(), attempt, nil
 }

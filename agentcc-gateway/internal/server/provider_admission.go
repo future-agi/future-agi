@@ -38,16 +38,34 @@ func (h *Handlers) admitProvider(ctx context.Context, registry *routing.CircuitB
 	return lease, nil
 }
 
-// Direct calls still check context and accepted identity without a breaker. Only
-// configurations opting in acquire a lease or contribute direct breaker results.
+// Direct calls still check context, accepted identity, and provider rate limits
+// without a breaker. Only configurations opting in acquire a lease or
+// contribute direct breaker results.
 func (h *Handlers) admitDirectProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, id string, p providers.Provider) (*routing.ProbeLease, error) {
 	if !registry.GatesDirectCalls() {
 		if !providerAllowedByLock(rc, id) {
 			return nil, routing.ProvidersUnavailableError("provider does not match the accepted provider lock")
 		}
+		hold, rlErr := h.admitProviderRateLimit(ctx, rc, id)
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return nil, rlErr
+		}
+		hold.Attach(rc)
 		return nil, nil
 	}
-	return h.admitProvider(ctx, registry, rc, id, p)
+	lease, err := h.admitProvider(ctx, registry, rc, id, p)
+	if err != nil {
+		return nil, err
+	}
+	hold, rlErr := h.admitProviderRateLimit(ctx, rc, id)
+	if rlErr != nil {
+		lease.Abandon()
+		h.recordProviderRateLimitRejection(rc, rlErr)
+		return nil, rlErr
+	}
+	hold.Attach(rc)
+	return lease, nil
 }
 
 func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, p providers.Provider, call func() error) error {

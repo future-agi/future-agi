@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -55,6 +56,12 @@ func (o orgTargetOverride) healthException() func(string) bool {
 // A stream receiver takes ownership only after successful startup.
 func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.RequestContext, fo *routing.Failover, orgCfg *tenant.OrgConfig, call func(ctx context.Context, providerID string, p providers.Provider, modelOverride string) error, stream ...**routing.ProbeLease) (*routing.FailoverResult, error) {
 	resolved := make(map[string]providers.Provider)
+	holds := make(map[string]*ratelimitplugin.ProviderHold)
+	defer func() {
+		for _, hold := range holds {
+			hold.Rollback()
+		}
+	}()
 	registry := fo.CircuitBreakers()
 	overrides := h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
 	// Honor sticky prompt_cache_key affinity on the primary attempt so
@@ -85,10 +92,32 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 			return nil, routing.ExcludeTarget(h.unavailableModelError(rc, orgCfg, rc.Model))
 		}
 		resolved[id] = p
-		return h.admitProvider(callCtx, registry, rc, id, p)
+		lease, admitErr := h.admitProvider(callCtx, registry, rc, id, p)
+		if admitErr != nil {
+			return nil, admitErr
+		}
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, id)
+		if rlErr != nil {
+			lease.Abandon()
+			h.recordProviderRateLimitFallback(id, rlErr)
+			return nil, routing.ExcludeTarget(rlErr)
+		}
+		if hold != nil {
+			holds[id] = hold
+		}
+		return lease, nil
 	})
 	invoke := func(callCtx context.Context, id, model string) error {
-		return call(callCtx, id, resolved[id], model)
+		err := call(callCtx, id, resolved[id], model)
+		if hold := holds[id]; hold != nil {
+			delete(holds, id)
+			if err != nil {
+				hold.Rollback()
+			} else {
+				hold.Attach(rc)
+			}
+		}
+		return err
 	}
 	var res *routing.FailoverResult
 	var err error
@@ -100,6 +129,9 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		}
 	} else {
 		res, err = scoped.Execute(ctx, rc.Model, invoke)
+	}
+	if err != nil && ratelimitplugin.RefusalDimension(err) != "" {
+		h.recordProviderRateLimitRejection(rc, err)
 	}
 	if err == nil && res != nil && res.ProviderID != "" {
 		h.pinPromptCacheProvider(rc, rc.Model, res.ProviderID)

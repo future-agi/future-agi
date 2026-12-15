@@ -1,0 +1,555 @@
+package ratelimit_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/server"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+func TestMultiScope_AllFourMetricsAcrossAllFiveRequestScopes(t *testing.T) {
+	ctx := context.Background()
+	tenants := tenant.NewStore()
+	tenants.Set("org-multi", &tenant.OrgConfig{
+		RateLimiting: &tenant.RateLimitConfig{
+			Enabled:             true,
+			GlobalRPM:           20,
+			GlobalTPM:           50000,
+			GlobalRPS:           20,
+			GlobalMaxConcurrent: 10,
+			Defaults: &tenant.RateLimitDefaults{
+				Team:  &tenant.RateLimitBucket{RPM: 10, TPM: 20000, RPS: 10, MaxConcurrent: 5},
+				Key:   &tenant.RateLimitBucket{RPM: 10, TPM: 20000, RPS: 10, MaxConcurrent: 5},
+				User:  &tenant.RateLimitBucket{RPM: 10, TPM: 20000, RPS: 10, MaxConcurrent: 5},
+				Model: &tenant.RateLimitBucket{RPM: 10, TPM: 20000, RPS: 10, MaxConcurrent: 5},
+			},
+			Teams: map[string]*tenant.RateLimitBucket{
+				"team-alpha": {RPM: 1, RPS: 5, TPM: 20000, MaxConcurrent: 5},
+			},
+			Keys: map[string]*tenant.RateLimitBucket{
+				"key-tight-rps": {RPS: 1, RPM: 10},
+			},
+			Users: map[string]*tenant.RateLimitBucket{
+				"user-tight-conc": {MaxConcurrent: 1},
+			},
+			Models: map[string]*tenant.RateLimitBucket{
+				"gpt-tight-tpm": {TPM: 200},
+			},
+		},
+	})
+
+	limiter := ratelimitplugin.NewRateLimiter()
+	t.Cleanup(limiter.Stop)
+	reg := metrics.NewRegistry()
+	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, nil, limiter)
+	t.Cleanup(p.Stop)
+	p.SetTenantStore(tenants)
+	p.SetMetrics(reg)
+
+	makeRC := func(team, keyID, keyName, user, model string, maxTok int) *models.RequestContext {
+		rc := models.AcquireRequestContext()
+		t.Cleanup(rc.Release)
+		rc.Metadata["org_id"] = "org-multi"
+		rc.Metadata["key_org_id"] = "org-multi"
+		rc.Metadata["key_team"] = team
+		rc.Metadata["auth_key_id"] = keyID
+		rc.Metadata["auth_key_name"] = keyName
+		rc.UserID = user
+		rc.Model = model
+		mt := maxTok
+		rc.Request = &models.ChatCompletionRequest{
+			Model:     model,
+			MaxTokens: &mt,
+			Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+		}
+		return rc
+	}
+
+	// 1. Team RPM refusal with exact x-agentcc-ratelimit-scope header & metadata.
+	rc1 := makeRC("team-alpha", "k1", "k1", "u1", "gpt-4o", 50)
+	if res := p.ProcessRequest(ctx, rc1); res.Error != nil {
+		t.Fatalf("team-alpha #1 refused: %v", res.Error)
+	}
+	p.ProcessResponse(ctx, rc1)
+
+	rc2 := makeRC("team-alpha", "k2", "k2", "u2", "gpt-4o", 50)
+	res := p.ProcessRequest(ctx, rc2)
+	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+		t.Fatalf("team-alpha #2: got %v, want 429", res.Error)
+	}
+	if got := res.Error.Headers["x-agentcc-ratelimit-scope"]; got != "team:team-alpha" {
+		t.Errorf("team refusal scope header = %q, want team:team-alpha", got)
+	}
+	if rc2.Metadata["ratelimit_scope"] != "team:team-alpha" || rc2.Metadata["ratelimit_dimension"] != "rpm" {
+		t.Errorf("rejection metadata = (%q, %q), want (team:team-alpha, rpm)", rc2.Metadata["ratelimit_scope"], rc2.Metadata["ratelimit_dimension"])
+	}
+
+	// 2. Key override matched by auth_key_name enforcing 1s RPS and emitting RPS headers.
+	rcKey1 := makeRC("team-beta", "key_id_99", "key-tight-rps", "u1", "gpt-4o", 50)
+	if res := p.ProcessRequest(ctx, rcKey1); res.Error != nil {
+		t.Fatalf("key-tight-rps #1 refused: %v", res.Error)
+	}
+	hdrs := headerMap(rcKey1)
+	if hdrs["x-ratelimit-limit-rps"] != "1" || hdrs["x-ratelimit-remaining-rps"] != "0" {
+		t.Errorf("RPS headers = limit:%q rem:%q, want 1/0", hdrs["x-ratelimit-limit-rps"], hdrs["x-ratelimit-remaining-rps"])
+	}
+	if hdrs["x-ratelimit-limit-concurrency"] == "" {
+		t.Errorf("missing x-ratelimit-limit-concurrency header on admitted request: %v", hdrs)
+	}
+	p.ProcessResponse(ctx, rcKey1)
+
+	rcKey2 := makeRC("team-beta", "key_id_99", "key-tight-rps", "u1", "gpt-4o", 50)
+	res = p.ProcessRequest(ctx, rcKey2)
+	if res.Error == nil || res.Error.Headers["x-agentcc-ratelimit-scope"] != "key:key_id_99" {
+		t.Fatalf("key-tight-rps #2: got %+v, want 429 on key:key_id_99", res.Error)
+	}
+	if meta, ok := res.Error.Metadata.(map[string]any); !ok || meta["dimension"] != "rps" {
+		t.Errorf("key RPS error metadata = %#v, want dimension=rps", res.Error.Metadata)
+	}
+
+	// 3. User concurrency limit holds slot until ProcessResponse releases it.
+	rcUser1 := makeRC("team-beta", "k3", "k3", "user-tight-conc", "gpt-4o", 50)
+	if res := p.ProcessRequest(ctx, rcUser1); res.Error != nil {
+		t.Fatalf("user-tight-conc #1 refused: %v", res.Error)
+	}
+	rcUser2 := makeRC("team-beta", "k4", "k4", "user-tight-conc", "gpt-4o", 50)
+	res = p.ProcessRequest(ctx, rcUser2)
+	if res.Error == nil || res.Error.Headers["x-agentcc-ratelimit-scope"] != "user:user-tight-conc" {
+		t.Fatalf("user-tight-conc #2 while #1 in-flight: got %+v, want 429 on user:user-tight-conc", res.Error)
+	}
+	if res.Error.Headers["x-ratelimit-limit-concurrency"] != "1" {
+		t.Errorf("concurrency 429 header = %q, want 1", res.Error.Headers["x-ratelimit-limit-concurrency"])
+	}
+	p.ProcessResponse(ctx, rcUser1)
+
+	rcUser3 := makeRC("team-beta", "k4", "k4", "user-tight-conc", "gpt-4o", 50)
+	if res := p.ProcessRequest(ctx, rcUser3); res.Error != nil {
+		t.Fatalf("user-tight-conc #3 after release refused: %v", res.Error)
+	}
+	p.ProcessResponse(ctx, rcUser3)
+
+	// 4. Model strict TPM rejects oversized estimate before touching upstream.
+	rcModel := makeRC("team-beta", "k5", "k5", "u9", "gpt-tight-tpm", 250)
+	res = p.ProcessRequest(ctx, rcModel)
+	if res.Error == nil || res.Error.Headers["x-agentcc-ratelimit-scope"] != "model:gpt-tight-tpm" {
+		t.Fatalf("gpt-tight-tpm oversized: got %+v, want 429 on model:gpt-tight-tpm", res.Error)
+	}
+	if meta, ok := res.Error.Metadata.(map[string]any); !ok || meta["dimension"] != "tpm" {
+		t.Errorf("model TPM error metadata = %#v, want dimension=tpm", res.Error.Metadata)
+	}
+
+	// 5. Prometheus metrics scrape includes rejection counters and active leases = 0 + local fallback = 1.
+	rendered := reg.Render()
+	for _, want := range []string{
+		`agentcc_ratelimit_rejections_total{dimension="rpm",scope="team"} 1`,
+		`agentcc_ratelimit_rejections_total{dimension="rps",scope="key"} 1`,
+		`agentcc_ratelimit_rejections_total{dimension="concurrency",scope="user"} 1`,
+		`agentcc_ratelimit_rejections_total{dimension="tpm",scope="model"} 1`,
+		`agentcc_ratelimit_active_leases 0`,
+		`agentcc_ratelimit_local_fallback 1`,
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("prometheus metrics missing %q\nrendered:\n%s", want, rendered)
+		}
+	}
+}
+
+func TestMultiScope_NativePassThroughTPMEstimationAndCap4096(t *testing.T) {
+	ctx := context.Background()
+	tenants := tenant.NewStore()
+	tenants.Set("org-native", &tenant.OrgConfig{
+		RateLimiting: &tenant.RateLimitConfig{
+			Enabled:   true,
+			GlobalTPM: 5000,
+		},
+	})
+	mdb := modeldb.New(modeldb.BundledModels, nil)
+	limiter := ratelimitplugin.NewRateLimiter()
+	t.Cleanup(limiter.Stop)
+	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, nil, limiter)
+	t.Cleanup(p.Stop)
+	p.SetTenantStore(tenants)
+	p.SetModelDB(func() *modeldb.ModelDB { return mdb })
+
+	// Native Anthropic pass-through with max_tokens=6000 exceeds GlobalTPM=5000
+	// even though rc.Request is nil (estimated via rc.PassThrough.ChatRequest).
+	anthRC := models.AcquireRequestContext()
+	t.Cleanup(anthRC.Release)
+	anthRC.EndpointType = "anthropic_messages"
+	anthRC.Metadata["org_id"] = "org-native"
+	anthRC.Metadata["auth_key_id"] = "k1"
+	anthRC.Model = "claude-sonnet-4-5"
+	anthRC.PassThrough = requestview.Anthropic([]byte(`{"model":"claude-sonnet-4-5","max_tokens":6000,"messages":[{"role":"user","content":"hello"}]}`))
+	if res := p.ProcessRequest(ctx, anthRC); res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+		t.Fatalf("native Anthropic max_tokens=6000 under GlobalTPM=5000: got %v, want 429", res.Error)
+	}
+
+	// Native OpenAI Responses with max_output_tokens=5500 exceeds GlobalTPM=5000.
+	respRC := models.AcquireRequestContext()
+	t.Cleanup(respRC.Release)
+	respRC.EndpointType = "responses"
+	respRC.Metadata["org_id"] = "org-native"
+	respRC.Metadata["auth_key_id"] = "k1"
+	respRC.Model = "gpt-4o-mini"
+	respRC.PassThrough = requestview.Responses([]byte(`{"model":"gpt-4o-mini","max_output_tokens":5500,"input":"hello"}`))
+	if res := p.ProcessRequest(ctx, respRC); res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+		t.Fatalf("native Responses max_output_tokens=5500 under GlobalTPM=5000: got %v, want 429", res.Error)
+	}
+
+	// Native Gemini /v1beta with no maxOutputTokens uses cap-4096 for gpt-4o-mini
+	// (MaxOutputTokens=16384 -> capped at 4096), fitting under 5000 once, then
+	// rejecting a second concurrent call (4096+4096 > 5000).
+	gemRC1 := models.AcquireRequestContext()
+	t.Cleanup(gemRC1.Release)
+	gemRC1.EndpointType = "genai_generate"
+	gemRC1.Metadata["org_id"] = "org-native"
+	gemRC1.Metadata["auth_key_id"] = "k1"
+	gemRC1.Model = "gpt-4o-mini"
+	gemRC1.PassThrough = requestview.Gemini([]byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`), "gpt-4o-mini", false)
+	if res := p.ProcessRequest(ctx, gemRC1); res.Error != nil {
+		t.Fatalf("native Gemini #1 under GlobalTPM=5000 (cap-4096): refused %v", res.Error)
+	}
+	gemRC2 := models.AcquireRequestContext()
+	t.Cleanup(gemRC2.Release)
+	gemRC2.EndpointType = "genai_generate"
+	gemRC2.Metadata["org_id"] = "org-native"
+	gemRC2.Metadata["auth_key_id"] = "k1"
+	gemRC2.Model = "gpt-4o-mini"
+	gemRC2.PassThrough = requestview.Gemini([]byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`), "gpt-4o-mini", false)
+	if res := p.ProcessRequest(ctx, gemRC2); res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+		t.Fatalf("native Gemini #2 concurrent under GlobalTPM=5000: got %v, want 429", res.Error)
+	}
+	// Settle gemRC1 to actual 100 tokens -> frees budget for gemRC3.
+	gemRC1.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 40, CompletionTokens: 60, TotalTokens: 100}}
+	p.ProcessResponse(ctx, gemRC1)
+	if res := p.ProcessRequest(ctx, gemRC2); res.Error != nil {
+		t.Fatalf("native Gemini after settlement refused: %v", res.Error)
+	}
+	p.ProcessResponse(ctx, gemRC2)
+}
+
+func TestMultiScope_HotReloadAndAdminUsageEndpoint(t *testing.T) {
+	up := startR7Upstream(t)
+	cfg := config.DefaultConfig()
+	cfg.Admin.Token = "rl-usage-admin-token-0123456789abcdef"
+	cfg.Auth.Enabled = true
+	cfg.RateLimiting.Enabled = true
+	cfg.Providers["openai"] = config.ProviderConfig{
+		BaseURL: up.URL + "/v1", APIKey: "node-op-key", APIFormat: "openai", Models: []string{r7Model},
+	}
+	rawKey := "sk-agentcc-hotreload-0123456789abcdef"
+	cfg.Auth.Keys = []config.AuthKeyConfig{{
+		Name: "hotreload-key", Key: rawKey, Owner: "owner", KeyType: "internal",
+		Metadata: map[string]string{"org_id": "org-hot", "team": "platform"},
+	}}
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { registry.Close() })
+	keyStore := auth.NewKeyStore(cfg.Auth)
+	tenants := tenant.NewStore()
+	limiter := ratelimitplugin.NewRateLimiter()
+	t.Cleanup(limiter.Stop)
+	rlPlugin := ratelimitplugin.New(cfg.RateLimiting, keyStore, limiter)
+	t.Cleanup(rlPlugin.Stop)
+	engine := pipeline.NewEngine(authplugin.New(keyStore, true), rlPlugin)
+	var mdb atomic.Pointer[modeldb.ModelDB]
+	mdb.Store(modeldb.New(modeldb.BundledModels, nil))
+	reg := metrics.NewRegistry()
+	srv := server.New(cfg, "", registry, engine, keyStore, nil, nil, reg, &mdb, tenants, nil)
+	t.Cleanup(func() { srv.Shutdown(context.Background()) })
+
+	adminHandler := srv.AdminHandler()
+
+	// 1. Push org config with global_rpm=1 and teams.platform.rpm=5 via PUT /-/orgs/org-hot/config.
+	putConfig := func(globalRPM int) {
+		body := fmt.Sprintf(`{"rate_limiting":{"enabled":true,"global_rpm":%d,"teams":{"platform":{"rpm":5}}}}`, globalRPM)
+		req := httptest.NewRequest(http.MethodPut, "/-/orgs/org-hot/config", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+cfg.Admin.Token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		adminHandler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT /-/orgs/org-hot/config: %d %s", w.Code, w.Body.String())
+		}
+	}
+	putConfig(1)
+
+	sendChat := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			strings.NewReader(`{"model":"`+r7Model+`","max_tokens":50,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+rawKey)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.Handlers().ChatCompletion(w, req)
+		return w
+	}
+
+	if w := sendChat(); w.Code != http.StatusOK {
+		t.Fatalf("chat #1: %d %s", w.Code, w.Body.String())
+	}
+	if w := sendChat(); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("chat #2 under global_rpm=1: %d %s, want 429", w.Code, w.Body.String())
+	} else if got := w.Header().Get("x-agentcc-ratelimit-scope"); got != "org" {
+		t.Errorf("429 x-agentcc-ratelimit-scope = %q, want org", got)
+	}
+
+	// 2. Unauthenticated GET /-/orgs/org-hot/ratelimits/usage returns 401.
+	unauthReq := httptest.NewRequest(http.MethodGet, "/-/orgs/org-hot/ratelimits/usage", nil)
+	unauthW := httptest.NewRecorder()
+	adminHandler.ServeHTTP(unauthW, unauthReq)
+	if unauthW.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated usage endpoint: %d, want 401", unauthW.Code)
+	}
+
+	// 3. Authenticated GET /-/orgs/org-hot/ratelimits/usage returns live counts.
+	usageReq := httptest.NewRequest(http.MethodGet, "/-/orgs/org-hot/ratelimits/usage", nil)
+	usageReq.Header.Set("Authorization", "Bearer "+cfg.Admin.Token)
+	usageW := httptest.NewRecorder()
+	adminHandler.ServeHTTP(usageW, usageReq)
+	if usageW.Code != http.StatusOK {
+		t.Fatalf("GET usage: %d %s", usageW.Code, usageW.Body.String())
+	}
+	var snap ratelimitplugin.OrgRateLimitUsage
+	if err := json.Unmarshal(usageW.Body.Bytes(), &snap); err != nil {
+		t.Fatalf("unmarshal usage: %v", err)
+	}
+	if !snap.Enabled || snap.Org.Limits.RPM != 1 || snap.Org.Usage.RPM != 1 {
+		t.Errorf("unexpected org usage snapshot: %+v", snap.Org)
+	}
+	if team, ok := snap.Teams["platform"]; !ok || team.Limits.RPM != 5 || team.Usage.RPM != 1 {
+		t.Errorf("unexpected team usage snapshot: %+v", snap.Teams)
+	}
+
+	// 4. Hot-reload via PUT /-/orgs/org-hot/config raising global_rpm=5 takes effect immediately.
+	putConfig(5)
+	if w := sendChat(); w.Code != http.StatusOK {
+		t.Fatalf("chat #3 after hot-reload to global_rpm=5: %d %s, want 200", w.Code, w.Body.String())
+	}
+}
+
+func TestMultiScope_StreamingDisconnectReleasesConcurrencyLeaseImmediately(t *testing.T) {
+	started := make(chan struct{})
+	releaseUpstream := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			_, _ = io.WriteString(w, "data: {\"id\":\"s1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\""+r7Model+"\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}\n\n")
+			if fl != nil {
+				fl.Flush()
+			}
+			select {
+			case <-started:
+			default:
+				close(started)
+			}
+			select {
+			case <-r.Context().Done():
+			case <-releaseUpstream:
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"c1","object":"chat.completion","created":1,"model":"`+r7Model+`","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":5,"total_tokens":10}}`)
+	}))
+	t.Cleanup(func() {
+		close(releaseUpstream)
+		up.Close()
+	})
+
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.RateLimiting.Enabled = true
+	cfg.Providers["openai"] = config.ProviderConfig{
+		BaseURL: up.URL + "/v1", APIKey: "k", APIFormat: "openai", Models: []string{r7Model},
+	}
+	rawKey := "sk-agentcc-stream-conc-0123456789abcdef"
+	cfg.Auth.Keys = []config.AuthKeyConfig{{
+		Name: "stream-key", Key: rawKey, Owner: "o", KeyType: "internal",
+		Metadata: map[string]string{"org_id": "org-stream"},
+	}}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { registry.Close() })
+	keyStore := auth.NewKeyStore(cfg.Auth)
+	tenants := tenant.NewStore()
+	tenants.Set("org-stream", &tenant.OrgConfig{
+		RateLimiting: &tenant.RateLimitConfig{Enabled: true, GlobalMaxConcurrent: 1},
+	})
+	limiter := ratelimitplugin.NewRateLimiter()
+	t.Cleanup(limiter.Stop)
+	rlPlugin := ratelimitplugin.New(cfg.RateLimiting, keyStore, limiter)
+	t.Cleanup(rlPlugin.Stop)
+	engine := pipeline.NewEngine(authplugin.New(keyStore, true), rlPlugin)
+	var mdb atomic.Pointer[modeldb.ModelDB]
+	mdb.Store(modeldb.New(modeldb.BundledModels, nil))
+	srv := server.New(cfg, "", registry, engine, keyStore, nil, nil, nil, &mdb, tenants, nil)
+	t.Cleanup(func() { srv.Shutdown(context.Background()) })
+
+	streamCtx, cancelStream := context.WithCancel(context.Background())
+	streamDone := make(chan struct{})
+	go func() {
+		defer close(streamDone)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			bytes.NewBufferString(`{"model":"`+r7Model+`","stream":true,"messages":[{"role":"user","content":"hold"}]}`)).WithContext(streamCtx)
+		req.Header.Set("Authorization", "Bearer "+rawKey)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.Handlers().ChatCompletion(w, req)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream did not start in time")
+	}
+
+	// While stream holds the 1 concurrency slot, a second request gets 429.
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		bytes.NewBufferString(`{"model":"`+r7Model+`","messages":[{"role":"user","content":"blocked"}]}`))
+	req2.Header.Set("Authorization", "Bearer "+rawKey)
+	req2.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	srv.Handlers().ChatCompletion(w2, req2)
+	if w2.Code != http.StatusTooManyRequests {
+		t.Fatalf("concurrent request while stream in flight: %d %s, want 429", w2.Code, w2.Body.String())
+	}
+	if got := w2.Header().Get("x-agentcc-ratelimit-scope"); got != "org" {
+		t.Errorf("429 scope header = %q, want org", got)
+	}
+
+	// Cancel client stream mid-flight -> lease must release immediately.
+	cancelStream()
+	select {
+	case <-streamDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream handler did not exit after client disconnect")
+	}
+
+	req3 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		bytes.NewBufferString(`{"model":"`+r7Model+`","messages":[{"role":"user","content":"after disconnect"}]}`))
+	req3.Header.Set("Authorization", "Bearer "+rawKey)
+	req3.Header.Set("Content-Type", "application/json")
+	w3 := httptest.NewRecorder()
+	srv.Handlers().ChatCompletion(w3, req3)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("request after stream disconnect: %d %s, want 200 (lease leaked!)", w3.Code, w3.Body.String())
+	}
+}
+
+func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("set TEST_REDIS_ADDR to run Redis-backed multi-replica key TPM test")
+	}
+	db, _ := strconv.Atoi(os.Getenv("TEST_REDIS_DB"))
+	prefix := fmt.Sprintf("test:PR2KeyTPM:%d:", time.Now().UnixNano())
+
+	newReplica := func() (*ratelimitplugin.Plugin, string, *redisstate.Client) {
+		c, err := redisstate.NewClient(redisstate.Config{Address: addr, DB: db, Timeout: 2 * time.Second})
+		if err != nil {
+			t.Fatalf("redis connect: %v", err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		local := ratelimitplugin.NewRateLimiter()
+		t.Cleanup(local.Stop)
+		ks := auth.NewKeyStore(config.AuthConfig{
+			Enabled: true,
+			Keys:    []config.AuthKeyConfig{{Name: "k-shared", Key: "sk-shared-key-tpm", RateLimitTPM: 1000}},
+		})
+		key := ks.Authenticate("sk-shared-key-tpm")
+		p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, ks, redisstate.NewRateLimiter(c, local, prefix))
+		t.Cleanup(p.Stop)
+		return p, key.ID, c
+	}
+
+	repA, keyID, c := newReplica()
+	repB, _, _ := newReplica()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		iter := c.Redis().Scan(ctx, 0, prefix+"*", 200).Iterator()
+		for iter.Next(ctx) {
+			c.Redis().Del(ctx, iter.Val())
+		}
+	})
+
+	ctx := context.Background()
+	rc1 := models.AcquireRequestContext()
+	defer rc1.Release()
+	rc1.Metadata["auth_key_id"] = keyID
+	mt := 400
+	rc1.Request = &models.ChatCompletionRequest{
+		Model:     "gpt-4o",
+		MaxTokens: &mt,
+		Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+	}
+	if res := repA.ProcessRequest(ctx, rc1); res.Error != nil {
+		t.Fatalf("replica A #1 refused: %v", res.Error)
+	}
+	rc1.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 500, CompletionTokens: 600, TotalTokens: 1100}}
+	repA.ProcessResponse(ctx, rc1)
+
+	hdrs := headerMap(rc1)
+	if hdrs["x-ratelimit-limit-tokens"] != "1000" || hdrs["x-ratelimit-remaining-tokens"] != "0" {
+		t.Errorf("replica A token headers = limit:%q rem:%q, want 1000/0", hdrs["x-ratelimit-limit-tokens"], hdrs["x-ratelimit-remaining-tokens"])
+	}
+
+	// Replica B sees the 1100 tokens spent by Replica A in Redis and refuses.
+	rc2 := models.AcquireRequestContext()
+	defer rc2.Release()
+	rc2.Metadata["auth_key_id"] = keyID
+	rc2.Request = &models.ChatCompletionRequest{
+		Model:     "gpt-4o",
+		MaxTokens: &mt,
+		Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+	}
+	res := repB.ProcessRequest(ctx, rc2)
+	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "token_rate_limit_exceeded" {
+		t.Fatalf("replica B #2: got %+v, want 429 token_rate_limit_exceeded", res.Error)
+	}
+	if got := res.Error.Headers["x-agentcc-ratelimit-scope"]; got != "key:"+keyID {
+		t.Errorf("replica B scope header = %q, want key:%s", got, keyID)
+	}
+}
+
+func headerMap(rc *models.RequestContext) map[string]string {
+	out := make(map[string]string)
+	for _, h := range rc.ResponseHeaders() {
+		out[strings.ToLower(h.Name)] = h.Value
+	}
+	return out
+}

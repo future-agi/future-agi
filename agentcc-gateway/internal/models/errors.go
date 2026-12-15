@@ -58,6 +58,9 @@ type APIError struct {
 	Metadata any
 	// RetryAfterSec, when positive, is sent as the Retry-After header.
 	RetryAfterSec int
+	// Headers, when non-empty, are written onto the HTTP error response before
+	// the status code by SetRetryAfter across every API dialect.
+	Headers map[string]string `json:"-"`
 	// UpstreamStatus is the HTTP status the error was made with, when that
 	// is set: the openai and azure adapters put the provider's own status
 	// here when they parse its JSON error (parseProviderError), and
@@ -715,8 +718,15 @@ func metadataElemsHoldCredential(rv reflect.Value, depth int, seen map[metadataR
 // of an APIError calls it before writing the status, whatever the dialect of
 // the body.
 func SetRetryAfter(w http.ResponseWriter, err *APIError) {
+	if err == nil {
+		return
+	}
+	for k, v := range err.Headers {
+		if k != "" && v != "" {
+			w.Header().Set(k, v)
+		}
+	}
 	switch {
-	case err == nil:
 	case err.RetryAfterSec > 0:
 		w.Header().Set("Retry-After", strconv.Itoa(err.RetryAfterSec))
 	case err.RetryAfter != "":

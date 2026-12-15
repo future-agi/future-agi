@@ -288,7 +288,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			if of != nil {
 				// A customer key over its org's own providers: target ids map
 				// to the org's instances, whose breakers are the org failover's.
-				result, err = fo.Execute(ctx, key, func(callCtx context.Context, targetID string, modelOverride string) error {
+				result, err = h.executeOrgFailover(ctx, rc, fo, of, key, func(callCtx context.Context, targetID string, modelOverride string) error {
 					model := modelFor(modelOverride)
 					p, providerID, err := of.target(h, targetID, model)
 					if err != nil {
