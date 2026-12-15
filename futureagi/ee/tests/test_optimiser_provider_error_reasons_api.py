@@ -19,7 +19,6 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from model_hub.models.dataset_optimization_trial_item import (
-    DatasetOptimizationItemEvaluation,
     DatasetOptimizationTrialItem,
 )
 from model_hub.models.develop_dataset import Column, Dataset
