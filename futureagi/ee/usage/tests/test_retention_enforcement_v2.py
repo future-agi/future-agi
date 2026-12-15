@@ -67,6 +67,12 @@ def test_unstubbed_retention_deletion_worker_probe_and_admin_guard(monkeypatch):
     monkeypatch.delitem(sys.modules, "ee.usage.tasks.retention", raising=False)
     monkeypatch.delattr(_usage_tasks, "retention", raising=False)
     monkeypatch.setitem(sys.modules, "ee.cloud.tasks.retention", None)
+    # An earlier test in this process may have imported the cloud module: then
+    # `from ee.cloud.tasks import retention` reads the package attribute and never
+    # consults sys.modules, so hide that attribute too.
+    _cloud_tasks = sys.modules.get("ee.cloud.tasks")
+    if _cloud_tasks is not None:
+        monkeypatch.delattr(_cloud_tasks, "retention", raising=False)
     assert rp._retention_deletion_worker_available() is False
     readonly = rp.get_retention_admin_readonly_fields(("created_at", "updated_at"))
     assert "retention_days" in readonly

@@ -5660,7 +5660,7 @@ def test_oversampled_variations_http_api_e2e_flow(
                     "target_scenario_keys": failing_keys,
                     "protected_scenario_keys": names[5:],
                     "surfaces": ["prompt"],
-                    "budget_credits": 1000,
+                    "budget_credits": 500,
                 }
             ),
             content_type="application/json",

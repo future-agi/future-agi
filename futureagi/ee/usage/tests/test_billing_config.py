@@ -16,6 +16,7 @@ from django.conf import settings as _settings
 from pydantic import ValidationError
 
 from ee.usage.models.usage import PlanChoices
+from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.billing_config import (
     AICreditModelConfig,
     ApiCallTypeConfig,
@@ -31,6 +32,13 @@ from ee.usage.services.config import BillingConfig, BillingConfigError
 # billing.yaml ships only with the private cloud overlay; this whole module
 # asserts against the real file. The missing-file behavior is covered by
 # test_billing_config_missing.py, which runs everywhere.
+# Gateway call types billing.yaml may leave out, each with the dimension it
+# maps to when present (test_billing_yaml_product_keys.py imports this).
+OPTIONAL_GATEWAY_DIMENSIONS = {
+    BillingEventType.GATEWAY_LOG_BYTES.value: "gateway_logs_gb",
+    BillingEventType.GATEWAY_MANAGED_SPEND.value: "managed_spend",
+}
+
 pytestmark = pytest.mark.skipif(
     not os.path.exists(
         getattr(
