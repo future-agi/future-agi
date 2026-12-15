@@ -7,9 +7,11 @@ import pytest
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 
-from accounts.authentication import OrganizationAPIKeyAuthentication
-from accounts.models import OrgApiKey, WorkspaceMembership
-from tfc.constants.roles import Level, OrganizationRoles
+from accounts.authentication import APIKeyAuthentication
+from accounts.models import OrgApiKey
+from accounts.models.workspace import WorkspaceMembership
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 
 @pytest.mark.django_db
@@ -50,7 +52,7 @@ def test_expired_key_check_preserves_concurrent_renewal(user):
     key = OrgApiKey.no_workspace_objects.create(
         organization=user.organization,
         type="user",
-        key_name="renewed-key",
+        name="renewed-key",
         enabled=True,
         expires_at=past,
     )
@@ -61,7 +63,7 @@ def test_expired_key_check_preserves_concurrent_renewal(user):
         enabled=True, expires_at=future
     )
 
-    auth = OrganizationAPIKeyAuthentication()
+    auth = APIKeyAuthentication()
     with pytest.raises(AuthenticationFailed):
         auth._reject_if_expired(stale_snapshot)
 
@@ -77,12 +79,12 @@ def test_expired_key_check_disables_unchanged_expired_key(user):
     key = OrgApiKey.no_workspace_objects.create(
         organization=user.organization,
         type="user",
-        key_name="expired-key",
+        name="expired-key",
         enabled=True,
         expires_at=past,
     )
 
-    auth = OrganizationAPIKeyAuthentication()
+    auth = APIKeyAuthentication()
     with pytest.raises(AuthenticationFailed):
         auth._reject_if_expired(key)
 
