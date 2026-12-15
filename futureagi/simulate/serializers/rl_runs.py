@@ -136,6 +136,9 @@ class RlEpisodeSerializer(serializers.Serializer):
     policy_calls = serializers.IntegerField(allow_null=True)
 
 
+MAX_EPISODES_WITH_TOOL_CALLS = 50
+
+
 class RlRunEpisodesQuerySerializer(serializers.Serializer):
     finished = serializers.BooleanField(required=False, allow_null=True, default=None)
     limit = serializers.IntegerField(
@@ -143,6 +146,18 @@ class RlRunEpisodesQuerySerializer(serializers.Serializer):
     )
     offset = serializers.IntegerField(required=False, min_value=0, default=0)
     include_tool_calls = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        # With tool calls the page is capped, not refused: released clients ask
+        # for limit=500 and follow has_more/next_offset, so a smaller page keeps
+        # them working.
+        attrs = super().validate(attrs)
+        if (
+            attrs.get("include_tool_calls")
+            and attrs.get("limit", 100) > MAX_EPISODES_WITH_TOOL_CALLS
+        ):
+            attrs["limit"] = MAX_EPISODES_WITH_TOOL_CALLS
+        return attrs
 
 
 class RlRunEpisodesSerializer(RlRunSerializer):

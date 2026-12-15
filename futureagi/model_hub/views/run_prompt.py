@@ -97,6 +97,7 @@ from model_hub.utils.bounded_template_render import (
     NonSerializableContextError,
     render_jinja_bounded,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -1510,7 +1511,7 @@ class LitellmAPIView(CreateAPIView):
                 output_format=validated_data.get("output_format"),
                 dataset=dataset,
                 workspace=dataset.workspace,
-                concurrency=validated_data.get("concurrency"),
+                concurrency=bounded_concurrency(validated_data.get("concurrency")),
                 run_prompt_config=validated_data.get("run_prompt_config"),
                 status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
             )
@@ -1640,7 +1641,7 @@ class RunPrompts:
             wrapped_process_row = wrap_for_thread(self.process_row)
 
             with ThreadPoolExecutor(
-                max_workers=self.run_prompt_model.concurrency
+                max_workers=bounded_concurrency(self.run_prompt_model.concurrency)
             ) as executor:
                 futures = [
                     executor.submit(wrapped_process_row, row, column) for row in rows
@@ -2238,7 +2239,7 @@ class AddRunPromptColumnView(APIView):
                     ),  # Default to string if not specified
                     dataset=dataset,
                     run_prompt_config=run_prompt_config,
-                    concurrency=config.get("concurrency", 5),
+                    concurrency=bounded_concurrency(config.get("concurrency", 5)),
                     status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
                 )
                 column_order = dataset.column_order
@@ -2584,8 +2585,8 @@ class EditRunPromptColumnView(APIView):
                 run_prompter.output_format = config.get(
                     "output_format", run_prompter.output_format
                 )
-                run_prompter.concurrency = config.get(
-                    "concurrency", run_prompter.concurrency
+                run_prompter.concurrency = bounded_concurrency(
+                    config.get("concurrency", run_prompter.concurrency)
                 )
                 run_prompter.status = (
                     StatusType.RUNNING.value

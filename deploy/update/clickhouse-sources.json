@@ -365,7 +365,7 @@
     {
       "pattern": "fi-collector/test/standalone/seed.sql",
       "reason": "Only the standalone development Compose service mounts this seed, as a PostgreSQL init script for the collector's authentication and project lookup. It does not run against ClickHouse or in the root deployment.",
-      "sha256": "4c724de2b69be1ce3df40ef2b6a21204dd96e67bc5028d3d75aedc86dda6768e"
+      "sha256": "4f21b03a002642f8baa672ad1a8cfaf365458437d6337453f8ddbb0eac770ca9"
     },
     {
       "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
@@ -380,12 +380,12 @@
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
       "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
-      "sha256": "22f508b760fe7472c9e4b0cea97531e0bc44b4cf4ab703b707472644e1f37f30"
+      "sha256": "d159c16b5e4286e849b2a19472fa6378b2d7e43ba3458412b458c1a4f357f684"
     },
     {
       "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): each subtest gets a disposable database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE ... DROP COLUMN and DROP TABLE statements run there through pgx to prove the PII setting read falls back when a link column or table is missing; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "1433220333e203b5f56306923575850292ab86f097706c78f216d29f715242a1"
+      "sha256": "a33257be454606af256ebcec4c0be6d19feb413d98e87af6701063a153ac8c15"
     },
     {
       "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
