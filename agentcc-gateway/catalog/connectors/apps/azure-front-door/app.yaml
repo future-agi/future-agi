@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "azure-front-door"
+version: "1.0.0"
+name: "Azure Front Door"
+description: "Configure Azure Front Door global CDN profiles, endpoints, origin groups, and routing rules."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "azure.microsoft.com"
+    - "azure.com"
+    - "microsoft.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cdn"
+  - "edge-networking"
+  - "azure"
+tags:
+  - "azure"
+  - "front-door"
+  - "cdn"
+  - "routing"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/frontdoor/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/frontdoor/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

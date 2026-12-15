@@ -197,7 +197,8 @@ function classify(key, lo, hi,   x, v, t) {
   }
   v = tolower(v)
   if (key == "DO_NOT_TRACK") return (v != "" && v != "0") ? "off" : "set"
-  if (key == "FUTURE_AGI_ANALYTICS") return (v != "" && !(v in ONV)) ? "off" : "set"
+  # Opt-in: only an on value turns telemetry on.
+  if (key == "FUTURE_AGI_ANALYTICS") return (v in ONV) ? "set" : "off"
   return (v in ONV) ? "off" : "set"
 }
 function clean(x,   out, k, ch) {
@@ -493,7 +494,8 @@ _compose_role() { # SERVICE IMAGE BUILD KEYED
 # when any key is off (the app reads them as one switch), else unresolved
 # when a key is unreadable, it still lists env_file (Compose did not read
 # that file into its environment) or it is an unknown service built here,
-# else on: a sender with no key sends. Sets:
+# else off when it has no FUTURE_AGI_ANALYTICS (telemetry is opt-in), else
+# on. Sets:
 #   COMPOSE_STATE              on when a sender is on; else unknown when one
 #                              is unresolved or there is none; else off
 #   COMPOSE_STATE_ON           the services on
@@ -542,6 +544,10 @@ compose_state_classify() { # RECORDS
     if [[ "$dnt" == unreadable || "$analytics" == unreadable || "$disabled" == unreadable \
           || "$env_file" == 1 || "$_COMPOSE_ROLE" == unresolved ]]; then
       _compose_add COMPOSE_STATE_UNRESOLVED "$service"
+    elif [[ "$analytics" == absent ]]; then
+      # Opt-in: without FUTURE_AGI_ANALYTICS the app sends nothing.
+      _compose_add COMPOSE_STATE_OFF_KEYS FUTURE_AGI_ANALYTICS
+      continue
     else
       _compose_add COMPOSE_STATE_ON "$service"
     fi

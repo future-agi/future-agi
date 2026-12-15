@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "devcycle"
+version: "1.0.0"
+name: "DevCycle"
+description: "Manage DevCycle OpenFeature-native feature flags, typed variables, audiences, and targeting rules."
+vendor:
+  name: "Taplytics"
+  domains:
+    - "devcycle.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "feature-flags"
+  - "openfeature"
+  - "devops"
+tags:
+  - "devcycle"
+  - "openfeature"
+  - "variables"
+  - "audiences"
+docsUrl: "https://docs.devcycle.com/management-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.devcycle.com/management-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

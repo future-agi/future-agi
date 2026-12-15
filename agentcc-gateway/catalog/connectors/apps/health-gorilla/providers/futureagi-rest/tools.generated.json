@@ -1,0 +1,639 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.healthgorilla.com/docs",
+    "sha256": "7a8e6c0de5b3a380dcb040559196617759d836f720b008e76280b2925f8d8de4"
+  },
+  "tools": [
+    {
+      "name": "list_diagnostic_orders",
+      "title": "List Health Gorilla diagnostic orders",
+      "description": "Retrieve a paginated list of diagnostic orders from Health Gorilla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/ServiceRequest"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum diagnostic orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_diagnostic_order",
+      "title": "Get Health Gorilla diagnostic order",
+      "description": "Fetch full details for one Health Gorilla diagnostic order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/ServiceRequest/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Health Gorilla diagnostic order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_diagnostic_order",
+      "title": "Create Health Gorilla diagnostic order",
+      "description": "Create a new diagnostic order record in Health Gorilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/ServiceRequest"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "Patient FHIR ID"
+          },
+          "test_codes": {
+            "type": "array",
+            "description": "Quest or Labcorp test codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "patient_id",
+          "test_codes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_diagnostic_order",
+      "title": "Update Health Gorilla diagnostic order",
+      "description": "Update fields on an existing Health Gorilla diagnostic order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/R4/ServiceRequest/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Health Gorilla diagnostic order identifier"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Patient FHIR ID"
+          },
+          "test_codes": {
+            "type": "array",
+            "description": "Quest or Labcorp test codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_diagnostic_order",
+      "title": "Delete Health Gorilla diagnostic order",
+      "description": "Permanently delete a diagnostic order from Health Gorilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/fhir/R4/ServiceRequest/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Health Gorilla diagnostic order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_carequality_docs",
+      "title": "List Health Gorilla carequality docs",
+      "description": "Retrieve a paginated list of carequality docs from Health Gorilla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/DocumentReference"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum carequality docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_carequality_doc",
+      "title": "Get Health Gorilla carequality doc",
+      "description": "Fetch full details for one Health Gorilla carequality doc by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/DocumentReference/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Health Gorilla carequality doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_carequality_docs",
+      "title": "Search Health Gorilla carequality docs",
+      "description": "Search and filter Health Gorilla carequality docs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/DocumentReference/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for carequality docs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_carequality_doc",
+      "title": "Create Health Gorilla carequality doc",
+      "description": "Create a new carequality doc record in Health Gorilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/DocumentReference"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "Patient ID"
+          },
+          "document_class": {
+            "type": "string",
+            "description": "CCD or Discharge Summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lab_specimens",
+      "title": "List Health Gorilla lab specimens",
+      "description": "Retrieve a paginated list of lab specimens from Health Gorilla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/Specimen"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lab specimens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lab_specimen",
+      "title": "Get Health Gorilla lab specimen",
+      "description": "Fetch full details for one Health Gorilla lab specimen by specimen_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/Specimen/{specimen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "specimen_id": {
+            "type": "string",
+            "description": "Health Gorilla lab specimen identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "specimen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lab_specimen",
+      "title": "Create Health Gorilla lab specimen",
+      "description": "Create a new lab specimen record in Health Gorilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/Specimen"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_time": {
+            "type": "string",
+            "description": "ISO specimen draw timestamp"
+          },
+          "body_site": {
+            "type": "string",
+            "description": "Anatomical draw site"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "collection_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lab_specimen",
+      "title": "Update Health Gorilla lab specimen",
+      "description": "Update fields on an existing Health Gorilla lab specimen.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/R4/Specimen/{specimen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "specimen_id": {
+            "type": "string",
+            "description": "Health Gorilla lab specimen identifier"
+          },
+          "collection_time": {
+            "type": "string",
+            "description": "ISO specimen draw timestamp"
+          },
+          "body_site": {
+            "type": "string",
+            "description": "Anatomical draw site"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "specimen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hie_networks",
+      "title": "List Health Gorilla hie networks",
+      "description": "Retrieve a paginated list of hie networks from Health Gorilla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/Organization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hie networks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hie_network",
+      "title": "Get Health Gorilla hie network",
+      "description": "Fetch full details for one Health Gorilla hie network by org_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/Organization/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Health Gorilla hie network identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hie_networks",
+      "title": "Search Health Gorilla hie networks",
+      "description": "Search and filter Health Gorilla hie networks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/Organization/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for hie networks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_patient360_pull",
+      "title": "Run Health Gorilla Patient360",
+      "description": "Query Carequality and CommonWell networks to assemble a longitudinal chart.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/Patient/{patient_id}/$retrieve-records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "Patient FHIR ID"
+          },
+          "purpose_of_use": {
+            "type": "string",
+            "description": "TREATMENT or PAYMENT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "patient_id",
+          "purpose_of_use"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_requisition_pdf",
+      "title": "Download lab order requisition",
+      "description": "Generate a printable barcode lab requisition PDF for specimen collection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/ServiceRequest/{order_id}/$requisition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Diagnostic order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.healthgorilla.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

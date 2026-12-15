@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "planet-labs"
+version: "1.0.0"
+name: "Planet Labs"
+description: "Search daily PlanetScope and SkySat satellite imagery, basemap mosaics, and AOI orders via Planet."
+vendor:
+  name: "Planet Labs PBC"
+  domains:
+    - "planet.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "satellite"
+  - "earth-observation"
+  - "geospatial"
+tags:
+  - "planet"
+  - "planetscope"
+  - "skysat"
+  - "ndvi"
+docsUrl: "https://developers.planet.com/docs/apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.planet.com/docs/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
