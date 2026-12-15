@@ -1807,6 +1807,7 @@ def test_message_serializer_serves_history_files_from_authenticated_download(
     fake_file = SimpleNamespace(id="file-uuid-1", organization_id="org-uuid-1")
     fake_msg = SimpleNamespace(
         id="msg-1",
+        conversation=SimpleNamespace(pk="conv-1"),
         conversation_id="conv-1",
         role="user",
         content="See attached",
