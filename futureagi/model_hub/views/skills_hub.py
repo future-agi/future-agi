@@ -248,6 +248,7 @@ def zip_response(request, bundles, *, skipped=None):
     )
     response = HttpResponse(content, content_type="application/zip")
     response["Content-Disposition"] = 'attachment; filename="futureagi-skills.zip"'
+    response["X-Content-Type-Options"] = "nosniff"
     return response
 
 

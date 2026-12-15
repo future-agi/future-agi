@@ -672,7 +672,10 @@ if [ "$1" = "compose" ]; then
       exit 0 ;;
     logs)
       [ "$3" = "2000" ] || exit 0
-      polls=$(bump migration_polls)
+      # Start with one attempt and advance once per health poll. Bootstrap
+      # and migration checks can read the same log more than once per poll.
+      polls=$(cat "$state/health_polls" 2>/dev/null || echo 0)
+      polls=$((polls + 1))
       if [ "$FAGI_STUB_MIGRATIONS" = "climbing" ]; then
         line=1
         while [ "$line" -le "$polls" ]; do
@@ -724,7 +727,7 @@ case "$1" in
     case "${last_arg#cid-}" in
       property-catalog-kafka)
         printf 'running|0|0|%s|%s\n' "$FAGI_STUB_KAFKA_HEALTH" "$started" ;;
-      fi-collector|fi-property-catalog-consumer)
+      backend|fi-collector|fi-property-catalog-consumer)
         printf 'running|0|0|none|%s\n' "$started" ;;
       app)
         restarts=0
@@ -808,13 +811,13 @@ case "$url" in
   http://localhost:*/) [ "$FAGI_STUB_UI" = "ok" ] && exit 0; exit 1 ;;
   *) exit 1 ;;
 esac
+file="$FAGI_STUB_STATE/health_polls"
+polls=$(cat "$file" 2>/dev/null || echo 0)
+polls=$((polls + 1))
+printf '%s\n' "$polls" > "$file"
 case "$FAGI_STUB_HEALTH" in
   ok) exit 0 ;;
   after:*)
-    file="$FAGI_STUB_STATE/health_polls"
-    polls=$(cat "$file" 2>/dev/null || echo 0)
-    polls=$((polls + 1))
-    printf '%s\n' "$polls" > "$file"
     [ "$polls" -gt "${FAGI_STUB_HEALTH#after:}" ] && exit 0
     exit 1 ;;
 esac
@@ -2526,6 +2529,7 @@ def test_from_source_tags_are_final_before_the_telemetry_notice(
     )
     (repo / ".env").write_text(
         SANDBOX_ENV_EXAMPLE
+        + "FUTURE_AGI_ANALYTICS=true\n"
         + "COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml\n",
         encoding="utf-8",
     )
@@ -2569,6 +2573,7 @@ def test_a_failed_source_build_leaves_the_pinned_tags_in_env(
     env = repo / ".env"
     env.write_text(
         SANDBOX_ENV_EXAMPLE
+        + "FUTURE_AGI_ANALYTICS=true\n"
         + "".join(f"{key}={value}\n" for key, value in PINNED_TAGS.items()),
         encoding="utf-8",
     )
@@ -2960,11 +2965,16 @@ def test_a_sandbox_profile_set_only_in_the_shell_is_called_out(tmp_path: Path) -
     assert "COMPOSE_PROFILES=sandbox is set in your shell but not in .env" in stderr
 
 
+@pytest.mark.parametrize("opted_in", [False, True], ids=["default", "opted-in"])
 def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
-    tmp_path: Path,
+    tmp_path: Path, opted_in: bool
 ) -> None:
-    """The first account's email is part of the registration."""
+    """Telemetry status is shown before the first account's email is asked."""
     script, environment, _ = _installer_sandbox(tmp_path)
+    if opted_in:
+        (script.parents[1] / ".env").write_text(
+            SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_ANALYTICS=true\n", encoding="utf-8"
+        )
 
     # A blank email skips the account; "n" declines the automatic-update opt-in.
     code, stdout, stderr = _run_installer(
@@ -2972,8 +2982,12 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     )
 
     assert code == 0, stderr
-    notice = stdout.index("this install registers with api.futureagi.com")
-    assert notice < stdout.index("Email    : ")
+    headline = (
+        "this install registers with api.futureagi.com"
+        if opted_in
+        else "Off by default (nothing is sent)."
+    )
+    assert stdout.index(headline) < stdout.index("Email    : ")
     # Worded as the telemetry page (https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
     for fact in (
         "instance id, version, deployment type, and the emails and domains of owners,",
@@ -2982,7 +2996,7 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
         "Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env",
         "With telemetry off, this install sends nothing, no registration included.",
     ):
-        assert fact in stdout
+        assert (fact in stdout) is opted_in
     # Off sends no registration at all, so the notice names none.
     assert "registration remains" not in stdout
     assert "minimal registration" not in stdout
@@ -3023,17 +3037,25 @@ RENDER_OFF_LINE = (
     [
         pytest.param("DO_NOT_TRACK=1\n", {}, True, id="dotenv-do-not-track"),
         pytest.param("FUTURE_AGI_ANALYTICS=off\n", {}, True, id="dotenv-analytics-off"),
-        pytest.param("DO_NOT_TRACK=0\n", {}, False, id="dotenv-do-not-track-0"),
+        pytest.param("", {}, True, id="opt-in-default"),
+        # DO_NOT_TRACK=0 alone does not opt in.
+        pytest.param("DO_NOT_TRACK=0\n", {}, True, id="dotenv-do-not-track-0"),
+        pytest.param("", {"FUTURE_AGI_ANALYTICS": "true"}, True, id="shell-analytics"),
         pytest.param("FUTURE_AGI_ANALYTICS=on\n", {}, False, id="dotenv-analytics-on"),
         # Compose hands DO_NOT_TRACK to the containers only through env_file
         # (.env): exported in the shell, the app never sees it.
-        pytest.param("", {"DO_NOT_TRACK": "1"}, False, id="shell-only-do-not-track"),
+        pytest.param(
+            "FUTURE_AGI_ANALYTICS=true\n",
+            {"DO_NOT_TRACK": "1"},
+            False,
+            id="shell-only-do-not-track",
+        ),
         # FUTURE_AGI_TELEMETRY_DISABLED is interpolated: the shell wins.
         pytest.param(
             "", {"FUTURE_AGI_TELEMETRY_DISABLED": "true"}, True, id="shell-disabled"
         ),
         pytest.param(
-            "FUTURE_AGI_TELEMETRY_DISABLED=true\n",
+            "FUTURE_AGI_ANALYTICS=true\nFUTURE_AGI_TELEMETRY_DISABLED=true\n",
             {"FUTURE_AGI_TELEMETRY_DISABLED": "false"},
             False,
             id="shell-false-over-dotenv-true",
@@ -5149,20 +5171,41 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
     ),
     (
         "standalone-on",
-        _render({"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="false")}),
+        _render(
+            {
+                "app": _service(
+                    FUTURE_AGI_ANALYTICS="true", FUTURE_AGI_TELEMETRY_DISABLED="false"
+                )
+            }
+        ),
         {
             "state": "on",
             "on": "app",
-            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent set -"],
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent set set -"],
         },
     ),
-    # A known sender with no key sends.
+    # Telemetry is opt-in: a known sender with no key sends nothing.
+    (
+        "opt-in-default",
+        _render({"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="false")}),
+        {"state": "off", "keys": "FUTURE_AGI_ANALYTICS"},
+    ),
     (
         "keyless-worker-beside-an-off-backend",
         _render(
             {
                 "backend": _service(BACKEND_IMAGE, **OFF),
                 "worker": {"image": BACKEND_IMAGE},
+            }
+        ),
+        {"state": "off", "on": ""},
+    ),
+    (
+        "opted-in-worker-beside-an-off-backend",
+        _render(
+            {
+                "backend": _service(BACKEND_IMAGE, **OFF),
+                "worker": _service(BACKEND_IMAGE, FUTURE_AGI_ANALYTICS="true"),
             }
         ),
         {"state": "on", "on": "worker"},
@@ -5186,9 +5229,7 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
         _render(
             {
                 "app": _service(**OFF),
-                "custom-api": _service(
-                    "mycorp/fa:1", FUTURE_AGI_TELEMETRY_DISABLED="false"
-                ),
+                "custom-api": _service("mycorp/fa:1", FUTURE_AGI_ANALYTICS="true"),
             }
         ),
         {"state": "on", "on": "custom-api"},
@@ -5280,7 +5321,7 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
             {
                 "backend": _service(BACKEND_IMAGE, **OFF),
                 "postgres-schema-bootstrap": _service(
-                    BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="false"
+                    BACKEND_IMAGE, FUTURE_AGI_ANALYTICS="true"
                 ),
             }
         ),
@@ -5291,9 +5332,7 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
         "known-on-beside-an-unreadable-value",
         _render(
             {
-                "backend": _service(
-                    BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="false"
-                ),
+                "backend": _service(BACKEND_IMAGE, FUTURE_AGI_ANALYTICS="true"),
                 "worker": _service(BACKEND_IMAGE, FUTURE_AGI_TELEMETRY_DISABLED="trué"),
             }
         ),
@@ -5321,7 +5360,7 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
     ),
     (
         "unicode-padded-zero",
-        _render({"app": _service(DO_NOT_TRACK=" 0　")}),
+        _render({"app": _service(DO_NOT_TRACK=" 0　", FUTURE_AGI_ANALYTICS="true")}),
         {"state": "on"},
     ),
     (
@@ -5341,7 +5380,14 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
     ),
     (
         "newline-inside-a-value",
-        _render({"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="true\nx")}),
+        _render(
+            {
+                "app": _service(
+                    FUTURE_AGI_ANALYTICS="true",
+                    FUTURE_AGI_TELEMETRY_DISABLED="true\nx",
+                )
+            }
+        ),
         {"state": "on"},
     ),
     (
@@ -5385,7 +5431,12 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
     ),
     (
         "listed-non-sender-on-the-app-image",
-        _render({"app": _service(**OFF), "frontend": {"image": BACKEND_IMAGE}}),
+        _render(
+            {
+                "app": _service(**OFF),
+                "frontend": _service(BACKEND_IMAGE, FUTURE_AGI_ANALYTICS="true"),
+            }
+        ),
         {"state": "on", "on": "frontend"},
     ),
     (
@@ -5395,7 +5446,8 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
                 "app": _service(**OFF),
                 "api": {
                     "image": "registry.example.com:5000/futureagi/future-agi@sha256:"
-                    + "a" * 64
+                    + "a" * 64,
+                    "environment": {"FUTURE_AGI_ANALYTICS": "true"},
                 },
             }
         ),
@@ -5409,20 +5461,32 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
     (
         "null-is-unset",
         _render(
-            {"app": _service(DO_NOT_TRACK=None, FUTURE_AGI_TELEMETRY_DISABLED="false")}
+            {
+                "app": _service(
+                    DO_NOT_TRACK=None,
+                    FUTURE_AGI_ANALYTICS="true",
+                    FUTURE_AGI_TELEMETRY_DISABLED="false",
+                )
+            }
         ),
         {
             "state": "on",
-            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent set -"],
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent set set -"],
         },
     ),
     # Keys match case-sensitively: another variable to the app.
     (
         "lowercase-key",
-        _render({"app": _service(future_agi_telemetry_disabled="true")}),
+        _render(
+            {
+                "app": _service(
+                    FUTURE_AGI_ANALYTICS="true", future_agi_telemetry_disabled="true"
+                )
+            }
+        ),
         {
             "state": "on",
-            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent absent -"],
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent set absent -"],
         },
     ),
     (
@@ -5440,11 +5504,18 @@ RENDER_CASES: list[tuple[str, object, dict[str, object]]] = [
     # inside true is not true, and before 0 it is not 0.
     (
         "a-control-character-inside-true",
-        _render({"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="tr\x01ue")}),
+        _render(
+            {
+                "app": _service(
+                    FUTURE_AGI_ANALYTICS="true",
+                    FUTURE_AGI_TELEMETRY_DISABLED="tr\x01ue",
+                )
+            }
+        ),
         {
             "state": "on",
             "on": "app",
-            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent absent set -"],
+            "records": ["N futureagi", f"S app {APP_IMAGE} 0 0 absent set set -"],
         },
     ),
     (
@@ -5548,7 +5619,7 @@ def test_the_render_reads_the_compose_file_the_caller_selects(
     renders = {
         "render.json": _render({"app": _service(**OFF)}),
         "render.selected.yml.json": _render(
-            {"app": _service(FUTURE_AGI_TELEMETRY_DISABLED="false")}
+            {"app": _service(FUTURE_AGI_ANALYTICS="true")}
         ),
         "render.given.yml.json": _render({"app": _service(DO_NOT_TRACK="1")}),
     }
@@ -5591,6 +5662,8 @@ def _container(service: str, image: str, *entries: str, name: str = "") -> str:
 
 
 APP_OFF = _container("app", APP_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=true")
+# Telemetry is opt-in: a container sends only with this entry.
+OPTED_IN = "FUTURE_AGI_ANALYTICS=true"
 
 # (id, the inspect template's lines, expected state)
 INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
@@ -5598,7 +5671,9 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
         "an-orphan-worker-on",
         APP_OFF
         + "\n"
-        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + _container(
+            "worker", BACKEND_IMAGE, OPTED_IN, "FUTURE_AGI_TELEMETRY_DISABLED=false"
+        )
         + "\n",
         {
             "state": "on",
@@ -5606,7 +5681,7 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
             "containers": "futureagi-worker-1",
             "records": [
                 f"S app {APP_IMAGE} 0 0 absent absent off futureagi-app-1",
-                f"S worker {BACKEND_IMAGE} 0 0 absent absent set futureagi-worker-1",
+                f"S worker {BACKEND_IMAGE} 0 0 absent set set futureagi-worker-1",
             ],
         },
     ),
@@ -5636,7 +5711,9 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
         "newline-inside-a-value",
         APP_OFF
         + "\n"
-        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=true\nx")
+        + _container(
+            "worker", BACKEND_IMAGE, OPTED_IN, "FUTURE_AGI_TELEMETRY_DISABLED=true\nx"
+        )
         + "\n",
         {"state": "on", "on": "worker"},
     ),
@@ -5644,14 +5721,16 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
         "lowercase-key",
         APP_OFF
         + "\n"
-        + _container("worker", BACKEND_IMAGE, "future_agi_telemetry_disabled=true")
+        + _container(
+            "worker", BACKEND_IMAGE, OPTED_IN, "future_agi_telemetry_disabled=true"
+        )
         + "\n",
         {
             "state": "on",
             "on": "worker",
             "records": [
                 f"S app {APP_IMAGE} 0 0 absent absent off futureagi-app-1",
-                f"S worker {BACKEND_IMAGE} 0 0 absent absent absent futureagi-worker-1",
+                f"S worker {BACKEND_IMAGE} 0 0 absent set absent futureagi-worker-1",
             ],
         },
     ),
@@ -5674,14 +5753,16 @@ INVENTORY_CASES: list[tuple[str, object, dict[str, object]]] = [
         "a-control-character-inside-true",
         APP_OFF
         + "\n"
-        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=tr\x01ue")
+        + _container(
+            "worker", BACKEND_IMAGE, OPTED_IN, "FUTURE_AGI_TELEMETRY_DISABLED=tr\x01ue"
+        )
         + "\n",
         {
             "state": "on",
             "on": "worker",
             "records": [
                 f"S app {APP_IMAGE} 0 0 absent absent off futureagi-app-1",
-                f"S worker {BACKEND_IMAGE} 0 0 absent absent set futureagi-worker-1",
+                f"S worker {BACKEND_IMAGE} 0 0 absent set set futureagi-worker-1",
             ],
         },
     ),
@@ -6019,6 +6100,7 @@ OVERRIDE_TELEMETRY_ON = (
     "services:\n"
     "  {service}:\n"
     "    environment:\n"
+    '      FUTURE_AGI_ANALYTICS: "true"\n'
     '      FUTURE_AGI_TELEMETRY_DISABLED: "false"\n'
 )
 
@@ -6028,6 +6110,9 @@ def test_no_telemetry_names_the_senders_a_shell_value_keeps_on(tmp_path: Path) -
     wins over the true written to .env."""
     script, environment, _ = _installer_sandbox(
         tmp_path, CI="1", FUTURE_AGI_TELEMETRY_DISABLED="false"
+    )
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_ANALYTICS=true\n", encoding="utf-8"
     )
 
     code, stdout, stderr = _run_installer(
@@ -6227,7 +6312,9 @@ def test_a_pending_opt_out_is_named_for_the_compose_configuration_not_env(
         SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_TELEMETRY_DISABLED=false\n", encoding="utf-8"
     )
     (state / "inventory").write_text(
-        _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        _container(
+            "worker", BACKEND_IMAGE, OPTED_IN, "FUTURE_AGI_TELEMETRY_DISABLED=false"
+        )
         + "\n",
         encoding="utf-8",
     )
@@ -6247,7 +6334,9 @@ def test_containers_this_configuration_no_longer_has_are_named_after_up(
     (state / "inventory").write_text(
         APP_OFF
         + "\n"
-        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + _container(
+            "worker", BACKEND_IMAGE, OPTED_IN, "FUTURE_AGI_TELEMETRY_DISABLED=false"
+        )
         + "\n",
         encoding="utf-8",
     )
@@ -6274,9 +6363,11 @@ def test_a_container_the_stack_still_needs_is_not_offered_for_removal(
     which the configuration no longer defines, is named for `docker rm`."""
     script, environment, state = _installer_sandbox(tmp_path, CI="1")
     (state / "inventory").write_text(
-        _container("app", APP_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        _container("app", APP_IMAGE, OPTED_IN, "FUTURE_AGI_TELEMETRY_DISABLED=false")
         + "\n"
-        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + _container(
+            "worker", BACKEND_IMAGE, OPTED_IN, "FUTURE_AGI_TELEMETRY_DISABLED=false"
+        )
         + "\n",
         encoding="utf-8",
     )
@@ -7180,6 +7271,7 @@ def test_power_shell_no_telemetry_names_the_senders_a_shell_value_keeps_on(
             _power_shell_section(installer, POWER_SHELL_CHECK),
             "Write-Output 'went on'",
         ],
+        dotenv=SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_ANALYTICS=true\n",
         FUTURE_AGI_TELEMETRY_DISABLED="false",
     )
 
@@ -7195,9 +7287,14 @@ def test_power_shell_no_telemetry_names_the_senders_a_shell_value_keeps_on(
     "dotenv_line, shell, off",
     [
         pytest.param("DO_NOT_TRACK=1\n", {}, True, id="dotenv-do-not-track"),
-        pytest.param("", {"DO_NOT_TRACK": "1"}, False, id="shell-only-do-not-track"),
         pytest.param(
-            "FUTURE_AGI_TELEMETRY_DISABLED=true\n",
+            "FUTURE_AGI_ANALYTICS=true\n",
+            {"DO_NOT_TRACK": "1"},
+            False,
+            id="shell-only-do-not-track",
+        ),
+        pytest.param(
+            "FUTURE_AGI_ANALYTICS=true\nFUTURE_AGI_TELEMETRY_DISABLED=true\n",
             {"FUTURE_AGI_TELEMETRY_DISABLED": "false"},
             False,
             id="shell-false-over-dotenv-true",
@@ -7291,8 +7388,10 @@ def test_power_shell_failed_source_build_leaves_the_pinned_tags_in_env(
     private, and the notice's tags are gone from the environment."""
     _require_pwsh()
     installer = _read(INSTALL_PS1)
-    dotenv = SANDBOX_ENV_EXAMPLE + "".join(
-        f"{key}={value}\n" for key, value in PINNED_TAGS.items()
+    dotenv = (
+        SANDBOX_ENV_EXAMPLE
+        + "FUTURE_AGI_ANALYTICS=true\n"
+        + "".join(f"{key}={value}\n" for key, value in PINNED_TAGS.items())
     )
 
     result, repo, state = _power_shell_install_parts(
@@ -7346,10 +7445,12 @@ def test_power_shell_installer_names_containers_left_on_after_up(
             _power_shell_section(installer, "telemetry in this project's containers"),
         ],
         FAGI_INVENTORY=_container(
-            "app", APP_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false"
+            "app", APP_IMAGE, OPTED_IN, "FUTURE_AGI_TELEMETRY_DISABLED=false"
         )
         + "\n"
-        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + _container(
+            "worker", BACKEND_IMAGE, OPTED_IN, "FUTURE_AGI_TELEMETRY_DISABLED=false"
+        )
         + "\n",
     )
 
@@ -7504,13 +7605,19 @@ def test_compose_config_names_the_project_and_reads_env_file_into_the_environmen
 @pytest.mark.parametrize(
     "dotenv, exported, state",
     [
-        pytest.param(b"", {"DO_NOT_TRACK": "1"}, "on", id="exported-only-do-not-track"),
+        pytest.param(b"", {}, "off", id="opt-in-default"),
+        pytest.param(
+            b"FUTURE_AGI_ANALYTICS=true\n",
+            {"DO_NOT_TRACK": "1"},
+            "on",
+            id="exported-only-do-not-track",
+        ),
         pytest.param(b"DO_NOT_TRACK=1\n", {}, "off", id="dotenv-only-do-not-track"),
         pytest.param(
             b"\xef\xbb\xbfDO_NOT_TRACK=1\n", {}, "off", id="bom-then-do-not-track"
         ),
         pytest.param(
-            b"FUTURE_AGI_TELEMETRY_DISABLED=true\n",
+            b"FUTURE_AGI_ANALYTICS=true\nFUTURE_AGI_TELEMETRY_DISABLED=true\n",
             {"FUTURE_AGI_TELEMETRY_DISABLED": "false"},
             "on",
             id="exported-false-over-dotenv-true",
@@ -7543,6 +7650,7 @@ def _probe_compose_file(disabled: str) -> str:
         "  app:\n"
         "    image: futureagi/standalone:latest\n"
         "    environment:\n"
+        '      FUTURE_AGI_ANALYTICS: "true"\n'
         f'      FUTURE_AGI_TELEMETRY_DISABLED: "{disabled}"\n'
     )
 
@@ -7810,13 +7918,15 @@ INSPECT_ENVIRONMENTS = {
 }
 
 
+@pytest.mark.parametrize("opted_in", [False, True], ids=["unset", "opted-in"])
 @pytest.mark.parametrize("shell", ["bash", "pwsh", "pwsh-without-helper"])
 def test_the_inspect_template_selects_only_the_telemetry_entries(
-    tmp_path: Path, shell: str
+    tmp_path: Path, shell: str, opted_in: bool
 ) -> None:
     """Docker's templates take split, json and backquoted strings; each
     reader returns the records above, and no unselected value reaches the
-    output or the trace."""
+    output or the trace. Telemetry is opt-in, so every sender reads off until
+    one container sets FUTURE_AGI_ANALYTICS."""
     _require_shell(shell)
     _require_docker_daemon()
     image = _empty_image()
@@ -7824,13 +7934,20 @@ def test_the_inspect_template_selects_only_the_telemetry_entries(
     created: list[str] = []
     directory = tmp_path / "inventory"
     directory.mkdir()
+    environments = dict(INSPECT_ENVIRONMENTS)
+    if opted_in:
+        environments["worker-default"] = [
+            *environments["worker-default"],
+            "FUTURE_AGI_ANALYTICS=true",
+        ]
+    analytics = "set" if opted_in else "absent"
     try:
-        _create_containers(project, image, INSPECT_ENVIRONMENTS, created)
+        _create_containers(project, image, environments, created)
         expected = sorted(
             [
                 f"S backend {image} 0 0 absent absent off {project}-backend-1",
                 f"S worker {image} 0 0 absent absent set {project}-worker-1",
-                f"S worker-default {image} 0 0 absent absent absent {project}-worker-default-1",
+                f"S worker-default {image} 0 0 absent {analytics} absent {project}-worker-default-1",
                 f"S worker-tasks-s {image} 0 0 absent absent absent {project}-worker-tasks-s-1",
             ]
         )
@@ -7849,7 +7966,18 @@ def test_the_inspect_template_selects_only_the_telemetry_entries(
             line for line in run.stdout.splitlines() if line.startswith("S ")
         )
         assert records == expected, run.stdout
-        assert "state=on" in run.stdout
+        summary = dict(
+            line.split("=", 1)
+            for line in run.stdout.splitlines()
+            if not line.startswith("S ") and "=" in line
+        )
+        if opted_in:
+            assert summary["state"] == "on", run.stdout
+            assert summary["on"] == "worker-default", run.stdout
+        else:
+            assert summary["state"] == "off", run.stdout
+            assert summary["on"] == "", run.stdout
+            assert "FUTURE_AGI_ANALYTICS" in summary["keys"].split(), run.stdout
     finally:
         _remove_containers(created)
 

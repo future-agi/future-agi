@@ -36,7 +36,7 @@ describe("TaskSchedulingSection preset", () => {
       );
       expect(
         screen.getByText(
-          `Continue evaluating late rows from picked ${units}. New groups are not admitted after membership freezes at first execution.`,
+          `Late rows from the picked ${units} are still evaluated. Groups that first appear after the task's first run are not added.`,
         ),
       ).toBeVisible();
       expect(
@@ -92,7 +92,7 @@ describe("TaskSchedulingSection preset", () => {
         }}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "30D" }));
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
     expect(form.getValues().datePreset).toBe("30D");
   });
 
@@ -121,7 +121,7 @@ describe("TaskSchedulingSection preset", () => {
         }}
       />,
     );
-    expect(windowText()).toBe("(21 Aug 2025 – 21 Aug 2026)");
+    expect(windowText()).toBe("(Aug 21, 2025 10:03 – Aug 22, 2026 00:00 UTC)");
   });
 
   it("renders a single date for a Today window", () => {
@@ -134,7 +134,7 @@ describe("TaskSchedulingSection preset", () => {
         }}
       />,
     );
-    expect(windowText()).toBe("(21 Aug 2026)");
+    expect(windowText()).toBe("(Aug 21, 2026 00:00 – Aug 22, 2026 00:00 UTC)");
   });
 
   it("renders on the create path too", () => {
@@ -148,6 +148,6 @@ describe("TaskSchedulingSection preset", () => {
         }}
       />,
     );
-    expect(windowText()).toBe("(21 Aug 2025 – 21 Aug 2026)");
+    expect(windowText()).toBe("(Aug 21, 2025 10:03 – Aug 22, 2026 00:00 UTC)");
   });
 });

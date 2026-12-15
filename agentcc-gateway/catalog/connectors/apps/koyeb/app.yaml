@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "koyeb"
+version: "1.0.0"
+name: "Koyeb"
+description: "Deploy global serverless apps, services, custom domains, and secrets on the Koyeb edge platform."
+vendor:
+  name: "Koyeb"
+  domains:
+    - "koyeb.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "serverless"
+  - "containers"
+tags:
+  - "koyeb"
+  - "global-edge"
+  - "containers"
+  - "gpu"
+docsUrl: "https://www.koyeb.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.koyeb.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

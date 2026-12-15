@@ -1,4 +1,4 @@
-import { Box, LinearProgress, Skeleton, useTheme } from "@mui/material";
+import { Box, LinearProgress, Link, Skeleton, useTheme } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import { getRandomId } from "src/utils/utils";
+import EmptyContent from "src/components/empty-content";
 import TotalRowsStatusBar from "src/sections/develop-detail/Common/TotalRowsStatusBar";
 import { readQuery, endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
@@ -26,6 +27,7 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { userTraceRowHeightMapping } from "../UsersView/common";
 import {
+  DOC_LINKS,
   normalizeConfigKeys,
   toBackendFilters,
 } from "src/sections/projects/LLMTracing/common";
@@ -88,6 +90,26 @@ const LoadingHeader = () => {
   return <Skeleton variant="text" width={100} height={20} />;
 };
 
+// Shown instead of AG Grid's bare "No Rows To Show" when a read finds no
+// sessions. AG Grid's no-rows overlay ignores the pointer, so the docs link
+// turns pointer events back on to stay clickable.
+const SessionsNoRowsOverlay = () => (
+  <EmptyContent
+    title="No sessions in this time range"
+    description="Sessions group traces that share a session.id attribute. Add it to your spans to see sessions here, or try a wider time range."
+    action={
+      <Link
+        href={DOC_LINKS.sessions}
+        target="_blank"
+        rel="noopener noreferrer"
+        sx={{ pointerEvents: "auto" }}
+      >
+        How to add sessions
+      </Link>
+    }
+  />
+);
+
 const SessionGrid = React.forwardRef(
   (
     {
@@ -105,6 +127,7 @@ const SessionGrid = React.forwardRef(
       isOnSavedView = false,
       onUserReorder,
       userIdForUserMode,
+      turnFieldPreferences,
     },
     gridApiRef,
   ) => {
@@ -129,6 +152,8 @@ const SessionGrid = React.forwardRef(
     const {
       beginPageLoad,
       endUnknown,
+      exactTotal,
+      totalAtLeast,
       frontierPage,
       hasMore,
       page,
@@ -140,6 +165,7 @@ const SessionGrid = React.forwardRef(
       isPageLoading,
       publishPage,
       resetPagination,
+      visibleRowCount,
     } = useCursorGridPagination(gridApiRef, gridElementRef);
     const continueCursorSearch = useCallback(() => {
       if (!continuationNotice) return;
@@ -855,7 +881,7 @@ const SessionGrid = React.forwardRef(
                 loading={false}
                 suppressServerSideFullWidthLoadingRow={true}
                 noRowsOverlayComponent={
-                  continuationNotice ? () => null : undefined
+                  continuationNotice ? () => null : SessionsNoRowsOverlay
                 }
                 serverSideInitialRowCount={pageSize}
                 defaultColDef={defaultColDef}
@@ -891,6 +917,9 @@ const SessionGrid = React.forwardRef(
               furthestPage={furthestPage}
               hasMore={hasMore}
               provenNext={provenNext}
+              rowCount={visibleRowCount}
+              totalCount={exactTotal}
+              totalAtLeast={totalAtLeast}
               onPageChange={goToPage}
               onPageSizeChange={changePageSize}
             />
@@ -902,6 +931,7 @@ const SessionGrid = React.forwardRef(
                 rowData={currentRowData}
                 userIdForUserMode={userIdForUserMode}
                 navigationContext={navigationContext}
+                turnFieldPreferences={turnFieldPreferences}
               />
             ) : null}
           </Box>
@@ -928,6 +958,7 @@ SessionGrid.propTypes = {
   canonicalOrderRef: PropTypes.object,
   isOnSavedView: PropTypes.bool,
   userIdForUserMode: PropTypes.string,
+  turnFieldPreferences: PropTypes.object,
 };
 
 export default SessionGrid;

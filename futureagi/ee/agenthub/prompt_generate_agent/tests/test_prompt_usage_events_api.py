@@ -20,7 +20,8 @@ logger = logging.getLogger("tests.usage_events")
 
 
 @pytest.mark.django_db
-def test_generate_prompt_api_emits_token_usage_properties(auth_client):
+def test_generate_prompt_api_emits_token_usage_properties(auth_client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-placeholder-key")
     call_log = SimpleNamespace(
         status=APICallStatusChoices.PROCESSING.value,
         log_id=uuid.uuid4(),
@@ -57,7 +58,8 @@ def test_generate_prompt_api_emits_token_usage_properties(auth_client):
 
 
 @pytest.mark.django_db
-def test_improve_prompt_api_emits_token_usage_properties(auth_client):
+def test_improve_prompt_api_emits_token_usage_properties(auth_client, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-placeholder-key")
     call_log = SimpleNamespace(
         status=APICallStatusChoices.PROCESSING.value,
         log_id=uuid.uuid4(),

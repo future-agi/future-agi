@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "expeditors-mcp"
+version: "1.0.0"
+name: "Expeditors Global MCP"
+description: "Track international air/ocean forwarding shipments and customs clearances via Expeditors MCP."
+vendor:
+  name: "Expeditors International"
+  domains:
+    - "expeditors.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "freight"
+  - "customs"
+  - "mcp"
+tags:
+  - "expeditors"
+  - "brokerage"
+  - "air-cargo"
+  - "mcp"
+docsUrl: "https://www.expeditors.com/technology"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.expeditors.com/technology"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

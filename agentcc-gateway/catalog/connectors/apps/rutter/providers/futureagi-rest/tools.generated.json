@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rutterapi.com/reference",
+    "sha256": "74943de40274e875849d8d78e4e34321d60fd1250eae4fc5cb8a9ec7ff13a82c"
+  },
+  "tools": [
+    {
+      "name": "list_rutter_conns",
+      "title": "List Rutter rutter conns",
+      "description": "Retrieve a paginated list of rutter conns from Rutter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "READY/NEEDS_UPDATE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rutter conns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rutter_conn",
+      "title": "Get Rutter rutter conn",
+      "description": "Fetch full details for one Rutter rutter conn by rutter_conn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/connections/{rutter_conn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "READY/NEEDS_UPDATE"
+          },
+          "rutter_conn_id": {
+            "type": "string",
+            "description": "Rutter rutter conn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "rutter_conn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rutter_conn",
+      "title": "Delete Rutter rutter conn",
+      "description": "Permanently delete a rutter conn from Rutter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/versioned/connections/{rutter_conn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "READY/NEEDS_UPDATE"
+          },
+          "rutter_conn_id": {
+            "type": "string",
+            "description": "Rutter rutter conn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "rutter_conn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rutter_bills",
+      "title": "List Rutter rutter bills",
+      "description": "Retrieve a paginated list of rutter bills from Rutter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/accounting/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/partially_paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rutter bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rutter_bill",
+      "title": "Get Rutter rutter bill",
+      "description": "Fetch full details for one Rutter rutter bill by rutter_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/accounting/bills/{rutter_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/partially_paid"
+          },
+          "rutter_bill_id": {
+            "type": "string",
+            "description": "Rutter rutter bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "rutter_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rutter_bill",
+      "title": "Create Rutter rutter bill",
+      "description": "Create a new rutter bill record in Rutter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/versioned/accounting/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/partially_paid"
+          },
+          "access_token": {
+            "type": "string",
+            "description": "Connection access token"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Vendor ID"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "AP bill lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "access_token",
+          "vendor_id",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rutter_bill",
+      "title": "Update Rutter rutter bill",
+      "description": "Update fields on an existing Rutter rutter bill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/versioned/accounting/bills/{rutter_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/partially_paid"
+          },
+          "rutter_bill_id": {
+            "type": "string",
+            "description": "Rutter rutter bill identifier"
+          },
+          "access_token": {
+            "type": "string",
+            "description": "Connection access token"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Vendor ID"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "AP bill lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "rutter_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rutter_invoices",
+      "title": "List Rutter rutter invoices",
+      "description": "Retrieve a paginated list of rutter invoices from Rutter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/accounting/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/void"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rutter invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rutter_invoice",
+      "title": "Get Rutter rutter invoice",
+      "description": "Fetch full details for one Rutter rutter invoice by rutter_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/accounting/invoices/{rutter_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/void"
+          },
+          "rutter_invoice_id": {
+            "type": "string",
+            "description": "Rutter rutter invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "rutter_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rutter_invoice",
+      "title": "Create Rutter rutter invoice",
+      "description": "Create a new rutter invoice record in Rutter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/versioned/accounting/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/void"
+          },
+          "access_token": {
+            "type": "string",
+            "description": "Connection access token"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "AR invoice lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "access_token",
+          "customer_id",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rutter_invoice",
+      "title": "Update Rutter rutter invoice",
+      "description": "Update fields on an existing Rutter rutter invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/versioned/accounting/invoices/{rutter_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/void"
+          },
+          "rutter_invoice_id": {
+            "type": "string",
+            "description": "Rutter rutter invoice identifier"
+          },
+          "access_token": {
+            "type": "string",
+            "description": "Connection access token"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "AR invoice lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "rutter_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rutter_accounts",
+      "title": "List Rutter rutter accounts",
+      "description": "Retrieve a paginated list of rutter accounts from Rutter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/accounting/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rutter accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rutter_account",
+      "title": "Get Rutter rutter account",
+      "description": "Fetch full details for one Rutter rutter account by rutter_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/accounting/accounts/{rutter_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rutter_account_id": {
+            "type": "string",
+            "description": "Rutter rutter account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "rutter_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rutter_account",
+      "title": "Create Rutter rutter account",
+      "description": "Create a new rutter account record in Rutter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/versioned/accounting/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "Connection token"
+          },
+          "name": {
+            "type": "string",
+            "description": "GL account name"
+          },
+          "account_type": {
+            "type": "string",
+            "description": "asset/liability/expense/income"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "access_token",
+          "name",
+          "account_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rutter_account",
+      "title": "Update Rutter rutter account",
+      "description": "Update fields on an existing Rutter rutter account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/versioned/accounting/accounts/{rutter_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rutter_account_id": {
+            "type": "string",
+            "description": "Rutter rutter account identifier"
+          },
+          "access_token": {
+            "type": "string",
+            "description": "Connection token"
+          },
+          "name": {
+            "type": "string",
+            "description": "GL account name"
+          },
+          "account_type": {
+            "type": "string",
+            "description": "asset/liability/expense/income"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "rutter_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_rutter_bal_sheet",
+      "title": "Fetch Rutter Balance Sheet",
+      "description": "Retrieve standardized multi-period Balance Sheet across linked ERPs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/accounting/balance_sheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "Connection access token"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "access_token",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_rutter_cashflow",
+      "title": "Fetch Rutter Cash Flow Statement",
+      "description": "Retrieve normalized operating, investing, and financing cash flows.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/versioned/accounting/cash_flow_statements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "Connection access token"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://production.rutterapi.com",
+        "required": [
+          "access_token",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -15,6 +15,15 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+// PlanFactRows also offers suggested evaluations; this file tests only the persona row.
+vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
+  default: () => ({ canEdit: true }),
+}));
+vi.mock("src/api/simulate-environments/environments", () => ({
+  useAddSuggestedEvaluation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+vi.mock("../../evals/AddEvaluationDrawer", () => ({ default: () => null }));
+
 const { runHarnessEnvironment } = await import(
   "src/api/simulate-environments/harnessEnvironments"
 );
