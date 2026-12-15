@@ -855,8 +855,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotRegex(jobs, r"(?m)^    if:")
         self.assertRegex(jobs, r"(?m)^    name: CI ran on this base$")
         self.assertNotIn("secrets.", text)
-        self.assertIn(
-            "  pull_request:\n    types: [opened, synchronize, reopened, edited]", text
+        # ready_for_review: a draft's runs record no receipt, so the verdict
+        # judges again when it is marked ready.
+        self.assertRegex(
+            text,
+            r"(?m)^  pull_request:\n(?:    #.*\n)*"
+            r"    types: \[opened, synchronize, reopened, edited, ready_for_review\]\n",
         )
 
     def test_the_fix_asks_for_a_push_only(self):

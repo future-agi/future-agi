@@ -4212,11 +4212,10 @@ class ClosingDeploymentFileCoverageTests(unittest.TestCase):
     def ci_paths(self, event: str) -> List[str]:
         text = (ROOT / ".github/workflows/update-ci.yml").read_text(encoding="utf-8")
         if event == "pull_request":
-            # No trigger-level path filter: every pull request starts the
-            # workflow, and UPDATE_CI_PATHS in ci_scope.py selects its jobs.
-            policy = (ROOT / ".github/scripts/ci_scope.py").read_text(encoding="utf-8")
-            block = policy.split("UPDATE_CI_PATHS = (\n", 1)[1].split("\n)\n", 1)[0]
-            return re.findall(r'^    "([^"]+)",$', block, re.M)
+            # A pull request starts the workflow on dev's path list, and
+            # UPDATE_CI_PR_PATHS in ci_scope.py selects its jobs.
+            import runpy
+            return list(runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))["UPDATE_CI_PR_PATHS"])
         block = re.search(rf"^  {event}:\n(?:    .*\n)*?    paths:\n((?:      .*\n)+)", text, re.M)
         self.assertIsNotNone(block, event)
         return [m.group(1) for m in re.finditer(r'^      - "([^"]+)"$', block.group(1), re.M)]
@@ -4249,8 +4248,11 @@ class ClosingDeploymentFileCoverageTests(unittest.TestCase):
     def test_update_ci_receives_every_candidate_and_control_diff(self):
         text = (ROOT / ".github/workflows/update-ci.yml").read_text()
         triggers = text.split("permissions:", 1)[0]
-        for event in ("pull_request", "push", "merge_group"):
+        # No merge group: Update CI is not a required check, and the pull
+        # request and the push to dev receive the same diff.
+        for event in ("pull_request", "push"):
             self.assertIn(f"  {event}:\n", triggers)
+        self.assertNotIn("merge_group:", triggers)
         self.assertIn("ordinary: ${{ steps.filter.outputs.ordinary_update }}", text)
         # Changes to the manifest itself or anything it covers must select the
         # whole ordinary Update suite even after activating the scope policy.

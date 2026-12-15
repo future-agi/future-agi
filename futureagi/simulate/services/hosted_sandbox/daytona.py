@@ -7,8 +7,10 @@ from typing import Any
 from django.conf import settings
 
 from .base import (
+    SandboxCapacityError,
     SandboxCommandRequest,
     SandboxConflictError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -19,19 +21,41 @@ from .base import (
 )
 
 
+def _parse_retry_after(headers: Any) -> float | None:
+    if not isinstance(headers, dict) and not hasattr(headers, "items"):
+        return None
+    for key, value in headers.items():
+        if str(key).lower() == "retry-after":
+            try:
+                seconds = float(str(value).strip())
+            except ValueError:
+                return None
+            return seconds if seconds >= 0 else None
+    return None
+
+
 def _translate_error(exc: Exception) -> SandboxProviderError | None:
-    from daytona import (
-        DaytonaConflictError,
-        DaytonaError,
-        DaytonaNotFoundError,
-    )
+    import daytona
+
+    not_found = getattr(daytona, "DaytonaNotFoundError", None)
+    conflict = getattr(daytona, "DaytonaConflictError", None)
+    rate_limit = getattr(daytona, "DaytonaRateLimitError", None)
+    base_error = getattr(daytona, "DaytonaError", None)
 
     status_code = getattr(exc, "status_code", None)
-    if isinstance(exc, DaytonaNotFoundError):
+    if not_found is not None and isinstance(exc, not_found):
         return SandboxNotFoundError(str(exc), status_code=status_code)
-    if isinstance(exc, DaytonaConflictError):
+    if conflict is not None and isinstance(exc, conflict):
         return SandboxConflictError(str(exc), status_code=status_code)
-    if isinstance(exc, DaytonaError):
+    if (rate_limit is not None and isinstance(exc, rate_limit)) or (
+        base_error is not None and isinstance(exc, base_error) and status_code == 429
+    ):
+        return SandboxCapacityError(
+            str(exc),
+            status_code=429,
+            retry_after_seconds=_parse_retry_after(getattr(exc, "headers", None)),
+        )
+    if base_error is not None and isinstance(exc, base_error):
         return SandboxProviderError(str(exc), status_code=status_code)
     return None
 
@@ -65,6 +89,9 @@ class DaytonaProcessProxy(DaytonaToolboxProxy):
     def execute_session_command(
         self, session_id: str, request: SandboxCommandRequest
     ) -> Any:
+        if request.require_isolation:
+            raise SandboxIsolationUnavailable("provider cannot isolate")
+
         from daytona import SessionExecuteRequest
 
         command = request.command
@@ -110,6 +137,8 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
     max_egress_domains = 20
     create_timeout_seconds = 300
     supports_public_ingress = True
+    # The lifetime is fixed at create; renew_ttl is the base no-op.
+    supports_lease_renewal = False
 
     def __init__(self) -> None:
         try:
@@ -184,8 +213,13 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
         return DaytonaSandbox(sandbox)
 
     def get(
-        self, sandbox_id: str, *, request_timeout: int | None = None
+        self,
+        sandbox_id: str,
+        *,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
     ) -> DaytonaSandbox:
+        del fail_fast_429
         sandbox = _call(
             self._client.get,
             sandbox_id,

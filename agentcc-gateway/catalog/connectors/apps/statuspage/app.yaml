@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "statuspage"
+version: "1.0.0"
+name: "Atlassian Statuspage"
+description: "Manage public and private status pages, component health, and incident updates via Statuspage."
+vendor:
+  name: "Atlassian Statuspage"
+  domains:
+    - "statuspage.io"
+    - "atlassian.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "monitoring"
+  - "incident-management"
+tags:
+  - "engineering"
+  - "incident-management"
+  - "monitoring"
+docsUrl: "https://developer.statuspage.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.statuspage.io/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developer.statuspage.io/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

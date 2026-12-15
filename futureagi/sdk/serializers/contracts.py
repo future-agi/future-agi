@@ -47,6 +47,16 @@ class SDKEvaluationFailedResponseSerializer(SDKErrorResponseSerializer):
     failed_index = serializers.IntegerField(required=False, min_value=0)
 
 
+class SDKEvaluationServerErrorResponseSerializer(SDKErrorResponseSerializer):
+    """An unexpected server failure; a stopped batch keeps its earlier results."""
+
+    code = serializers.CharField(required=False, allow_blank=True)
+    completed_results = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
+    failed_index = serializers.IntegerField(required=False, min_value=0)
+
+
 class ConfigureEvaluationsRequestSerializer(serializers.Serializer):
     eval_config = ConfigureEvaluationsSerializer()
     platform = serializers.CharField()
@@ -215,6 +225,7 @@ class SDKExecutionRunsDetailResultSerializer(ExecutionRunsSerializer):
     eval_explanation_summary_status = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    eval_explanation_summary_requested = serializers.BooleanField(required=False)
 
 
 class SDKSimulationMetricsResultSerializer(serializers.Serializer):
@@ -270,6 +281,7 @@ class SDKSimulationRunsResultSerializer(serializers.Serializer):
     eval_explanation_summary_status = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    eval_explanation_summary_requested = serializers.BooleanField(required=False)
     total_pages = serializers.IntegerField(required=False)
     current_page = serializers.IntegerField(required=False)
     count = serializers.IntegerField(required=False)
@@ -301,6 +313,7 @@ class SDKSimulationAnalyticsResultSerializer(serializers.Serializer):
     eval_explanation_summary_status = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    eval_explanation_summary_requested = serializers.BooleanField(required=False)
 
 
 class SDKSimulationAnalyticsResponseSerializer(serializers.Serializer):

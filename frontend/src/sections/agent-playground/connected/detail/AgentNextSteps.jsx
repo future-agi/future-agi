@@ -109,7 +109,7 @@ export function ConnectTracesDrawer({
             setConflict(parsed);
             return;
           }
-          enqueueSnackbar(errorMessage(e) || "Couldn't link that project", {
+          enqueueSnackbar(errorMessage(e, "Couldn't link that project"), {
             variant: "error",
           });
         },
@@ -165,6 +165,10 @@ export function ConnectTracesDrawer({
             agentKind={agent.agentKind}
             source={agent.source}
             provider={agent.provider}
+            entry={agent.tracingSetup?.entry}
+            instrumentorPackages={agent.tracingSetup?.instrumentorPackages}
+            githubWriteAccess={agent.tracingSetup?.githubWriteAccess}
+            githubAppConfigured={agent.tracingSetup?.githubAppConfigured}
             canEdit={canEdit}
             hasLinkedProject={Boolean(linked)}
           />
@@ -397,9 +401,15 @@ export default function AgentNextSteps({ agent }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
-  const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  const managed = Boolean(agent?.managedByEnvironment);
+  const canEditRole = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  const canEdit = canEditRole && !managed;
   const denied = (action) =>
-    canEdit ? "" : `You don't have permission to ${action}.`;
+    managed
+      ? "An environment manages this agent; change it from there."
+      : canEditRole
+        ? ""
+        : `You don't have permission to ${action}.`;
 
   const setupRequested = searchParams.get("setup") === "tracing";
   const [panelMode, setPanelMode] = useState(null);
@@ -487,7 +497,7 @@ export default function AgentNextSteps({ agent }) {
   }
 
   const fail = (fallback) => (e) =>
-    enqueueSnackbar(errorMessage(e) || fallback, { variant: "error" });
+    enqueueSnackbar(errorMessage(e, fallback), { variant: "error" });
 
   const confirm = () => {
     const done = () => setConfirming(null);
@@ -700,7 +710,7 @@ export default function AgentNextSteps({ agent }) {
         actionNode: (
           <BuildEnvironmentButton
             agent={agent}
-            canEdit={canEdit}
+            canEdit={canEditRole}
             primary={primaryStep === "environment"}
           />
         ),

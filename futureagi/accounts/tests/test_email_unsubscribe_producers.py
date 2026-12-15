@@ -70,12 +70,14 @@ def test_rule_run_email_is_an_automation_rule_runs_email(user):
 
 
 @pytest.mark.django_db
-def test_discussion_email_is_an_annotation_discussion_email(user):
+def test_discussion_email_is_an_annotation_discussion_email(user, workspace):
+    from model_hub.models.annotation_queues import AnnotationQueue
     from model_hub.views import annotation_queues as views
 
-    item = SimpleNamespace(
-        id="item-1", queue_id="q-1", queue=SimpleNamespace(name="Review queue")
+    queue = AnnotationQueue.objects.create(
+        name="Review queue", organization=user.organization, workspace=workspace
     )
+    item = SimpleNamespace(id="item-1", queue_id=queue.pk, queue=queue)
     comment = SimpleNamespace(
         id="comment-1",
         reviewer=SimpleNamespace(name="Ada"),
@@ -89,7 +91,7 @@ def test_discussion_email_is_an_annotation_discussion_email(user):
         mock.patch.object(views, "_annotation_discussion_url", return_value="/q"),
     ):
         views._send_annotation_discussion_email(
-            item=item, comment=comment, thread=None, recipient_emails=[user.email]
+            item=item, comment=comment, thread=None, recipient_ids=[user.pk]
         )
 
     (message,) = mail.outbox

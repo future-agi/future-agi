@@ -16,6 +16,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
 from tracer.models.derived_metric import (
     LEDGER_CHUNK_MAX_KEYS,
     MAX_FENCING_EPOCH,
@@ -278,7 +279,6 @@ def test_migration_rolls_back_to_0125_and_forward():
     # Restore the graph's current leaves, not the last migration known when
     # this test was written. Otherwise later tests run against stale CHECKs.
     restore_targets = executor.loader.graph.leaf_nodes()
-    previous = [("tracer", "0125_merge_metrics_and_dev_tracer_leaf")]
     current = [("tracer", "0126_derived_metric_refresh")]
     new_tables = {
         "tracer_metricprojectrefresh",
@@ -299,15 +299,17 @@ def test_migration_rolls_back_to_0125_and_forward():
                 )
             }
 
+    state = None
     try:
-        executor.migrate(previous)
+        state = unapply_app_from(executor, current[0])
         tables = set(connection.introspection.table_names())
         assert not new_tables & tables
         assert "active_version_id" not in columns("tracer_derivedmetric")
         assert "user_rule" not in columns("tracer_derivedmetricversion")
 
         executor.loader.build_graph()
-        executor.migrate(current)
+        step_state, state = state, None
+        state = migrate_from_state(executor, current, step_state)
         assert new_tables <= set(connection.introspection.table_names())
         assert "active_version_id" in columns("tracer_derivedmetric")
         assert {"kind", "level", "user_rule", "group_dims"} <= columns(
@@ -315,7 +317,7 @@ def test_migration_rolls_back_to_0125_and_forward():
         )
     finally:
         executor.loader.build_graph()
-        executor.migrate(restore_targets)
+        migrate_from_state(executor, restore_targets, state)
 
 
 # --- generation, epoch and sequence allocation --------------------------------

@@ -1,5 +1,6 @@
 eval_id: 173
 name: is_html
+display_name: "Is HTML"
 description: Validates if text contains well-formed HTML with proper tag nesting. Checks for the presence of HTML tags and validates
   that all non-void tags are properly closed.
 eval_tags:

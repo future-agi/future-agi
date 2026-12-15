@@ -1,5 +1,6 @@
 eval_id: 40
 name: is_email
+display_name: "Is Email"
 description: Validates email address format
 eval_tags:
 - Output Format

@@ -59,6 +59,7 @@ const { resetEnvironmentsStore } = await import(
 
 const PASS = {
   ready_to_submit: true,
+  parallelism_enabled: true,
   credentials: {
     scanned_files: 2,
     detected_connectors: [],
@@ -77,6 +78,10 @@ const render = (ui) => {
   );
 };
 const change = (el, value) => fireEvent.change(el, { target: { value } });
+const withEntry = ([body, ...rest], entry) => [
+  { ...body, metadata: { ...body.metadata, agent_entry: entry } },
+  ...rest,
+];
 const box = (name) => screen.getByRole("textbox", { name });
 
 // Runs one side and returns what it sent.
@@ -153,10 +158,6 @@ describe("the drawer sends what the Build tab sent", () => {
       change(box("Repository link"), values.repo);
       change(box("Branch or tag"), values.branch);
       change(box("Entry path (optional)"), values.entry);
-      fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
-      expect(await screen.findByText(/code builds need a single agent/i)).toBeInTheDocument();
-      expect(preflightHarnessJob).not.toHaveBeenCalled();
-      change(box("Entry path (optional)"), "");
       fireEvent.click(screen.getByRole("button", { name: "Private" }));
       change(box("GitHub App installation ID"), values.install);
       change(box("Environment values"), values.env);
@@ -167,9 +168,13 @@ describe("the drawer sends what the Build tab sent", () => {
       );
       change(box("Parallel worlds"), values.parallel);
     });
-    expect(drawer.preflight).toEqual(BUILD_TAB.github.preflight);
+    expect(drawer.preflight).toEqual(
+      withEntry(BUILD_TAB.github.preflight, values.entry),
+    );
     expect(drawer.secrets).toEqual(BUILD_TAB.github.secrets);
-    expect(drawer.create).toEqual(BUILD_TAB.github.create);
+    expect(drawer.create).toEqual(
+      withEntry(BUILD_TAB.github.create, values.entry),
+    );
   });
 
   it("Upload: folder, entry file and values", async () => {
@@ -186,13 +191,13 @@ describe("the drawer sends what the Build tab sent", () => {
       pick(container);
       await waitFor(() => expect(box("Entry file")).toBeInTheDocument());
       await waitFor(() => expect(uploadHarnessSource).toHaveBeenCalled());
-      fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
-      expect(await screen.findByText(/code builds need a single agent/i)).toBeInTheDocument();
-      expect(preflightHarnessJob).not.toHaveBeenCalled();
-      change(box("Entry file"), "");
+      // Open until this form's preflight says parallel worlds are off.
+      expect(box("Parallel worlds")).toBeEnabled();
+      change(box("Entry file"), "main.py");
       change(box("Additional egress domains"), "api.example.com");
     });
-    expect(drawer.preflight).toEqual(BUILD_TAB.upload.preflight);
+    expect(drawer.preflight).toEqual(
+      withEntry(BUILD_TAB.upload.preflight, "main.py"),
+    );
   });
-
 });

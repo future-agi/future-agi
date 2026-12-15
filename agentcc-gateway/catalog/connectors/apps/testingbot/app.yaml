@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "testingbot"
+version: "1.0.0"
+name: "TestingBot"
+description: "Automate TestingBot WebDriver test runs, real mobile devices, builds, and secure SSH tunnels."
+vendor:
+  name: "TestingBot"
+  domains:
+    - "testingbot.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "qa-testing"
+  - "browser-testing"
+  - "mobile-testing"
+tags:
+  - "testingbot"
+  - "webdriver"
+  - "emulators"
+  - "tunnels"
+docsUrl: "https://testingbot.com/support/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://testingbot.com/support/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

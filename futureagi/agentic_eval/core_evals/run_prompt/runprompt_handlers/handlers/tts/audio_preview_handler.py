@@ -95,7 +95,14 @@ class AudioPreviewHandler(BaseModelHandler):
         Returns:
             Modified payload for audio generation
         """
+        from model_hub.utils.custom_model_credentials import (
+            check_litellm_payload_credentials,
+        )
+
         payload = copy.deepcopy(base_payload)
+        check_litellm_payload_credentials(
+            payload, self.context.provider, custom_goes_to_http=False
+        )
         config = self.context.run_prompt_config or {}
 
         if self._is_gemini_model():
@@ -361,6 +368,7 @@ class AudioPreviewHandler(BaseModelHandler):
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     async def execute_async(self, streaming: bool = False) -> HandlerResponse:
@@ -453,4 +461,5 @@ class AudioPreviewHandler(BaseModelHandler):
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )

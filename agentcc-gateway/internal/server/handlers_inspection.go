@@ -27,15 +27,23 @@ func inspectionErrorFromCanonical(w http.ResponseWriter, translator translation.
 // retains the dispatch declaration and principal. Neither caller extras nor
 // EndpointType can create a receipt, and authentication alone binds identity.
 func (h *Handlers) processTextInspection(ctx context.Context, rc *models.RequestContext, operation string, call pipeline.ProviderFunc) error {
+	return h.processCommittedTextInspection(ctx, rc, operation, call, nil)
+}
+
+// processCommittedTextInspection is processTextInspection for a handler that
+// stores the response it serves. commit runs once the response-side checks
+// have accepted the response, before it is cached or exported to observers;
+// see pipeline.Engine.ProcessWithResponseCommit.
+func (h *Handlers) processCommittedTextInspection(ctx context.Context, rc *models.RequestContext, operation string, call pipeline.ProviderFunc, commit pipeline.ResponseCommit) error {
 	contract := models.InspectionContract{Operation: operation, Input: models.InspectionSupported, Output: models.InspectionSupported}
-	return h.processInspection(ctx, rc, contract, call)
+	return h.processInspection(ctx, rc, contract, call, commit)
 }
 
 func (h *Handlers) processInputInspection(ctx context.Context, rc *models.RequestContext, operation string, call pipeline.ProviderFunc) error {
-	return h.processInspection(ctx, rc, models.InspectionContract{Operation: operation, Input: models.InspectionSupported}, call)
+	return h.processInspection(ctx, rc, models.InspectionContract{Operation: operation, Input: models.InspectionSupported}, call, nil)
 }
 
-func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestContext, contract models.InspectionContract, call pipeline.ProviderFunc) error {
+func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestContext, contract models.InspectionContract, call pipeline.ProviderFunc, commit pipeline.ResponseCommit) error {
 	if rc.Inspection == nil {
 		rc.Inspection = models.InspectionFromContext(ctx)
 	}
@@ -52,7 +60,7 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 	if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
 		rc.Inspection.Complete(models.InspectionInput, request)
 	}
-	return h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	inspected := func(ctx context.Context, rc *models.RequestContext) error {
 		if err := call(ctx, rc); err != nil {
 			return err
 		}
@@ -67,7 +75,11 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 			rc.Inspection.Complete(models.InspectionOutput, response)
 		}
 		return nil
-	})
+	}
+	if commit != nil {
+		return h.engine.ProcessWithResponseCommit(ctx, rc, inspected, commit)
+	}
+	return h.engine.Process(ctx, rc, inspected)
 }
 
 // reAdmitChangedInspection runs at chat retry/fallback attempt boundaries.
@@ -213,7 +225,7 @@ func inspectionScalarFields(obj map[string]json.RawMessage, stringsOnly, numbers
 			}
 			switch group.kind {
 			case 's':
-				if _, ok := jsonString(raw); !ok {
+				if _, ok := inspectJSONString(raw); !ok {
 					return false
 				}
 			case 'n':
@@ -232,7 +244,7 @@ func inspectionScalarFields(obj map[string]json.RawMessage, stringsOnly, numbers
 	return true
 }
 
-func jsonString(raw json.RawMessage) (string, bool) {
+func inspectJSONString(raw json.RawMessage) (string, bool) {
 	var s string
 	if !strings.HasPrefix(strings.TrimSpace(string(raw)), `"`) || json.Unmarshal(raw, &s) != nil {
 		return "", false
@@ -244,7 +256,7 @@ func jsonString(raw json.RawMessage) (string, bool) {
 // partial text success. Empty strings/arrays are valid text; null is unknown.
 func strictTextContent(raw json.RawMessage, kind string, allowString bool) (string, bool) {
 	if allowString {
-		if s, ok := jsonString(raw); ok {
+		if s, ok := inspectJSONString(raw); ok {
 			return s, true
 		}
 	}
@@ -270,7 +282,7 @@ func strictTextContent(raw json.RawMessage, kind string, allowString bool) (stri
 				return "", false
 			}
 		} else {
-			typ, _ := jsonString(obj["type"])
+			typ, _ := inspectJSONString(obj["type"])
 			want := kind
 			if want == "anthropic" {
 				want = "text"
@@ -288,7 +300,7 @@ func strictTextContent(raw json.RawMessage, kind string, allowString bool) (stri
 				return "", false
 			}
 		}
-		text, ok := jsonString(obj["text"])
+		text, ok := inspectJSONString(obj["text"])
 		if !ok {
 			return "", false
 		}
@@ -348,7 +360,7 @@ func completeNativeInput(dialect string, body []byte) bool {
 		}
 		return true
 	case "google":
-		obj, ok := inspectionObject(body, "contents systemInstruction generationConfig safetySettings")
+		obj, ok := inspectionObject(body, "contents systemInstruction system_instruction generationConfig safetySettings")
 		if !ok {
 			return false
 		}
@@ -399,7 +411,7 @@ func completeResponsesInput(req *models.ResponsesRequest) bool {
 	if req == nil || req.PreviousResponseID != "" || presentJSON(req.Tools) || len(req.Extra) > 0 {
 		return false
 	}
-	if _, ok := jsonString(req.Input); ok {
+	if _, ok := inspectJSONString(req.Input); ok {
 		return true
 	}
 	var items []json.RawMessage
@@ -412,7 +424,7 @@ func completeResponsesInput(req *models.ResponsesRequest) bool {
 			return false
 		}
 		if typ, exists := item["type"]; exists {
-			if s, _ := jsonString(typ); s != "message" {
+			if s, _ := inspectJSONString(typ); s != "message" {
 				return false
 			}
 		}
@@ -501,11 +513,11 @@ func nativeOutputProjection(dialect string, body []byte) (*models.ChatCompletion
 			if !ok {
 				return nil, false
 			}
-			if typ, _ := jsonString(format["type"]); typ != "text" {
+			if typ, _ := inspectJSONString(format["type"]); typ != "text" {
 				return nil, false
 			}
 			if raw, exists := textConfig["verbosity"]; exists {
-				verbosity, _ := jsonString(raw)
+				verbosity, _ := inspectJSONString(raw)
 				if verbosity != "low" && verbosity != "medium" && verbosity != "high" {
 					return nil, false
 				}
@@ -532,7 +544,7 @@ func nativeOutputProjection(dialect string, body []byte) (*models.ChatCompletion
 			if !ok || !inspectionScalarFields(item, "type id role status", "", "") {
 				return nil, false
 			}
-			if typ, _ := jsonString(item["type"]); typ != "message" {
+			if typ, _ := inspectJSONString(item["type"]); typ != "message" {
 				return nil, false
 			}
 			part, ok := strictTextContent(item["content"], "output_text", false)

@@ -10,6 +10,7 @@ import useDrawerForm from "./useDrawerForm";
 import { Field, FormCard, HintLine } from "./formBits";
 import LiveKitRoomConfig from "./extras/LiveKitRoomConfig";
 import VoiceContact, { contactNumberError } from "./VoiceContact";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 /** A LiveKit agent, by its project: we join its rooms as the caller. */
 export default function LiveKitForm({ onBusyChange }) {
@@ -21,7 +22,6 @@ export default function LiveKitForm({ onBusyChange }) {
       apiSecret: "",
       agentName: "",
       systemPrompt: "",
-      repoUrl: "",
       agentSpeaksFirst: false,
       simMode: "web",
       countryIso: "US",
@@ -36,7 +36,6 @@ export default function LiveKitForm({ onBusyChange }) {
     apiSecret,
     agentName,
     systemPrompt,
-    repoUrl,
     agentSpeaksFirst,
     scenarioCount,
     simMode,
@@ -79,7 +78,7 @@ export default function LiveKitForm({ onBusyChange }) {
                 verifyAgentName: agentName.trim(),
                 apiKey: key.trim(),
                 apiSecret: apiSecret.trim(),
-                livekitUrl: livekitUrl.trim(),
+                verifyLivekitUrl: livekitUrl.trim(),
               }
             : {}),
         }
@@ -90,7 +89,6 @@ export default function LiveKitForm({ onBusyChange }) {
           livekitUrl: livekitUrl.trim(),
         }),
     prompt: systemPrompt.trim(),
-    ...(repoUrl.trim() ? { repoUrl: repoUrl.trim() } : {}),
     callDirection: "inbound",
     contact: {
       mode: simMode,
@@ -100,7 +98,7 @@ export default function LiveKitForm({ onBusyChange }) {
         ? {
             countryIso,
             countryCode: COUNTRY_BY_ISO[countryIso]?.dial || "",
-            contactNumber,
+            number: contactNumber.trim(),
           }
         : {}),
     },
@@ -126,6 +124,7 @@ export default function LiveKitForm({ onBusyChange }) {
       </Typography>
       <Field
         label="LiveKit server URL"
+        inputProps={{ id: PREFLIGHT_FIELD.livekitUrl }}
         required={!phone}
         mono
         value={livekitUrl}
@@ -136,6 +135,7 @@ export default function LiveKitForm({ onBusyChange }) {
       <Stack direction="row" spacing={1.5}>
         <Field
           label="API key"
+          inputProps={{ id: PREFLIGHT_FIELD.key }}
           required={!phone}
           mono
           type="password"
@@ -147,6 +147,7 @@ export default function LiveKitForm({ onBusyChange }) {
         />
         <Field
           label="API secret"
+          inputProps={{ id: PREFLIGHT_FIELD.secret }}
           required={!phone}
           mono
           type="password"
@@ -159,6 +160,7 @@ export default function LiveKitForm({ onBusyChange }) {
       </Stack>
       <Field
         label="Agent name"
+        inputProps={{ id: PREFLIGHT_FIELD.agent }}
         required={!phone}
         mono
         value={agentName}
@@ -178,14 +180,6 @@ export default function LiveKitForm({ onBusyChange }) {
       />
       <VoiceContact form={form} set={set} phoneError={phoneError} inboundOnly />
       {SHOW_UI_ONLY_FLOWS && !phone && <LiveKitRoomConfig />}
-      <Field
-        label="GitHub repo (optional)"
-        mono
-        value={repoUrl}
-        onChange={set("repoUrl")}
-        placeholder="https://github.com/your-org/your-agent"
-        helper="Lets us read the agent's tools and prompts to seed matching scenarios."
-      />
     </FormCard>
   );
 }
