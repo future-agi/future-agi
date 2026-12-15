@@ -673,7 +673,7 @@ def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
     storage_key = "falcon-uploads/org-42/private-diagram.png"
     requested: list[tuple[str, str, str]] = []
 
-    def serve_object(pool, method, url, *args, **kwargs):
+    def serve_object(pool, conn, method, url, *args, **kwargs):
         requested.append((method, pool.host, url))
         headers = urllib3.HTTPHeaderDict(
             {"Content-Type": "image/png", "Content-Length": str(len(png))}
@@ -687,6 +687,16 @@ def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
             request_url=url,
         )
 
+    for proxy_var in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ):
+        monkeypatch.delenv(proxy_var, raising=False)
+    monkeypatch.delenv("S3_ENDPOINT", raising=False)
     monkeypatch.setenv("S3_ENDPOINT_URL", "https://minio.partner.example:9000")
     monkeypatch.setenv("S3_SECURE", "true")
     monkeypatch.setenv("S3_REGION", "us-east-1")

@@ -677,7 +677,11 @@ def _frame_consumer():
     """A socket whose lookups are stubbed, to see what a chat frame reaches."""
     consumer = FalconAIConsumer()
     consumer.send_json = AsyncMock()
+    consumer.close = AsyncMock()
+    consumer._write_destination_available = AsyncMock(return_value=True)
+    consumer._workspace_is_deactivated = AsyncMock(return_value=False)
     consumer._workspace_still_allowed = AsyncMock(return_value=True)
+    consumer._chat_access_allowed = AsyncMock(return_value=True)
     consumer._owns_conversation = AsyncMock(return_value=True)
     consumer._load_file_contents = AsyncMock(return_value=dict(EMPTY_CONTENTS))
     consumer._get_files_metadata = AsyncMock(return_value=[])
@@ -751,7 +755,11 @@ def test_unreadable_image_flag_is_sent_to_the_client_in_the_same_turn(
     _block_browser_fetch(monkeypatch)
     consumer = _consumer(user, user.organization, workspace)
     consumer.send_json = AsyncMock()
+    consumer.close = AsyncMock()
+    consumer._write_destination_available = AsyncMock(return_value=True)
+    consumer._workspace_is_deactivated = AsyncMock(return_value=False)
     consumer._workspace_still_allowed = AsyncMock(return_value=True)
+    consumer._chat_access_allowed = AsyncMock(return_value=True)
     consumer._owns_conversation = AsyncMock(return_value=True)
     # No saved message, so no agent run starts after the notice frame.
     consumer._save_user_message = AsyncMock(return_value=None)
@@ -805,15 +813,33 @@ def test_no_notice_frame_when_every_attachment_loads():
 @pytest.mark.django_db(transaction=True)
 def test_slow_reads_in_one_org_do_not_starve_another_org(user, workspace, monkeypatch):
     from accounts.models.organization import Organization
-    from accounts.models.workspace import Workspace
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
 
     org_b = Organization.objects.create(name="Concurrent Org B")
+    org_b_membership = OrganizationMembership._base_manager.create(
+        user=user,
+        organization=org_b,
+        is_active=True,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+    )
     ws_b = Workspace.no_workspace_objects.create(
         name="Concurrent WS B",
         organization=org_b,
         created_by=user,
         is_active=True,
         is_default=True,
+    )
+    WorkspaceMembership._base_manager.create(
+        user=user,
+        workspace=ws_b,
+        organization_membership=org_b_membership,
+        is_active=True,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=Level.WORKSPACE_ADMIN,
     )
     slow_images, slow_objects = _stored_images(user, workspace, 6)
     fast_images, fast_objects = _stored_images(user, ws_b, 1)

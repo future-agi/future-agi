@@ -578,6 +578,19 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             await self._refuse_workspace_unavailable(content)
             return
         conversation_id = content.get("conversation_id")
+        # The attachment list is checked in memory before any DB lookup or storage read.
+        file_ids, file_ids_error = _normalize_file_ids(content.get("file_ids", []))
+        if file_ids_error:
+            await self.send_json(
+                {
+                    "type": "error",
+                    "data": {
+                        "error": file_ids_error,
+                        "conversation_id": conversation_id,
+                    },
+                }
+            )
+            return
         # Recovery can reconnect to a new landing while a client still names
         # the old chat. Authorize that target before skills, files or URL work.
         if conversation_id and not await self._owns_conversation(conversation_id):
@@ -593,7 +606,6 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             context_page = raw_context or ""
             context_info = {"page": context_page}
         skill_id = content.get("skill_id")
-        file_ids = content.get("file_ids", [])
 
         # Parse inline slash command: "/skill-slug rest of message"
         if not skill_id and message_content.startswith("/"):
@@ -636,20 +648,6 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         # by it, so an untagged error matches no handler and is dropped. The run
         # then sits in its loading state forever instead of reporting what went
         # wrong — the failure is delivered to nobody.
-        # The attachment list is checked before any lookup or storage read.
-        file_ids, file_ids_error = _normalize_file_ids(file_ids)
-        if file_ids_error:
-            await self.send_json(
-                {
-                    "type": "error",
-                    "data": {
-                        "error": file_ids_error,
-                        "conversation_id": conversation_id,
-                    },
-                }
-            )
-            return
-
         if not message_content and not file_ids:
             await self.send_json(
                 {
