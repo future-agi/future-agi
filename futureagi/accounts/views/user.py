@@ -743,34 +743,52 @@ def get_user_info(request):
             )
 
         except Workspace.DoesNotExist:
-            # Fallback to default workspace if current workspace not found
+            # Fallback to an accessible workspace if the pinned workspace was removed.
+            fallback_workspace = None
             try:
                 default_workspace = Workspace.objects.get(
                     organization=current_org, is_default=True, is_active=True
                 )
-                if not user.can_access_workspace(default_workspace):
-                    raise Workspace.DoesNotExist
-                data["default_workspace_id"] = str(default_workspace.id)
-                data["default_workspace_name"] = default_workspace.name
+                if user.can_access_workspace(default_workspace):
+                    fallback_workspace = default_workspace
+            except Workspace.DoesNotExist:
+                pass
+
+            if fallback_workspace is None:
+                for ws_mem in (
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=user,
+                        workspace__organization=current_org,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        is_active=True,
+                    )
+                    .select_related("workspace")
+                    .order_by("pk")
+                ):
+                    if user.can_access_workspace(ws_mem.workspace):
+                        fallback_workspace = ws_mem.workspace
+                        break
+
+            if fallback_workspace is not None:
+                data["default_workspace_id"] = str(fallback_workspace.id)
+                data["default_workspace_name"] = fallback_workspace.name
                 data["default_workspace_display_name"] = (
-                    default_workspace.display_name or default_workspace.name
+                    fallback_workspace.display_name or fallback_workspace.name
                 )
 
-                # Get user's role in default workspace
                 try:
                     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                        workspace=default_workspace, user=user, is_active=True
+                        workspace=fallback_workspace, user=user, is_active=True
                     )
                     workspace_role = workspace_membership.role
                 except WorkspaceMembership.DoesNotExist:
                     workspace_role = None
 
-                # Determine effective role based on hierarchy
                 data["default_workspace_role"] = get_effective_workspace_role(
                     current_org_role, workspace_role
                 )
-
-            except Workspace.DoesNotExist:
+            else:
                 data["default_workspace_id"] = None
                 data["default_workspace_name"] = None
                 data["default_workspace_display_name"] = None
