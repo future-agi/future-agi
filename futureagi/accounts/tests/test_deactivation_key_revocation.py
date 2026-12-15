@@ -27,8 +27,10 @@ def _hash_pair(api_key: str, secret_key: str) -> str:
 
 
 def _drain_channel(pubsub) -> list[str]:
+    # The channel is server-wide: messages for other tests' keys may arrive
+    # too, so callers check for their own key's hash, never an empty list.
     received: list[str] = []
-    for _ in range(10):
+    for _ in range(200):
         msg = pubsub.get_message(timeout=0.15)
         if msg is None:
             break
@@ -184,6 +186,7 @@ def test_user_deactivate_account_publishes_after_commit_and_not_on_rollback(
         type="user",
         enabled=True,
     )
+    expected = _hash_pair(target_key.api_key, target_key.secret_key)
 
     client = redis_lib.Redis.from_url(settings.REDIS_URL, decode_responses=True)
     pubsub = client.pubsub()
@@ -194,17 +197,16 @@ def test_user_deactivate_account_publishes_after_commit_and_not_on_rollback(
         try:
             with transaction.atomic():
                 target.deactivate_account(organization.id)
-                assert _drain_channel(pubsub) == []
+                assert expected not in _drain_channel(pubsub)
                 raise RuntimeError("force rollback")
         except RuntimeError:
             pass
-        assert _drain_channel(pubsub) == []
+        assert expected not in _drain_channel(pubsub)
 
         target.refresh_from_db()
         assert target.is_active is True
         target.deactivate_account(organization.id)
-        received = _drain_channel(pubsub)
-        assert _hash_pair(target_key.api_key, target_key.secret_key) in received
+        assert expected in _drain_channel(pubsub)
     finally:
         pubsub.close()
         client.close()
@@ -254,11 +256,11 @@ def test_hard_deleted_user_keys_revoked_after_commit_and_not_on_rollback(
         try:
             with transaction.atomic():
                 User.objects.get(pk=target.pk).delete()
-                assert _drain_channel(pubsub) == []
+                assert expected not in _drain_channel(pubsub)
                 raise RuntimeError("force rollback")
         except RuntimeError:
             pass
-        assert _drain_channel(pubsub) == []
+        assert expected not in _drain_channel(pubsub)
         assert OrgApiKey.no_workspace_objects.filter(pk=target_key.pk).exists()
 
         with transaction.atomic():
