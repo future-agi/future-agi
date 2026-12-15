@@ -46,6 +46,7 @@ from simulate.services.harness_agent_versions import (
 from simulate.services.harness_credential_probes import ProbeResult
 from simulate.services.hosted_harness import HostedHarnessError, _bound_definition
 from simulate.services.hosted_harness_gateway import (
+    PlatformSecretResolver,
     _bound_agent_definition,
     _ExportRefused,
 )
@@ -60,6 +61,7 @@ from simulate.tests.test_harness_agent_creation import (
     _phone,
     _post,
     _repo,
+    _side,
     _vapi,
 )
 from simulate.tests.test_harness_agent_creation import (
@@ -713,8 +715,32 @@ def test_an_agent_without_a_version_cannot_be_built_from(
 ):
     response = _post(client, workspace, _creation(agent))
 
-    assert response.status_code == status.HTTP_409_CONFLICT, response.content
-    assert response.json()["error"] == "agent_has_no_version"
+    # #11003 (36aa742279), kept by the owner decision of 2026-12-15: an agent never
+    # connected on the Agents page is not bound. The build makes the environment its
+    # own agent from the request's source and credentials, and the named agent is
+    # left as it was.
+    job = _job(response)
+    version = job.agent_version
+    assert version.agent_definition_id != agent.id
+    metadata = job.payload["metadata"]
+    assert metadata["agent_definition_owner"] == "environment"
+    assert metadata["agent_definition_id"] == str(version.agent_definition_id)
+    assert metadata["requested_agent_definition_id"] == str(agent.id)
+    runtime = _side(version.id)
+    assert runtime.agent_payload["definition_owner"] == "environment"
+    assert (runtime.source_kind, runtime.source) == (
+        HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        {"repository": "acme/agent", "ref": "main"},
+    )
+    # The request sent no credentials, so the build reads none.
+    assert job.payload["agent"]["secret_refs"] == {}
+    assert PlatformSecretResolver().resolve(job) == {}
+    assert not AgentVersion.objects.filter(agent_definition=agent).exists()
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=agent.id
+    ).exists()
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    gates.start.assert_called_once()
 
 
 def test_build_preflight_names_the_version_its_check_and_its_code(
@@ -3021,16 +3047,51 @@ def test_a_build_naming_only_an_agent_with_nothing_stored_never_builds(
 
     built = _post(client, workspace, request)
 
-    # Refused at the bind: the request's own number or worker never stands in.
-    assert built.status_code == status.HTTP_409_CONFLICT, built.content
-    body = built.json()
-    assert body["error"] == "version_not_buildable"
-    # The body the checks give for the same refusal.
-    assert body["reason"] == "unchecked"
-    assert body["agent_version_id"] == str(draft.id)
-    assert not HostedHarnessJob.no_workspace_objects.exists()
-    gates.start.assert_not_called()
-    assert _agent_count(user.organization) == 1
+    # #11003 (36aa742279), kept by the owner decision of 2026-12-15: the named agent
+    # was never connected on the Agents page, so it is not bound. The build makes the
+    # environment its own agent from the request's number or worker and the
+    # credentials the caller sent. The named agent and its draft are left as they
+    # were. (The checks below still report version_not_buildable for this request.)
+    job = _job(built)
+    version = job.agent_version
+    assert version.agent_definition_id != draft.agent_definition_id
+    metadata = job.payload["metadata"]
+    assert metadata["agent_definition_owner"] == "environment"
+    assert metadata["agent_definition_id"] == str(version.agent_definition_id)
+    assert metadata["requested_agent_definition_id"] == str(draft.agent_definition_id)
+    runtime = _side(version.id)
+    assert runtime.agent_payload["definition_owner"] == "environment"
+    source, credentials = {
+        "phone": (
+            (
+                HarnessAgentVersionRuntime.SourceKind.PHONE,
+                {"phone_number": "+14155550100"},
+            ),
+            {},
+        ),
+        "livekit": (
+            (
+                HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+                {"agent_name": "caller-supplied"},
+            ),
+            {"LIVEKIT_API_KEY": "val-lk-key", "LIVEKIT_API_SECRET": "val-lk-secret"},
+        ),
+    }[connector]
+    assert (runtime.source_kind, runtime.source) == source
+    # The caller's credentials are kept, not dropped: the build reads exactly them.
+    assert set(job.payload["agent"]["secret_refs"]) == set(credentials)
+    assert PlatformSecretResolver().resolve(job) == credentials
+    assert list(
+        AgentVersion.objects.filter(
+            agent_definition_id=draft.agent_definition_id
+        ).values_list("id", "status")
+    ) == [(draft.id, "draft")]
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=draft.agent_definition_id
+    ).exists()
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    gates.start.assert_called_once()
+    assert _agent_count(user.organization) == 2
 
 
 @pytest.mark.parametrize("connector", ["phone", "livekit"])

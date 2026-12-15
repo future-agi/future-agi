@@ -564,18 +564,38 @@ class TestRequestedAgent:
         with caplog.at_level(logging.INFO):
             job = _job(_post(client, workspace, body))
 
-        assert job.agent_version.agent_definition_id == customer.id
+        # #11003 (36aa742279), kept by the owner decision of 2026-12-15: an agent
+        # never connected on the Agents page is not bound as connected. The build
+        # reuses this agent (same Vapi assistant) and adds the environment's own
+        # version from the request's source and credentials. That version becomes
+        # active and the customer's version is archived. The agent's own columns are
+        # kept.
+        version = job.agent_version
+        assert version.agent_definition_id == customer.id
         metadata = job.payload["metadata"]
         assert metadata["agent_definition_id"] == str(customer.id)
-        assert metadata["agent_definition_owner"] == "connected"
-        assert "harness_environment_agent_bound" in caplog.text
+        assert metadata["agent_definition_owner"] == "environment"
+        assert "requested_agent_definition_id" not in metadata
+        assert "harness_environment_agent_created" in caplog.text
+        assert "harness_environment_agent_bound" not in caplog.text
+        runtime = _side(version.id)
+        assert runtime.agent_payload["definition_owner"] == "environment"
+        assert (runtime.source_kind, runtime.source) == (
+            HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            {"provider": "vapi", "assistant_id": "asst-1"},
+        )
+        # The caller's credentials are kept, not dropped: the build reads exactly them.
+        assert set(job.payload["agent"]["secret_refs"]) == {"VAPI_API_KEY"}
+        assert PlatformSecretResolver().resolve(job) == {"VAPI_API_KEY": "val-vapi-1"}
         customer.refresh_from_db()
         assert (customer.description, customer.assistant_id) == ("theirs", "asst-1")
-        assert before == list(
-            AgentVersion.objects.filter(agent_definition=customer).values_list(
-                "id", "status"
-            )
-        )
+        [(theirs, was)] = before
+        assert was == "active"
+        assert list(
+            AgentVersion.objects.filter(agent_definition=customer)
+            .order_by("version_number")
+            .values_list("id", "status")
+        ) == [(theirs, "archived"), (version.id, "active")]
 
     @pytest.mark.parametrize("case", ["other_workspace", "not_uuid", "modality"])
     def test_an_agent_that_cannot_be_bound_falls_through(
