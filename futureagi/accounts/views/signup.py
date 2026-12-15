@@ -548,11 +548,10 @@ def _login_payload(user):
             currentOrganizationId=str(org.id),
         )
     membership = get_org_membership(user)
+    from accounts.utils import is_owner_membership
+
     new_org = bool(
-        org
-        and org.is_new
-        and membership
-        and membership.role == OrganizationRoles.OWNER.value
+        org and org.is_new and membership and is_owner_membership(membership)
     )
 
     return {**issue_tokens(user), "new_org": new_org}
