@@ -286,12 +286,14 @@ func removeNamed(message string, secrets []namedSecret) string {
 			spans = appendSecretSpans(spans, message, secret.escaped)
 		}
 		for _, form := range secret.others {
-			message = strings.ReplaceAll(message, form, redacted)
+			spans = appendSecretSpans(spans, message, form)
 		}
 		// Any spelling but the plain one starts with a backslash.
 		if secret.mixed != nil && strings.Contains(message, `\`) {
 			if re := secret.mixed.pattern(); re != nil {
-				message = re.ReplaceAllLiteralString(message, redacted)
+				for _, loc := range re.FindAllStringIndex(message, -1) {
+					spans = append(spans, textSpan{start: loc[0], end: loc[1]})
+				}
 			}
 		}
 	}
