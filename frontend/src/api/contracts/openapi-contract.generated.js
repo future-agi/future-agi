@@ -111176,6 +111176,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Concurrency",
           type: "integer",
           default: 5,
+          maximum: 10,
+          minimum: 1,
         },
         messages: {
           description:

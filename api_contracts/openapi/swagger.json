@@ -180444,7 +180444,9 @@
                 "concurrency": {
                     "title": "Concurrency",
                     "type": "integer",
-                    "default": 5
+                    "default": 5,
+                    "maximum": 10,
+                    "minimum": 1
                 },
                 "messages": {
                     "description": "List of messages with format [{'role': 'user/assistant', 'content': 'text'}]",
