@@ -27,6 +27,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/server"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -141,6 +142,9 @@ func TestMultiScope_AllFourMetricsAcrossAllFiveRequestScopes(t *testing.T) {
 	if res.Error == nil || res.Error.Headers["x-agentcc-ratelimit-scope"] != "user:user-tight-conc" {
 		t.Fatalf("user-tight-conc #2 while #1 in-flight: got %+v, want 429 on user:user-tight-conc", res.Error)
 	}
+	if res.Error.Code != "concurrency_limit_exceeded" {
+		t.Errorf("user concurrency 429 code = %q, want concurrency_limit_exceeded", res.Error.Code)
+	}
 	if res.Error.Headers["x-ratelimit-limit-concurrency"] != "1" {
 		t.Errorf("concurrency 429 header = %q, want 1", res.Error.Headers["x-ratelimit-limit-concurrency"])
 	}
@@ -152,23 +156,43 @@ func TestMultiScope_AllFourMetricsAcrossAllFiveRequestScopes(t *testing.T) {
 	}
 	p.ProcessResponse(ctx, rcUser3)
 
-	// 4. Model strict TPM rejects oversized estimate before touching upstream.
+	// 4. Model strict TPM rejects oversized estimate before touching upstream
+	//    as non-retryable (no Retry-After) and Retryer.ShouldRetry must return false.
 	rcModel := makeRC("team-beta", "k5", "k5", "u9", "gpt-tight-tpm", 250)
 	res = p.ProcessRequest(ctx, rcModel)
 	if res.Error == nil || res.Error.Headers["x-agentcc-ratelimit-scope"] != "model:gpt-tight-tpm" {
 		t.Fatalf("gpt-tight-tpm oversized: got %+v, want 429 on model:gpt-tight-tpm", res.Error)
 	}
-	if meta, ok := res.Error.Metadata.(map[string]any); !ok || meta["dimension"] != "tpm" {
-		t.Errorf("model TPM error metadata = %#v, want dimension=tpm", res.Error.Metadata)
+	if res.Error.RetryAfterSec != 0 || res.Error.RetryAfter != "" {
+		t.Errorf("oversized single-request TPM refusal must omit Retry-After, got sec=%d str=%q", res.Error.RetryAfterSec, res.Error.RetryAfter)
+	}
+	if !strings.Contains(res.Error.Message, "exceed the configured TPM limit") {
+		t.Errorf("oversized TPM message = %q, want non-retryable explanation", res.Error.Message)
+	}
+	if meta, ok := res.Error.Metadata.(map[string]any); !ok || meta["dimension"] != "tpm" || meta["retryable"] != false {
+		t.Errorf("model TPM error metadata = %#v, want dimension=tpm and retryable=false", res.Error.Metadata)
+	}
+	retryer := routing.NewRetryer(config.RetryConfig{Enabled: true, MaxRetries: 2, OnStatusCodes: []int{429, 500, 502}})
+	if retryer.ShouldRetry(res.Error) {
+		t.Errorf("Retryer.ShouldRetry returned true for gateway-local rate-limit 429")
 	}
 
-	// 5. Prometheus metrics scrape includes rejection counters and active leases = 0 + local fallback = 1.
+	// Verify BYOK provider fallback label collapses arbitrary tenant provider IDs to "org_provider".
+	p.RecordProviderFallback("tenant-arbitrary-provider-999", "rpm", true)
+	p.RecordProviderFallback("openai", "tpm", false)
+
+	// 5. Prometheus metrics scrape includes rejection counters, bounded provider labels, active leases = 0 + local fallback = 1.
 	rendered := reg.Render()
+	if strings.Contains(rendered, "tenant-arbitrary-provider-999") {
+		t.Errorf("Prometheus metrics leaked unbounded tenant provider ID:\n%s", rendered)
+	}
 	for _, want := range []string{
 		`agentcc_ratelimit_rejections_total{dimension="rpm",scope="team"} 1`,
 		`agentcc_ratelimit_rejections_total{dimension="rps",scope="key"} 1`,
 		`agentcc_ratelimit_rejections_total{dimension="concurrency",scope="user"} 1`,
 		`agentcc_ratelimit_rejections_total{dimension="tpm",scope="model"} 1`,
+		`agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="org_provider"} 1`,
+		`agentcc_ratelimit_provider_fallback_total{dimension="tpm",provider="openai"} 1`,
 		`agentcc_ratelimit_active_leases 0`,
 		`agentcc_ratelimit_local_fallback 1`,
 	} {
@@ -739,7 +763,7 @@ func TestMultiScope_RefundOnEmptyErrorsAndKeepaliveSurvivesShortContext(t *testi
 	p.SetTenantStore(tenants)
 
 	// P2 nil rc guard must not panic.
-	if hold, apiErr := p.AdmitProviderCapacity(context.Background(), nil, "p1"); hold != nil || apiErr != nil {
+	if hold, apiErr := p.AdmitProviderCapacity(context.Background(), nil, "p1", false); hold != nil || apiErr != nil {
 		t.Fatalf("AdmitProviderCapacity(nil rc) = (%v, %v), want (nil, nil)", hold, apiErr)
 	}
 

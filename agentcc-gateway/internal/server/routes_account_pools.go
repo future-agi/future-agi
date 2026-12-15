@@ -613,7 +613,7 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 // isRetryableAccountPoolError reports whether err represents a provider 429/529/503
 // outcome that should trigger immediate cooldown and pooled account failover.
 func isRetryableAccountPoolError(err error) (int, http.Header, bool) {
-	if err == nil {
+	if err == nil || models.IsGatewayRateLimit(err) {
 		return 0, nil, false
 	}
 	var apiErr *models.APIError
@@ -706,6 +706,11 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 	}
 
 	if err != nil {
+		// Gateway-local rate-limit refusals happen before dispatching to the
+		// pooled upstream account and must never cool down or poison the pool.
+		if models.IsGatewayRateLimit(err) || h.isProviderRateLimitErr(err) {
+			return
+		}
 		status := explicitStatus
 		var hdrs http.Header
 		var apiErr *models.APIError

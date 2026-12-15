@@ -101,16 +101,18 @@ func (p *Plugin) operatorProviderBucket(providerID string) tenant.RateLimitBucke
 	return b
 }
 
-// AdmitProviderCapacity enforces both org-level (rate_limiting.providers /
-// defaults.provider) and operator-level (config.yaml providers.<id>.rate_limit)
-// limits for providerID at candidate dispatch time. Org-level keys use the
+// AdmitProviderCapacity enforces org-level (rate_limiting.providers /
+// defaults.provider) and, for operator-owned providers only (orgOwned == false),
+// operator-level (config.yaml providers.<id>.rate_limit) limits for providerID
+// at candidate dispatch time. BYOK / org-owned traffic never consumes or gets
+// refused by the operator's shared {prov:<id>} bucket. Org-level keys use the
 // {org:<orgID>} hash tag and operator-level keys use {prov:<providerID>} so
 // Redis Cluster never executes cross-slot Lua scripts.
 //
 // On saturation it returns a 429 *models.APIError carrying
 // x-agentcc-ratelimit-scope: provider:<id> so failover can exclude this target
 // and try the next candidate, returning 429 only if every candidate is full.
-func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestContext, providerID string) (*ProviderHold, *models.APIError) {
+func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestContext, providerID string, orgOwned bool) (*ProviderHold, *models.APIError) {
 	if p == nil || !p.cfg.Enabled || rc == nil || providerID == "" {
 		return nil, nil
 	}
@@ -121,7 +123,10 @@ func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestCo
 	if orgRL != nil && orgID != "" {
 		orgBucket = orgRL.ResolveBucket(tenant.RateLimitScopeProvider, providerID)
 	}
-	opBucket := p.operatorProviderBucket(providerID)
+	var opBucket tenant.RateLimitBucket
+	if !orgOwned {
+		opBucket = p.operatorProviderBucket(providerID)
+	}
 	if orgBucket.IsZero() && opBucket.IsZero() {
 		return nil, nil
 	}
@@ -223,6 +228,9 @@ func (p *Plugin) admitProviderBucket(
 			}
 			c := checks[d.Refused]
 			m := metas[d.Refused]
+			if c.Strict && c.Cost > c.Limit {
+				return nil, oversizedTokenLimitExceeded(m.name, scopeHeader, c.Limit, c.Cost, false)
+			}
 			return nil, rateLimitExceeded(m.name, scopeHeader, m.dimension, c.Limit, c.Remaining, c.ResetSeconds)
 		}
 	}
@@ -239,10 +247,15 @@ func (p *Plugin) admitProviderBucket(
 		slot.leaseLocal = leaseLocal
 		p.activeLeases.Add(1)
 		if p.multiConc != nil {
-			slot.stopKeepalive = redisstate.StartLeaseKeepalive(
-				context.WithoutCancel(ctx), p.multiConc, []string{concKey}, leaseID, leaseLocal,
+			keepaliveCtx, cancelKeepalive := context.WithTimeout(context.WithoutCancel(ctx), maxLeaseKeepaliveDuration)
+			stopLoop := redisstate.StartLeaseKeepalive(
+				keepaliveCtx, p.multiConc, []string{concKey}, leaseID, leaseLocal,
 				redisstate.DefaultLeaseTTL, redisstate.DefaultLeaseRenewInterval,
 			)
+			slot.stopKeepalive = func() {
+				stopLoop()
+				cancelKeepalive()
+			}
 		}
 	}
 	if slot.tpmKey == "" && slot.leaseKey == "" {

@@ -36,14 +36,18 @@ func (p *Plugin) recordRejection(scopeKind, dimension string) {
 }
 
 // RecordProviderFallback records a provider capacity rejection that triggered
-// routing failover to another candidate provider.
-func (p *Plugin) RecordProviderFallback(providerID, dimension string) {
+// routing failover to another candidate provider. Tenant-chosen BYOK provider
+// IDs are collapsed to "org_provider" to bound Prometheus label cardinality.
+func (p *Plugin) RecordProviderFallback(providerID, dimension string, orgOwned bool) {
 	reg := p.metricsRegistry()
 	if reg == nil {
 		return
 	}
-	if providerID == "" {
-		providerID = "unknown"
+	providerLabel := providerID
+	if orgOwned {
+		providerLabel = "org_provider"
+	} else if providerLabel == "" {
+		providerLabel = "unknown"
 	}
 	if dimension == "" {
 		dimension = "rpm"
@@ -51,7 +55,7 @@ func (p *Plugin) RecordProviderFallback(providerID, dimension string) {
 	reg.CounterInc(
 		metricProviderFallbackTotal,
 		"Total provider capacity hits that triggered failover to another candidate",
-		map[string]string{"provider": providerID, "dimension": dimension},
+		map[string]string{"provider": providerLabel, "dimension": dimension},
 	)
 }
 

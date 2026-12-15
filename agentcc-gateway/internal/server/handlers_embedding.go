@@ -193,7 +193,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 // usage_estimated, so the cost plugin never prices a paid call at $0; the
 // caller then sees the estimate as the usage.
 func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep providers.EmbeddingProvider) error {
-	hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider)
+	hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider, h.isOrgOwnedProvider(rc, rc.Provider, ep))
 	if rlErr != nil {
 		h.recordProviderRateLimitRejection(rc, rlErr)
 		return rlErr

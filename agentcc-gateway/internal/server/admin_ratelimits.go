@@ -12,18 +12,36 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
-func (h *Handlers) admitProviderRateLimit(ctx context.Context, rc *models.RequestContext, providerID string) (*ratelimitplugin.ProviderHold, *models.APIError) {
+func (h *Handlers) admitProviderRateLimit(ctx context.Context, rc *models.RequestContext, providerID string, orgOwned bool) (*ratelimitplugin.ProviderHold, *models.APIError) {
 	if h == nil || h.rateLimiter == nil {
 		return nil, nil
 	}
-	return h.rateLimiter.AdmitProviderCapacity(ctx, rc, providerID)
+	return h.rateLimiter.AdmitProviderCapacity(ctx, rc, providerID, orgOwned)
 }
 
-func (h *Handlers) recordProviderRateLimitFallback(providerID string, err error) {
+// isOrgOwnedProvider reports whether adapter p is a customer BYOK / pooled
+// provider rather than the gateway operator's global provider instance for
+// providerID, so BYOK traffic never consumes or hits operator provider limits.
+func (h *Handlers) isOrgOwnedProvider(rc *models.RequestContext, providerID string, p any) bool {
+	if rc != nil && rc.Metadata != nil {
+		if rc.Metadata["account_pool_id"] != "" || rc.Metadata["org_provider"] == "true" {
+			return true
+		}
+	}
+	if h != nil && h.registry != nil && providerID != "" && p != nil {
+		global, ok := h.registry.GetProvider(providerID)
+		if !ok || any(global) != p {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Handlers) recordProviderRateLimitFallback(providerID string, err error, orgOwned bool) {
 	if h == nil || h.rateLimiter == nil || providerID == "" {
 		return
 	}
-	h.rateLimiter.RecordProviderFallback(providerID, ratelimitplugin.RefusalDimension(err))
+	h.rateLimiter.RecordProviderFallback(providerID, ratelimitplugin.RefusalDimension(err), orgOwned)
 }
 
 func (h *Handlers) recordProviderRateLimitRejection(rc *models.RequestContext, err error) {
@@ -89,7 +107,7 @@ func (h *Handlers) executeOrgFailover(
 			provLease.Abandon()
 		}
 		providerID := of.recorded(targetID)
-		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, providerID)
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, providerID, true)
 		if rlErr != nil {
 			capacityExclusions = append(capacityExclusions, capacityExclusion{providerID: providerID, err: rlErr})
 			return nil, routing.ExcludeTarget(rlErr)
@@ -109,7 +127,7 @@ func (h *Handlers) executeOrgFailover(
 	res, err := scoped.Execute(ctx, key, invoke)
 	if dispatched {
 		for _, ex := range capacityExclusions {
-			h.recordProviderRateLimitFallback(ex.providerID, ex.err)
+			h.recordProviderRateLimitFallback(ex.providerID, ex.err, true)
 		}
 	}
 	if err == nil && res != nil {

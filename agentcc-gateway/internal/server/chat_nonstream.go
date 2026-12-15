@@ -88,7 +88,17 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				}
 				activeProvider = nextProv
 				servingProvider = nextProv
+				hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider, true)
+				if rlErr != nil {
+					err = rlErr
+					break
+				}
 				resp, err = h.callChat(ctx, rc, activeProvider, rc.Provider, models.AttemptFailover, err)
+				if err != nil {
+					hold.Rollback()
+				} else {
+					hold.Attach(rc)
+				}
 			}
 		}
 		if err == nil {

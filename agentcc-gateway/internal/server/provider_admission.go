@@ -45,11 +45,12 @@ func (h *Handlers) admitProvider(ctx context.Context, registry *routing.CircuitB
 // yet; callers roll it back on upstream error or attach it to rc once the call
 // succeeds, preventing retry self-deadlocks and stale holds on model fallback.
 func (h *Handlers) admitDirectProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, id string, p providers.Provider) (*ratelimitplugin.ProviderHold, *routing.ProbeLease, error) {
+	orgOwned := h.isOrgOwnedProvider(rc, id, p)
 	if !registry.GatesDirectCalls() {
 		if !providerAllowedByLock(rc, id) {
 			return nil, nil, routing.ProvidersUnavailableError("provider does not match the accepted provider lock")
 		}
-		hold, rlErr := h.admitProviderRateLimit(ctx, rc, id)
+		hold, rlErr := h.admitProviderRateLimit(ctx, rc, id, orgOwned)
 		if rlErr != nil {
 			return nil, nil, rlErr
 		}
@@ -59,7 +60,7 @@ func (h *Handlers) admitDirectProvider(ctx context.Context, registry *routing.Ci
 	if err != nil {
 		return nil, nil, err
 	}
-	hold, rlErr := h.admitProviderRateLimit(ctx, rc, id)
+	hold, rlErr := h.admitProviderRateLimit(ctx, rc, id, orgOwned)
 	if rlErr != nil {
 		lease.Abandon()
 		return nil, nil, rlErr

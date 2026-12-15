@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
@@ -764,5 +765,227 @@ func TestProviderRateLimit_OrgFailoverPerModelCircuitIsolationAndNoRPMBurn(t *te
 	}
 	if p1OkHits.Load() != 2 {
 		t.Errorf("p1 m-ok hits = %d, want 2", p1OkHits.Load())
+	}
+}
+
+// Regression test for [a1]: BYOK org traffic targeting a provider named "openai"
+// must NEVER consume or get refused by the operator's providers.openai.rate_limit
+// bucket, and saturating the operator bucket must not affect BYOK org traffic.
+func TestProviderRateLimit_BYOKTrafficIsolatedFromOperatorProviderBucket(t *testing.T) {
+	var opHits, byokHits atomic.Int32
+	opUp := startNamedMockOpenAI(t, "operator-openai", &opHits, nil, nil)
+	byokUp := startNamedMockOpenAI(t, "byok-openai", &byokHits, nil, nil)
+
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.RateLimiting.Enabled = true
+	cfg.Providers["openai"] = config.ProviderConfig{
+		BaseURL: opUp.URL + "/v1", APIKey: "op-key", APIFormat: "openai", Models: []string{"gpt-4o"},
+		RateLimit: &config.ProviderRateLimitConfig{RPM: 1},
+	}
+	managedKey := "sk-agentcc-managed-iso-0123456789abcdef"
+	byokKey := "sk-agentcc-byok-iso-0123456789abcdef"
+	cfg.Auth.Keys = []config.AuthKeyConfig{
+		{Name: "managed", Key: managedKey, Owner: "svc", KeyType: "internal"},
+		{Name: "byok", Key: byokKey, Owner: "cust", KeyType: "customer", Metadata: map[string]string{"org_id": "org-byok-iso"}},
+	}
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { registry.Close() })
+	keyStore := auth.NewKeyStore(cfg.Auth)
+	tenants := tenant.NewStore()
+	_ = tenants.Set("org-byok-iso", &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"openai": {Enabled: true, APIKey: "cust-openai-key", APIFormat: "openai", Models: []string{"gpt-4o"}},
+		},
+	})
+
+	limiter := ratelimit.NewRateLimiter()
+	t.Cleanup(limiter.Stop)
+	rlPlugin := ratelimit.New(cfg.RateLimiting, keyStore, limiter)
+	t.Cleanup(rlPlugin.Stop)
+	engine := pipeline.NewEngine(authplugin.New(keyStore, true), rlPlugin)
+	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	srv.handlers.orgProviderCache = providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+		"openai": {BaseURL: byokUp.URL + "/v1", APIFormat: "openai"},
+	}, false)
+	t.Cleanup(srv.handlers.orgProviderCache.EvictAll)
+	srv.ready.Store(true)
+	t.Cleanup(func() { srv.Shutdown(context.Background()) })
+
+	send := func(k string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			bytes.NewBufferString(`{"model":"gpt-4o","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+k)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		return w
+	}
+
+	// 3 BYOK calls on "openai" must all succeed and never burn operator's RPM=1.
+	for i := 0; i < 3; i++ {
+		if w := send(byokKey); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "from-byok-openai") {
+			t.Fatalf("BYOK req #%d: %d %s, want 200 from-byok-openai", i+1, w.Code, w.Body.String())
+		}
+	}
+	// Managed req #1 succeeds (operator RPM=1 was untouched by BYOK!); managed req #2 gets 429.
+	if w := send(managedKey); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "from-operator-openai") {
+		t.Fatalf("managed req #1: %d %s, want 200 from-operator-openai", w.Code, w.Body.String())
+	}
+	if w := send(managedKey); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("managed req #2: %d %s, want 429 from operator RPM=1", w.Code, w.Body.String())
+	}
+	// Even with operator's "openai" bucket saturated, BYOK req #4 still succeeds!
+	if w := send(byokKey); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "from-byok-openai") {
+		t.Fatalf("BYOK req #4 while operator saturated: %d %s, want 200 from-byok-openai", w.Code, w.Body.String())
+	}
+	if byokHits.Load() != 4 || opHits.Load() != 1 {
+		t.Errorf("hits = byok:%d op:%d, want 4 and 1", byokHits.Load(), opHits.Load())
+	}
+}
+
+// Regression test for [a2]: gateway-local provider-capacity 429s must never
+// cool down an account pool entry, and in-request pool failover hops must
+// enforce provider rate limits (never bypassing them via raw callChat).
+func TestProviderRateLimit_Gateway429NeverPoisonsAccountPoolAndPoolHopEnforcesLimit(t *testing.T) {
+	var acct1Calls, acct2Calls atomic.Int32
+	var forceUpstream429Key atomic.Value
+	forceUpstream429Key.Store("")
+
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+			return
+		}
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		switch tok {
+		case "oa-pool-rl-acct1":
+			acct1Calls.Add(1)
+		case "oa-pool-rl-acct2":
+			acct2Calls.Add(1)
+		}
+		if tok == forceUpstream429Key.Load().(string) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"upstream rate limited","type":"rate_limit_error"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"pool-ok","object":"chat.completion","created":1,"model":"grok-4.5","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":10,"total_tokens":20}}`)
+	}))
+	t.Cleanup(up.Close)
+
+	setupPoolServer := func(orgID string, rpm int) (*Server, string, string, string) {
+		cfg := config.DefaultConfig()
+		cfg.Auth.Enabled = true
+		cfg.RateLimiting.Enabled = true
+		cfg.Providers["xai"] = config.ProviderConfig{
+			BaseURL: up.URL + "/v1", APIKey: "op-unused", APIFormat: "openai", Models: []string{"grok-4.5"},
+		}
+		rawKey := "sk-agentcc-pool-" + orgID + "-0123456789abcdef"
+		cfg.Auth.Keys = []config.AuthKeyConfig{{
+			Name: "pool-key", Key: rawKey, Owner: "admin", KeyType: "customer",
+			Metadata: map[string]string{"org_id": orgID},
+		}}
+		registry, err := providers.NewRegistry(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { registry.Close() })
+		keyStore := auth.NewKeyStore(cfg.Auth)
+		tenants := tenant.NewStore()
+		_ = tenants.Set(orgID, &tenant.OrgConfig{
+			RateLimiting: &tenant.RateLimitConfig{
+				Enabled:   true,
+				Providers: map[string]*tenant.RateLimitBucket{"xai": {RPM: rpm}},
+			},
+		})
+		limiter := ratelimit.NewRateLimiter()
+		t.Cleanup(limiter.Stop)
+		rlPlugin := ratelimit.New(cfg.RateLimiting, keyStore, limiter)
+		t.Cleanup(rlPlugin.Stop)
+		engine := pipeline.NewEngine(authplugin.New(keyStore, true), rlPlugin)
+		srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
+		srv.ready.Store(true)
+		t.Cleanup(func() { srv.Shutdown(context.Background()) })
+
+		caller := accountpool.Caller{WorkspaceID: orgID, UserID: "admin", IsAdmin: true}
+		fb := false
+		strat := accountpool.StrategyPriorityFallback
+		if _, err := srv.accountPoolMgr.UpdatePolicy(caller, accountpool.UpdatePolicyRequest{
+			FallbackToBYOK: &fb, Strategy: &strat,
+		}); err != nil {
+			t.Fatalf("UpdatePolicy: %v", err)
+		}
+		a1, err := srv.accountPoolMgr.CreateAccount(caller, accountpool.CreateAccountRequest{
+			Provider: "xai", Label: "Primary", AuthType: accountpool.AuthTypeOAuth2,
+			Scope: accountpool.ScopeWorkspacePool, OAuthAccessToken: "oa-pool-rl-acct1",
+			Models: []string{"grok-4.5"}, Priority: 1,
+		})
+		if err != nil {
+			t.Fatalf("CreateAccount a1: %v", err)
+		}
+		a2, err := srv.accountPoolMgr.CreateAccount(caller, accountpool.CreateAccountRequest{
+			Provider: "xai", Label: "Backup", AuthType: accountpool.AuthTypeOAuth2,
+			Scope: accountpool.ScopeWorkspacePool, OAuthAccessToken: "oa-pool-rl-acct2",
+			Models: []string{"grok-4.5"}, Priority: 2,
+		})
+		if err != nil {
+			t.Fatalf("CreateAccount a2: %v", err)
+		}
+		return srv, rawKey, a1.ID, a2.ID
+	}
+
+	send := func(srv *Server, k string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			bytes.NewBufferString(`{"model":"grok-4.5","messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+k)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		return w
+	}
+
+	// Case 1: gateway's own provider RPM=1 refuses req #2 -> must NOT cool down acct1 or hop to acct2.
+	srv1, k1, a1ID, a2ID := setupPoolServer("org-pool-nopoison", 1)
+	if w := send(srv1, k1); w.Code != http.StatusOK {
+		t.Fatalf("case 1 req #1: %d %s, want 200", w.Code, w.Body.String())
+	}
+	if w := send(srv1, k1); w.Code != http.StatusTooManyRequests || w.Header().Get("x-agentcc-ratelimit-scope") != "provider:xai" {
+		t.Fatalf("case 1 req #2: %d scope=%q %s, want 429 provider:xai", w.Code, w.Header().Get("x-agentcc-ratelimit-scope"), w.Body.String())
+	}
+	if srv1.accountPoolMgr.Quota().IsCooling(a1ID) || srv1.accountPoolMgr.Quota().IsCooling(a2ID) {
+		t.Fatalf("gateway local 429 poisoned account pool cooldown: a1=%v a2=%v",
+			srv1.accountPoolMgr.Quota().IsCooling(a1ID), srv1.accountPoolMgr.Quota().IsCooling(a2ID))
+	}
+	if acct2Calls.Load() != 0 {
+		t.Fatalf("gateway local 429 triggered bogus pool failover to acct2 (calls=%d)", acct2Calls.Load())
+	}
+
+	// Case 2: upstream 429 on acct1 triggers pool hop to acct2, which MUST
+	// enforce provider xai RPM=1 (blocking the hop rather than bypassing RL).
+	acct1Calls.Store(0)
+	acct2Calls.Store(0)
+	forceUpstream429Key.Store("oa-pool-rl-acct1")
+	srv2, k2, b1ID, b2ID := setupPoolServer("org-pool-hoprl", 1)
+	w := send(srv2, k2)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("x-agentcc-ratelimit-scope") != "provider:xai" {
+		t.Fatalf("case 2 pool hop should be blocked by provider xai RPM=1: got %d scope=%q %s",
+			w.Code, w.Header().Get("x-agentcc-ratelimit-scope"), w.Body.String())
+	}
+	if acct1Calls.Load() != 1 || acct2Calls.Load() != 0 {
+		t.Fatalf("case 2 hits = acct1:%d acct2:%d, want 1 and 0 (hop bypassed provider RL!)", acct1Calls.Load(), acct2Calls.Load())
+	}
+	if !srv2.accountPoolMgr.Quota().IsCooling(b1ID) {
+		t.Errorf("acct1 should be cooling after real upstream 429")
+	}
+	if srv2.accountPoolMgr.Quota().IsCooling(b2ID) {
+		t.Errorf("acct2 must NOT be cooling after gateway-local 429 blocked the hop")
 	}
 }

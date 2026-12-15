@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -35,6 +36,10 @@ const (
 	dimTPM         = "tpm"
 	dimRPS         = "rps"
 	dimConcurrency = "concurrency"
+
+	// maxLeaseKeepaliveDuration caps any lease keepalive goroutine so even a
+	// hypothetical missed finalizer can never leak a lease or goroutine forever.
+	maxLeaseKeepaliveDuration = time.Hour
 )
 
 // limitName is a limit as a refusal names it: the field that set it and what
@@ -558,7 +563,13 @@ func (p *Plugin) processKeyOnlyLimits(ctx context.Context, rc *models.RequestCon
 		if m.isKeyOwnTPM {
 			rc.Metadata["ratelimit_tokens_limit"] = strconv.FormatInt(c.Limit, 10)
 			rc.Metadata["ratelimit_tokens_remaining"] = strconv.FormatInt(c.Remaining, 10)
+			if c.Strict && c.Cost > c.Limit {
+				return pipeline.ResultError(oversizedTokenLimitExceeded(m.name, m.scopeHeader, c.Limit, c.Cost, true))
+			}
 			return pipeline.ResultError(keyTokenLimitExceeded(m.scopeHeader, c.Limit, c.Remaining, c.ResetSeconds))
+		}
+		if c.Strict && c.Cost > c.Limit {
+			return pipeline.ResultError(oversizedTokenLimitExceeded(m.name, m.scopeHeader, c.Limit, c.Cost, false))
 		}
 		return pipeline.ResultError(rateLimitExceeded(m.name, m.scopeHeader, m.dimension, c.Limit, c.Remaining, c.ResetSeconds))
 	}
@@ -784,7 +795,13 @@ func (p *Plugin) processMultiScope(
 			if m.isKeyOwnTPM {
 				rc.Metadata["ratelimit_tokens_limit"] = strconv.FormatInt(c.Limit, 10)
 				rc.Metadata["ratelimit_tokens_remaining"] = strconv.FormatInt(c.Remaining, 10)
+				if c.Strict && c.Cost > c.Limit {
+					return pipeline.ResultError(oversizedTokenLimitExceeded(m.name, m.scopeHeader, c.Limit, c.Cost, true))
+				}
 				return pipeline.ResultError(keyTokenLimitExceeded(m.scopeHeader, c.Limit, c.Remaining, c.ResetSeconds))
+			}
+			if c.Strict && c.Cost > c.Limit {
+				return pipeline.ResultError(oversizedTokenLimitExceeded(m.name, m.scopeHeader, c.Limit, c.Cost, false))
 			}
 			return pipeline.ResultError(rateLimitExceeded(m.name, m.scopeHeader, m.dimension, c.Limit, c.Remaining, c.ResetSeconds))
 		}
@@ -871,10 +888,15 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 	if len(leaseKeys) > 0 {
 		p.activeLeases.Add(int64(len(leaseKeys)))
 		if p.multiConc != nil {
-			stopKeepalive = redisstate.StartLeaseKeepalive(
-				context.WithoutCancel(ctx), p.multiConc, leaseKeys, leaseID, leaseLocal,
+			keepaliveCtx, cancelKeepalive := context.WithTimeout(context.WithoutCancel(ctx), maxLeaseKeepaliveDuration)
+			stopLoop := redisstate.StartLeaseKeepalive(
+				keepaliveCtx, p.multiConc, leaseKeys, leaseID, leaseLocal,
 				redisstate.DefaultLeaseTTL, redisstate.DefaultLeaseRenewInterval,
 			)
+			stopKeepalive = func() {
+				stopLoop()
+				cancelKeepalive()
+			}
 		}
 	}
 

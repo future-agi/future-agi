@@ -255,7 +255,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 				return gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
 			}
 		}
-		h.handleGenAINativeOnly(ctx, w, rc, call)
+		h.handleGenAINativeOnlyWithOwnership(ctx, w, rc, h.isOrgOwnedProvider(rc, rc.Provider, gp), call)
 		return
 	}
 
@@ -385,7 +385,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 			return refusal
 		}
 		defer h.endNativeAttempt(attempt, capbudget.NativeAborted)
-		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider)
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider, h.isOrgOwnedProvider(rc, rc.Provider, gp))
 		if rlErr != nil {
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr
@@ -493,7 +493,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if refusal != nil {
 			return refusal
 		}
-		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider)
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider, h.isOrgOwnedProvider(rc, rc.Provider, gp))
 		if rlErr != nil {
 			h.endNativeAttempt(attempt, capbudget.NativeAborted)
 			h.recordProviderRateLimitRejection(rc, rlErr)
@@ -532,8 +532,10 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 
-	if rc.Flags.ShortCircuited && rc.Response != nil {
+	if rc.Flags.ShortCircuited {
 		postComplete = true
+	}
+	if rc.Flags.ShortCircuited && rc.Response != nil {
 		h.writeGenAIShortCircuit(w, rc)
 		return
 	}
@@ -779,6 +781,10 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 // with the fixed message in place of an error body that quotes a credential;
 // so does any other status outside 2xx whose body quotes one.
 func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
+	h.handleGenAINativeOnlyWithOwnership(ctx, w, rc, h.isOrgOwnedProvider(rc, rc.Provider, nil), call)
+}
+
+func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, orgOwned bool, call func(context.Context) ([]byte, int, error)) {
 	op := "genai.embed_content"
 	reason := "embeddings return numeric vectors, not text output"
 	if rc.EndpointType == "genai_count_tokens" {
@@ -789,7 +795,7 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 	var respBody []byte
 	var statusCode int
 	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
-		hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider)
+		hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider, orgOwned)
 		if rlErr != nil {
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr

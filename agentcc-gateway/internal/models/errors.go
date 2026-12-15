@@ -307,6 +307,17 @@ func IsProviderBusy(err error) bool {
 		apiErr.Status == http.StatusServiceUnavailable && apiErr.UpstreamStatus == 0
 }
 
+// IsGatewayRateLimit reports whether err is a local rate-limit refusal raised
+// by the gateway itself (never an upstream provider's 429).
+func IsGatewayRateLimit(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr != nil &&
+		apiErr.Status == http.StatusTooManyRequests &&
+		apiErr.UpstreamStatus == 0 &&
+		apiErr.Headers != nil &&
+		apiErr.Headers["x-agentcc-ratelimit-scope"] != ""
+}
+
 // BearerChallenge is the WWW-Authenticate challenge on every 401 the gateway
 // writes. RFC 7235 requires a challenge on a 401, and MCP clients read it to
 // learn that the endpoint wants a bearer token.

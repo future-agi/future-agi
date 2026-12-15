@@ -468,7 +468,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			}
 			return nil
 		}
-		hold, rlErr := h.admitProviderRateLimit(callCtx, callRC, callRC.Provider)
+		hold, rlErr := h.admitProviderRateLimit(callCtx, callRC, callRC.Provider, h.isOrgOwnedProvider(callRC, callRC.Provider, rp))
 		if rlErr != nil {
 			h.recordProviderRateLimitRejection(callRC, rlErr)
 			return rlErr
@@ -657,7 +657,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			}
 			return nil
 		}
-		hold, rlErr := h.admitProviderRateLimit(callCtx, callRC, callRC.Provider)
+		hold, rlErr := h.admitProviderRateLimit(callCtx, callRC, callRC.Provider, h.isOrgOwnedProvider(callRC, callRC.Provider, rp))
 		if rlErr != nil {
 			h.recordProviderRateLimitRejection(callRC, rlErr)
 			return rlErr

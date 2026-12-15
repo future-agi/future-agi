@@ -67,6 +67,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	type capacityExclusion struct {
 		providerID string
 		err        error
+		orgOwned   bool
 	}
 	var capacityExclusions []capacityExclusion
 	dispatched := false
@@ -115,10 +116,11 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 			lease.Abandon()
 			return nil, routing.CircuitOpenError()
 		}
-		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, id)
+		orgOwned := p != base
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, id, orgOwned)
 		if rlErr != nil {
 			lease.Abandon()
-			capacityExclusions = append(capacityExclusions, capacityExclusion{providerID: id, err: rlErr})
+			capacityExclusions = append(capacityExclusions, capacityExclusion{providerID: id, err: rlErr, orgOwned: orgOwned})
 			return nil, routing.ExcludeTarget(rlErr)
 		}
 		if hold != nil {
@@ -145,7 +147,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	}
 	if dispatched {
 		for _, ex := range capacityExclusions {
-			h.recordProviderRateLimitFallback(ex.providerID, ex.err)
+			h.recordProviderRateLimitFallback(ex.providerID, ex.err, ex.orgOwned)
 		}
 	}
 	if err == nil && res != nil {

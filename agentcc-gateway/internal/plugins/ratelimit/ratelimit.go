@@ -435,10 +435,14 @@ func rateLimitExceeded(l limitName, scopeHeader, dimension string, limit, remain
 		headers["x-ratelimit-limit-concurrency"] = strconv.FormatInt(limit, 10)
 		headers["x-ratelimit-remaining-concurrency"] = strconv.FormatInt(remaining, 10)
 	}
+	code := "rate_limit_exceeded"
+	if dimension == dimConcurrency && l != limitPerKeyParallel {
+		code = "concurrency_limit_exceeded"
+	}
 	return &models.APIError{
 		Status: http.StatusTooManyRequests,
 		Type:   "rate_limit_error",
-		Code:   "rate_limit_exceeded",
+		Code:   code,
 		Message: fmt.Sprintf("Rate limit exceeded: %s (%s = %d). Please retry after %d seconds.",
 			l.what, l.field, limit, resetSeconds),
 		Param: &field,
@@ -451,6 +455,38 @@ func rateLimitExceeded(l limitName, scopeHeader, dimension string, limit, remain
 		RetryAfterSec: resetSeconds,
 		RetryAfter:    strconv.Itoa(resetSeconds),
 		Headers:       headers,
+	}
+}
+
+// oversizedTokenLimitExceeded builds a non-retryable 429 when a single
+// request's estimated token count alone exceeds the configured TPM limit.
+// RetryAfterSec and RetryAfter are intentionally omitted so callers do not
+// spin retrying a request that can never fit without shrinking input/max_tokens.
+func oversizedTokenLimitExceeded(l limitName, scopeHeader string, limit, estimate int64, isKeyOwnTPM bool) *models.APIError {
+	field := l.field
+	code := "rate_limit_exceeded"
+	if isKeyOwnTPM {
+		code = "token_rate_limit_exceeded"
+	}
+	return &models.APIError{
+		Status: http.StatusTooManyRequests,
+		Type:   "rate_limit_error",
+		Code:   code,
+		Message: fmt.Sprintf("Request estimated tokens (%d) exceed the configured TPM limit (%s = %d); reduce prompt size or max_tokens.",
+			estimate, l.field, limit),
+		Param: &field,
+		Metadata: map[string]any{
+			"scope":            metadataScope(scopeHeader),
+			"dimension":        dimTPM,
+			"limit":            limit,
+			"estimated_tokens": estimate,
+			"retryable":        false,
+		},
+		Headers: map[string]string{
+			"x-agentcc-ratelimit-scope":    scopeHeader,
+			"x-ratelimit-limit-tokens":     strconv.FormatInt(limit, 10),
+			"x-ratelimit-remaining-tokens": "0",
+		},
 	}
 }
 
