@@ -29,6 +29,11 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     },
   };
 
+  // Copy no server fact backs: the old fixed capability claims, and the
+  // routing and framework fallbacks shown when nothing was reported (OME-1489).
+  const UNREPORTED_COPY =
+    /250 replicas|SIGTERM|BYOK markup|13 frameworks|Zero lock-in|Managed Memory|Progressive 1|\/studio\/v1|\/mcp|\/a2a|Single-revision|Traffic split active|Detected frameworks|Reported per deployment/;
+
   it("renders DeployInstrumentStrip with real operational telemetry and no fixed capability claims", () => {
     const { container, rerender } = render(
       <DeployInstrumentStrip deployments={[]} />,
@@ -40,20 +45,69 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
         deployments={[
           {
             ...sampleDeployment,
-            framework: "LangGraph",
             metrics: { reqPerMin: 42 },
             replicas: { ready: 2 },
           },
         ]}
+        deployableFrameworks={["Omega", "LangGraph.js"]}
       />,
     );
     const strip = screen.getByTestId("deploy-instrument-strip");
     expect(strip).toBeTruthy();
     expect(screen.getByText(/1 live/)).toBeTruthy();
     expect(screen.getByText(/1 active canary/)).toBeTruthy();
+    expect(screen.getByText("Canary traffic split: 25%")).toBeTruthy();
     expect(screen.getByText(/42 req\/min/)).toBeTruthy();
-    expect(screen.getByText(/LangGraph/)).toBeTruthy();
-    expect(strip.textContent).not.toMatch(/250 replicas|BYOK markup|13 frameworks|Managed Memory|Progressive 1/);
+    const frameworks = screen.getByTestId("deploy-instrument-frameworks");
+    expect(frameworks.textContent).toContain("2 frameworks");
+    expect(frameworks.textContent).toContain("Omega · LangGraph.js");
+    expect(strip.textContent).not.toMatch(UNREPORTED_COPY);
+  });
+
+  it("shows only reported facts for one failed deployment with no capability facts (OME-1489)", () => {
+    const failed = {
+      id: "dep-failed-0001",
+      name: "first-try",
+      status: "failed",
+      liveRevision: null,
+      url: null,
+    };
+    const { rerender } = render(
+      <DeployInstrumentStrip deployments={[failed]} />,
+    );
+    const strip = screen.getByTestId("deploy-instrument-strip");
+    expect(strip.textContent).toContain("0 live · 0 rolling · 0 stopped");
+    expect(strip.textContent).toContain("No active canaries");
+    expect(strip.textContent).not.toMatch(UNREPORTED_COPY);
+    expect(screen.queryByTestId("deploy-instrument-frameworks")).toBeNull();
+    expect(screen.queryByTestId("deploy-instrument-routing")).toBeNull();
+
+    // A framework on a deployment record is not what the install can deploy:
+    // without an install fact the framework tile stays absent.
+    rerender(
+      <DeployInstrumentStrip
+        deployments={[{ ...failed, framework: "LangGraph (Python)" }]}
+        deployableFrameworks={[]}
+      />,
+    );
+    expect(screen.queryByTestId("deploy-instrument-frameworks")).toBeNull();
+    expect(
+      screen.getByTestId("deploy-instrument-strip").textContent,
+    ).not.toMatch(/LangGraph/);
+
+    // An active canary without a reported split names no routing strategy.
+    rerender(
+      <DeployInstrumentStrip
+        deployments={[
+          { ...failed, status: "live", canary: { status: "active" } },
+        ]}
+      />,
+    );
+    expect(screen.getByText(/1 active canary/)).toBeTruthy();
+    expect(screen.queryByTestId("deploy-instrument-routing")).toBeNull();
+    expect(
+      screen.getByTestId("deploy-instrument-strip").textContent,
+    ).not.toMatch(UNREPORTED_COPY);
   });
 
   it("renders AnyAgentFrameworkPanel with 13 frameworks, live auto-detect, controlled tracing, and informational capabilities", () => {

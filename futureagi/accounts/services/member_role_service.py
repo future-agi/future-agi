@@ -9,10 +9,14 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from accounts.models.organization import Organization
-from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    Workspace,
+    WorkspaceMembership,
+    seat_admits_workspace_admin,
+)
 from tfc.constants.levels import Level
 from tfc.permissions.utils import can_invite_at_level, get_org_membership
 
@@ -247,14 +251,7 @@ def update_member_role(
 
 
 def _has_pending_invite(organization: Organization, target_user_id: UUID) -> bool:
-    target_user = User.objects.filter(id=target_user_id).first()
-    if not target_user:
-        return False
-    return OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=target_user.email,
-        status=InviteStatus.PENDING,
-    ).exists()
+    return bool(_pending_invites(organization, target_user_id).exists())
 
 
 def _validate_workspace_access_in_org(
@@ -284,11 +281,7 @@ def _pending_invites(organization: Organization, target_user_id: UUID):
     target_user = User.objects.filter(id=target_user_id).first()
     if not target_user:
         return OrganizationInvite.objects.none()
-    return OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=target_user.email,
-        status=InviteStatus.PENDING,
-    )
+    return OrganizationInvite.pending_for(target_user).filter(organization=organization)
 
 
 def _validate_workspace_in_org(workspace_id: UUID, organization: Organization) -> None:
@@ -367,15 +360,8 @@ def _check_sub_admin_level_change(
         return
 
     if org_level is not None:
-        target_user = User.objects.filter(id=target_user_id).first()
-        invite_levels = (
-            OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=target_user.email,
-                status=InviteStatus.PENDING,
-            ).values_list("level", flat=True)
-            if target_user
-            else []
+        invite_levels = _pending_invites(organization, target_user_id).values_list(
+            "level", flat=True
         )
         level_changes = target_membership.level_or_legacy != org_level or any(
             level != org_level for level in invite_levels
@@ -584,10 +570,8 @@ def _apply_org_level_change(
 
     target_user = User.objects.filter(id=target_user_id).first()
     if target_user:
-        pending_invites = OrganizationInvite.objects.filter(
-            organization=organization,
-            target_email__iexact=target_user.email,
-            status=InviteStatus.PENDING,
+        pending_invites = OrganizationInvite.pending_for(target_user).filter(
+            organization=organization
         )
         # Only the invites locked above; one created since keeps the level
         # and access its creator wrote.
@@ -858,11 +842,7 @@ def _revocable_workspace_ids(
         workspace__organization=organization,
         is_active=True,
     ).only("workspace_id", "level", "role")
-    return {
-        m.workspace_id
-        for m in memberships
-        if m.level_or_legacy >= Level.WORKSPACE_ADMIN
-    }
+    return {m.workspace_id for m in memberships if seat_admits_workspace_admin(m)}
 
 
 def _apply_ws_level_change(

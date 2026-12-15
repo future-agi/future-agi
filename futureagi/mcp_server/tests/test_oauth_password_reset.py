@@ -160,6 +160,7 @@ def test_legacy_refresh_and_access_token_stop_working_after_password_reset(
         format="json",
     )
     assert ok_refresh.status_code == 200, ok_refresh.data
+    refresh_token = ok_refresh.data["refresh_token"]
     refreshed_access = ok_refresh.data["access_token"]
     assert _authenticate_via_oauth(refreshed_access) is not None
 
