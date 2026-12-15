@@ -199,5 +199,97 @@ class GatewayStartupBudget(unittest.TestCase):
         self.assertIn("not ready within 1 s", result.stderr)
 
 
+# Answers `docker compose exec -T [-u USER] app CMD...`: `supervisorctl ... pid
+# gateway` prints the next line of the pids file (the last one once they run
+# out), and `sh -c ...` (the SIGTERM) is logged with its user to the kills file.
+FAKE_DOCKER_EXEC = textwrap.dedent(
+    """\
+    #!/bin/bash
+    [ "$1 $2 $3" = "compose exec -T" ] || { echo "unexpected docker call: $*" >&2; exit 64; }
+    shift 3
+    user=root
+    if [ "$1" = -u ]; then user=$2; shift 2; fi
+    [ "$1" = app ] || { echo "unexpected service: $1" >&2; exit 64; }
+    shift
+    case "$1 ${*: -2}" in
+      "supervisorctl pid gateway")
+        n=$(( $(cat "$FAKE_PID_COUNT" 2>/dev/null || echo 0) + 1 ))
+        echo "$n" > "$FAKE_PID_COUNT"
+        pid=$(sed -n "${n}p" "$FAKE_PIDS")
+        [ -n "$pid" ] || pid=$(tail -n 1 "$FAKE_PIDS")
+        echo "$pid"
+        [ "$pid" != 0 ] || exit 3
+        ;;
+      "sh "*)
+        echo "$user ${*: -1}" >> "$FAKE_KILLS"
+        exit "${FAKE_KILL_STATUS:-0}"
+        ;;
+      *) echo "unexpected exec: $*" >&2; exit 64 ;;
+    esac
+    """
+)
+
+
+class RestartGateway(unittest.TestCase):
+    """smoke_restart_gateway: supervisorctl cannot signal the gateway in the
+    app container (no CAP_KILL), so appuser sends the SIGTERM and the check
+    waits for supervisord to run a new gateway process."""
+
+    def run_restart(self, pids, timeout=3, kill_status=0):
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = Path(tmp) / "docker"
+            docker.write_text(FAKE_DOCKER_EXEC)
+            docker.chmod(0o755)
+            pids_file = Path(tmp) / "pids"
+            pids_file.write_text("".join(f"{pid}\n" for pid in pids))
+            kills = Path(tmp) / "kills"
+            env = {
+                **os.environ,
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "FAKE_PIDS": str(pids_file),
+                "FAKE_PID_COUNT": str(Path(tmp) / "count"),
+                "FAKE_KILLS": str(kills),
+                "FAKE_KILL_STATUS": str(kill_status),
+            }
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    '. "$0"; smoke_restart_gateway "$1"',
+                    SMOKE,
+                    str(timeout),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            killed = kills.read_text().splitlines() if kills.exists() else []
+            return result, killed
+
+    def test_sigterm_as_appuser_then_a_new_pid_passes(self):
+        result, killed = self.run_restart(["365", "0", "412"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pid 365, then 412", result.stdout)
+        self.assertEqual(killed, ["appuser 365"])
+
+    def test_the_old_pid_still_running_is_not_a_restart(self):
+        result, killed = self.run_restart(["365"], timeout=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not restarted within 1 s", result.stderr)
+        self.assertEqual(killed, ["appuser 365"])
+
+    def test_a_gateway_that_is_not_running_fails_without_a_signal(self):
+        result, killed = self.run_restart(["0"])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("gateway is not running", result.stderr)
+        self.assertEqual(killed, [])
+
+    def test_a_signal_that_cannot_be_sent_fails(self):
+        result, killed = self.run_restart(["365", "412"], kill_status=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not send SIGTERM to the gateway (pid 365)", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

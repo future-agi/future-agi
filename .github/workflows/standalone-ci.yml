@@ -536,7 +536,10 @@ jobs:
           # its connector catalog, never a connection reset, and is ready
           # within the budget (OME-1643). Ready takes the catalog load plus
           # 5 s of delegated-nonce warm-up: 16-18 s on a loaded 2-4 CPU VM.
-          docker compose exec -T app supervisorctl -c /etc/futureagi/supervisord.conf restart gateway
+          # The restart is a SIGTERM from appuser: supervisorctl cannot signal
+          # the gateway in this container (no CAP_KILL; install-smoke.sh).
+          why=$(smoke_restart_gateway 60 2>&1) || fail "$why"
+          pass "$why"
           why=$(smoke_gateway_startup_budget "http://127.0.0.1:8090" 30 2>&1) || fail "$why"
           pass "gateway restart: $why"
 
