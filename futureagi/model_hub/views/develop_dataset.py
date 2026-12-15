@@ -2262,6 +2262,31 @@ def calculate_column_avg_score(column_id):
     return avg_score
 
 
+# Column statuses an evaluation run ends with when some or all of its cells
+# errored.
+ERRORED_EVAL_COLUMN_STATUSES = (
+    StatusType.FAILED.value,
+    StatusType.PARTIAL_COMPLETED.value,
+)
+
+
+def grid_eval_column_status(metric_status, column_status):
+    """The status the dataset grid shows for an evaluation column.
+
+    An evaluation records each row's error in its cell and finishes with the
+    metric COMPLETED, while the column ends FAILED when every cell errored and
+    PARTIAL_COMPLETED when some did. Once the metric has completed, the column
+    status says how the run went. Any other metric status (running, queued,
+    failed) is shown as it is.
+    """
+    if (
+        metric_status == StatusType.COMPLETED.value
+        and column_status in ERRORED_EVAL_COLUMN_STATUSES
+    ):
+        return column_status
+    return metric_status
+
+
 class GetDatasetTableView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2948,6 +2973,7 @@ class GetDatasetTableView(APIView):
                 optimisation_map,
                 experiment_map,
                 columns_map,
+                eval_cell_counts=None,
             ):
                 try:
                     exact_checkpoint()
@@ -2987,7 +3013,13 @@ class GetDatasetTableView(APIView):
                         )
                         user_eval_metric = uem_map.get(column.source_id)
                         if user_eval_metric:
-                            status = user_eval_metric.status
+                            status = grid_eval_column_status(
+                                user_eval_metric.status, column.status
+                            )
+                            cell_counts = (eval_cell_counts or {}).get(column.id)
+                            if status in ERRORED_EVAL_COLUMN_STATUSES and cell_counts:
+                                metadata["error_count"] = cell_counts["error"]
+                                metadata["cell_count"] = cell_counts["total"]
                             eval_tag = user_eval_metric.template.eval_tags
                             tmpl_cfg = user_eval_metric.template.config or {}
                             choices_map = tmpl_cfg.get("choices_map", {})
@@ -3248,6 +3280,30 @@ class GetDatasetTableView(APIView):
                     )
                 }
 
+            # Cell counts for the evaluation columns whose run ended with
+            # errored cells, so the header can say how many cells errored.
+            eval_cell_counts = {}
+            errored_eval_column_ids = [
+                column.id
+                for column in columns
+                if column.source == SourceChoices.EVALUATION.value
+                and column.source_id in uem_map
+                and column.status in ERRORED_EVAL_COLUMN_STATUSES
+            ]
+            if errored_eval_column_ids:
+                exact_checkpoint(before_statement=True)
+                eval_cell_counts = {
+                    counts["column_id"]: counts
+                    for counts in Cell.objects.filter(
+                        column_id__in=errored_eval_column_ids, deleted=False
+                    )
+                    .values("column_id")
+                    .annotate(
+                        total=Count("id"),
+                        error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+                    )
+                }
+
             if source_ids["run_prompter"] and not snapshot_bound:
                 exact_checkpoint(before_statement=True)
                 run_prompter_map = {
@@ -3295,6 +3351,7 @@ class GetDatasetTableView(APIView):
                     optimisation_map,
                     experiment_map,
                     columns_map,
+                    eval_cell_counts,
                 )
 
             # Collect results in correct order
