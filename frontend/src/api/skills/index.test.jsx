@@ -7,7 +7,11 @@ import { saveAs } from 'file-saver';
 import * as api from './index';
 import useLabelHistoryPage from 'src/sections/skills/versions/useLabelHistoryPage';
 
-vi.mock('src/utils/axios', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
+vi.mock('src/utils/axios', () => ({
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+  // useLibraryAgents reads the shared agent list route.
+  endpoints: { agentDefinitions: { list: '/simulate/agent-definitions/' } },
+}));
 vi.mock('file-saver', () => ({ saveAs: vi.fn() }));
 const contract = vi.hoisted(() => ({ archived: true }));
 vi.mock('src/api/contracts/api-surface', () => ({ apiPath: (path, params = {}) => path.replace(/\{([^}]+)\}/g, (_, key) => encodeURIComponent(params[key])), isContractedApiPath: (path) => path !== '/model-hub/skills/archived/' || contract.archived }));
@@ -100,6 +104,70 @@ describe('queries', () => {
     const keyless = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: '', frontmatterOp: 'equals', frontmatterValue: 'ali' }), { wrapper });
     await waitFor(() => expect(keyless.result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1 }, signal: expect.any(AbortSignal), headers });
+  });
+  it('sends only the evidence filters that are set and keeps the first file match of each row', async () => {
+    const agentId = '3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b';
+    axios.get.mockResolvedValue(envelope({
+      results: [
+        { id: 'matched', content_matches: [{ path: 'SKILL.md', version: 4, snippet: 'the handoff steps', offset: 9 }, { path: 'notes.md', version: 4, snippet: 'later' }] },
+        { id: 'unmatched', content_matches: [] },
+        { id: 'plain' },
+      ],
+      content_search_withheld: 3,
+    }));
+    const searched = renderHook(() => api.useSkillsList({ page: 1, contentSearch: 'handoff', latestTestFailed: true, regressedAfterLastLabelMove: true, noRuntimeLoadDays: 7, usedByAgentId: agentId }), { wrapper });
+    await waitFor(() => expect(searched.result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', {
+      params: { page: 1, content_search: 'handoff', latest_test_failed: true, regressed_after_last_label_move: true, no_runtime_load_days: 7, used_by_agent_id: agentId },
+      signal: expect.any(AbortSignal),
+      headers,
+    });
+    const [matched, unmatched, plain] = searched.result.current.data.results;
+    expect(matched.contentMatches).toStrictEqual([{ path: 'SKILL.md', version: 4, snippet: 'the handoff steps' }]);
+    expect(unmatched).not.toHaveProperty('contentMatches');
+    expect(plain).not.toHaveProperty('contentMatches');
+    expect(searched.result.current.data.contentSearchWithheld).toBe(3);
+    // Unset filters are left out, and a list without a file-text search has no withheld count.
+    axios.get.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
+    const unset = renderHook(() => api.useSkillsList({ page: 1, contentSearch: '', latestTestFailed: false, regressedAfterLastLabelMove: false, noRuntimeLoadDays: null, usedByAgentId: '' }), { wrapper });
+    await waitFor(() => expect(unset.result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1 }, signal: expect.any(AbortSignal), headers });
+    expect(unset.result.current.data).not.toHaveProperty('contentSearchWithheld');
+  });
+  it('keeps the shown rows while another list page loads, but never across a scope change', async () => {
+    let finishPage;
+    axios.get
+      .mockResolvedValueOnce(envelope({ results: [{ id: 'first-page' }], page: 1, page_size: 25, total_pages: 2, count: 30 }))
+      .mockReturnValueOnce(new Promise((resolve) => { finishPage = resolve; }))
+      .mockReturnValueOnce(new Promise(() => {}));
+    const list = renderHook(({ page }) => api.useSkillsList({ page }), { wrapper, initialProps: { page: 1 } });
+    await waitFor(() => expect(list.result.current.data?.results[0]?.id).toBe('first-page'));
+    list.rerender({ page: 2 });
+    expect(list.result.current.isPlaceholderData).toBe(true);
+    expect(list.result.current.data.results[0].id).toBe('first-page');
+    await act(async () => { finishPage(envelope({ results: [{ id: 'second-page' }], page: 2, page_size: 25, total_pages: 2, count: 30 })); });
+    await waitFor(() => expect(list.result.current.data.results[0].id).toBe('second-page'));
+    Object.assign(context, { workspaceId: 'ws-other' });
+    list.rerender({ page: 2 });
+    expect(list.result.current.data).toBeUndefined();
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+  });
+  it('loads no agent suggestions until the picker asks for them', () => {
+    renderHook(() => api.useLibraryAgents('sup', false), { wrapper });
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+  it('reads agent suggestions under the Skills scope and drops them when the workspace changes', async () => {
+    axios.get
+      .mockResolvedValueOnce({ data: { count: 1, results: [{ id: 'agent-1', agent_name: 'Support bot' }] } })
+      .mockReturnValueOnce(new Promise(() => {}));
+    const agents = renderHook(() => api.useLibraryAgents('sup', true), { wrapper });
+    await waitFor(() => expect(agents.result.current.data).toEqual([expect.objectContaining({ id: 'agent-1', name: 'Support bot' })]));
+    expect(axios.get).toHaveBeenLastCalledWith('/simulate/agent-definitions/', { params: { page: 1, limit: 25, search: 'sup' }, signal: expect.any(AbortSignal), headers });
+    Object.assign(context, { workspaceId: 'ws-other' });
+    agents.rerender();
+    expect(agents.result.current.data).toBeUndefined();
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(axios.get.mock.lastCall[1].headers).toEqual({ ...headers, 'X-Workspace-Id': 'ws-other' });
   });
   it('maps only draft_not_found to null', async () => {
     axios.get.mockRejectedValue({ code: 'draft_not_found', statusCode: 404 });
