@@ -648,6 +648,7 @@ def persist_pending_org_invite(
     workspaces,
     invited_by,
     workspace_access=None,
+    accepted_by=None,
 ):
     """Create or refresh the PENDING OrganizationInvite for a newly invited user.
 
@@ -669,22 +670,25 @@ def persist_pending_org_invite(
         workspace_access = [
             {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
         ]
+    defaults = {
+        "level": org_level,
+        "workspace_access": workspace_access,
+        "invited_by": invited_by,
+    }
+    if accepted_by is not None:
+        defaults["accepted_by"] = accepted_by
     invite, created = OrganizationInvite.objects.update_or_create(
         organization=organization,
         target_email=target_email,
         status=InviteStatus.PENDING,
-        defaults={
-            "level": org_level,
-            "workspace_access": workspace_access,
-            "invited_by": invited_by,
-        },
+        defaults=defaults,
     )
     if not created:
         invite.refresh_expiration()
     return invite
 
 
-def refresh_pending_invite_expiration(organization, email, *, actor):
+def refresh_pending_invite_expiration(organization, email, *, actor, user=None):
     """Reset the expiry of the matching PENDING OrganizationInvite for this
     email, if one exists (#2437), and return it.
 
@@ -701,11 +705,37 @@ def refresh_pending_invite_expiration(organization, email, *, actor):
     invitee has one, and that's fine: resending still just re-sends their
     email.
     """
-    invite = OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=email,
-        status=InviteStatus.PENDING,
-    ).first()
+    if user is not None:
+        invite = (
+            OrganizationInvite.pending_for(user)
+            .filter(organization=organization)
+            .first()
+        )
+    else:
+        from accounts.services.invite_identity import (
+            InviteAddressRefused,
+            resolve_invite_account,
+        )
+
+        try:
+            resolved_user = resolve_invite_account(email)
+        except InviteAddressRefused:
+            return None
+        if resolved_user is not None:
+            invite = (
+                OrganizationInvite.pending_for(resolved_user)
+                .filter(organization=organization)
+                .first()
+            )
+        else:
+            matches = list(
+                OrganizationInvite.objects.filter(
+                    organization=organization,
+                    target_email__iexact=email,
+                    status=InviteStatus.PENDING,
+                )[:2]
+            )
+            invite = matches[0] if len(matches) == 1 else None
     if invite is None:
         return None
     check_pending_invite_grant(
