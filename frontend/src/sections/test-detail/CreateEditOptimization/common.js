@@ -51,46 +51,46 @@ export const OPTIMIZER_TYPE = {
 const RandomSearchOptimizerSchema = z.object({
   taskDescription: z.string().optional(),
   numVariations: z
-    .number({ invalid_type_error: "Number of variations is required" })
+    .number({ error: "Number of variations is required" })
     .min(1, "Number of variations must be at least 1"),
 });
 
 const ProTeGiOptimzerSchema = z.object({
   taskDescription: z.string().optional(),
   numGradients: z
-    .number({ invalid_type_error: "Number of gradients is required" })
+    .number({ error: "Number of gradients is required" })
     .min(1, "Number of gradients must be at least 1"),
   errorsPerGradient: z
-    .number({ invalid_type_error: "Errors per gradient is required" })
+    .number({ error: "Errors per gradient is required" })
     .min(1, "Errors per gradient must be at least 1"),
   promptsPerGradient: z
-    .number({ invalid_type_error: "Prompts per gradient is required" })
+    .number({ error: "Prompts per gradient is required" })
     .min(1, "Prompts per gradient must be at least 1"),
   beamSize: z
-    .number({ invalid_type_error: "Beam size is required" })
+    .number({ error: "Beam size is required" })
     .min(1, "Beam size must be at least 1"),
   numRounds: z
-    .number({ invalid_type_error: "Number of rounds is required" })
+    .number({ error: "Number of rounds is required" })
     .min(1, "Number of rounds must be at least 1"),
 });
 
 const MetaPromptOptimizerSchema = z.object({
   taskDescription: z.string().optional(),
   numRounds: z
-    .number({ invalid_type_error: "Number of rounds is required" })
+    .number({ error: "Number of rounds is required" })
     .min(1, "Number of rounds must be at least 1"),
 });
 const BayesianSearchOptimizerSchema = z
   .object({
     taskDescription: z.string().optional(),
     minExamples: z
-      .number({ invalid_type_error: "Minimum number of examples is required" })
+      .number({ error: "Minimum number of examples is required" })
       .min(1, "Minimum examples must be at least 1"),
     maxExamples: z
-      .number({ invalid_type_error: "Maximum number of examples is required" })
+      .number({ error: "Maximum number of examples is required" })
       .min(1, "Maximum examples must be at least 1"),
     nTrials: z
-      .number({ invalid_type_error: "Number of trials is required" })
+      .number({ error: "Number of trials is required" })
       .min(1, "Number of trials must be at least 1"),
   })
   .refine((data) => data.minExamples < data.maxExamples, {
@@ -105,20 +105,20 @@ const BayesianSearchOptimizerSchema = z
 const PromptWizardOptimizerSchema = z.object({
   taskDescription: z.string().optional(),
   mutateRounds: z
-    .number({ invalid_type_error: "Mutated rounds is required" })
+    .number({ error: "Mutated rounds is required" })
     .min(1, "Mutated rounds must be at least 1"),
   refineIterations: z
-    .number({ invalid_type_error: "Refined iterations is required" })
+    .number({ error: "Refined iterations is required" })
     .min(1, "Refined iterations must be at least 1"),
   beamSize: z
-    .number({ invalid_type_error: "Beam size is required" })
+    .number({ error: "Beam size is required" })
     .min(1, "Beam size must be at least 1"),
 });
 
 const GEPAOptimizerSchema = z.object({
   taskDescription: z.string().optional(),
   maxMetricCalls: z
-    .number({ invalid_type_error: "Max metric calls is required" })
+    .number({ error: "Max metric calls is required" })
     .min(1, "Max metric calls must be at least 1"),
 });
 

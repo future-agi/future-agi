@@ -386,6 +386,13 @@ class CheckoutEETests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Invalid EE SHA pin", result.stdout)
 
+        # Abbreviated SHA pin fails closed: `git fetch --depth=1 origin <abbrev>`
+        # cannot resolve it, so require the full 40-character SHA up front.
+        result, _ = self.run_step(ee, "feature/x", "dev", sha=ee.released[:12])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid EE SHA pin", result.stdout)
+        self.assertIn("full 40-character", result.stdout)
+
     def test_release_base_ref_never_falls_back_to_dev_or_main(self):
         ee = FakeEE(self.root)
         result, _ = self.run_step(ee, "feature/missing", "release/omega-2.0-public")

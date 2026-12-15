@@ -1640,6 +1640,25 @@ def _remember_pair(
     metadata["default_pairs"] = dict(newest[-DEFAULT_PAIRS_KEPT:])
 
 
+def pair_default_since(job: HostedHarnessJob, pair: DefaultPair) -> datetime | None:
+    """When the job's pair log (``_remember_pair``) last stamped ``pair``; None when the log
+    has no entry for it or its time is unreadable."""
+    metadata = (job.payload or {}).get("metadata") or {}
+    pairs = metadata.get("default_pairs") if isinstance(metadata, dict) else None
+    entry = (
+        pairs.get(_pair_name(pair.environment, pair.suite))
+        if isinstance(pairs, dict)
+        else None
+    )
+    if not isinstance(entry, dict) or not entry.get("at"):
+        return None
+    try:
+        at = datetime.fromisoformat(str(entry["at"]))
+    except ValueError:
+        return None
+    return at if at.tzinfo is not None else None
+
+
 def _rollback_unavailable(piece: str) -> HostedHarnessError:
     return HostedHarnessError(
         "rollback_unavailable",

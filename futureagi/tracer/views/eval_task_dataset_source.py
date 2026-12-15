@@ -77,14 +77,20 @@ def _caller_scope(request):
 
 
 def _resolve_task_in_scope(request, task_id):
+    from tfc.utils.base_viewset import reads_every_workspace_of
+
     organization, _, workspace, _, _ = _caller_scope(request)
     if organization is None:
         return None
+    reads_all = (
+        reads_every_workspace_of(request, organization) if workspace is None else False
+    )
     return (
         eval_tasks_in_scope(
             EvalTask.no_workspace_objects.all(),
             organization=organization,
             workspace=workspace,
+            reads_every_workspace=reads_all,
         )
         .select_related("project")
         .filter(id=task_id)
