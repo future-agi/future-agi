@@ -308,16 +308,24 @@ def is_platform_owned_call(call_execution: CallExecution) -> bool:
 
 def sdk_writable_calls(queryset):
     """``queryset`` narrowed to the calls an SDK caller may write: marked for an
-    ALK runner, never queued for the platform to place, not handed to the
-    platform themselves, and not on an execution whose results the platform
-    records."""
+    ALK runner, never queued for the platform to place, not linked to a hosted
+    harness job, not handed to the platform themselves, and not on an execution
+    whose results the platform records."""
+    from simulate.models.hosted_harness import HostedHarnessJob
     from simulate.models.run_test import CreateCallExecution
 
     placed_by_platform = Exists(
         CreateCallExecution._base_manager.filter(call_execution_id=OuterRef("pk"))
     )
+    owned_by_harness = Exists(
+        HostedHarnessJob._base_manager.filter(
+            test_execution_id=OuterRef("test_execution_id")
+        )
+    )
     queryset = queryset.filter(
-        ~placed_by_platform, call_metadata__contains={"external_runner": "alk"}
+        ~placed_by_platform,
+        ~owned_by_harness,
+        call_metadata__contains={"external_runner": "alk"},
     )
     for sink in PLATFORM_RESULT_SINKS:
         platform_sink = {RESULT_SINK_KEY: sink}
@@ -348,8 +356,13 @@ def is_sdk_owned_execution(test_execution: TestExecution) -> bool:
       (``picked_up_by_executor=True``, ``PENDING``, ``total_calls=0``, not
       completed, and no hosted-harness metadata keys).
     """
+    from simulate.models.hosted_harness import HostedHarnessJob
     from simulate.models.run_test import CreateCallExecution
 
+    if HostedHarnessJob._base_manager.filter(
+        test_execution_id=test_execution.id
+    ).exists():
+        return False
     metadata = test_execution.execution_metadata or {}
     if RESULT_SINK_KEY in metadata:
         return bool(metadata[RESULT_SINK_KEY] == SDK_RESULT_SINK)
