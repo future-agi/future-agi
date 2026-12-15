@@ -385,9 +385,20 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 			return refusal
 		}
 		defer h.endNativeAttempt(attempt, capbudget.NativeAborted)
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider)
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		respBody, statusCode, callErr = gp.GenerateContent(callCtx, model, body, headers)
 		if callErr != nil {
+			hold.Rollback()
 			return callErr
+		}
+		if statusCode >= 400 {
+			hold.Rollback()
+		} else {
+			hold.Attach(rc)
 		}
 		recordServedBy(rc, gp)
 		if statusCode < 400 {
@@ -482,11 +493,18 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if refusal != nil {
 			return refusal
 		}
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider)
+		if rlErr != nil {
+			h.endNativeAttempt(attempt, capbudget.NativeAborted)
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		streamCallCtx = callCtx
 		nativeAttempt = attempt
 		opened := false
 		defer func() {
 			if !opened {
+				hold.Rollback()
 				h.endNativeAttempt(attempt, capbudget.NativeAborted)
 			}
 		}()
@@ -498,6 +516,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			return callErr
 		}
+		hold.Attach(rc)
 		recordServedBy(rc, gp)
 		stream = gate.wrap(callCtx, stream)
 		opened = true
@@ -770,16 +789,28 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 	var respBody []byte
 	var statusCode int
 	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+		hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider)
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		var callErr error
 		respBody, statusCode, callErr = call(ctx)
-		if callErr == nil {
-			// The answer is passed through as the provider sent it: the log
-			// records the status written below and, for countTokens, the
-			// count (rc has no answer).
-			models.RecordPassedThroughAnswer(rc, nativeOnlyStatus(statusCode), respBody,
-				rc.EndpointType == "genai_count_tokens")
+		if callErr != nil {
+			hold.Rollback()
+			return callErr
 		}
-		return callErr
+		if statusCode >= 400 {
+			hold.Rollback()
+		} else {
+			hold.Attach(rc)
+		}
+		// The answer is passed through as the provider sent it: the log
+		// records the status written below and, for countTokens, the
+		// count (rc has no answer).
+		models.RecordPassedThroughAnswer(rc, nativeOnlyStatus(statusCode), respBody,
+			rc.EndpointType == "genai_count_tokens")
+		return nil
 	}); err != nil {
 		h.recordAccountPoolOutcome(rc, err)
 		// An error quoting a credential goes out with the fixed message (see

@@ -90,9 +90,10 @@ type leaseMeta struct {
 // on rc.RateLimitState so both ProcessResponse and rc.AddFinalizer can settle
 // and release cleanly, once.
 type requestState struct {
-	mu           sync.Mutex
-	requestHold  *requestHold
-	providerHold *ProviderHold
+	mu                        sync.Mutex
+	requestHold               *requestHold
+	providerHold              *ProviderHold
+	providerRejectionRecorded bool
 }
 
 type requestHold struct {
@@ -172,7 +173,7 @@ func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
 		delta := int64(0)
 		if used, known := usedTokens(rc); known {
 			delta = used - h.estimate
-		} else if rc == nil || (rc.Response == nil && rc.EmbeddingResponse == nil && (len(rc.Errors) > 0 || !fromPostPlugin)) {
+		} else if shouldRefundEstimate(rc, fromPostPlugin) {
 			delta = -h.estimate
 		}
 		if delta != 0 {
@@ -190,6 +191,34 @@ func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
 			}
 		}
 	})
+}
+
+// shouldRefundEstimate reports whether a pre-request TPM reservation with no
+// recorded actual usage should be refunded. Any counted request without an
+// upstream response refunds unless it completed cleanly on a non-response
+// native pass-through endpoint (genai_embed, anthropic_count_tokens,
+// genai_count_tokens) with no errors or timeout.
+func shouldRefundEstimate(rc *models.RequestContext, fromPostPlugin bool) bool {
+	if rc == nil {
+		return true
+	}
+	if rc.Response != nil || rc.EmbeddingResponse != nil {
+		return false
+	}
+	if !fromPostPlugin || len(rc.Errors) > 0 || rc.Flags.Timeout {
+		return true
+	}
+	switch rc.EndpointType {
+	case "genai_embed", "anthropic_count_tokens", "genai_count_tokens":
+		if rc.Metadata != nil {
+			if code, err := strconv.Atoi(rc.Metadata[models.ResponseStatusMetadataKey]); err == nil && code >= 400 {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 func (p *Plugin) releaseLeases(keys []string, id string, local bool) {
@@ -474,7 +503,7 @@ func (p *Plugin) processKeyOnlyLimits(ctx context.Context, rc *models.RequestCon
 		rpm, rpmName = int64(p.cfg.GlobalRPM), limitNodeRPM
 	}
 	scopeHeader := "key:" + keyID
-	rpmKey := keyID
+	rpmKey := requestWindowKey(keyID)
 	tpmKey := tokenWindowKey(keyID)
 	if orgID != "" {
 		rpmKey = redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "rpm")
@@ -664,9 +693,9 @@ func (p *Plugin) processMultiScope(
 	addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, counterKeyID, "rpm"), effKeyRPM, 1, redisstate.RPMWindowSeconds,
 		checkMeta{name: effKeyRPMName, scopeKind: tenant.RateLimitScopeKey, scopeHeader: keyScopeHeader, dimension: dimRPM})
 	if realKeyID != "" {
-		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, realKeyID, "rps"), int64(keyBucket.RPS), 1, redisstate.RPSWindowSeconds,
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, counterKeyID, "rps"), int64(keyBucket.RPS), 1, redisstate.RPSWindowSeconds,
 			checkMeta{name: limitKeyRPS, scopeKind: tenant.RateLimitScopeKey, scopeHeader: keyScopeHeader, dimension: dimRPS})
-		addLease(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, realKeyID, "conc"), int64(keyBucket.MaxConcurrent),
+		addLease(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, counterKeyID, "conc"), int64(keyBucket.MaxConcurrent),
 			leaseMeta{name: limitPerKeyParallel, scopeKind: tenant.RateLimitScopeKey, scopeHeader: keyScopeHeader})
 	}
 	if effKeyTPM > 0 && (realKeyID != "" || effKeyIsOwnTPM) {
@@ -841,7 +870,7 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 		p.activeLeases.Add(int64(len(leaseKeys)))
 		if p.multiConc != nil {
 			stopKeepalive = redisstate.StartLeaseKeepalive(
-				ctx, p.multiConc, leaseKeys, leaseID, leaseLocal,
+				context.WithoutCancel(ctx), p.multiConc, leaseKeys, leaseID, leaseLocal,
 				redisstate.DefaultLeaseTTL, redisstate.DefaultLeaseRenewInterval,
 			)
 		}
@@ -908,7 +937,7 @@ func (p *Plugin) estimateTokens(ctx context.Context, rc *models.RequestContext, 
 
 func (p *Plugin) estimateOutputTokens(rc *models.RequestContext, maxCompletion, maxTokens *int, orgRL *tenant.RateLimitConfig) int64 {
 	switch rc.EndpointType {
-	case "embedding", "genai_embed", "anthropic_count_tokens", "genai_count_tokens":
+	case "embedding", "genai_embed", "anthropic_count_tokens", "genai_count_tokens", "video":
 		return 0
 	}
 	if maxCompletion != nil && *maxCompletion > 0 {

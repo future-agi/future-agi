@@ -4,17 +4,16 @@ package ratelimit_test
 // section counts and limits. The console's Org Config > Rate Limiting tab
 // (RateLimitingConfigTab.jsx) and the release note say exactly this:
 //
-//   - counted: chat completions, completions, Responses, Anthropic Messages
-//     (its count_tokens too, when an Anthropic-format provider serves it)
-//     and Gemini (/v1beta), the routes whose handler stamps the org's limits
-//     (applyOrgRateLimitOverrides) and runs the pipeline;
-//   - not counted or limited: embeddings (/v1/embeddings), images, audio,
-//     rerank, search, OCR, Assistants, video, realtime and scheduled
-//     requests, whose handlers do not stamp them (Assistants stamps them
-//     but never runs the pipeline);
-//   - per_user_rpm's user: on chat completions x-agentcc-user-id (or
-//     metadata.agent.user_id), else the body's user; on completions and
-//     Responses the body's user; on Messages and Gemini none;
+//   - counted: chat completions, completions, embeddings (/v1/embeddings),
+//     Responses, Anthropic Messages (its count_tokens too, when an
+//     Anthropic-format provider serves it) and Gemini (/v1beta), the routes
+//     whose handler runs the pipeline under counted endpoints;
+//   - not counted or limited: images, audio, rerank, search, OCR, Assistants,
+//     video, realtime and scheduled requests;
+//   - per_user_rpm's user (explicit-user): x-agentcc-user-id / x-agentcc-user
+//     headers (or metadata.agent.user_id) across all counted routes, else the
+//     body's explicit user on chat, completions, embeddings, and Responses
+//     (never falling back to implicit auth_key_owner);
 //   - a cached answer is neither counted nor refused (the cache plugin, at
 //     priority 35, answers before the rate limit plugin, at 80).
 //

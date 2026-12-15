@@ -33,6 +33,10 @@ func (h *Handlers) recordProviderRateLimitRejection(rc *models.RequestContext, e
 	h.rateLimiter.RecordProviderRejection(rc, err)
 }
 
+func (h *Handlers) isProviderRateLimitErr(err error) bool {
+	return ratelimitplugin.RefusalDimension(err) != ""
+}
+
 // executeOrgFailover runs a customer key's failover over its org providers with
 // provider-level rate-limit admission, excluding saturated providers so
 // failover routes to another candidate and returning 429 only when every
@@ -46,54 +50,73 @@ func (h *Handlers) executeOrgFailover(
 	call func(ctx context.Context, targetID, modelOverride string) error,
 ) (*routing.FailoverResult, error) {
 	holds := make(map[string]*ratelimitplugin.ProviderHold)
-	defer func() {
-		for _, hold := range holds {
+	rollbackPendingHolds := func() {
+		for id, hold := range holds {
 			hold.Rollback()
+			delete(holds, id)
 		}
-	}()
+	}
+	defer rollbackPendingHolds()
+
+	type capacityExclusion struct {
+		providerID string
+		err        error
+	}
+	var capacityExclusions []capacityExclusion
+	dispatched := false
 
 	orgBreakers := fo.CircuitBreakers()
-	scoped := fo.WithTargetAdmission(func(callCtx context.Context, targetID, _ string) (*routing.ProbeLease, error) {
+	scoped := fo.WithTargetAdmission(func(callCtx context.Context, targetID, modelOverride string) (*routing.ProbeLease, error) {
+		rollbackPendingHolds()
 		if err := callCtx.Err(); err != nil {
 			return nil, err
 		}
-		providerID := of.recorded(targetID)
-		var lease *routing.ProbeLease
+		targetModel := key
+		if modelOverride != "" {
+			targetModel = modelOverride
+		}
 		if orgBreakers.IsEnabled() {
-			var allowed bool
-			lease, allowed = orgBreakers.Get(targetID).Acquire()
+			if orgBreakers.Refuses(targetID, targetModel) {
+				return nil, routing.CircuitOpenError()
+			}
+			provLease, allowed := orgBreakers.Get(targetID).Acquire()
 			if !allowed {
 				return nil, routing.CircuitOpenError()
 			}
+			// Match failover's unadmitted path: provider-level breaker gates
+			// admission, while failover's per-model extraModelLease records
+			// failures so one failing model never opens another model's circuit.
+			provLease.Abandon()
 		}
+		providerID := of.recorded(targetID)
 		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, providerID)
 		if rlErr != nil {
-			lease.Abandon()
-			h.recordProviderRateLimitFallback(providerID, rlErr)
+			capacityExclusions = append(capacityExclusions, capacityExclusion{providerID: providerID, err: rlErr})
 			return nil, routing.ExcludeTarget(rlErr)
 		}
 		if hold != nil {
 			holds[targetID] = hold
 		}
-		return lease, nil
+		return nil, nil
 	})
 
 	invoke := func(callCtx context.Context, targetID, modelOverride string) error {
-		err := call(callCtx, targetID, modelOverride)
-		if hold := holds[targetID]; hold != nil {
-			delete(holds, targetID)
-			if err != nil {
-				hold.Rollback()
-			} else {
-				hold.Attach(rc)
-			}
-		}
-		return err
+		// Keep holds[targetID] alive across same-target retries.
+		dispatched = true
+		return call(callCtx, targetID, modelOverride)
 	}
 
 	res, err := scoped.Execute(ctx, key, invoke)
-	if err != nil && ratelimitplugin.RefusalDimension(err) != "" {
-		h.recordProviderRateLimitRejection(rc, err)
+	if dispatched {
+		for _, ex := range capacityExclusions {
+			h.recordProviderRateLimitFallback(ex.providerID, ex.err)
+		}
+	}
+	if err == nil && res != nil {
+		if hold := holds[res.ProviderID]; hold != nil {
+			delete(holds, res.ProviderID)
+			hold.Attach(rc)
+		}
 	}
 	return res, err
 }

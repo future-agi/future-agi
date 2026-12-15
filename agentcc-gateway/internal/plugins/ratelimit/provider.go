@@ -70,7 +70,7 @@ func (h *ProviderHold) settle(rc *models.RequestContext, fromPostPlugin bool) {
 		delta := int64(0)
 		if used, known := usedTokens(rc); known {
 			delta = used - h.estimate
-		} else if rc == nil || (rc.Response == nil && rc.EmbeddingResponse == nil && (len(rc.Errors) > 0 || !fromPostPlugin)) {
+		} else if shouldRefundEstimate(rc, fromPostPlugin) {
 			delta = -h.estimate
 		}
 		h.releaseSlot(h.operator, delta)
@@ -111,7 +111,7 @@ func (p *Plugin) operatorProviderBucket(providerID string) tenant.RateLimitBucke
 // x-agentcc-ratelimit-scope: provider:<id> so failover can exclude this target
 // and try the next candidate, returning 429 only if every candidate is full.
 func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestContext, providerID string) (*ProviderHold, *models.APIError) {
-	if p == nil || !p.cfg.Enabled || providerID == "" {
+	if p == nil || !p.cfg.Enabled || rc == nil || providerID == "" {
 		return nil, nil
 	}
 
@@ -240,7 +240,7 @@ func (p *Plugin) admitProviderBucket(
 		p.activeLeases.Add(1)
 		if p.multiConc != nil {
 			slot.stopKeepalive = redisstate.StartLeaseKeepalive(
-				ctx, p.multiConc, []string{concKey}, leaseID, leaseLocal,
+				context.WithoutCancel(ctx), p.multiConc, []string{concKey}, leaseID, leaseLocal,
 				redisstate.DefaultLeaseTTL, redisstate.DefaultLeaseRenewInterval,
 			)
 		}
@@ -286,8 +286,8 @@ func RefusalScope(err error) string {
 
 // RecordProviderRejection records metrics and request metadata when a
 // provider-level 429 is returned to the caller (all candidates exhausted or
-// single direct provider saturated). Successful failovers do not call this so
-// a 200 response never carries false rejection metadata.
+// single direct provider saturated). Idempotent per RequestContext so layered
+// fallback boundaries never double-count; successful failovers do not call it.
 func (p *Plugin) RecordProviderRejection(rc *models.RequestContext, err error) {
 	if p == nil || err == nil {
 		return
@@ -295,6 +295,16 @@ func (p *Plugin) RecordProviderRejection(rc *models.RequestContext, err error) {
 	dim := RefusalDimension(err)
 	if dim == "" {
 		return
+	}
+	if rc != nil {
+		st := p.getOrInitState(rc)
+		st.mu.Lock()
+		already := st.providerRejectionRecorded
+		st.providerRejectionRecorded = true
+		st.mu.Unlock()
+		if already {
+			return
+		}
 	}
 	p.recordRejection(tenant.RateLimitScopeProvider, dim)
 	if scope := RefusalScope(err); scope != "" {

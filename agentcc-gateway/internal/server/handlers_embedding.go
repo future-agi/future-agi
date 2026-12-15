@@ -198,7 +198,6 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		h.recordProviderRateLimitRejection(rc, rlErr)
 		return rlErr
 	}
-	hold.Attach(rc)
 	req := rc.EmbeddingRequest
 	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc))
 	resp, err := ep.CreateEmbedding(attemptCtx, req)
@@ -206,9 +205,11 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		err = models.ErrInternal("no response from provider")
 	}
 	if err != nil {
+		hold.Rollback()
 		finish(nil, nil, err)
 		return err
 	}
+	hold.Attach(rc)
 	estimated := false
 	if resp.Usage == nil {
 		if est, ok := ep.(embeddingUsageEstimator); ok {

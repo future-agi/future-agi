@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -299,9 +300,11 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	return pipeline.ResultContinue()
 }
 
-// tokenWindowKey namespaces a standalone key's token budget away from its
-// request budget when no org scope applies.
-func tokenWindowKey(keyID string) string { return "tpm:" + keyID }
+// requestWindowKey and tokenWindowKey namespace a standalone key's request and
+// token budgets under the same Redis Cluster hash tag so AllowN never hits
+// CROSSSLOT when both RPM and TPM are checked atomically.
+func requestWindowKey(keyID string) string { return "{key:" + redisstate.KeyPart(keyID) + "}:rpm" }
+func tokenWindowKey(keyID string) string   { return "{key:" + redisstate.KeyPart(keyID) + "}:tpm" }
 
 // tokenLimit is the key's own token-per-minute limit (rate_limit_tpm), 0 when
 // it has none.
@@ -440,7 +443,7 @@ func rateLimitExceeded(l limitName, scopeHeader, dimension string, limit, remain
 			l.what, l.field, limit, resetSeconds),
 		Param: &field,
 		Metadata: map[string]any{
-			"scope":         scopeHeader,
+			"scope":         metadataScope(scopeHeader),
 			"dimension":     dimension,
 			"limit":         limit,
 			"retry_after_s": resetSeconds,
@@ -449,6 +452,17 @@ func rateLimitExceeded(l limitName, scopeHeader, dimension string, limit, remain
 		RetryAfter:    strconv.Itoa(resetSeconds),
 		Headers:       headers,
 	}
+}
+
+// metadataScope returns the scope value serialized into the 429 JSON error
+// metadata. Model-scope refusals emit "model" (never a model ID or ARN) so
+// error bodies never disclose routed target ARNs, while the
+// x-agentcc-ratelimit-scope header retains the requested model name.
+func metadataScope(scopeHeader string) string {
+	if strings.HasPrefix(scopeHeader, "model:") {
+		return tenant.RateLimitScopeModel
+	}
+	return scopeHeader
 }
 
 func stampRejectionMetadata(rc *models.RequestContext, scopeHeader, dimension string) {

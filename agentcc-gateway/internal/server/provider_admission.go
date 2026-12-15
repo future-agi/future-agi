@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -40,47 +41,51 @@ func (h *Handlers) admitProvider(ctx context.Context, registry *routing.CircuitB
 
 // Direct calls still check context, accepted identity, and provider rate limits
 // without a breaker. Only configurations opting in acquire a lease or
-// contribute direct breaker results.
-func (h *Handlers) admitDirectProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, id string, p providers.Provider) (*routing.ProbeLease, error) {
+// contribute direct breaker results. The returned ProviderHold is NOT attached
+// yet; callers roll it back on upstream error or attach it to rc once the call
+// succeeds, preventing retry self-deadlocks and stale holds on model fallback.
+func (h *Handlers) admitDirectProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, id string, p providers.Provider) (*ratelimitplugin.ProviderHold, *routing.ProbeLease, error) {
 	if !registry.GatesDirectCalls() {
 		if !providerAllowedByLock(rc, id) {
-			return nil, routing.ProvidersUnavailableError("provider does not match the accepted provider lock")
+			return nil, nil, routing.ProvidersUnavailableError("provider does not match the accepted provider lock")
 		}
 		hold, rlErr := h.admitProviderRateLimit(ctx, rc, id)
 		if rlErr != nil {
-			h.recordProviderRateLimitRejection(rc, rlErr)
-			return nil, rlErr
+			return nil, nil, rlErr
 		}
-		hold.Attach(rc)
-		return nil, nil
+		return hold, nil, nil
 	}
 	lease, err := h.admitProvider(ctx, registry, rc, id, p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	hold, rlErr := h.admitProviderRateLimit(ctx, rc, id)
 	if rlErr != nil {
 		lease.Abandon()
-		h.recordProviderRateLimitRejection(rc, rlErr)
-		return nil, rlErr
+		return nil, nil, rlErr
 	}
-	hold.Attach(rc)
-	return lease, nil
+	return hold, lease, nil
 }
 
 func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, p providers.Provider, call func() error) error {
-	lease, err := h.admitDirectProvider(ctx, registry, rc, rc.Provider, p)
+	hold, lease, err := h.admitDirectProvider(ctx, registry, rc, rc.Provider, p)
 	if err != nil {
 		return err
 	}
 	defer lease.Abandon()
 	err = call()
-	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
-		rc.SetMetadata("call_end", "client_cancelled")
-		err = context.Canceled
+	if err != nil {
+		hold.Rollback()
+		if errors.Is(ctx.Err(), context.Canceled) {
+			rc.SetMetadata("call_end", "client_cancelled")
+			err = context.Canceled
+		}
+		lease.Complete(ctx, err)
+		return err
 	}
-	lease.Complete(ctx, err)
-	return err
+	hold.Attach(rc)
+	lease.Complete(ctx, nil)
+	return nil
 }
 
 // isGatewayToolRequestError reports a 400 the gateway raised itself, before any

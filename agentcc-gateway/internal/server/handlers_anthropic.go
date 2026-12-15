@@ -468,9 +468,20 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			return refusal
 		}
 		defer h.endNativeAttempt(attempt, capbudget.NativeAborted)
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider)
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		respBody, statusCode, callErr = ap.CreateAnthropicMessage(callCtx, body, headers)
 		if callErr != nil {
+			hold.Rollback()
 			return callErr
+		}
+		if statusCode >= 400 {
+			hold.Rollback()
+		} else {
+			hold.Attach(rc)
 		}
 		recordServedBy(rc, ap)
 		if statusCode >= 400 && rc.Inspection != nil && rc.Inspection.Required(models.InspectionOutput) {
@@ -690,11 +701,18 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if refusal != nil {
 			return refusal
 		}
+		hold, rlErr := h.admitProviderRateLimit(callCtx, rc, rc.Provider)
+		if rlErr != nil {
+			h.endNativeAttempt(attempt, capbudget.NativeAborted)
+			h.recordProviderRateLimitRejection(rc, rlErr)
+			return rlErr
+		}
 		streamCallCtx = callCtx
 		nativeAttempt = attempt
 		opened := false
 		defer func() {
 			if !opened {
+				hold.Rollback()
 				h.endNativeAttempt(attempt, capbudget.NativeAborted)
 			}
 		}()
@@ -706,6 +724,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			}
 			return callErr
 		}
+		hold.Attach(rc)
 		recordServedBy(rc, ap)
 		stream = gate.wrap(callCtx, stream)
 		opened = true
@@ -773,7 +792,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			errBody = withheldErrorBody
 		}
 		h.setAgentccHeaders(w, rc)
-		writeAnthropicErrorFromError(w, nativeStreamOpenFailure(rc, statusCode, errBody))
+		failure := nativeStreamOpenFailure(rc, statusCode, errBody)
+		rc.AddError(failure)
+		writeAnthropicErrorFromError(w, failure)
 		finalize(false)
 		return
 	}

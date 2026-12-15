@@ -104,6 +104,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 			return rejected
 		}
 		if len(modelChain) == 0 || !shouldTryModelFallback(effectiveFailover, rc, orgCfg, err) {
+			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
 		// Record the pooled account's own failure (e.g. 401/500/502) before model
@@ -166,14 +167,16 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 				if isGatewayToolRequestError(fbCallErr) {
 					return fbCallErr
 				}
-				if !routing.IsCircuitOpen(fbCallErr) {
+				if !routing.IsCircuitOpen(fbCallErr) && !h.isProviderRateLimitErr(fbCallErr) {
 					break
 				}
 				excluded[fbProviderID] = true
 			}
 		}
 
-		return chainError(rc, skipsBefore, err, lastErr)
+		finalErr := chainError(rc, skipsBefore, err, lastErr)
+		h.recordProviderRateLimitRejection(rc, finalErr)
+		return finalErr
 	}
 
 	prepareTextInspection(ctx, rc, chatOperationFor(rc))
@@ -455,6 +458,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		}
 
 		if err != nil && of != nil && !shouldTryModelFallback(effective, rc, orgCfg, err) {
+			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
 		if err != nil {
@@ -462,6 +466,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 				return err
 			}
 			if trigger, decided := requestFallbackDecision(rc, orgCfg, err); decided && !trigger {
+				h.recordProviderRateLimitRejection(rc, err)
 				return err
 			}
 			// Provider failover exhausted — try the model fallback plan. It is
@@ -528,14 +533,16 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 					if isGatewayToolRequestError(fbCallErr) {
 						return fbCallErr
 					}
-					if !routing.IsCircuitOpen(fbCallErr) {
+					if !routing.IsCircuitOpen(fbCallErr) && !h.isProviderRateLimitErr(fbCallErr) {
 						break
 					}
 					excluded[fbProviderID] = true
 				}
 			}
 
-			return chainError(rc, skipsBefore, err, lastErr)
+			finalErr := chainError(rc, skipsBefore, err, lastErr)
+			h.recordProviderRateLimitRejection(rc, finalErr)
+			return finalErr
 		}
 
 		// Record failover metadata.

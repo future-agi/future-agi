@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -43,6 +44,11 @@ func exclusionOf(err error) *targetExclusion {
 		return policy
 	}
 	return nil
+}
+
+func isRateLimitExclusion(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr != nil && apiErr.Status == http.StatusTooManyRequests
 }
 
 // FailoverCallFunc is called for each failover attempt.
@@ -364,7 +370,9 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 			if admitErr != nil {
 				if ex := exclusionOf(admitErr); ex != nil {
 					if ex.exhausted != nil {
-						lastExclusion = ex.exhausted
+						if lastExclusion == nil || isRateLimitExclusion(ex.exhausted) || !isRateLimitExclusion(lastExclusion) {
+							lastExclusion = ex.exhausted
+						}
 					}
 					a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
 					if onExclude != nil {

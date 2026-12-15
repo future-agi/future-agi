@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -543,6 +544,264 @@ func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 	}
 	if got := res.Error.Headers["x-agentcc-ratelimit-scope"]; got != "key:"+keyID {
 		t.Errorf("replica B scope header = %q, want key:%s", got, keyID)
+	}
+}
+
+// Regression test for Item 2 (OME-1057): model-scope 429 error metadata never
+// echoes a model ID or routed ARN in the JSON body while x-agentcc-ratelimit-scope
+// masks rc.RoutedModel back to rc.Model.
+func TestMultiScope_ModelScopeRefusalMasksRoutedModelAndKeepsMetadataSafe(t *testing.T) {
+	ctx := context.Background()
+	tenants := tenant.NewStore()
+	if err := tenants.Set("org-m", &tenant.OrgConfig{
+		RateLimiting: &tenant.RateLimitConfig{
+			Enabled:     true,
+			PerModelRPM: 1,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lim := ratelimitplugin.NewRateLimiter()
+	t.Cleanup(lim.Stop)
+	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, nil, lim)
+	t.Cleanup(p.Stop)
+	p.SetTenantStore(tenants)
+
+	const secretARN = "bedrock/arn:aws:bedrock:eu-west-1:000000000000:inference-profile/eu.secret"
+	mk := func(reqModel, routed string) *models.RequestContext {
+		rc := models.AcquireRequestContext()
+		t.Cleanup(rc.Release)
+		rc.Model = reqModel
+		rc.RoutedModel = routed
+		rc.Metadata["org_id"] = "org-m"
+		rc.Metadata["auth_key_id"] = "k1"
+		rc.Request = &models.ChatCompletionRequest{
+			Model:    reqModel,
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		}
+		return rc
+	}
+
+	if res := p.ProcessRequest(ctx, mk(secretARN, "")); res.Error != nil {
+		t.Fatalf("req #1 refused: %v", res.Error)
+	}
+	res := p.ProcessRequest(ctx, mk("old-alias", secretARN))
+	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+		t.Fatalf("req #2 = %+v, want 429", res.Error)
+	}
+	if got := res.Error.Headers["x-agentcc-ratelimit-scope"]; got != "model:old-alias" {
+		t.Errorf("x-agentcc-ratelimit-scope = %q, want model:old-alias", got)
+	}
+	meta, _ := res.Error.Metadata.(map[string]any)
+	if got, _ := meta["scope"].(string); got != "model" {
+		t.Errorf("error.metadata.scope = %q, want %q (must never echo model ID/ARN in JSON body)", got, "model")
+	}
+	raw, _ := json.Marshal(res.Error)
+	if strings.Contains(string(raw), secretARN) {
+		t.Errorf("serialized 429 leaked routed target ARN: %s", raw)
+	}
+}
+
+// Regression test for Item 7: key-scope RPS and concurrency write to the exact
+// same counterKeyID (e.g. key name alias) that RPM, TPM, and UsageSnapshot read.
+func TestMultiScope_KeyScopeAliasConsistentAcrossAllFourDimensionsAndUsage(t *testing.T) {
+	ctx := context.Background()
+	tenants := tenant.NewStore()
+	if err := tenants.Set("org-alias", &tenant.OrgConfig{
+		RateLimiting: &tenant.RateLimitConfig{
+			Enabled: true,
+			Keys: map[string]*tenant.RateLimitBucket{
+				"prod-key-name": {RPM: 10, TPM: 5000, RPS: 5, MaxConcurrent: 2},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lim := ratelimitplugin.NewRateLimiter()
+	t.Cleanup(lim.Stop)
+	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, nil, lim)
+	t.Cleanup(p.Stop)
+	p.SetTenantStore(tenants)
+
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Model = "gpt-4o"
+	rc.Metadata["org_id"] = "org-alias"
+	rc.Metadata["auth_key_id"] = "kid_internal_42"
+	rc.Metadata["auth_key_name"] = "prod-key-name"
+	mt := 100
+	rc.Request = &models.ChatCompletionRequest{
+		Model:     "gpt-4o",
+		MaxTokens: &mt,
+		Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+	}
+
+	if res := p.ProcessRequest(ctx, rc); res.Error != nil {
+		t.Fatalf("ProcessRequest refused: %v", res.Error)
+	}
+	snap, err := p.UsageSnapshot(ctx, "org-alias")
+	if err != nil {
+		t.Fatalf("UsageSnapshot: %v", err)
+	}
+	ku, ok := snap.Keys["prod-key-name"]
+	if !ok {
+		t.Fatalf("UsageSnapshot missing key prod-key-name: %+v", snap.Keys)
+	}
+	if ku.Usage.RPM != 1 || ku.Usage.RPS != 1 || ku.Usage.ActiveConcurrent != 1 || ku.Usage.TPM <= 0 {
+		t.Errorf("UsageSnapshot[prod-key-name] = %+v, want RPM=1 RPS=1 ActiveConcurrent=1 TPM>0", ku.Usage)
+	}
+	p.ProcessResponse(ctx, rc)
+}
+
+type captureKeysLimiter struct {
+	*ratelimitplugin.RateLimiter
+	mu   sync.Mutex
+	keys []string
+}
+
+func (c *captureKeysLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDecision {
+	c.mu.Lock()
+	for _, ch := range checks {
+		c.keys = append(c.keys, ch.Key)
+	}
+	c.mu.Unlock()
+	return c.RateLimiter.AllowN(checks)
+}
+
+// Regression test for Item 8: standalone config-file keys (orgID == "") with
+// both RPM and TPM must share one Redis Cluster hash tag to avoid CROSSSLOT.
+func TestMultiScope_StandaloneKeyTPMUsesSameRedisClusterHashTag(t *testing.T) {
+	base := ratelimitplugin.NewRateLimiter()
+	t.Cleanup(base.Stop)
+	spy := &captureKeysLimiter{RateLimiter: base}
+	ks := auth.NewKeyStore(config.AuthConfig{
+		Enabled: true,
+		Keys: []config.AuthKeyConfig{{
+			Name: "standalone", Key: "sk-standalone-tag-test",
+			RateLimitRPM: 10, RateLimitTPM: 1000,
+		}},
+	})
+	key := ks.Authenticate("sk-standalone-tag-test")
+	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, ks, spy)
+	t.Cleanup(p.Stop)
+
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Metadata["auth_key_id"] = key.ID
+	mt := 50
+	rc.Request = &models.ChatCompletionRequest{
+		Model:     "gpt-4o",
+		MaxTokens: &mt,
+		Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+	}
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("ProcessRequest refused: %v", res.Error)
+	}
+	p.ProcessResponse(context.Background(), rc)
+
+	if len(spy.keys) != 2 {
+		t.Fatalf("captured keys = %v, want 2 (rpm + tpm)", spy.keys)
+	}
+	tagOf := func(k string) string {
+		s := strings.IndexByte(k, '{')
+		e := strings.IndexByte(k, '}')
+		if s < 0 || e <= s {
+			return ""
+		}
+		return k[s : e+1]
+	}
+	t0, t1 := tagOf(spy.keys[0]), tagOf(spy.keys[1])
+	if t0 == "" || t0 != t1 {
+		t.Fatalf("standalone key hash tags differ (%q vs %q) for keys %v — would CROSSSLOT in Redis Cluster", t0, t1, spy.keys)
+	}
+}
+
+// Regression test for Items 9a & 9b plus P2 guards:
+// - TPM is refunded when ProcessResponse runs with empty rc.Errors on timeout/cancel/nil-response;
+// - non-response pass-throughs (genai_count_tokens) keep estimate unless upstream_status >= 400;
+// - concurrency lease keepalive survives cancellation of a short-lived dial/open context;
+// - AdmitProviderCapacity(ctx, nil, "p1") is nil-safe and video endpoints reserve 0 output tokens.
+func TestMultiScope_RefundOnEmptyErrorsAndKeepaliveSurvivesShortContext(t *testing.T) {
+	tenants := tenant.NewStore()
+	if err := tenants.Set("org-life", &tenant.OrgConfig{
+		RateLimiting: &tenant.RateLimitConfig{
+			Enabled:             true,
+			GlobalTPM:           100,
+			GlobalMaxConcurrent: 1,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lim := ratelimitplugin.NewRateLimiter()
+	t.Cleanup(lim.Stop)
+	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, nil, lim)
+	t.Cleanup(p.Stop)
+	p.SetTenantStore(tenants)
+
+	// P2 nil rc guard must not panic.
+	if hold, apiErr := p.AdmitProviderCapacity(context.Background(), nil, "p1"); hold != nil || apiErr != nil {
+		t.Fatalf("AdmitProviderCapacity(nil rc) = (%v, %v), want (nil, nil)", hold, apiErr)
+	}
+
+	// 9a: Timeout / nil-response with empty rc.Errors must refund full TPM estimate.
+	openCtx, cancelOpen := context.WithCancel(context.Background())
+	rc1 := models.AcquireRequestContext()
+	defer rc1.Release()
+	rc1.EndpointType = "chat"
+	rc1.Model = "gpt-4o"
+	rc1.Metadata["org_id"] = "org-life"
+	rc1.Metadata["auth_key_id"] = "k1"
+	mt := 90
+	rc1.Request = &models.ChatCompletionRequest{
+		Model:     "gpt-4o",
+		MaxTokens: &mt,
+		Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+	}
+	if res := p.ProcessRequest(openCtx, rc1); res.Error != nil {
+		t.Fatalf("rc1 ProcessRequest refused: %v", res.Error)
+	}
+	// 9b: Cancelling the short-lived open context must NOT drop the active lease before ProcessResponse.
+	cancelOpen()
+	time.Sleep(15 * time.Millisecond)
+	rcConcurrent := models.AcquireRequestContext()
+	defer rcConcurrent.Release()
+	rcConcurrent.Model = "gpt-4o"
+	rcConcurrent.Metadata["org_id"] = "org-life"
+	rcConcurrent.Metadata["auth_key_id"] = "k1"
+	rcConcurrent.Request = &models.ChatCompletionRequest{Model: "gpt-4o", MaxTokens: &mt, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
+	if res := p.ProcessRequest(context.Background(), rcConcurrent); res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+		t.Fatalf("concurrent request while stream open got %+v, want 429 concurrency refusal", res.Error)
+	}
+
+	// Simulate timeout / stream-open error where rc.Errors is empty and rc.Response == nil.
+	rc1.Flags.Timeout = true
+	p.ProcessResponse(context.Background(), rc1)
+
+	snap, err := p.UsageSnapshot(context.Background(), "org-life")
+	if err != nil {
+		t.Fatalf("UsageSnapshot: %v", err)
+	}
+	if snap.Org.Usage.TPM != 0 || snap.Org.Usage.ActiveConcurrent != 0 {
+		t.Errorf("after timeout with empty rc.Errors: TPM=%d ActiveConcurrent=%d, want 0 and 0",
+			snap.Org.Usage.TPM, snap.Org.Usage.ActiveConcurrent)
+	}
+
+	// Second request (90 tokens) MUST succeed because rc1's 90-token hold was refunded.
+	rc2 := models.AcquireRequestContext()
+	defer rc2.Release()
+	rc2.EndpointType = "genai_embed"
+	rc2.Model = "text-embedding-004"
+	rc2.Metadata["org_id"] = "org-life"
+	rc2.Metadata["auth_key_id"] = "k1"
+	rc2.Metadata[models.ResponseStatusMetadataKey] = "500"
+	rc2.Request = &models.ChatCompletionRequest{Model: "text-embedding-004", MaxTokens: &mt, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"embed this text"`)}}}
+	if res := p.ProcessRequest(context.Background(), rc2); res.Error != nil {
+		t.Fatalf("rc2 refused (rc1 estimate leaked!): %v", res.Error)
+	}
+	p.ProcessResponse(context.Background(), rc2)
+	snap2, _ := p.UsageSnapshot(context.Background(), "org-life")
+	if snap2.Org.Usage.TPM != 0 {
+		t.Errorf("genai_embed with upstream_status=500 kept TPM=%d, want 0", snap2.Org.Usage.TPM)
 	}
 }
 
