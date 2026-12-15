@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.ilert.com/api-docs/",
+    "sha256": "3b6a38f9fd34610806633df9926ba0eb070a619707c4a19ceac933e5899ec0b1"
+  },
+  "tools": [
+    {
+      "name": "list_ilert_alerts",
+      "title": "List ilert ilert alerts",
+      "description": "Retrieve a paginated list of ilert alerts from ilert.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ilert alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ilert_alert",
+      "title": "Get ilert ilert alert",
+      "description": "Fetch full details for one ilert ilert alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "ilert ilert alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ilert_alert",
+      "title": "Create ilert ilert alert",
+      "description": "Create a new ilert alert record in ilert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "Alert summary"
+          },
+          "alertSource": {
+            "type": "object",
+            "description": "Source reference"
+          },
+          "priority": {
+            "type": "string",
+            "description": "HIGH or LOW"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "summary",
+          "alertSource"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ilert_schedules",
+      "title": "List ilert ilert schedules",
+      "description": "Retrieve a paginated list of ilert schedules from ilert.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ilert schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ilert_schedule",
+      "title": "Get ilert ilert schedule",
+      "description": "Fetch full details for one ilert ilert schedule by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "ilert ilert schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ilert_schedule",
+      "title": "Create ilert ilert schedule",
+      "description": "Create a new ilert schedule record in ilert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "On-call schedule name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          },
+          "type": {
+            "type": "string",
+            "description": "RECURRING or STATIC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "name",
+          "timezone",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ilert_schedule",
+      "title": "Update ilert ilert schedule",
+      "description": "Update fields on an existing ilert ilert schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "ilert ilert schedule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "On-call schedule name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          },
+          "type": {
+            "type": "string",
+            "description": "RECURRING or STATIC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ilert_schedule",
+      "title": "Delete ilert ilert schedule",
+      "description": "Permanently delete a ilert schedule from ilert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "ilert ilert schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ilert_policies",
+      "title": "List ilert ilert policies",
+      "description": "Retrieve a paginated list of ilert policies from ilert.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/escalation-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ilert policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ilert_policy",
+      "title": "Get ilert ilert policy",
+      "description": "Fetch full details for one ilert ilert policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/escalation-policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "ilert ilert policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ilert_policy",
+      "title": "Create ilert ilert policy",
+      "description": "Create a new ilert policy record in ilert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/escalation-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Escalation policy name"
+          },
+          "escalationRules": {
+            "type": "array",
+            "description": "Ordered escalation steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "name",
+          "escalationRules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ilert_policy",
+      "title": "Delete ilert ilert policy",
+      "description": "Permanently delete a ilert policy from ilert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/escalation-policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "ilert ilert policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ilert_heartbeats",
+      "title": "List ilert ilert heartbeats",
+      "description": "Retrieve a paginated list of ilert heartbeats from ilert.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/heartbeats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ilert heartbeats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ilert_heartbeat",
+      "title": "Get ilert ilert heartbeat",
+      "description": "Fetch full details for one ilert ilert heartbeat by heartbeat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/heartbeats/{heartbeat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heartbeat_id": {
+            "type": "string",
+            "description": "ilert ilert heartbeat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "heartbeat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ilert_heartbeat",
+      "title": "Create ilert ilert heartbeat",
+      "description": "Create a new ilert heartbeat record in ilert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/heartbeats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dead-man switch name"
+          },
+          "intervalSec": {
+            "type": "integer",
+            "description": "Expected ping interval seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "name",
+          "intervalSec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ilert_heartbeat",
+      "title": "Delete ilert ilert heartbeat",
+      "description": "Permanently delete a ilert heartbeat from ilert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/heartbeats/{heartbeat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "heartbeat_id": {
+            "type": "string",
+            "description": "ilert ilert heartbeat identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "heartbeat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_ilert_alert",
+      "title": "Accept ilert alert",
+      "description": "Acknowledge and claim ownership of a pending ilert alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/alerts/{alert_id}/accept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "integer",
+            "description": "Alert ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_ilert_alert",
+      "title": "Resolve ilert alert",
+      "description": "Mark an accepted ilert alert resolved and log duration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/alerts/{alert_id}/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "integer",
+            "description": "Alert ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ping_ilert_heartbeat",
+      "title": "Ping ilert heartbeat monitor",
+      "description": "Send a live check-in signal to reset an ilert heartbeat timer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "GET",
+        "path": "/api/heartbeats/{api_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "description": "Heartbeat integration key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ilert.com",
+        "required": [
+          "api_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

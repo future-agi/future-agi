@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "kantata"
+version: "1.0.0"
+name: "Kantata"
+description: "Professional services cloud for project workspaces, staffing, and time entries."
+vendor:
+  name: "Kantata"
+  domains:
+    - "kantata.com"
+    - "mavenlink.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "psa"
+  - "resource-management"
+  - "project-management"
+tags:
+  - "kantata"
+  - "mavenlink"
+  - "psa"
+  - "workspaces"
+docsUrl: "https://developer.mavenlink.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.mavenlink.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

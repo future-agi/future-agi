@@ -1,0 +1,86 @@
+# Evernote's hosted MCP server (beta). OAuth from accounts.evernote.com, which
+# supports Dynamic Client Registration only (docs: no manual registration or
+# static client ids; token endpoint auth method is none, so a public client
+# with PKCE S256). CIMD is not advertised. Scopes come from the server's
+# protected-resource metadata; the docs name no scopes (access mirrors what
+# the signed-in account may do). No authenticated smoke was performed.
+schema: "connector-manifest/v1#provider"
+app: evernote
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: beta, source: "https://dev.evernote.com/mcp" }
+transport:
+  kind: http
+  url: https://mcp.evernote.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  help: "The server is in beta and rolling out gradually. Access stays within the signing-in user's Evernote permissions."
+  oauth2:
+    authorizeUrl: https://accounts.evernote.com/auth/authorize
+    tokenUrl: https://accounts.evernote.com/auth/token
+    scopes: [read, create, write, delete]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://accounts.evernote.com/auth/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [dcr]
+    clientGroup: evernote-mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: publisher
+    url: https://dev.evernote.com/mcp
+    fetchedAt: 2026-11-19
+  - fact: vendorStatus.label
+    url: https://dev.evernote.com/mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://dev.evernote.com/mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.evernote.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://dev.evernote.com/mcp/authentication
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://accounts.evernote.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://accounts.evernote.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.evernote.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://accounts.evernote.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.clientAuth
+    url: https://accounts.evernote.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://accounts.evernote.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://dev.evernote.com/mcp/authentication
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://accounts.evernote.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: tools.source
+    url: https://dev.evernote.com/mcp/tools
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

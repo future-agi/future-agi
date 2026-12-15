@@ -1,0 +1,70 @@
+# Cited pages (fetched 2026-11-21):
+#   https://help.lucid.co/hc/en-us/articles/42578801807508-Integrate-Lucid-with-AI-tools-using-the-Lucid-MCP-server
+#     sha256 9ef33455a33f8592483c94c67677426063d34dc4d6ae92aedb5146d308e3e04f  (2026-11-21)
+#   https://mcp.lucid.app/.well-known/oauth-protected-resource
+#     sha256 f3bb8b50b6fcb0a5f04d6700a9e798e5e3816f52667f84df2e5b7f73b24794e8  (2026-11-21)
+#   https://mcp.lucid.app/.well-known/oauth-authorization-server
+#     sha256 fe39679d83e106aacd910d895f55553cf2fb771329a9f45ec3682ce6c25288f1  (2026-11-21)
+# Lucid's hosted MCP server. An unauthenticated request gets a 401 whose
+# challenge arrives in x-amzn-remapped-www-authenticate and names the
+# protected-resource metadata. Its authorization server advertises a
+# registration endpoint, so clients register dynamically, and one scope,
+# offline_access. EE reads a pre-registered client from its environment and
+# cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: lucid
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.lucid.app/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.lucid.app/oauth/authorize
+    tokenUrl: https://mcp.lucid.app/oauth/token
+    scopes: [offline_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://help.lucid.co/hc/en-us/articles/42578801807508-Integrate-Lucid-with-AI-tools-using-the-Lucid-MCP-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://help.lucid.co/hc/en-us/articles/42578801807508-Integrate-Lucid-with-AI-tools-using-the-Lucid-MCP-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.lucid.app/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.lucid.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.lucid.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://mcp.lucid.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://mcp.lucid.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://mcp.lucid.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.lucid.app/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "edgedelta"
+version: "1.0.0"
+name: "Edge Delta"
+description: "Automate Edge Delta telemetry pipelines, alert monitors, edge processors, and anomaly patterns."
+vendor:
+  name: "Edge Delta"
+  domains:
+    - "edgedelta.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "telemetry-pipeline"
+  - "observability"
+  - "edge-analytics"
+tags:
+  - "edge-delta"
+  - "pipelines"
+  - "anomalies"
+  - "monitors"
+docsUrl: "https://docs.edgedelta.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.edgedelta.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

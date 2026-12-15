@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aqua-security"
+version: "1.0.0"
+name: "Aqua Security"
+description: "Cloud-native security platform protecting container images, Kubernetes clusters, and supply chains."
+vendor:
+  name: "Aqua Security"
+  domains:
+    - "aquasec.com"
+    - "cloudsploit.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cwpp"
+  - "container-security"
+  - "security"
+tags:
+  - "aqua"
+  - "containers"
+  - "kubernetes"
+  - "supply-chain"
+docsUrl: "https://docs.aquasec.com/reference/getting-started-with-aqua-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aquasec.com/reference/getting-started-with-aqua-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

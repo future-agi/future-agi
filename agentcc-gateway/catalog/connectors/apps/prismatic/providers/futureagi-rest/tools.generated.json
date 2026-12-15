@@ -1,0 +1,667 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://prismatic.io/docs",
+    "sha256": "07a9948a19cab67f22dbab626c753fd80a4da28a55b3a3e718741ebc47cee62f"
+  },
+  "tools": [
+    {
+      "name": "list_prism_instances",
+      "title": "List Prismatic prism instances",
+      "description": "Retrieve a paginated list of prism instances from Prismatic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prism instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prism_instance",
+      "title": "Get Prismatic prism instance",
+      "description": "Fetch full details for one Prismatic prism instance by prism_instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instances/{prism_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prism_instance_id": {
+            "type": "string",
+            "description": "Prismatic prism instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "prism_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prism_instance",
+      "title": "Create Prismatic prism instance",
+      "description": "Create a new prism instance record in Prismatic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "Integration version ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "name",
+          "customer_id",
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prism_instance",
+      "title": "Update Prismatic prism instance",
+      "description": "Update fields on an existing Prismatic prism instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/instances/{prism_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prism_instance_id": {
+            "type": "string",
+            "description": "Prismatic prism instance identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "Integration version ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "prism_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prism_instance",
+      "title": "Delete Prismatic prism instance",
+      "description": "Permanently delete a prism instance from Prismatic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/instances/{prism_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prism_instance_id": {
+            "type": "string",
+            "description": "Prismatic prism instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "prism_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prism_customers",
+      "title": "List Prismatic prism customers",
+      "description": "Retrieve a paginated list of prism customers from Prismatic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prism customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prism_customer",
+      "title": "Get Prismatic prism customer",
+      "description": "Fetch full details for one Prismatic prism customer by prism_customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/customers/{prism_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prism_customer_id": {
+            "type": "string",
+            "description": "Prismatic prism customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "prism_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prism_customer",
+      "title": "Create Prismatic prism customer",
+      "description": "Create a new prism customer record in Prismatic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "B2B customer name"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Tenant external ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "name",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prism_customer",
+      "title": "Update Prismatic prism customer",
+      "description": "Update fields on an existing Prismatic prism customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/customers/{prism_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prism_customer_id": {
+            "type": "string",
+            "description": "Prismatic prism customer identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "B2B customer name"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Tenant external ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "prism_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prism_integrations",
+      "title": "List Prismatic prism integrations",
+      "description": "Retrieve a paginated list of prism integrations from Prismatic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prism integrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prism_integration",
+      "title": "Get Prismatic prism integration",
+      "description": "Fetch full details for one Prismatic prism integration by prism_integration_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/integrations/{prism_integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prism_integration_id": {
+            "type": "string",
+            "description": "Prismatic prism integration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "prism_integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prism_integration",
+      "title": "Create Prismatic prism integration",
+      "description": "Create a new prism integration record in Prismatic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Integration template name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Marketplace category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prism_integration",
+      "title": "Update Prismatic prism integration",
+      "description": "Update fields on an existing Prismatic prism integration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/integrations/{prism_integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prism_integration_id": {
+            "type": "string",
+            "description": "Prismatic prism integration identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Integration template name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Marketplace category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "prism_integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prism_executions",
+      "title": "List Prismatic prism executions",
+      "description": "Retrieve a paginated list of prism executions from Prismatic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prism executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prism_execution",
+      "title": "Get Prismatic prism execution",
+      "description": "Fetch full details for one Prismatic prism execution by prism_execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/executions/{prism_execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "prism_execution_id": {
+            "type": "string",
+            "description": "Prismatic prism execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "prism_execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_prism_executions",
+      "title": "Search Prismatic prism executions",
+      "description": "Search and filter Prismatic prism executions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/executions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for prism executions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_prism_instance",
+      "title": "Deploy Prismatic instance",
+      "description": "Deploy a configured integration instance live for a B2B customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instances/{instance_id}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_prism_flow",
+      "title": "Invoke Prismatic flow webhook",
+      "description": "Trigger a specific customer integration instance flow synchronously.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instances/{instance_id}/flows/{flow_id}/invoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Trigger payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.prismatic.io",
+        "required": [
+          "instance_id",
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

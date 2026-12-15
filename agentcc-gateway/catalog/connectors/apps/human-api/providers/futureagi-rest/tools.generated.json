@@ -1,0 +1,530 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://reference.humanapi.co/",
+    "sha256": "b206342b49121891ec9d0ecaf93a0f42e09f8c7054b3e5d4e2bf11b3d67bcebb"
+  },
+  "tools": [
+    {
+      "name": "list_medical_encounters",
+      "title": "List Human API medical encounters",
+      "description": "Retrieve a paginated list of medical encounters from Human API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/medical/encounters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum medical encounters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_medical_encounter",
+      "title": "Get Human API medical encounter",
+      "description": "Fetch full details for one Human API medical encounter by encounter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/medical/encounters/{encounter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "description": "Human API medical encounter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "encounter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_medical_encounters",
+      "title": "Search Human API medical encounters",
+      "description": "Search and filter Human API medical encounters by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/medical/encounters/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for medical encounters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_medical_test_results",
+      "title": "List Human API medical test results",
+      "description": "Retrieve a paginated list of medical test results from Human API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/medical/test_results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum medical test results per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_medical_test_result",
+      "title": "Get Human API medical test result",
+      "description": "Fetch full details for one Human API medical test result by test_result_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/medical/test_results/{test_result_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_result_id": {
+            "type": "string",
+            "description": "Human API medical test result identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "test_result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_medical_test_results",
+      "title": "Search Human API medical test results",
+      "description": "Search and filter Human API medical test results by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/medical/test_results/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for medical test results"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_biometric_readings",
+      "title": "List Human API biometric readings",
+      "description": "Retrieve a paginated list of biometric readings from Human API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/blood_pressures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum biometric readings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_biometric_reading",
+      "title": "Get Human API biometric reading",
+      "description": "Fetch full details for one Human API biometric reading by reading_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/blood_pressures/{reading_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reading_id": {
+            "type": "string",
+            "description": "Human API biometric reading identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "reading_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_biometric_reading",
+      "title": "Create Human API biometric reading",
+      "description": "Create a new biometric reading record in Human API.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/human/blood_pressures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "systolic": {
+            "type": "integer",
+            "description": "Systolic reading mmHg"
+          },
+          "diastolic": {
+            "type": "integer",
+            "description": "Diastolic reading mmHg"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "systolic",
+          "diastolic"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_biometric_reading",
+      "title": "Delete Human API biometric reading",
+      "description": "Permanently delete a biometric reading from Human API.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/human/blood_pressures/{reading_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reading_id": {
+            "type": "string",
+            "description": "Human API biometric reading identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "reading_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_connected_sources",
+      "title": "List Human API connected sources",
+      "description": "Retrieve a paginated list of connected sources from Human API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum connected sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_connected_source",
+      "title": "Get Human API connected source",
+      "description": "Fetch full details for one Human API connected source by source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Human API connected source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_connected_source",
+      "title": "Delete Human API connected source",
+      "description": "Permanently delete a connected source from Human API.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/human/sources/{source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Human API connected source identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_connect_session",
+      "title": "Create Human API Connect session",
+      "description": "Issue a user session token to authorize new hospital portal connections.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/human/connect/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_user_id": {
+            "type": "string",
+            "description": "Application user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "client_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_human_med_profile",
+      "title": "Fetch Human API clinical profile",
+      "description": "Download unified conditions, procedures, and active medications JSON.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/human/medical/profile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_source_resync",
+      "title": "Trigger Human API portal sync",
+      "description": "Queue an immediate refresh of records from a connected EHR source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/human/sources/{source_id}/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Connected source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.humanapi.co",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -20,6 +20,7 @@ import {
   provideGlobalGridOptions,
 } from "ag-grid-community";
 import AgGridLoadingOverlay from "src/components/ag-grid/AgGridLoadingOverlay";
+import { AG_GRID_LICENSE_KEY } from "src/config-global";
 
 ModuleRegistry.registerModules([
   AllCommunityModule,
@@ -33,16 +34,24 @@ ModuleRegistry.registerModules([
   CellSelectionModule,
 ]);
 
-// AG Grid's built-in pager says "Rows per page:", same as DataTablePagination.
-// Loading is the product's table skeleton, not AG Grid's "Loading..." popup;
-// a grid that sets its own loadingOverlayComponent keeps it. Server-side rows still being fetched keep AG Grid's own loading cell: grids
-// such as Users and Tracing put status text in it through getLocaleText.
+// AG Grid's built-in pager says "Rows per page:", same as DataTablePagination,
+// and failed server-side row stubs default to "ERR" unless loadingError is
+// overridden. Loading is the product's table skeleton, not AG Grid's
+// "Loading..." popup; a grid that sets its own loadingOverlayComponent keeps
+// it. Server-side rows still being fetched keep AG Grid's own loading cell:
+// grids such as Users and Tracing can still override status text through
+// getLocaleText.
 provideGlobalGridOptions(
   {
-    localeText: { pageSizeSelectorLabel: "Rows per page:" },
+    localeText: {
+      pageSizeSelectorLabel: "Rows per page:",
+      loadingError: "Unable to load rows",
+    },
     loadingOverlayComponent: AgGridLoadingOverlay,
   },
   "deep",
 );
 
-LicenseManager.setLicenseKey(import.meta.env.VITE_AG_GRID_LICENSE_KEY);
+if (AG_GRID_LICENSE_KEY) {
+  LicenseManager.setLicenseKey(AG_GRID_LICENSE_KEY);
+}

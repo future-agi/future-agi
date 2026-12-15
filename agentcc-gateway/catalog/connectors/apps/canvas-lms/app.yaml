@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "canvas-lms"
+version: "1.0.0"
+name: "Canvas LMS"
+description: "Manage university and K-12 courses, assignments, rubrics, enrollments, and gradebooks in Canvas LMS."
+vendor:
+  name: "Instructure"
+  domains:
+    - "instructure.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "edtech"
+  - "lms"
+  - "higher-ed"
+tags:
+  - "canvas"
+  - "instructure"
+  - "courses"
+  - "gradebook"
+docsUrl: "https://canvas.instructure.com/doc/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://canvas.instructure.com/doc/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

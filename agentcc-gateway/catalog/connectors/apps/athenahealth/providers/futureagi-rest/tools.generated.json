@@ -1,0 +1,813 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.athenahealth.com/api",
+    "sha256": "8701f0309055772cc6f9f4319540155ed281b0d1e762a6172d924e73b9bb15cc"
+  },
+  "tools": [
+    {
+      "name": "list_clinic_charts",
+      "title": "List athenahealth clinic charts",
+      "description": "Retrieve a paginated list of clinic charts from athenahealth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{practice_id}/patients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clinic charts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clinic_chart",
+      "title": "Get athenahealth clinic chart",
+      "description": "Fetch full details for one athenahealth clinic chart by patient_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{practice_id}/patients/{patient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "athenahealth clinic chart identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clinic_chart",
+      "title": "Create athenahealth clinic chart",
+      "description": "Create a new clinic chart record in athenahealth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{practice_id}/patients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Patient first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Patient last name"
+          },
+          "dob": {
+            "type": "string",
+            "description": "MM/DD/YYYY date of birth"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "first_name",
+          "last_name",
+          "dob"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_clinic_chart",
+      "title": "Update athenahealth clinic chart",
+      "description": "Update fields on an existing athenahealth clinic chart.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{practice_id}/patients/{patient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "athenahealth clinic chart identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Patient first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Patient last name"
+          },
+          "dob": {
+            "type": "string",
+            "description": "MM/DD/YYYY date of birth"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_provider_appts",
+      "title": "List athenahealth provider appts",
+      "description": "Retrieve a paginated list of provider appts from athenahealth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{practice_id}/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum provider appts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_provider_appt",
+      "title": "Get athenahealth provider appt",
+      "description": "Fetch full details for one athenahealth provider appt by appointment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{practice_id}/appointments/{appointment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "appointment_id": {
+            "type": "string",
+            "description": "athenahealth provider appt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "appointment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_provider_appt",
+      "title": "Create athenahealth provider appt",
+      "description": "Create a new provider appt record in athenahealth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{practice_id}/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "department_id": {
+            "type": "string",
+            "description": "Clinic department ID"
+          },
+          "appointment_type_id": {
+            "type": "string",
+            "description": "Visit type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "department_id",
+          "appointment_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_provider_appt",
+      "title": "Update athenahealth provider appt",
+      "description": "Update fields on an existing athenahealth provider appt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{practice_id}/appointments/{appointment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "appointment_id": {
+            "type": "string",
+            "description": "athenahealth provider appt identifier"
+          },
+          "department_id": {
+            "type": "string",
+            "description": "Clinic department ID"
+          },
+          "appointment_type_id": {
+            "type": "string",
+            "description": "Visit type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "appointment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_provider_appt",
+      "title": "Delete athenahealth provider appt",
+      "description": "Permanently delete a provider appt from athenahealth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{practice_id}/appointments/{appointment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "appointment_id": {
+            "type": "string",
+            "description": "athenahealth provider appt identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "appointment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chart_problems",
+      "title": "List athenahealth chart problems",
+      "description": "Retrieve a paginated list of chart problems from athenahealth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{practice_id}/chart/{patient_id}/problems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Patient chart ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chart problems per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chart_problem",
+      "title": "Get athenahealth chart problem",
+      "description": "Fetch full details for one athenahealth chart problem by problem_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{practice_id}/chart/{patient_id}/problems/{problem_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Patient chart ID"
+          },
+          "problem_id": {
+            "type": "string",
+            "description": "athenahealth chart problem identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "patient_id",
+          "problem_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chart_problem",
+      "title": "Create athenahealth chart problem",
+      "description": "Create a new chart problem record in athenahealth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{practice_id}/chart/{patient_id}/problems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Patient chart ID"
+          },
+          "snomed_code": {
+            "type": "string",
+            "description": "SNOMED CT problem code"
+          },
+          "note": {
+            "type": "string",
+            "description": "Clinical problem note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "patient_id",
+          "snomed_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chart_problem",
+      "title": "Delete athenahealth chart problem",
+      "description": "Permanently delete a chart problem from athenahealth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{practice_id}/chart/{patient_id}/problems/{problem_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Patient chart ID"
+          },
+          "problem_id": {
+            "type": "string",
+            "description": "athenahealth chart problem identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "patient_id",
+          "problem_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_claim_batches",
+      "title": "List athenahealth claim batches",
+      "description": "Retrieve a paginated list of claim batches from athenahealth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{practice_id}/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum claim batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_claim_batch",
+      "title": "Get athenahealth claim batch",
+      "description": "Fetch full details for one athenahealth claim batch by claim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{practice_id}/claims/{claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "claim_id": {
+            "type": "string",
+            "description": "athenahealth claim batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_claim_batch",
+      "title": "Create athenahealth claim batch",
+      "description": "Create a new claim batch record in athenahealth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{practice_id}/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Patient ID"
+          },
+          "cpt_codes": {
+            "type": "array",
+            "description": "Procedure CPT code list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "patient_id",
+          "cpt_codes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_claim_batch",
+      "title": "Update athenahealth claim batch",
+      "description": "Update fields on an existing athenahealth claim batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{practice_id}/claims/{claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "athenahealth practice ID"
+          },
+          "claim_id": {
+            "type": "string",
+            "description": "athenahealth claim batch identifier"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Patient ID"
+          },
+          "cpt_codes": {
+            "type": "array",
+            "description": "Procedure CPT code list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_in_clinic_visit",
+      "title": "Start athenahealth check-in",
+      "description": "Advance a scheduled appointment to checked-in intake status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{practice_id}/appointments/{appointment_id}/checkin"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "Practice ID"
+          },
+          "appointment_id": {
+            "type": "string",
+            "description": "Appointment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "appointment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lab_results_pdf",
+      "title": "Fetch athenahealth lab document",
+      "description": "Retrieve parsed lab result values and attachment links for a patient.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{practice_id}/patients/{patient_id}/documents/labresult"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "practice_id": {
+            "type": "string",
+            "description": "Practice ID"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Patient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.platform.athenahealth.com",
+        "required": [
+          "practice_id",
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -109,6 +109,7 @@ export default function ChangeRow({
   change,
   changes,
   canEdit,
+  disabled = false,
   showSource = true,
   onDecide,
   onOpen,
@@ -158,9 +159,9 @@ export default function ChangeRow({
             <Checkbox
               size="small"
               checked={!rejected}
-              disabled={!canEdit}
+              disabled={!canEdit || disabled}
               onChange={() =>
-                !held && onDecide(rejected ? "accepted" : "rejected")
+                !held && !disabled && onDecide(rejected ? "accepted" : "rejected")
               }
               inputProps={{
                 "aria-label": COPY.includeChange(change.summary),
@@ -281,6 +282,7 @@ ChangeRow.propTypes = {
   // Every change in the review, to see which kept one needs this.
   changes: PropTypes.arrayOf(PropTypes.object).isRequired,
   canEdit: PropTypes.bool,
+  disabled: PropTypes.bool,
   // False where the whole group shares one source, shown once on its heading.
   showSource: PropTypes.bool,
   // ("accepted" | "rejected"): include this change, or leave it out.
