@@ -34,6 +34,39 @@ def test_unconfigured_or_admin_connection_is_never_used(monkeypatch):
                 runner.connection_config()
 
 
+def test_sql_connection_availability_reports_actionable_guidance(monkeypatch):
+    from django.test import override_settings
+
+    monkeypatch.delenv("SQL_WORKBENCH_CH_USER", raising=False)
+    monkeypatch.delenv("SQL_WORKBENCH_CH_PASSWORD", raising=False)
+    with override_settings(
+        CLICKHOUSE_V2={
+            "CH25_HOST": "localhost",
+            "CH25_TCP_PORT": 9000,
+            "CH25_DATABASE": "analytics",
+            "CH25_USER": "admin",
+        }
+    ):
+        available, reason = runner.sql_connection_availability()
+        assert available is False
+        assert reason is not None
+        assert "Configure the dedicated read-only SQL connection first." in reason
+        assert "provision_sql_service" in reason
+        assert "SQL_WORKBENCH_CH_USER" in reason
+
+        monkeypatch.setenv("SQL_WORKBENCH_CH_USER", "default")
+        monkeypatch.setenv("SQL_WORKBENCH_CH_PASSWORD", "secret")
+        available, reason = runner.sql_connection_availability()
+        assert available is False
+        assert reason is not None
+
+        monkeypatch.setenv("SQL_WORKBENCH_CH_USER", "fi_sql_readonly")
+        monkeypatch.setenv("SQL_WORKBENCH_CH_PASSWORD", "secret")
+        available, reason = runner.sql_connection_availability()
+        assert available is True
+        assert reason is None
+
+
 FILTERS = "{'analytics.spans': 'project_id = toUUID(\\'1\\')'}"
 
 

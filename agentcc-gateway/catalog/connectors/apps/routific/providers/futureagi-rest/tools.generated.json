@@ -1,0 +1,673 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.routific.com/",
+    "sha256": "58541bc1c9445ff65698ee43127b8e9493601f28a057df4bb9561a8f036f2534"
+  },
+  "tools": [
+    {
+      "name": "list_vrp_jobs",
+      "title": "List Routific vrp jobs",
+      "description": "Retrieve a paginated list of vrp jobs from Routific.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vrp-long"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vrp jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vrp_job",
+      "title": "Get Routific vrp job",
+      "description": "Fetch full details for one Routific vrp job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vrp-long/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Routific vrp job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vrp_job",
+      "title": "Create Routific vrp job",
+      "description": "Create a new vrp job record in Routific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vrp-long"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visits": {
+            "type": "object",
+            "description": "Map of stop IDs with coordinates and windows"
+          },
+          "fleet": {
+            "type": "object",
+            "description": "Map of vehicles with capacities and shifts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "visits",
+          "fleet"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vrp_job",
+      "title": "Delete Routific vrp job",
+      "description": "Permanently delete a vrp job from Routific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/vrp-long/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Routific vrp job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pdp_jobs",
+      "title": "List Routific pdp jobs",
+      "description": "Retrieve a paginated list of pdp jobs from Routific.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pdp-long"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pdp jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pdp_job",
+      "title": "Get Routific pdp job",
+      "description": "Fetch full details for one Routific pdp job by pdp_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pdp-long/{pdp_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pdp_job_id": {
+            "type": "string",
+            "description": "Routific pdp job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "pdp_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pdp_job",
+      "title": "Create Routific pdp job",
+      "description": "Create a new pdp job record in Routific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pdp-long"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visits": {
+            "type": "object",
+            "description": "Paired pickup and drop-off stops"
+          },
+          "fleet": {
+            "type": "object",
+            "description": "Driver fleet specifications"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "visits",
+          "fleet"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pdp_job",
+      "title": "Delete Routific pdp job",
+      "description": "Permanently delete a pdp job from Routific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pdp-long/{pdp_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pdp_job_id": {
+            "type": "string",
+            "description": "Routific pdp job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "pdp_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_route_projects",
+      "title": "List Routific route projects",
+      "description": "Retrieve a paginated list of route projects from Routific.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum route projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_route_project",
+      "title": "Get Routific route project",
+      "description": "Fetch full details for one Routific route project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Routific route project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_route_project",
+      "title": "Create Routific route project",
+      "description": "Create a new route project record in Routific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Daily dispatch board name"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD delivery date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "name",
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_route_project",
+      "title": "Update Routific route project",
+      "description": "Update fields on an existing Routific route project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Routific route project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Daily dispatch board name"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD delivery date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_route_project",
+      "title": "Delete Routific route project",
+      "description": "Permanently delete a route project from Routific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Routific route project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_routific_drivers",
+      "title": "List Routific routific drivers",
+      "description": "Retrieve a paginated list of routific drivers from Routific.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum routific drivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_routific_driver",
+      "title": "Get Routific routific driver",
+      "description": "Fetch full details for one Routific routific driver by driver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drivers/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "Routific routific driver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_routific_driver",
+      "title": "Create Routific routific driver",
+      "description": "Create a new routific driver record in Routific.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Driver display name"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "SMS dispatch phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "name",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_routific_driver",
+      "title": "Update Routific routific driver",
+      "description": "Update fields on an existing Routific routific driver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/drivers/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "Routific routific driver identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Driver display name"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "SMS dispatch phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "solve_fast_vrp",
+      "title": "Run synchronous Routific VRP",
+      "description": "Compute an optimized multi-stop route immediately for small delivery batches.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vrp"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visits": {
+            "type": "object",
+            "description": "Delivery stop definitions"
+          },
+          "fleet": {
+            "type": "object",
+            "description": "Fleet vehicles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "visits",
+          "fleet"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dispatch_routific_sms",
+      "title": "Dispatch routes to Routific drivers",
+      "description": "Send finalized turn-by-turn stop lists to driver mobile apps via SMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/dispatch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Routific project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.routific.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

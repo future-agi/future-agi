@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "rewardful"
+version: "1.0.0"
+name: "Rewardful"
+description: "SaaS affiliate and referral program platform automating tracking links, leads, and commissions."
+vendor:
+  name: "Rewardful"
+  domains:
+    - "rewardful.com"
+    - "getrewardful.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "affiliate-marketing"
+  - "referral-marketing"
+  - "saas-growth"
+tags:
+  - "affiliates"
+  - "referrals"
+  - "commissions"
+  - "stripe-growth"
+docsUrl: "https://developers.getrewardful.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.getrewardful.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

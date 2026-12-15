@@ -652,6 +652,87 @@ class TestTheLockApi:
         assert not HarnessLockedVersion.no_workspace_objects.exists()
 
 
+class TestAdaptedRunPlan:
+    @pytest.mark.parametrize("trials", [1, 3])
+    def test_adapted_run_plan_counts_only_the_cases_that_can_run(
+        self, auth_client, organization, workspace, ready, archives, trials, mocker
+    ):
+        from simulate.selectors.run_cost import estimate_run
+
+        estimate = mocker.patch(
+            "simulate.selectors.run_cost.estimate_run", wraps=estimate_run
+        )
+        suite = _suite(
+            archives, ready.environment, _keys(100), letter="b", organization=None
+        )
+        environment = _with_unscorable(
+            _hosted(organization, workspace, suite), *_keys(100)[2:]
+        )
+        response = auth_client.get(
+            f"{BASE}/{environment.id}/run-plan/", {"trials": trials}
+        )
+        assert response.status_code == 200
+        plan = response.json()
+        assert plan["calls"] == 2 * trials
+        assert plan["held_back"] == 98
+        assert plan["selection"]["running"] == 2
+        assert plan["selection"]["held_back"]["keys"] == _keys(100)[2:]
+        assert plan["selection"]["held_back"]["reason_by_key"]["s02"] == "unbound"
+        assert plan["scenario_keys"] == ["s00", "s01"]
+        assert plan["runnable"] is True
+        assert estimate.call_args.kwargs["calls"] == 2 * trials
+        run, _ = create_selected_harness_run(
+            environment,
+            scenario_keys=plan["scenario_keys"],
+            trials=trials,
+            idempotency_key=f"preview-{trials}",
+        )
+        assert _ran(run) == set(plan["scenario_keys"])
+        assert run.scenario_executions.count() == plan["calls"]
+
+    @pytest.mark.parametrize(
+        "query,expected,held",
+        [
+            ({"scenario_keys": ["s00", "s02"]}, ["s00"], ["s02"]),
+            ({"scenario_keys": ["s02"]}, [], ["s02"]),
+            ({"scenario_keys": ["s00", "s01"]}, ["s00", "s01"], []),
+            ({"exclude_scenario_keys": ["s00", "s02"]}, ["s01"], _keys(30)[3:]),
+        ],
+    )
+    def test_adapted_preview_holds_only_selected_unscorable_cases(
+        self, auth_client, organization, workspace, ready, query, expected, held
+    ):
+        environment = _with_unscorable(
+            _hosted(organization, workspace, ready), *_keys(30)[2:]
+        )
+        response = auth_client.get(
+            f"{BASE}/{environment.id}/run-plan/",
+            {name: ",".join(keys) for name, keys in query.items()},
+        )
+        assert response.status_code == 200
+        plan = response.json()
+        assert plan["scenario_keys"] == expected
+        assert plan["calls"] == len(expected)
+        assert plan["held_back"] == len(held)
+        assert plan["selection"]["held_back"]["keys"] == held
+        assert plan["runnable"] == bool(expected)
+        assert plan["blocked_code"] == (None if expected else "all_cases_blocked")
+
+    def test_adapted_preview_does_not_disclose_hidden_exclusions(
+        self, organization, workspace, ready
+    ):
+        from simulate.services.harness_versioning.run_warnings import preview_run
+
+        environment = _with_unscorable(
+            _hosted(organization, workspace, ready), "s01", "s02"
+        )
+        plan = preview_run(environment, hidden=("s01",))
+        assert "s01" not in json.dumps(plan)
+        assert plan["held_back"] == 1
+        assert plan["selection"]["requested"] == 29
+        assert plan["selection"]["running"] == 28
+
+
 class TestRunsOfASplit:
     def test_a_split_run_needs_the_lock(self, organization, workspace, ready):
         environment = _hosted(organization, workspace, ready)

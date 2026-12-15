@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "junip-reviews"
+version: "1.0.0"
+name: "Junip"
+description: "Mobile-first ecommerce product reviews platform collecting verified buyer photos and ratings."
+vendor:
+  name: "Junip"
+  domains:
+    - "junip.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-reviews"
+  - "ugc"
+  - "dtc"
+tags:
+  - "reviews"
+  - "mobile-first"
+  - "shopify"
+  - "ugc"
+docsUrl: "https://docs.junip.co/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.junip.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

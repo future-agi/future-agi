@@ -241,8 +241,8 @@ func TestPluginMetadata(t *testing.T) {
 	if p.Name() != "toolpolicy" {
 		t.Fatalf("expected name 'toolpolicy', got %q", p.Name())
 	}
-	if p.Priority() != 60 {
-		t.Fatalf("expected priority 60, got %d", p.Priority())
+	if p.Priority() != 36 {
+		t.Fatalf("expected priority 36, got %d", p.Priority())
 	}
 }
 

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "signalwire"
+version: "1.0.0"
+name: "SignalWire"
+description: "Programmable telecom cloud built by FreeSWITCH creators for AI voice, SWML, video, and SMS."
+vendor:
+  name: "SignalWire"
+  domains:
+    - "signalwire.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "programmable-telecom"
+  - "ai-voice"
+  - "webrtc"
+tags:
+  - "freeswitch"
+  - "swml"
+  - "video-rooms"
+  - "voice"
+docsUrl: "https://developer.signalwire.com/rest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.signalwire.com/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
