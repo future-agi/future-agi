@@ -177,6 +177,8 @@ def test_llm_gateway_protect_path_sanitizes_payload_messages():
 
     llm = LLM.__new__(LLM)
     llm.model_name = "protect-model"
+    llm.temperature = 0.0
+    llm.max_tokens = 256
     llm.api_key = None
     llm.org_id = "org-1"
     llm.GATEWAY_MAX_ATTEMPTS = 1
